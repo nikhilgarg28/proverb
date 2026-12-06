@@ -264,6 +264,7 @@ def genericEnum (d : GenericEnumDecl) : String := jobj [
 
 def traitDecl (d : TraitDecl) : String := jobj (
   (if d.logicalModels.isEmpty then [] else [("logical_models",strs d.logicalModels)]) ++
+  (if d.logicalSelfSnapshot then [("logical_self_snapshot",jbool true)] else []) ++
   (d.logicalInterface.toList.map fun t => ("logical_interface", (Lean.toJson t).compress)) ++ [
   ("name",jstr d.name),("parameters",jarr (d.parameters.map typeParameter)),
   ("indices",strs d.indices),("bounds",jarr (d.bounds.map application)),

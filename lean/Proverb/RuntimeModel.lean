@@ -75,6 +75,29 @@ private partial def model (p : Program) (models : Models) (active : List String)
 
 def type (p : Program) (models : Models) (ty : Ty) : Except String Term := model p models [] [] ty
 
+def integerSnapshot (width : Nat) (signed : Bool) : Term × Term :=
+  let domain := c (if signed then "Int" else "Nat")
+  let magnitude := if signed then
+    let identity := ProofKernel.Term.lam (c "Nat") (.bound 0)
+    [ProofKernel.Term.lam (c "Int") (c "Nat"),identity,identity,.bound 0].foldl ProofKernel.Term.app (.constant "Int.rec" [1])
+    else .bound 0
+  let max := ProofKernel.Term.nat (toString (2 ^ (if signed then width - 1 else width) - 1))
+  (domain,.lam domain (ProofKernel.Term.app (ProofKernel.Term.app (c "Nat.le") magnitude) max))
+
+private def boundedSnapshot (width : Nat) (signed : Bool) : Except String Term := do
+  unless [8,16,32,64,128].contains width do throw "invalid integer snapshot width"
+  let (domain,range) := integerSnapshot width signed
+  return [domain,range].foldl ProofKernel.Term.app (.constant "PSigma" [1,0])
+
+def snapshotType : Ty → Except String Term
+  | .bool => pure (c "Bool")
+  | .unit => pure unit
+  | .int width => boundedSnapshot width false
+  | .sint width => boundedSnapshot width true
+  | .targetInt width signed =>
+    if width == 32 || width == 64 then boundedSnapshot width signed else throw "invalid target snapshot width"
+  | _ => throw "this runtime snapshot type is not represented"
+
 def structModel (p : Program) (models : Models) (ty : Ty) : Except String (StructShape × List Term) := do
   let (s,arguments) ← shape p ty
   let args ← arguments.mapM (type p models)

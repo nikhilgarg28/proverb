@@ -10,7 +10,10 @@ def instantiatedUsing (model : Ty → Except String ProofKernel.Term) (t : Trait
   let models ← t.logicalModels.mapM fun name => do
     let some ty := arguments.lookup name | throw "unknown logical interface model parameter"
     model ty
-  pure (models.foldl ProofKernel.Term.app interface)
+  let family := models.foldl ProofKernel.Term.app interface
+  if t.logicalSelfSnapshot then
+    return .app family (← RuntimeModel.snapshotType a.receiver)
+  return family
 
 def instantiated (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) (program : Program := {}) : Except String ProofKernel.Term :=
   instantiatedUsing (RuntimeModel.type program []) t a interface
@@ -125,7 +128,7 @@ def selected (p : Program) (context : Generics.Scope) (models : Models)
 
 def check (env : Lean.Environment) (p : Program) : Except String Unit := do
   for t in p.traits do
-    if !t.logicalModels.isEmpty && t.logicalInterface.isNone then
+    if (!t.logicalModels.isEmpty || t.logicalSelfSnapshot) && t.logicalInterface.isNone then
       throw "logical model binders require a declared interface"
     if let some interface := t.logicalInterface then
       unless t.indices.isEmpty && t.bounds.isEmpty && t.associated.all (·.indices.isEmpty) do
@@ -135,7 +138,8 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
         throw "logical interface model binders must name distinct declared parameters"
       let request (level : Nat) : ProofKernel.Request := {
         definitions := p.logicalDefinitions, term := interface
-        type := t.logicalModels.foldr (fun _ body => .pi (.sort 1) body) (.sort level) }
+        type := t.logicalModels.foldr (fun _ body => .pi (.sort 1) body)
+          (if t.logicalSelfSnapshot then .pi (.sort 1) (.sort level) else .sort level) }
       -- A witness can store a logical type alongside the operations on it.
       -- The model binders still take ordinary logical types in either case.
       if let .error first := ProofKernel.check env (request 1) then

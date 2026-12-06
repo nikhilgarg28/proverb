@@ -514,6 +514,7 @@ struct Context<'a> {
     self_impl: Option<usize>,
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
+    self_snapshot_parameter: Option<usize>,
     runtime_models: Vec<(Receiver, usize)>,
     resolved: &'a Resolved,
     checked: &'a Checked,
@@ -577,6 +578,7 @@ impl<'a> Context<'a> {
             parameters: vec![],
             witness_parameters: vec![],
             member_parameters: vec![],
+            self_snapshot_parameter: None,
             runtime_models: vec![],
             environment,
             rewrites: vec![],
@@ -623,26 +625,38 @@ impl<'a> Context<'a> {
         self.traits.model(receiver, &available)
     }
 
-    fn bind_witness(&mut self, receiver: Receiver, tr: proverb_resolve::ItemId) {
+    fn bind_witness(
+        &mut self,
+        receiver: Receiver,
+        tr: proverb_resolve::ItemId,
+        at: Node<'_>,
+    ) -> Result<()> {
         let interface = &self.traits.interfaces[&tr];
-        let model = if interface.self_model {
-            if self.model(&receiver).is_none() {
-                self.bind_model(receiver.clone());
-            }
-            self.model(&receiver)
-        } else {
-            None
-        };
-        let ty = interface.type_at(model);
+        if interface.self_model && self.model(&receiver).is_none() {
+            self.bind_model(receiver.clone());
+        }
+        let inputs = interface
+            .inputs_at(self, &receiver)
+            .ok_or_else(|| unsupported(at, "this logical bound's receiver snapshot or model"))?;
+        let ty = interface.type_at(inputs);
         self.witness_parameters
             .push((receiver, tr, self.parameters.len()));
         self.parameters.push((u32::MAX, ty));
+        Ok(())
+    }
+
+    fn bind_self_inputs(&mut self, interface: &traits::Interface) {
+        if interface.self_model {
+            self.bind_model(Receiver::SelfType);
+        }
+        if interface.self_snapshot {
+            self.self_snapshot_parameter = Some(self.parameters.len());
+            self.parameters.push((u32::MAX, Term::Sort { level: 1 }));
+        }
     }
 
     fn bind_default_members(&mut self, tr: proverb_resolve::ItemId) {
-        if self.traits.interfaces[&tr].self_model {
-            self.bind_model(Receiver::SelfType);
-        }
+        self.bind_self_inputs(&self.traits.interfaces[&tr]);
         let needed = self
             .traits
             .default_members(self.resolved, self.checked, self.function_id());
@@ -655,10 +669,10 @@ impl<'a> Context<'a> {
     }
     fn member_type(&self, tr: proverb_resolve::ItemId, member: usize) -> Term {
         let interface = &self.traits.interfaces[&tr];
-        let model = interface
-            .self_model
-            .then(|| self.model(&Receiver::SelfType).unwrap());
-        let members = interface.members_at(model);
+        let arguments = interface
+            .inputs_at(self, &Receiver::SelfType)
+            .expect("bound trait receiver inputs");
+        let members = interface.members_at(&arguments);
         let values = (0..member)
             .map(|m| {
                 self.member_parameters
@@ -1591,15 +1605,10 @@ impl<'a> Context<'a> {
         }
         for (receiver, tr, position) in &self.witness_parameters {
             let interface = &self.traits.interfaces[tr];
-            let model = if interface.self_model {
-                self.model(receiver)
-            } else {
-                None
-            };
-            if interface.self_model && model.is_none() {
+            let Some(inputs) = interface.inputs_at(self, receiver) else {
                 continue;
-            }
-            let members = interface.members_at(model);
+            };
+            let members = interface.members_at(&inputs);
             let witness = Term::Bound {
                 index: (self.parameters.len() - 1 - position) as u32,
             };
@@ -2340,6 +2349,7 @@ pub(crate) fn elaborate(
         for t in &mut program.generics.traits {
             t.logical_interface = None;
             t.logical_models.clear();
+            t.logical_self_snapshot = false;
         }
         for d in &mut program.generics.impls {
             d.logical_witness = None;
@@ -2367,6 +2377,7 @@ fn annotate_traits(
                 vec![]
             };
             t.logical_interface = Some(interface.ty.clone());
+            t.logical_self_snapshot = interface.self_snapshot;
         }
     }
     for imp in &traits.implementations {
@@ -2490,7 +2501,7 @@ fn signature<'s>(
                 cx.bind_model(Receiver::Local(token.index()));
             }
             for tr in trait_bounds {
-                cx.bind_witness(Receiver::Local(token.index()), tr);
+                cx.bind_witness(Receiver::Local(token.index()), tr, generic)?;
             }
             continue;
         }
@@ -2533,7 +2544,7 @@ fn signature<'s>(
 
 fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Definition, u32)> {
     totality::check_default(cx, decl)?;
-    cx.traits.bind_implementation(cx);
+    cx.traits.bind_implementation(cx, decl)?;
     let (result, ty) = signature(cx, decl, true)?;
     let body = decl
         .child(K::Block)
@@ -2652,7 +2663,7 @@ fn postcondition(
         } else {
             Receiver::Local(source.decl)
         };
-        cx.bind_witness(receiver, *tr);
+        cx.bind_witness(receiver, *tr, decl)?;
         evidence.push(bound.clone());
     }
     let model = |ty: &Ty, count: usize| {

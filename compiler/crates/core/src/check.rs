@@ -3830,6 +3830,7 @@ fn check_program_impl(
         || prog.generics.traits.iter().any(|t| {
             t.logical_interface.is_some()
                 || !t.logical_models.is_empty()
+                || t.logical_self_snapshot
                 || t.members
                     .iter()
                     .any(|m| m.definition.typed_postcondition.is_some())

@@ -29,24 +29,30 @@ pub(crate) fn instantiated_with(
     if t.parameters.len() != a.types.len() {
         return Err("wrong logical interface type argument count".into());
     }
-    t.logical_models
-        .iter()
-        .try_fold(interface.clone(), |family, name| {
-            let ty = if name == "Self" {
-                &a.receiver
-            } else {
-                let at = t
-                    .parameters
-                    .iter()
-                    .position(|p| &p.name == name)
-                    .ok_or("unknown logical interface model parameter")?;
-                &a.types[at]
-            };
-            Ok(Term::App {
-                r#fn: Box::new(family),
-                arg: Box::new(model(ty)?),
-            })
-        })
+    let family =
+        t.logical_models
+            .iter()
+            .try_fold(interface.clone(), |family, name| -> Result<Term> {
+                let ty = if name == "Self" {
+                    &a.receiver
+                } else {
+                    let at = t
+                        .parameters
+                        .iter()
+                        .position(|p| &p.name == name)
+                        .ok_or("unknown logical interface model parameter")?;
+                    &a.types[at]
+                };
+                Ok(Term::App {
+                    r#fn: Box::new(family),
+                    arg: Box::new(model(ty)?),
+                })
+            })?;
+    Ok(if t.logical_self_snapshot {
+        app(family, crate::runtime_model::snapshot_type(&a.receiver)?)
+    } else {
+        family
+    })
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -360,9 +366,36 @@ pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
     Ok(scope.close(result, false))
 }
 
+/// Check the interface and return its checked family type for a kernel comparison.
+pub fn checked_interface_type(
+    env: &mut CheckedLogicEnv,
+    t: &TraitDecl,
+    interface: &Term,
+) -> Result<Term> {
+    let arity = t.logical_models.len() + usize::from(t.logical_self_snapshot);
+    let family_type = |level| {
+        (0..arity).fold(Term::Sort { level }, |body, _| {
+            pi(Term::Sort { level: 1 }, body)
+        })
+    };
+    // Type-valued fields raise the witness universe. The inputs remain Types.
+    let regular = family_type(1);
+    match env.check(interface.clone(), regular.clone()) {
+        Ok(_) => Ok(regular),
+        Err(error) => {
+            let dependent = family_type(2);
+            env.check(interface.clone(), dependent.clone())
+                .map_err(|_| error)?;
+            Ok(dependent)
+        }
+    }
+}
+
 pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
     for t in &p.generics.traits {
-        if !t.logical_models.is_empty() && t.logical_interface.is_none() {
+        if (!t.logical_models.is_empty() || t.logical_self_snapshot)
+            && t.logical_interface.is_none()
+        {
             return Err("logical model binders require a declared interface".into());
         }
         if let Some(interface) = &t.logical_interface {
@@ -383,19 +416,7 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
                     "logical interface model binders must name distinct declared parameters".into(),
                 );
             }
-            let family_type = |level| {
-                t.logical_models
-                    .iter()
-                    .fold(Term::Sort { level }, |body, _| {
-                        pi(Term::Sort { level: 1 }, body)
-                    })
-            };
-            // Storing a logical type alongside its dependent operations raises
-            // the witness universe, while the model binders stay in Sort 1.
-            if let Err(error) = env.check(interface.clone(), family_type(1)) {
-                env.check(interface.clone(), family_type(2))
-                    .map_err(|_| error)?;
-            }
+            checked_interface_type(env, t, interface)?;
         }
     }
     for d in &p.generics.impls {

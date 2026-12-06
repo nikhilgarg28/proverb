@@ -2,6 +2,29 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn snapshot_receiver_binders_preserve_width_signedness_and_range() {
+    let source = include_str!("snapshot-self-witness.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let interface = checked
+        .program
+        .generics
+        .traits
+        .iter()
+        .find(|t| t.name == "View")
+        .unwrap();
+    assert!(interface.logical_self_snapshot);
+    assert_eq!(interface.logical_models, ["Self"]);
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for wrong in ["Snap<u8>", "Snap<i16>", "Int"] {
+        let (_, diagnostics) =
+            elaborate(&source.replace("image(s: Snap<i8>)", &format!("image(s: {wrong})")));
+        assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    }
+}
+
+#[test]
 fn logical_associated_outputs_follow_the_selected_witness() {
     let source = include_str!("logical-associated-witness.prvb");
     let (core, diagnostics) = elaborate(source);

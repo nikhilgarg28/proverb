@@ -1097,6 +1097,7 @@ fn run(
         program.generics.traits.push(proverb_core::TraitDecl {
             logical_interface: None,
             logical_models: vec![],
+            logical_self_snapshot: false,
             name: names.items[&id].clone(),
             parameters: generic_parameters(&tr.generics),
             indices: vec![],

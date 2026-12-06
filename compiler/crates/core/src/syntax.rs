@@ -572,6 +572,9 @@ pub struct TraitDecl {
     /// Model telescope: Self or names of this trait's ordinary parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logical_models: Vec<String>,
+    /// Pass the structural snapshot type of Self after the model telescope.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical_self_snapshot: bool,
     #[serde(default)]
     pub parameters: Vec<TypeParameter>,
     #[serde(default)]

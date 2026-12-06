@@ -369,6 +369,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         self.program.generics.traits.push(core::TraitDecl {
             logical_interface: None,
             logical_models: vec![],
+            logical_self_snapshot: false,
             name: trait_name(id),
             parameters: ps,
             indices: vec![],
@@ -983,6 +984,7 @@ pub(crate) fn extend_method_bounds(
             members: vec![],
             logical_interface: None,
             logical_models: vec![],
+            logical_self_snapshot: false,
         });
     }
     termination::check(&builder.program)?;

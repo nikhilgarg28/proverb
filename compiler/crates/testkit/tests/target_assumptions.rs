@@ -23,6 +23,32 @@ fn compile(text: &str, target: Target) -> proverb_erase::Program {
     assert_eq!(ir.target, Some(target));
     ir
 }
+
+#[test]
+fn receiver_snapshot_uses_selected_pointer_width() {
+    let source = include_str!("../../elab/tests/snapshot-self-witness.prvb");
+    let spelled_wide = source.replace("type Out = Snap<usize>;", "type Out = Snap<u64>;");
+    for bits in [32, 64] {
+        let target = target(bits);
+        compile(source, target);
+        let resolved = resolve(with_std_for_target(
+            PackageSource::from_example(&spelled_wide),
+            target,
+        ));
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+        if bits == 64 {
+            assert!(
+                elaborated.diags.is_empty(),
+                "{}",
+                elaborated.render(&resolved)
+            );
+        } else {
+            assert!(elaborated.render(&resolved).contains("P0200"));
+        }
+    }
+}
 #[test]
 fn selected_width_controls_literals_and_concrete_lowering() {
     for bits in [32, 64] {

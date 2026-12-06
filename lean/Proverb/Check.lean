@@ -1731,7 +1731,7 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
         let scope := Generics.memberScope (Generics.implScope d) member
         checkTypedBody env prog member.definition scope.parameters scope.bounds
 
-  if prog.traits.any (fun t => t.logicalInterface.isSome || !t.logicalModels.isEmpty) || prog.impls.any (·.logicalWitness.isSome) then
+  if prog.traits.any (fun t => t.logicalInterface.isSome || !t.logicalModels.isEmpty || t.logicalSelfSnapshot) || prog.impls.any (·.logicalWitness.isSome) then
     let some env := kernelEnvironment | err "logical trait witnesses require the proof kernel environment"
     LogicalWitness.check env prog
 

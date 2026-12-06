@@ -10,6 +10,15 @@ private def interface : LTerm :=
 private def witness : LTerm :=
   [c "True", .lam (c "True") (c "True"), c "True.intro", c "True.intro"].foldl app (.constant "PSigma.mk" [0,0])
 private def main : FnDecl := {name := "main",ret := u32,body := some (.ret (.nat 42) [])}
+private def snapshotProgram (receiver : Ty) (width : Nat) (signed : Bool) (unbounded : Bool := false) : Program :=
+  let carrier := RuntimeModel.integerSnapshot width signed
+  let snapshot := [carrier.1,carrier.2].foldl app (.constant "PSigma" [1,0])
+  let family : LTerm := .lam (.sort 1) (.lam (.sort 1) (.pi (.bound 0) (.bound 2)))
+  let convert := if unbounded then .lam carrier.1 (.bound 0) else
+    .lam snapshot ([carrier.1,carrier.2,.bound 0].foldl app (.constant "PSigma.fst" [1,0]))
+  { traits := [{name := "SnapshotBridge",logicalModels := ["Self"],logicalSelfSnapshot := true,logicalInterface := some family}]
+    impls := [{name := "bridge",application := {name := "SnapshotBridge",receiver},logicalWitness := some convert}]
+    fns := [main] }
 private def program : Program := {
   traits := [{name := "Truth",logicalInterface := some interface}]
   impls := [{name := "truth-u32",application := {name := "Truth",receiver := u32},logicalWitness := some witness}]
@@ -189,6 +198,16 @@ private def genericWitnessTests : List Test := [
 ]
 
 def tests : List Test := genericWitnessTests ++ [
+  {name := "a snapshot witness uses the signed range of its receiver",rule := "core.check.generic-logic",accept := true,
+    prog := snapshotProgram (.sint 8) 8 true,run := some (.returned "42")},
+  {name := "a snapshot witness uses the width of its receiver",rule := "core.check.generic-logic",accept := false,
+    prog := snapshotProgram u32 64 false},
+  {name := "a snapshot witness uses the signedness of its receiver",rule := "core.check.generic-logic",accept := false,
+    prog := snapshotProgram (.sint 32) 32 false},
+  {name := "a model cannot substitute for a bounded receiver snapshot",rule := "core.check.generic-logic",accept := false,
+    prog := snapshotProgram u32 32 false true},
+  {name := "a receiver snapshot binder requires a logical interface",rule := "core.check.generic-logic",accept := false,
+    prog := {traits := [{name := "SnapshotBridge",logicalSelfSnapshot := true}],fns := [main]}},
   {name := "logical witnesses carry the type of their converted values",rule := "core.check.generic-logic",accept := true,
     prog := carrierProgram,run := some (.returned "42")},
   {name := "a logical witness method must produce its chosen carrier",rule := "core.check.generic-logic",accept := false,
@@ -271,7 +290,14 @@ private def generatedFamily (seed : Nat) : Program × Bool := Id.run do
   return ({program with traits := [t],impls := [d]},mode == 0 || mode == 7)
 
 def generated (seed : Nat) : Program × Bool :=
-  if seed / 32 % 4 == 3 then
+  if seed / 32 % 8 == 5 then
+    let width := [8,16,32,64,128][seed / 4 % 5]!
+    let signed := seed / 4 % 2 == 0
+    let mode := seed % 4
+    let receiver := if signed then Ty.sint width else Ty.int width
+    (snapshotProgram receiver (if mode == 1 then (if width == 8 then 16 else 8) else width)
+      (if mode == 2 then !signed else signed) (mode == 3), mode == 0)
+  else if seed / 32 % 4 == 3 then
     let mode := seed % 4
     let p := carrierProgram (mode == 3)
     let isBoolean := seed / 4 % 2 == 0

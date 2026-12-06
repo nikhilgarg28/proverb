@@ -1277,3 +1277,13 @@ wrapper. Changing the declared method result, substituting the other
 receiver's witness or claiming a fixed type under an abstract bound rejects.
 Additional associated bounds, indexed carriers, and the standard `Model`
 trait's snapshot input and capture conversion still need support.
+
+Logical trait signatures can now use `Snap<Self>` for a concrete scalar
+receiver. The interface supplies that input after any ordinary model
+input, and both Core checkers derive it from the receiver's signedness
+and width. The source fixture combines it with a logical associated
+output, a default law and an ordinary model input. A different width or
+signedness cannot satisfy the interface. Target-sized receiver snapshots
+use the width selected for the build. Abstract snapshot inputs, aggregate
+snapshots and replacing the structural model at ordinary capture sites
+remain open.

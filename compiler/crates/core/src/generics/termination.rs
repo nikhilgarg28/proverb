@@ -491,6 +491,7 @@ mod tests {
         p.generics.traits.push(TraitDecl {
             logical_interface: None,
             logical_models: vec![],
+            logical_self_snapshot: false,
             name: "Family".into(),
             parameters: vec![],
             indices: vec![],

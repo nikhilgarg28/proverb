@@ -220,17 +220,12 @@ impl Traits {
             let args = self.implementation_arguments(cx, imp, &receiver, path)?;
             return Ok(Some(self.member_value(&imp.members[slot], &args)));
         }
-        let model = if interface.self_model {
-            Some(
-                cx.model(&receiver)
-                    .ok_or_else(|| unsupported(path, "this associated type's receiver model"))?,
-            )
-        } else {
-            None
-        };
+        let inputs = interface.inputs_at(cx, &receiver).ok_or_else(|| {
+            unsupported(path, "this associated type's receiver snapshot or model")
+        })?;
         let witness = self.witness(cx, &receiver, *tr, path)?;
         Ok(Some(projection(
-            &interface.members_at(model),
+            &interface.members_at(&inputs),
             slot,
             witness,
         )))

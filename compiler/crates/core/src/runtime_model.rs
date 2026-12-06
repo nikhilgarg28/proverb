@@ -364,6 +364,52 @@ fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
 pub fn model_type(program: Option<&Program>, models: &Models, ty: &Ty) -> Result<Term> {
     derive(program, models, ty, &[], &[])
 }
+/// The scalar snapshot preserves the mathematical value and checked range.
+pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
+    if !matches!(width, 8 | 16 | 32 | 64 | 128) {
+        return Err("invalid integer snapshot width".into());
+    }
+    let parameter = Term::Bound { index: 0 };
+    let (domain, magnitude) = if signed {
+        // Int.negSucc(n) represents -(n+1), so n and the positive magnitude
+        // have the same upper bound, even at the least representable value.
+        let identity = lam(c("Nat", &[]), parameter.clone());
+        (
+            c("Int", &[]),
+            apps(
+                c("Int.rec", &[1]),
+                [
+                    lam(c("Int", &[]), c("Nat", &[])),
+                    identity.clone(),
+                    identity,
+                    parameter,
+                ],
+            ),
+        )
+    } else {
+        (c("Nat", &[]), parameter)
+    };
+    let max = Term::Nat {
+        value: crate::IntegerValue::unsigned_max(width - u32::from(signed)).to_string(),
+    };
+    let range = lam(domain.clone(), apps(c("Nat.le", &[]), [magnitude, max]));
+    Ok((domain, range))
+}
+
+pub fn snapshot_type(ty: &Ty) -> Result<Term> {
+    let (width, signed) = match ty {
+        Ty::Bool => return Ok(c("Bool", &[])),
+        Ty::Unit => return Ok(c("PUnit", &[1])),
+        Ty::Int(width) => (*width, false),
+        Ty::SInt(width) => (*width, true),
+        Ty::TargetInt(width @ (32 | 64), signed) => (*width, *signed),
+        Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
+        _ => return Err("this runtime snapshot type is not represented".into()),
+    };
+    let (domain, range) = integer_snapshot(width, signed)?;
+    Ok(apps(c("PSigma", &[1, 0]), [domain, range]))
+}
+
 fn derive(
     program: Option<&Program>,
     models: &Models,

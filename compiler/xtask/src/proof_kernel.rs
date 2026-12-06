@@ -1,6 +1,6 @@
 //! Compare explicit proof terms with Lean's actual kernel, including every
 //! Rust-accepted term. No core-search verdict substitutes for a certificate.
-use proverb_core::proof_kernel::{Request, Term, check, corpus};
+use proverb_core::proof_kernel::{CheckedLogicEnv, Request, Term, check, corpus};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -184,6 +184,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-signed-models.prvb",
         "snapshot-signatures.prvb",
         "snapshot-reads.prvb",
+        "snapshot-self-witness.prvb",
         "generic-struct-models.prvb",
         "generic-enum-models.prvb",
         "generic-enum-matches.prvb",
@@ -269,6 +270,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
         ),
         ("forged source file body".into(), forged, false),
     ];
+    let mut kernel = CheckedLogicEnv::new(elaborated.program.logical_definitions.clone()).ok()?;
     for implementation in &elaborated.program.generics.impls {
         let Some(witness) = &implementation.logical_witness else {
             continue;
@@ -280,14 +282,12 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
             .iter()
             .find(|t| t.name == implementation.application.name)?;
         let interface = trait_decl.logical_interface.as_ref()?;
-        let family_type =
-            trait_decl
-                .logical_models
-                .iter()
-                .fold(Term::Sort { level: 1 }, |body, _| Term::Pi {
-                    domain: Box::new(Term::Sort { level: 1 }),
-                    body: Box::new(body),
-                });
+        let family_type = proverb_core::logical_witness::checked_interface_type(
+            &mut kernel,
+            trait_decl,
+            interface,
+        )
+        .ok()?;
         let witness_type =
             proverb_core::logical_witness::implementation_type(&elaborated.program, implementation)
                 .ok()?;

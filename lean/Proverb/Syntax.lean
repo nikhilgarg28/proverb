@@ -927,6 +927,8 @@ structure TraitDecl where
   logicalInterface : Option ProofKernel.Term := none
   /-- Model binders named by Self or an ordinary trait parameter. -/
   logicalModels : List String := []
+  /-- After the model binders, pass the structural snapshot type of Self. -/
+  logicalSelfSnapshot : Bool := false
   parameters : List TypeParameter := []
   indices : List String := []
   bounds : List TraitApplication := []

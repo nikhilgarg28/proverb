@@ -3,31 +3,8 @@ use super::*;
 
 /// The finite certificate holds the model value and a proof of its range.
 fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Target) -> (Term, Term) {
-    let parameter = Term::Bound { index: 0 };
-    let (domain, magnitude) = if integer.signed() {
-        // Int.negSucc(n) denotes -(n+1), so the same bound applies to n
-        // in both constructors, including the minimum signed value.
-        let identity = lam(c("Nat"), parameter.clone());
-        (
-            c("Int"),
-            apps(
-                cu("Int.rec", vec![1]),
-                [
-                    lam(c("Int"), c("Nat")),
-                    identity.clone(),
-                    identity,
-                    parameter,
-                ],
-            ),
-        )
-    } else {
-        (c("Nat"), parameter)
-    };
-    let max = Term::Nat {
-        value: integer.max(target).to_string(),
-    };
-    let family = lam(domain.clone(), apps(c("Nat.le"), [magnitude, max]));
-    (domain, family)
+    proverb_core::runtime_model::integer_snapshot(integer.bits(target), integer.signed())
+        .expect("the target and integer declaration determine a supported width")
 }
 
 enum SnapshotSource {
@@ -36,6 +13,16 @@ enum SnapshotSource {
 }
 
 impl Context<'_> {
+    pub(super) fn snapshot(&self, receiver: &Receiver) -> Option<Term> {
+        if *receiver == Receiver::SelfType
+            && let Some(position) = self.self_snapshot_parameter
+        {
+            return Some(Term::Bound {
+                index: (self.parameters.len() - 1 - position) as u32,
+            });
+        }
+        self.traits.snapshot(receiver)
+    }
     // Use the declared source type. A runtime u32 also has Nat as its model,
     // but its snapshot requires a range proof.
     fn identity_snapshot_type(&self, annotation: Node<'_>) -> bool {
@@ -210,7 +197,7 @@ impl Context<'_> {
         }
         let arg_segment = arg.children().filter(|n| n.kind() == K::PathSeg).last();
         let def = arg_segment
-            .and_then(|seg| seg.child(K::Ident))
+            .and_then(|seg| seg.child(K::Ident).or_else(|| seg.child(K::SelfUpper)))
             .and_then(|name| resolved_at(self.resolved, self.file, name.index()));
         match def {
             Some(Def::Builtin(i)) => {
@@ -234,6 +221,12 @@ impl Context<'_> {
             }
             Some(Def::Local(_)) if self.identity_snapshot_type(*arg) => {
                 return self.ty(*arg);
+            }
+            Some(Def::SelfType) => {
+                let receiver = self.traits.receiver(self, *arg)?;
+                return self
+                    .snapshot(&receiver)
+                    .ok_or_else(|| unsupported(*arg, "this receiver's structural snapshot"));
             }
             _ => {}
         }

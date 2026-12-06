@@ -2188,3 +2188,8 @@ fn logical_associated_types_erase_after_source_witnesses_are_checked() {
         "../../elab/tests/logical-associated-witness.prvb"
     ));
 }
+
+#[test]
+fn scalar_receiver_snapshots_survive_source_checking_and_erase() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-self-witness.prvb"));
+}
