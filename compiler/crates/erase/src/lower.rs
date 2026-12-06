@@ -879,7 +879,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown accessor"))?;
-                if f.body.is_some() && f.ret_mode == c::Mode::Shr {
+                if f.body.is_some() && f.ret_mode != c::Mode::Val {
                     let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
                         Error::new("a logical accessor result has no runtime address")
                     })?;
@@ -1081,7 +1081,7 @@ pub(super) fn function<'p>(
     let mut result = checked
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
-    if f.body.is_some() && f.ret_mode == c::Mode::Shr {
+    if f.body.is_some() && f.ret_mode != c::Mode::Val {
         result = l.pointer_type(result);
     }
     let body = match f.intrinsic {

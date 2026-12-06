@@ -751,7 +751,7 @@ impl Plan {
                             .collect(),
                     };
                     let definition = &declaration.definition;
-                    if definition.ret_mode == c::Mode::Shr
+                    if definition.ret_mode != c::Mode::Val
                         && definition.body.is_some()
                         && definition.intrinsic.is_none()
                     {
@@ -842,7 +842,7 @@ impl Plan {
             return Err(err("a dictionary accessor name also names a value slot"));
         }
         plan.result = plan.slots.len();
-        let result_type = if plan.definition.ret_mode == c::Mode::Shr {
+        let result_type = if plan.definition.ret_mode != c::Mode::Val {
             c::Ty::Ptr(Box::new(c::Ty::Unit))
         } else {
             plan.definition.ret.clone()
@@ -1136,7 +1136,7 @@ impl Plan {
             }
             c::Stmt::Release(name) if self.borrows.contains_key(name) => Control::Block(vec![]),
             c::Stmt::ReturnPlace(c::Place::Loc(name), _)
-                if self.definition.ret_mode == c::Mode::Shr =>
+                if self.definition.ret_mode != c::Mode::Val =>
             {
                 let source = self
                     .slots
@@ -1723,7 +1723,7 @@ impl Runtime<'_> {
             &mut f,
             "frame",
             frame_ty,
-            if plan.projection_slots.is_empty() && plan.definition.ret_mode != c::Mode::Shr {
+            if plan.projection_slots.is_empty() && plan.definition.ret_mode == c::Mode::Val {
                 Mode::Shared
             } else {
                 Mode::Mutable
@@ -2132,7 +2132,7 @@ impl Runtime<'_> {
             Value::Call(
                 shared.function,
                 vec![
-                    if plan.projection_slots.is_empty() && plan.definition.ret_mode != c::Mode::Shr
+                    if plan.projection_slots.is_empty() && plan.definition.ret_mode == c::Mode::Val
                     {
                         Arg::Shared(Place::Local(frame))
                     } else {
@@ -2142,7 +2142,7 @@ impl Runtime<'_> {
                 ],
             ),
         ));
-        let returned = if plan.definition.ret_mode == c::Mode::Shr {
+        let returned = if plan.definition.ret_mode != c::Mode::Val {
             let result_type = f.result;
             let typed = Self::local(&mut f, "returned place", result_type);
             ss.push(Self::assign(

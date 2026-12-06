@@ -834,14 +834,14 @@ pub(crate) fn function(
                     "an accessor, a function that returns by `&` or `&mut`",
                 )
             };
-            if !Lw::shared_projection_signature(f)
+            if !Lw::projection_signature(f)
                 || (!typed_contract && decl.child(K::Gives).is_some())
                 || matches!(ret, CTy::Slice(_) | CTy::Str)
             {
                 return Err(unsupported());
             }
             let block = decl.child(K::Block).ok_or_else(unsupported)?;
-            Some(lw.shared_projection_body(block, ret_span)?)
+            Some(lw.projection_body(block, ret_span)?)
         } else {
             None
         };
@@ -1313,17 +1313,17 @@ impl<'a> Lw<'a> {
             return Err(ny(pat.span(), "here", "an alias with a pattern"));
         }
         let inner = first_expr(init).ok_or_else(|| ny(init.span(), "here", "this alias"))?;
-        if self.ordinary_projection(inner) && init.child(K::Mut).is_none() {
+        let requested = if init.child(K::Mut).is_some() {
+            Mode::Mut
+        } else {
+            Mode::Shr
+        };
+        if self.ordinary_projection(inner) == Some(requested) {
             let name = name_tok.text(self.text);
             let core = self.declare(name_tok.index(), name);
             return self.hold_projection(inner, core, name.to_owned());
         }
         if let Some((_, result_mode)) = self.reference_accessor(inner) {
-            let requested = if init.child(K::Mut).is_some() {
-                Mode::Mut
-            } else {
-                Mode::Shr
-            };
             if requested == Mode::Mut && result_mode == proverb_core::Mode::Shr {
                 return Err(ny(
                     init.span(),
@@ -1452,8 +1452,8 @@ impl<'a> Lw<'a> {
         });
     }
 
-    fn shared_projection_signature(f: &FnSig) -> bool {
-        if f.ret_mode != Mode::Shr || f.trait_owner.is_some() {
+    fn projection_signature(f: &FnSig) -> bool {
+        if f.ret_mode == Mode::Val || f.trait_owner.is_some() {
             return false;
         }
         let modes = f
@@ -1461,10 +1461,13 @@ impl<'a> Lw<'a> {
             .map(|(mode, _)| mode)
             .into_iter()
             .chain(f.params.iter().map(|p| p.mode));
+        if f.ret_mode == Mode::Mut {
+            return modes.eq([Mode::Mut]);
+        }
         modes.clone().all(|m| m != Mode::Mut) && modes.filter(|m| *m == Mode::Shr).count() == 1
     }
 
-    fn shared_projection_body(&mut self, expr: Node<'a>, at: Span) -> R<Stmt> {
+    fn projection_body(&mut self, expr: Node<'a>, at: Span) -> R<Stmt> {
         let unsupported = || {
             ny(
                 at,
@@ -1485,12 +1488,12 @@ impl<'a> Lw<'a> {
                 {
                     return Err(unsupported());
                 }
-                self.shared_projection_body(value, at)
+                self.projection_body(value, at)
             }
             K::RefExpr | K::ParenExpr | K::ReturnExpr => {
-                self.shared_projection_body(first_expr(expr).ok_or_else(unsupported)?, at)
+                self.projection_body(first_expr(expr).ok_or_else(unsupported)?, at)
             }
-            K::MatchExpr => self.shared_payload_projection(expr),
+            K::MatchExpr => self.payload_projection(expr),
             K::IfExpr => {
                 let (test, yes, Some(no)) = expr.conditional_parts().ok_or_else(unsupported)?
                 else {
@@ -1501,8 +1504,8 @@ impl<'a> Lw<'a> {
                 }
                 Ok(Stmt::Ite(
                     self.operand(test)?,
-                    Box::new(self.shared_projection_body(yes, at)?),
-                    Box::new(self.shared_projection_body(no, at)?),
+                    Box::new(self.projection_body(yes, at)?),
+                    Box::new(self.projection_body(no, at)?),
                 ))
             }
             K::IndexExpr => {
@@ -1561,10 +1564,10 @@ impl<'a> Lw<'a> {
         }
     }
 
-    fn ordinary_projection(&self, e: Node<'_>) -> bool {
-        self.body.calls.get(&e.index()).is_some_and(|call| {
+    fn ordinary_projection(&self, e: Node<'_>) -> Option<Mode> {
+        self.body.calls.get(&e.index()).and_then(|call| {
             let signature = &self.checked.sigs.fns[call.function.0 as usize];
-            Self::shared_projection_signature(signature)
+            (Self::projection_signature(signature)
                 && self
                     .resolved
                     .world
@@ -1578,7 +1581,8 @@ impl<'a> Lw<'a> {
                     .tys
                     .names
                     .lifetime_bindings
-                    .contains_key(&call.function)
+                    .contains_key(&call.function))
+            .then_some(signature.ret_mode)
         })
     }
 
@@ -1592,17 +1596,18 @@ impl<'a> Lw<'a> {
             RVal::Call(_, args, _, _) | RVal::Instance(_, args, _, _) => args,
             _ => return Err(ny(expression.span(), "here", "this accessor call")),
         };
-        let place = args
+        let (place, mode) = args
             .iter()
-            .find_map(|a| match a {
-                Arg::Shr(p) => Some(p.clone()),
+            .find_map(|arg| match arg {
+                Arg::Shr(p) => Some((p.clone(), Mode::Shr)),
+                Arg::Mut(p) => Some((p.clone(), Mode::Mut)),
                 _ => None,
             })
             .ok_or_else(|| {
                 ny(
                     expression.span(),
                     "here",
-                    "a shared accessor without its borrowed parent",
+                    "a projection without its borrowed parent",
                 )
             })?;
         self.attach_call_proofs(expression, &called)?;
@@ -1618,7 +1623,7 @@ impl<'a> Lw<'a> {
         self.aliases.push(Alias {
             core,
             place,
-            mode: Mode::Shr,
+            mode,
             depth: self.scopes.len(),
             name,
             shown: expression.text(self.text).to_owned(),
@@ -2056,7 +2061,7 @@ impl<'a> Lw<'a> {
                 )),
             },
             K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
-            K::CallExpr | K::MethodCall if self.ordinary_projection(e) => {
+            K::CallExpr | K::MethodCall if self.ordinary_projection(e).is_some() => {
                 let temporary = self.fresh_name();
                 self.hold_projection(e, temporary.clone(), e.text(self.text).to_owned())?;
                 self.aliases
@@ -2187,7 +2192,7 @@ impl<'a> Lw<'a> {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
             K::CallExpr | K::MethodCall => {
-                self.reference_accessor(e).is_some() || self.ordinary_projection(e)
+                self.reference_accessor(e).is_some() || self.ordinary_projection(e).is_some()
             }
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
             K::Lit => e.child(K::Str).is_some_and(|t| {
@@ -2353,7 +2358,7 @@ impl<'a> Lw<'a> {
                     _ => Err(ny(e.span(), "here", "bitwise negation of a non-integer")),
                 }
             }
-            K::CallExpr | K::MethodCall if self.ordinary_projection(e) => {
+            K::CallExpr | K::MethodCall if self.ordinary_projection(e).is_some() => {
                 Ok(RVal::Use(self.operand(e)?))
             }
             K::CallExpr => self.call(e),

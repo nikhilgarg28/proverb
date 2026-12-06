@@ -999,13 +999,14 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
 
 private def checkReturnedPlace (env : Env) (s : Sym) (p : Place) (gives : List String) :
     Chk Unit := do
-  unless env.fn.retMode == .shr do err "a shared accessor result is required"
+  let mode := env.fn.retMode
+  unless mode != .val do err "an accessor result is required"
   if let .loc alias := p then
     if let some h := holdOf s alias then
       if h.payload.isSome then
-        let [(.loc parent, .shr)] := h.keeps | err "payload return requires a shared parameter"
-        unless env.paramMode parent == some .shr && s.holds.all (fun other =>
-          other.payload.isSome && other.mode == .shr && other.keeps == h.keeps) do
+        let [(.loc parent, kept)] := h.keeps | err "payload return requires a parameter"
+        unless kept == mode && env.paramMode parent == some mode && s.holds.all (fun other =>
+          other.payload.isSome && other.mode == mode && other.keeps == h.keeps) do
           err "payload return requires sibling holds of one shared parameter"
         let ty ← placeTy env.prog s p
         let .whole t ← readFC env.prog s p | err "the returned payload is not whole"
@@ -1013,7 +1014,7 @@ private def checkReturnedPlace (env : Env) (s : Sym) (p : Place) (gives : List S
         -- frame removes the aliases without consuming any of the fields.
         let locals := s.G.filter fun entry => (holdOf s entry.1).isNone
         return ← finishReturn env { s with G := locals, holds := [] } t ty gives
-  unless (match p with | .loc _ | .field .. | .elem (.loc _) _ => true | _ => false) && env.paramMode p.root == some .shr do
+  unless mode == .shr && (match p with | .loc _ | .field .. | .elem (.loc _) _ => true | _ => false) && env.paramMode p.root == some .shr do
     err "the returned place must be rooted in a shared parameter"
   unless s.holds.isEmpty do err "passing an outstanding hold is not yet supported"
   let ty ← placeTy env.prog s p
@@ -1461,6 +1462,20 @@ private def directProjection : Stmt → Bool
     directProjection yes && directProjection no
   | _ => false
 
+/-- Every returning arm transfers the only field of its selected variant.
+A replacement of that field with any whole value of the same type therefore
+restores the parent. The ordinary case and return checks verify the origin,
+field arity and type. -/
+private def unaryProjectionArms : Arms → Bool
+  | .nil => true
+  | .cons _ names body rest =>
+    names.length ≤ 1 && payloadReturn names body && unaryProjectionArms rest
+
+private def exclusiveProjection (parent : String) : Stmt → Bool
+  | .casePlace .mut (.loc p) arms => p == parent && unaryProjectionArms arms
+  | .seq s .skip | .seq .skip s => exclusiveProjection parent s
+  | _ => false
+
 /-- A function definition (core.syntax.functions). -/
 def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) : Chk Unit := do
   let f ← Generics.normalizeSignature prog genericScope f
@@ -1471,9 +1486,14 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   match f.body with
   | none => pure ()
   | some body => do
-      if f.retMode != .val && !(f.retMode == .shr && directProjection body && !f.ret.isUnsized &&
+      let direct := match f.retMode, f.params with
+        | .mut, [param] => param.mode == .mut && exclusiveProjection param.name body &&
+            f.givesP.isEmpty && f.gives.isEmpty && f.needs.isEmpty && f.typedPostcondition.isNone
+        | .shr, params => directProjection body && params.all (·.mode != .mut)
+        | _, _ => false
+      if f.retMode != .val && !(direct && !f.ret.isUnsized &&
           f.lresults.isEmpty &&
-          f.params.all (·.mode != .mut) && (f.params.map (·.name)).Nodup &&
+          (f.params.map (·.name)).Nodup &&
           f.needs.all (·.mode != .mut) && !f.givesP.any Term.hasFinal) then
         err "this accessor body requires a restoration certificate" else
       if f.params.any (·.ty.isPerm) then err "a permission is not a runtime parameter" else

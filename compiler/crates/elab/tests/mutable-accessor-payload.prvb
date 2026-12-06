@@ -1,0 +1,16 @@
+enum Slot<T: ?Discard> { Full(T) }
+fn payload<T: ?Discard>(p: &mut Slot<T>) -> &mut T {
+    match &mut p { Slot::Full(v) => v }
+}
+fn replace<T: ?Discard>(p: &mut Slot<T>, next: T) -> T {
+    let view = &mut payload(&mut p);
+    let old = view;
+    view = next;
+    old
+}
+#[derive(!Discard)] struct Ticket { code: u32 }
+fn main() -> u32 {
+    let mut p = Slot::Full(Ticket { code: 7u32 });
+    let Ticket { code: old } = replace(&mut p, Ticket { code: 42u32 });
+    match { p } { Slot::Full(t) => { let Ticket { code } = t; if old == 7u32 { code } else { 0 } } }
+}

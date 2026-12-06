@@ -2040,3 +2040,10 @@ fn sibling_tag_matches_keep_guard_order_across_payloads() {
 fn mutable_payload_bindings_edit_the_original_enum() {
     assert_source_returns_42(include_str!("../../elab/tests/mutable-enum-binding.prvb"));
 }
+
+#[test]
+fn mutable_payload_accessor_can_replace_a_linear_ticket() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/mutable-accessor-payload.prvb"
+    ));
+}

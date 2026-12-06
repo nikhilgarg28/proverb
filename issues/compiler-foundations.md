@@ -1040,3 +1040,12 @@ writing the payload when present and preserving an empty variant. Swapping
 the old and incoming values still satisfies ownership but invalidates the
 saved certificate in Rust and Lean. Typed multi-field restoration and
 loop-carried exclusive payload holds remain open.
+
+A body-backed generic exclusive accessor can now return the sole payload
+of a variant by place. The caller can move a non-discardable value from the
+view, write its replacement and release the hold. Reading the enum then
+observes the replacement. Both Core checkers require a direct exclusive
+formal as the origin. The compiler regression also checks premature parent
+access and release without replacement. The first-class typed accessor
+contract relating the parent and result at yield and at release is still
+open, as are multi-field and nested exclusive accessor results.

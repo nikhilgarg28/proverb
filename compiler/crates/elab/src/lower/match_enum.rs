@@ -151,10 +151,11 @@ impl<'a> Lw<'a> {
         }
     }
 
-    pub(super) fn shared_payload_projection(&mut self, expr: Node<'a>) -> R<Stmt> {
+    pub(super) fn payload_projection(&mut self, expr: Node<'a>) -> R<Stmt> {
         let unsupported = || ny(expr.span(), "here", "this enum payload accessor");
         let borrow = first_expr(expr).ok_or_else(unsupported)?;
-        if borrow.kind() != K::RefExpr || borrow.child(K::Mut).is_some() {
+        let exclusive = self.checked.sigs.fns[self.current.0 as usize].ret_mode == Mode::Mut;
+        if borrow.kind() != K::RefExpr || borrow.child(K::Mut).is_some() != exclusive {
             return Err(unsupported());
         }
         let subject = first_expr(borrow).ok_or_else(unsupported)?;
@@ -162,7 +163,12 @@ impl<'a> Lw<'a> {
             return Err(unsupported());
         }
         let parent = self.place(subject)?;
-        if !matches!(&parent, Place::Loc(name) if self.shared.contains(name)) {
+        let parents = if exclusive {
+            &self.borrowed
+        } else {
+            &self.shared
+        };
+        if !matches!(&parent, Place::Loc(name) if parents.contains(name)) {
             return Err(unsupported());
         }
         let Kind::Adt(owner, _) = self.tys.kind(self.ty_of(subject)?) else {
@@ -176,7 +182,7 @@ impl<'a> Lw<'a> {
             let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
             let (item, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
             let mut body = first_expr(arm).ok_or_else(unsupported)?;
-            if body.kind() == K::RefExpr && body.child(K::Mut).is_none() {
+            if body.kind() == K::RefExpr && body.child(K::Mut).is_some() == exclusive {
                 body = first_expr(body).ok_or_else(unsupported)?;
             }
             if item != owner {
@@ -223,7 +229,12 @@ impl<'a> Lw<'a> {
                 body: Stmt::ReturnPlace(Place::Loc(returned.ok_or_else(unsupported)?), vec![]),
             });
         }
-        let case = |arms| Stmt::CasePlace(proverb_core::CaseAccess::ShareBound, parent, arms);
+        let access = if exclusive {
+            proverb_core::CaseAccess::Borrow(proverb_core::Mode::Mut)
+        } else {
+            proverb_core::CaseAccess::ShareBound
+        };
+        let case = |arms| Stmt::CasePlace(access, parent, arms);
         if !self.typed_proofs {
             return Ok(case(arms));
         }

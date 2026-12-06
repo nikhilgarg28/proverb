@@ -581,6 +581,20 @@ private def payloadSelectorProgram (mode : Mode) : Program :=
       .holdCall "held" "select" [arg] [] [], letv "answer" u32 (.use (cp "held")),
       .release "held", .ret (mv "answer") [] ]] }
 
+private def exclusivePayloadSelector (mode : Mode) (returned : String) : Program :=
+  let ty := Ty.named "Envelope"
+  let select : FnDecl := {
+    name := "select", params := [⟨"input",mode,ty⟩], retMode := .mut, ret := u32,
+    body := some (.casePlace .mut (.loc "input")
+      (.cons "Full" ["v"] (.returnPlace (.loc returned) []) .nil)) }
+  let arg := if mode == .shr then Arg.shr (.loc "p") else Arg.mut (.loc "p")
+  { enums := [{name := "Envelope", plain := true, variants := [("Full",[u32])]}],
+    fns := [select, mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+      .holdCall "held" "select" [arg] [] [], .drop (.loc "held"),
+      .assign (.loc "held") (.use (.nat 42)), .release "held",
+      .caseE (mv "p") (.cons "Full" ["x"] (.ret (mv "x") []) .nil) ]] }
+
 private def editPair (body : List Stmt) : Program :=
   let ty := Ty.named "Envelope"
   { enums := [{name := "Envelope", plain := true, variants := [("Pair",[u32,u32])]}],
@@ -590,6 +604,12 @@ private def editPair (body : List Stmt) : Program :=
       .caseE (mv "p") (.cons "Pair" ["x","y"] (.ret (mv "y") []) .nil) ]] }
 
 private def selectorTests : List Test := [
+  {name := "an exclusive accessor updates its unary payload in place", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := exclusivePayloadSelector .mut "v"},
+  {name := "an exclusive payload accessor requires an exclusive parent", rule := "core.check.accessor-def",
+   accept := false, prog := exclusivePayloadSelector .shr "v"},
+  {name := "an exclusive payload accessor cannot substitute its parent for the selected field", rule := "core.check.accessor-def",
+   accept := false, prog := exclusivePayloadSelector .mut "input"},
   {name := "exclusive enum bindings restore the latest payload", rule := "core.check.case",
    accept := true, run := some (.returned "42"), prog := editPair [
      .drop (.loc "b"), .assign (.loc "b") (.use (.nat 42)), .release "b", .release "a"]},

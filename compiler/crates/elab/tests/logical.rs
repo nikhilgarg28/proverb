@@ -6260,3 +6260,18 @@ fn mutable_enum_bindings_exclude_the_parent_and_require_replacement() {
         assert!(diagnostics.contains(code), "{diagnostics}");
     }
 }
+
+#[test]
+fn mutable_payload_accessor_keeps_the_owner_exclusive_until_restored() {
+    let source = include_str!("mutable-accessor-payload.prvb");
+    for (change, code) in [
+        (
+            source.replace("let old = view;", "let duplicate = p; let old = view;"),
+            "P0307",
+        ),
+        (source.replace("view = next;", ""), "P0309"),
+    ] {
+        let (_, diagnostics) = elaborate(&change);
+        assert!(diagnostics.contains(code), "{diagnostics}");
+    }
+}

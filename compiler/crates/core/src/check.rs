@@ -2192,20 +2192,22 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     fn check_return_place(&mut self, s: &mut Sym, place: IPlace, gives: &[Name]) -> Chk<()> {
-        if self.sig.ret_mode != Mode::Shr {
-            return Err("a shared accessor result is required".into());
+        let mode = self.sig.ret_mode;
+        if mode == Mode::Val {
+            return Err("an accessor result is required".into());
         }
         if let IPlace::Loc(alias) = place
             && let Some(hold) = s.hold_of(alias).filter(|h| h.payload.is_some())
         {
-            let [(IPlace::Loc(parent), Mode::Shr)] = hold.keeps.as_slice() else {
+            let [(IPlace::Loc(parent), kept)] = hold.keeps.as_slice() else {
                 return Err("payload return requires a shared parameter".into());
             };
-            if self.param_mode(*parent) != Some(Mode::Shr)
+            if *kept != mode
+                || self.param_mode(*parent) != Some(mode)
                 || !s
                     .holds
                     .iter()
-                    .all(|h| h.payload.is_some() && h.mode == Mode::Shr && h.keeps == hold.keeps)
+                    .all(|h| h.payload.is_some() && h.mode == mode && h.keeps == hold.keeps)
             {
                 return Err("payload return requires sibling holds of one shared parameter".into());
             }
@@ -2218,11 +2220,12 @@ impl<'a, 'p> Cx<'a, 'p> {
             }
             return self.finish_return(s, value, ty, gives);
         }
-        if self
-            .lists
-            .local_root(place)
-            .and_then(|name| self.param_mode(name))
-            != Some(Mode::Shr)
+        if mode != Mode::Shr
+            || self
+                .lists
+                .local_root(place)
+                .and_then(|name| self.param_mode(name))
+                != Some(Mode::Shr)
             || matches!(place, IPlace::Part(id) if self.lists.part(id).hi.is_some())
         {
             return Err("the returned place must be rooted in a shared parameter".into());
@@ -3579,11 +3582,43 @@ impl<'p> Worker<'p> {
                     _ => false,
                 }
             }
-            if sig.ret_mode != Mode::Shr
-                || !direct_projection(body)
+            fn exclusive_projection(body: &Stmt, parent: &str) -> bool {
+                match body {
+                    Stmt::CasePlace(
+                        CaseAccess::Borrow(Mode::Mut),
+                        crate::Place::Loc(name),
+                        arms,
+                    ) => {
+                        name == parent
+                            && arms.iter().all(|arm| {
+                                arm.binds.len() <= 1 && payload_return(&arm.body, &arm.binds)
+                            })
+                    }
+                    Stmt::Block(stmts) => {
+                        let mut code = stmts.iter().filter(|s| !matches!(s, Stmt::Skip));
+                        code.next().is_some_and(|s| exclusive_projection(s, parent))
+                            && code.next().is_none()
+                    }
+                    _ => false,
+                }
+            }
+            let direct = match (sig.ret_mode, f.params.as_slice()) {
+                (Mode::Mut, [p]) => {
+                    p.mode == Mode::Mut
+                        && exclusive_projection(body, &p.name)
+                        && f.gives_p.is_empty()
+                        && f.gives.is_empty()
+                        && f.needs.is_empty()
+                        && f.typed_postcondition.is_none()
+                }
+                (Mode::Shr, _) => {
+                    direct_projection(body) && sig.params.iter().all(|p| p.mode != Mode::Mut)
+                }
+                _ => false,
+            };
+            if !direct
                 || d.store.is_unsized(sig.ret.0)
                 || !sig.lresults.is_empty()
-                || sig.params.iter().any(|p| p.mode == Mode::Mut)
                 || sig
                     .params
                     .iter()
