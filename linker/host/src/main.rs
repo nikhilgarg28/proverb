@@ -2,6 +2,7 @@
 mod audit;
 mod cache;
 mod delta;
+mod macho_pages;
 mod pe_image;
 mod placement;
 mod publish;
@@ -571,6 +572,15 @@ impl Error for Unsupported {}
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "audit-macho-pages").is_some() {
+        let path = args.next().ok_or("expected a Mach-O executable")?;
+        if args.next().is_some() {
+            return Err("expected one Mach-O executable".into());
+        }
+        let count = macho_pages::verify(&fs::read(path)?)?;
+        println!("verified {count} signed pages");
+        return Ok(());
+    }
     if args.next_if(|arg| arg == "gc-generations").is_some() {
         return retention::collect(args);
     }

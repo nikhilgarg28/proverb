@@ -298,3 +298,9 @@ The lowering cache records proof statement byte spans relative to the function. 
 Typed lowering archives now encode syntax references as offsets inside the function. Replaying a plan reconstructs statement, capture, pattern and loop nodes, scope owners, local bindings and call witnesses at their current positions. The bounds check runs on encoding and decoding. Source-scope zero retains its root meaning, while branch numbers and lowered-control paths remain local to the same body.
 
 In three existing generic proof fixtures, growing an earlier function previously reused one of four lowerings, four of eleven, and two of ten. The new decoder reused three, ten and nine respectively. Shrinking the earlier function again produced the same hit counts. All six edits agreed with fresh compilation. The driver suite now repeats both edit directions for the generic certificate and overwrite fixtures. The Linux driver suite passed all 72 tests and all 49 warm/clean edit scenarios agreed.
+
+## Apple signing page audit
+
+The Linux host can independently verify ordinary SHA-256 code slots in a thin ARM64 executable with an embedded ad hoc signature. It checks the exact signed prefix and page count before hashing 4 or 16 KiB pages, including the actual bytes of the final partial page. The scope is page integrity. The platform remains responsible for entitlements, signature policy and launching the image.
+
+The host test invokes rust-lld's Darwin linker on an ordinary ARM64 object. It accepts the five-page signed executable, flips a byte on each page in turn, and rejects malformed slot extents, altered coverage, truncation and an appended byte. Native CI also transfers both the original clang-linked executable and the patched, re-signed generation from the Apple Silicon execution fixture for this audit. That cross-runner check awaits native CI. This milestone supplies a verifier for later native emission and incremental re-signing.

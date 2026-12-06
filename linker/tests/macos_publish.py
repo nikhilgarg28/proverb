@@ -1,9 +1,11 @@
 """Exercise clone, patch, ad hoc sign and execution on a real Apple Silicon filesystem."""
+import argparse
 import ctypes
 import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tempfile
 import time
@@ -16,7 +18,7 @@ def measure(result, name, fn):
     return value
 
 
-def check(root):
+def check(root, export):
     source = root / "entry.c"
     previous = root / "previous"
     candidate = root / "candidate"
@@ -60,11 +62,18 @@ int main(int argc, char **argv) {
         finally:
             if old.poll() is None:
                 old.kill()
+    if export is not None:
+        export.mkdir(parents=True, exist_ok=True)
+        for path in (previous, candidate):
+            shutil.copyfile(path, export / path.name)
     print(json.dumps(result))
 
 
 if __name__ == "__main__":
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise SystemExit("requires Apple Silicon macOS")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--export", type=Path)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        check(Path(directory))
+        check(Path(directory), args.export)

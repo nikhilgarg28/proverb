@@ -52,7 +52,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Exercise fresh signed generations on Apple Silicon
-        run: python3 linker/tests/macos_publish.py
+        run: python3 linker/tests/macos_publish.py --export "$RUNNER_TEMP/signed-images"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-apple-images
+          path: ${{ runner.temp }}/signed-images
 
   windows-generation-publication:
     runs-on: windows-2022
@@ -63,6 +67,7 @@ jobs:
         run: python linker/tests/windows_publish.py
 
   reproducible-linux-c:
+    needs: apple-generation-publication
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +92,15 @@ jobs:
           cargo test --locked --release --manifest-path linker/host/Cargo.toml
           cargo build --locked --release --manifest-path linker/host/Cargo.toml
           python3 linker/tests/native.py "$PROVERB" linker/host/target/release/proverb-link
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-apple-images
+          path: signed-apple-images
+      - name: Audit signing pages of both native Apple generations
+        run: |
+          for image in signed-apple-images/{previous,candidate}; do
+            linker/host/target/release/proverb-link audit-macho-pages "$image"
+          done
       - name: Compare PE relocations with lld-link
         run: python3 linker/tests/pe.py linker/host/target/release/proverb-link --output "$RUNNER_TEMP/proverb-frames.exe"
       - uses: actions/upload-artifact@v4
