@@ -120,6 +120,6 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Build the standalone host natively and verify its signed outputs, fresh-inode publication and cache recovery in macOS CI.
 - [x] Qualify Cranelift's ARM64 Mach-O objects against the system linker, including the supported scalar Darwin C ABI and stack arguments from Clang.
 - [x] Enable the opt-in `build`, `run` and `test` paths. Compare program and test behavior with the system link, including abort reporting and ordinary fallback.
-- [ ] Carry verified object and section deltas into Mach-O replay. Compare edited bytes with a full audit and exercise changed layout, import bindings, fixups, unwind and signature coverage.
+- [x] Carry verified object and section deltas into Mach-O replay. Compare edited bytes with a full audit and exercise changed layout, import bindings, fixups, unwind and signature coverage.
 - [x] Qualify clone and copy publication with overlapping runs, concurrent writers and damaged state. Exercise debugger launch and backtraces on compiler-generated code.
-- [ ] Compare clean, seeded, unchanged and edited links against Apple's linker on the same objects. Measure end-to-end edits and fallback frequency before selecting a rollout policy.
+- [x] Compare clean, seeded, unchanged and edited links against Apple's linker on the same objects. Measure end-to-end edits and fallback frequency. Keep opt-in rollout and system fallback.
