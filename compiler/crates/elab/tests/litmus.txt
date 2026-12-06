@@ -230,13 +230,13 @@ values-element/fact-about-old-version-kept.accept.prvb: 1 left out
 values-element/fact-about-old-version.reject.prvb: core rejects
 values-element/move-out-of-element.reject.prvb: 1 left out
 values-element/part-updates-whole.accept.prvb: core accepts
-values-element/replace-element.accept.prvb: 1 left out
+values-element/replace-element.accept.prvb: core accepts
 values-exclusive/access-ends-with-expression.accept.prvb: 1 left out
 values-exclusive/alias-disjoint-fields.accept.prvb: core accepts
 values-exclusive/two-mut-one-place.reject.prvb: 2 left out
-values-exclusive/two-mut-slice-elements.accept.prvb: 1 left out
-values-exclusive/two-mut-slice-same-element.reject.prvb: 1 left out
-values-exclusive/two-mut-vec-elements.reject.prvb: 2 left out
+values-exclusive/two-mut-slice-elements.accept.prvb: core rejects
+values-exclusive/two-mut-slice-same-element.reject.prvb: core rejects
+values-exclusive/two-mut-vec-elements.reject.prvb: 1 left out
 values-hold/nested-alias-outer-used.reject.prvb: 1 left out
 values-hold/nested-alias-writes-through.accept.prvb: core accepts
 values-local/assigned-later.accept.prvb: core accepts
