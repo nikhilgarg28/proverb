@@ -69,6 +69,38 @@ private def unaryEdit (written : Nat) : Program := Id.run do
     letv "ignored" u32 (.call "edit" [.mut (.loc "p")] [] []),
     .caseE (mv "p") (.cons "Full" ["value"] (.ret (mv "value") []) .nil)]]}
 
+private def multiPayloadEdit (reverse : Bool) (written : Nat) : Program := Id.run do
+  let ty := Ty.named "Envelope"
+  let p : Program := {enums := [{
+    name := "Envelope", plain := true, variants := [("Full",[u32,u32])]}]}
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let ctor := RuntimeModel.variantValue p [] ty "Full"
+  let .ok observed := ctor [.bound 1, .bound 0] | return p
+  let .ok promised := ctor [.bound 3, .nat "42"] | return p
+  let .ok restored := ctor [.bound 5, .nat "42"] | return p
+  let equation := eq model (.bound 4) observed
+  let nat := c "Nat"
+  let bool := c "Bool"
+  let branch (value : Bool) := eq bool (.bound 3) (c (if value then "Bool.true" else "Bool.false"))
+  let goals := [true,false].map fun value => .pi (branch value) (eq model restored restored)
+  let proofs := [true,false].map fun value => .lam (branch value) (refl model restored)
+  let edit : FnDecl := {
+    name := "edit", params := [⟨"p",.mut,ty⟩,⟨"first",.val,u32⟩,⟨"flag",.val,.bool⟩], ret := u32
+    body := some (.casePlace .mut (.loc "p") (.cons "Full" ["left","right"] (blk [
+      .drop (.loc "left"), .assign (.loc "left") (.use (mv "first")),
+      .drop (.loc "right"), .assign (.loc "right") (.use (.nat written)),
+      .release (if reverse then "right" else "left"),
+      .caseE (cp "flag") (.cons "true" [] .skip (.cons "false" [] .skip .nil)),
+      .release (if reverse then "left" else "right"), .ret (.nat 0) []]) .nil))
+    typedPostcondition := some {
+      condition := .lam model (.lam nat (.lam bool (.lam model (.lam nat (eq model (.bound 1) promised)))))
+      proof := [model,nat,bool,nat,nat,equation].foldr ProofKernel.Term.lam
+        (apps (c "And.intro") (goals ++ proofs))}}
+  return {p with fns := [edit, mainFn u32 [
+    letv "p" ty (.enum "Envelope" "Full" [.nat 7,.nat 8]),
+    letv "ignored" u32 (.call "edit" [.mut (.loc "p"),.val (.nat 11),.val (.bool false)] [] []),
+    .caseE (mv "p") (.cons "Full" ["first","second"] (.ret (mv "second") []) .nil)]]}
+
 private def exclusiveContract (stale : Bool) : Program := Id.run do
   let ty := Ty.named "Envelope"
   let p : Program := {enums := [{name := "Envelope", plain := true, variants := [("Full",[u32])]}]}
@@ -180,7 +212,13 @@ def tests : List Test := [
   {name := "a mutable enum payload proves its final enclosing variant", rule := "core.check.release",
    accept := true, prog := unaryEdit 42, run := some (.returned "42")},
   {name := "an old mutable payload certificate rejects a different write", rule := "core.check.release",
-   accept := false, prog := unaryEdit 7}] ++ (List.range 4).flatMap fun seed => (List.range 8).map fun fault => {
+   accept := false, prog := unaryEdit 7},
+  {name := "the released payload model remains scoped under a later guard", rule := "core.check.release",
+   accept := true, prog := multiPayloadEdit false 42, run := some (.returned "42")},
+  {name := "mutable sibling payloads restore in declaration order", rule := "core.check.release",
+   accept := true, prog := multiPayloadEdit true 42, run := some (.returned "42")},
+  {name := "a restoration certificate must include the latest sibling value", rule := "core.check.release",
+   accept := false, prog := multiPayloadEdit false 7}] ++ (List.range 4).flatMap fun seed => (List.range 8).map fun fault => {
   name := s!"enum model {seed} certificate fault {fault}"
   rule := if fault == 0 then "types.logical.model.structural" else if fault == 7 then "core.check.construct" else "logic.theory"
   accept := fault == 0,prog := sample seed fault
@@ -188,7 +226,10 @@ def tests : List Test := [
 
 def generated (seed : Nat) : Program × Bool :=
   let index := seed / 2
-  if seed % 2 == 0 then
+  if seed % 7 == 0 then
+    let valid := index % 3 != 0
+    (multiPayloadEdit (index % 2 == 0) (if valid then 42 else index % 23), valid)
+  else if seed % 2 == 0 then
     (sample (index/8+19) (index%8),index%8 == 0)
   else if index % 2 == 0 then
     let overlap := index % 3 == 1

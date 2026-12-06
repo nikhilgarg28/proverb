@@ -294,13 +294,22 @@ impl Trace {
             }
             Stmt::Release(name) => {
                 if let Some(Local {
-                    origin: LocalOrigin::Exclusive(parent) | LocalOrigin::EnumPayload { parent, .. },
+                    origin:
+                        origin @ (LocalOrigin::Exclusive(parent)
+                        | LocalOrigin::EnumPayload { parent, .. }),
                     ..
                 }) = locals.get(name)
                 {
                     self.read(name)?;
-                    self.readable.insert(parent.to_string());
-                    self.unavailable.remove(parent.as_ref());
+                    if matches!(origin, LocalOrigin::Exclusive(_))
+                        || matches!(
+                            locals.get(parent.as_ref()).map(|l| &l.origin),
+                            Some(LocalOrigin::OpenEnum(edit)) if edit.remaining == 1
+                        )
+                    {
+                        self.readable.insert(parent.to_string());
+                        self.unavailable.remove(parent.as_ref());
+                    }
                 }
                 self.remove(name);
             }

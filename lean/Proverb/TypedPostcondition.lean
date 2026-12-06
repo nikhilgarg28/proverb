@@ -259,18 +259,44 @@ def returnGoal (p : Program) (models : Models) (types : Types) (locals : Locals)
   let finals ← finalNames.mapM fun name => value locals (.copy (.loc name)) p models types
   return (inputs ++ finals ++ [← value locals result p models types]).foldl ProofKernel.Term.app post
 
+/-- Mutable payload fields are opened together in declaration order. A
+    field's final model is saved when its hold ends. The parent is available
+    only after the final release, independent of release order. -/
+structure OpenPayloads where
+  parent : String
+  ty : Ty
+  tag : String
+  fields : List (String × Option LTerm)
+  deriving BEq, Repr, Inhabited
+
+private def OpenPayloads.holds (group : OpenPayloads) (name : String) : Bool :=
+  group.fields.any fun (alias, released) => alias == name && released.isNone
+
+private def OpenPayloads.lift (group : OpenPayloads) (n : Nat) : OpenPayloads :=
+  {group with fields := group.fields.map fun (alias,released) => (alias,released.map (shift n))}
+
+private def restoredPayload (p : Program) (models : Models) (groups : List OpenPayloads)
+    (group : OpenPayloads) (alias : String) (value : LTerm) :
+    Except String (List OpenPayloads × Option (String × LTerm)) := do
+  let fields := group.fields.map fun (name, saved) => (name, if name == alias then some value else saved)
+  let rest := groups.filter (·.parent != group.parent)
+  if let some values := fields.mapM Prod.snd then
+    return (rest, some (group.parent, ← RuntimeModel.variantValue p models group.ty group.tag values))
+  return ({group with fields} :: rest, none)
+
 /-- The exclusive caller may leave any whole payload of the declared type.
     At return, quantify over that future value and rebuild the parent model
     using the tag identified by the active pattern. -/
 private def placeGoal (p : Program) (models : Models) (types : Types) (locals : Locals)
-    (payloads : List (String × (String × Ty × String))) (finalNames : List String)
+    (payloads : List OpenPayloads) (finalNames : List String)
     (inputs : List LTerm) (post : LTerm) (place : Place) : Except String LTerm := do
   if let .loc alias := place then
-    if let some (parent, ty, tag) := payloads.lookup alias then
-      unless finalNames == [parent] do throw "typed exclusive return: unexpected parent"
+    if let some group := payloads.find? (·.holds alias) then
+      unless finalNames == [group.parent] && group.fields.length == 1 do
+        throw "typed exclusive return: expected one payload of the mutable parent"
       let some fieldTy := types.lookup alias | throw "typed exclusive return: missing payload type"
       let initial ← value locals (.copy place) p models types
-      let rebuilt ← RuntimeModel.variantValue p (shiftModels 1 models) ty tag [.bound 0]
+      let rebuilt ← RuntimeModel.variantValue p (shiftModels 1 models) group.ty group.tag [.bound 0]
       let entry := inputs.foldl ProofKernel.Term.app post
       return .pi (← modelType p models fieldTy)
         ([rebuilt,shift 1 initial,.bound 0].foldl ProofKernel.Term.app (shift 1 entry))
@@ -317,11 +343,12 @@ private def holdParent : Mode → Place → Except String String
   | .mut, .loc n | .shr, .loc n | .shr, .field n _ => pure n
   | _, _ => throw "typed hold requires a whole local or a shared field of a whole record"
 
-private def unaryPayloadParent (subject : Stmt) (names : List String) : Except String (Option (String × String)) := do
+private def openPayloadGroup (subject : Stmt) (names : List String) (ty : Ty) (tag : String) :
+    Except String (Option OpenPayloads) := do
   if let .casePlace .mut place _ := subject then
-    if let [alias] := names then
+    unless names.isEmpty do
       let .loc parent := place | throw "typed exclusive enum match requires a whole local"
-      return some (alias, parent)
+      return some {parent,ty,tag,fields := names.map fun name => (name,none)}
   return none
 
 /-- A delayed accessor predicate is closed over the parent's entry value.
@@ -577,7 +604,7 @@ def callRequirement (p : Program) (context : Generics.Scope) (models : Models)
 
 private structure HoldModels where
   pending : List (String × PendingRelease) := []
-  payloads : List (String × (String × Ty × String)) := []
+  payloads : List OpenPayloads := []
   shared : List String := []
   /-- Each exclusive whole-place alias restores its immediate parent. -/
   parents : List (String × String) := []
@@ -586,6 +613,7 @@ private structure HoldModels where
 private def HoldModels.lift (h : HoldModels) (n : Nat) : HoldModels :=
   {h with
     pending := h.pending.map fun (x,r) => (x,r.lift n)
+    payloads := h.payloads.map (·.lift n)
     snapshots := shiftCallSnapshots n h.snapshots}
 
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
@@ -706,11 +734,12 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
       let goal ← body (held.lift 2) contract p context (shiftModels 2 models) (shiftEvidence 2 evidence)
         (types.filter (·.1 != x)) next (inputs.map (shift 2)) (shift 2 post) rest
       return .pi (← modelType p models ty) (.pi (r.fact latest) goal)
-    if let some (parent, ty, tag) := holds.payloads.lookup x then
+    if let some group := holds.payloads.find? (·.holds x) then
       let field ← value locals (.copy (.loc x)) p models types
-      let restored ← RuntimeModel.variantValue p models ty tag [field]
-      let next := (parent,some restored)::locals.filter (fun b => b.1 != parent && b.1 != x)
-      body {holds with payloads := holds.payloads.filter (·.1 != x)} contract p context
+      let (payloads,restored) ← restoredPayload p models holds.payloads group x field
+      let next := locals.filter (·.1 != x)
+      let next := restored.elim next fun (parent,value) => (parent,some value)::next.filter (·.1 != parent)
+      body {holds with payloads} contract p context
         models evidence (types.filter (·.1 != x)) next inputs post rest
     else if let some parent := holds.parents.lookup x then
       let current ← value locals (.copy (.loc x)) p models types
@@ -737,9 +766,9 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
         let nextLocals := (branch.names.zip (branch.values.map some)) ++
           locals.map (fun (name,value) => (name,value.map (shift count)))
         let held := if access == some .shareBound then {holds with shared := branch.names ++ holds.shared} else holds
-        let (held, nextLocals) ← match ← unaryPayloadParent subject branch.names with
-          | some (alias,parent) => pure ({held with payloads := (alias,(parent,ty,branch.tag))::held.payloads},
-              (parent,none)::nextLocals.filter (·.1 != parent))
+        let (held, nextLocals) ← match ← openPayloadGroup subject branch.names ty branch.tag with
+          | some group => pure ({held with payloads := group::held.payloads},
+              (group.parent,none)::nextLocals.filter (·.1 != group.parent))
           | none => pure (held,nextLocals)
         let goal ← body (held.lift count) contract p context (shiftModels count models) (shiftEvidence count evidence)
           nextTypes nextLocals (inputs.map (shift count)) (shift count post)
@@ -1042,7 +1071,7 @@ structure LocalModel where
   deriving BEq, Repr, Inhabited
 structure PointState where
   pending : List (String × PendingRelease) := []
-  exclusivePayloads : List (String × (String × Ty × String)) := []
+  exclusivePayloads : List OpenPayloads := []
   exclusiveParents : List (String × String) := []
   sharedHolds : List String := []
   telescope : List PlanBinder
@@ -1091,6 +1120,7 @@ private def PointState.types (s : PointState) : Types := s.locals.map fun l => (
 def PointState.enter (s : PointState) (binder : PlanBinder) : PointState :=
   {s with
     pending := s.pending.map fun (x,r) => (x,r.lift 1)
+    exclusivePayloads := s.exclusivePayloads.map (·.lift 1)
     telescope := s.telescope ++ [binder]
     models := shiftModels 1 s.models
     evidence := shiftEvidence 1 s.evidence
@@ -1272,11 +1302,11 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
             pending := state.pending.filter (·.1 != x)
             readable := state.readable.erase x, locals := state.locals.filter (·.name != x)}
           return before (.intro fresh (.intro fact (← after state (shift 2 post))))
-        if let some (parent,ty,tag) := s.exclusivePayloads.lookup x then
-          let restored ← RuntimeModel.variantValue p s.models ty tag [← s.capture x]
-          let next := s.assign parent (some restored)
+        if let some group := s.exclusivePayloads.find? (·.holds x) then
+          let (payloads,restored) ← restoredPayload p s.models s.exclusivePayloads group x (← s.capture x)
+          let next := restored.elim s fun (parent,value) => s.assign parent (some value)
           after {next with
-            exclusivePayloads := next.exclusivePayloads.filter (·.1 != x)
+            exclusivePayloads := payloads
             locals := next.locals.filter (·.name != x), readable := next.readable.erase x} post
         else if let some parent := s.exclusiveParents.lookup x then
           let next := s.assign parent (some (← s.capture x))
@@ -1306,8 +1336,8 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
             unless branch.names.all (fun name => (s.types.lookup name).isNone) do
               throw "proof-control plan: payload binding shadows an existing place"
             let mut state := if access == some .shareBound then {consumed with sharedHolds := branch.names ++ consumed.sharedHolds} else consumed
-            if let some (alias,parent) ← unaryPayloadParent subject branch.names then
-              state := {state.assign parent none with exclusivePayloads := (alias,(parent,ty,branch.tag))::state.exclusivePayloads}
+            if let some group ← openPayloadGroup subject branch.names ty branch.tag then
+              state := {state.assign group.parent none with exclusivePayloads := group::state.exclusivePayloads}
             let mut binders := []
             for ((ty,domain),i) in (branch.types.zip branch.domains).zipIdx do
               let name := branch.names[i]?

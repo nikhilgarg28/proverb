@@ -2410,6 +2410,13 @@ fn boolean_payload_tests_preserve_sibling_bindings_and_guard_writes() {
 }
 
 #[test]
+fn mutable_enum_payloads_restore_a_typed_final_contract() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/mutable-sibling-payload-contract.prvb"
+    ));
+}
+
+#[test]
 fn abstract_mutable_final_snapshots_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/abstract-mutable-final-snapshot.prvb"

@@ -6390,6 +6390,19 @@ fn a_boolean_payload_test_keeps_a_failed_guards_write_visible() {
 }
 
 #[test]
+fn typed_contracts_rebuild_a_mutable_enum_from_all_its_released_payloads() {
+    let source = include_str!("mutable-sibling-payload-contract.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let altered = source.replace("right = 42;", "right = 8;");
+    assert_ne!(altered, source);
+    let (_, diagnostics) = elaborate(&altered);
+    assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+}
+
+#[test]
 fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let source = include_str!("borrowed-enum-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

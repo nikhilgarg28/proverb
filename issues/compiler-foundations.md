@@ -1734,3 +1734,12 @@ with the Boolean branch proof. The tests reject an equation with the
 opposite Boolean and a fact about the pre-write payload in the fallback.
 Typed proofs for mutable multi-field payloads and patterns testing several
 fields while binding another remain open.
+
+Both Core proof checkers now retain each mutable enum payload field's
+final value when its hold ends. The enclosing model becomes available
+after the last release, with fields in declaration order. The model
+covers both release orders and a released symbolic field carried under
+a later branch binder. A source function proves its typed guarantee
+about a two-field enum after editing both fields in a guard, and its
+caller can use the restored model. Mutable payload holds in typed loop
+certificates and multi-field accessor yields remain open.

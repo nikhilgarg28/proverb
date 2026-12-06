@@ -27,8 +27,17 @@ enum LocalOrigin {
     Exclusive(std::sync::Arc<str>),
     EnumPayload {
         parent: std::sync::Arc<str>,
-        variant: std::sync::Arc<str>,
+        field: usize,
     },
+    OpenEnum(Box<OpenEnum>),
+}
+
+#[derive(Clone)]
+struct OpenEnum {
+    original: LocalOrigin,
+    variant: std::sync::Arc<str>,
+    fields: Vec<Option<Term>>,
+    remaining: usize,
 }
 
 impl LocalOrigin {
@@ -37,6 +46,23 @@ impl LocalOrigin {
             Self::Exclusive(parent) => Some(parent.clone()),
             _ => None,
         }
+    }
+
+    fn shifted(&self) -> Result<Self> {
+        Ok(match self {
+            Self::Accessor(release) => Self::Accessor(Box::new(release.shifted()?)),
+            Self::OpenEnum(edit) => Self::OpenEnum(Box::new(OpenEnum {
+                original: edit.original.shifted()?,
+                variant: edit.variant.clone(),
+                fields: edit
+                    .fields
+                    .iter()
+                    .map(|term| term.as_ref().map(|t| shift(t, 0)).transpose())
+                    .collect::<Result<_>>()?,
+                remaining: edit.remaining,
+            })),
+            other => other.clone(),
+        })
     }
 }
 
@@ -303,10 +329,7 @@ fn shifted(locals: &Locals) -> Result<Locals> {
             Ok((
                 n.clone(),
                 Local {
-                    origin: match &local.origin {
-                        LocalOrigin::Accessor(r) => LocalOrigin::Accessor(Box::new(r.shifted()?)),
-                        other => other.clone(),
-                    },
+                    origin: local.origin.shifted()?,
                     ty: local.ty.clone(),
                     value: local.value.as_ref().map(|t| shift(t, 0)).transpose()?,
                 },
@@ -419,7 +442,7 @@ impl Derivation<'_> {
         let operand = Operand::Copy(place.clone());
         if let Place::Loc(name) = place
             && let Some(Local {
-                origin: LocalOrigin::EnumPayload { parent, variant },
+                origin: LocalOrigin::EnumPayload { parent, .. },
                 ty,
                 ..
             }) = locals.get(name)
@@ -431,6 +454,15 @@ impl Derivation<'_> {
             if formal.name != parent.as_ref() || formal.mode != Mode::Mut {
                 return Err("typed exclusive return: unexpected parent".into());
             }
+            let Some(LocalOrigin::OpenEnum(edit)) = locals.get(parent.as_ref()).map(|l| &l.origin)
+            else {
+                return Err("typed exclusive return: missing open enum parent".into());
+            };
+            if edit.fields.len() != 1 {
+                return Err(
+                    "typed exclusive return: expected one payload of the mutable parent".into(),
+                );
+            }
             let program = self
                 .declarations
                 .program
@@ -440,7 +472,7 @@ impl Derivation<'_> {
                 program,
                 &shift_models(&self.models)?,
                 &formal.ty,
-                variant,
+                &edit.variant,
                 std::slice::from_ref(&final_value),
             )?;
             let predicate = inputs.iter().cloned().fold(self.post.clone(), app);
@@ -705,15 +737,39 @@ impl Derivation<'_> {
             .remove(name)
             .ok_or("typed release requires an active hold")?;
         match alias.origin {
-            LocalOrigin::Binding | LocalOrigin::Accessor(_) => {
+            LocalOrigin::Binding | LocalOrigin::Accessor(_) | LocalOrigin::OpenEnum(_) => {
                 return Err("typed release requires an active hold".into());
             }
             LocalOrigin::SharedHold => {}
-            LocalOrigin::EnumPayload { parent, variant } => {
-                let field = alias.value.ok_or("typed release: unavailable enum field")?;
+            LocalOrigin::EnumPayload { parent, field } => {
+                let latest = alias.value.ok_or("typed release: unavailable enum field")?;
                 let parent = locals
                     .get_mut(parent.as_ref())
                     .ok_or("typed release: missing enum parent")?;
+                let LocalOrigin::OpenEnum(edit) = &mut parent.origin else {
+                    return Err("typed release: enum parent has no open payload".into());
+                };
+                let slot = edit
+                    .fields
+                    .get_mut(field)
+                    .ok_or("typed release: unknown enum field")?;
+                if slot.replace(latest).is_some() {
+                    return Err("typed release: enum field was already released".into());
+                }
+                edit.remaining -= 1;
+                if edit.remaining != 0 {
+                    return Ok(());
+                }
+                let LocalOrigin::OpenEnum(edit) =
+                    std::mem::replace(&mut parent.origin, LocalOrigin::Binding)
+                else {
+                    unreachable!("the payload edit is still open");
+                };
+                let fields: Vec<_> = edit
+                    .fields
+                    .into_iter()
+                    .collect::<Option<_>>()
+                    .ok_or("typed release: enum payload is incomplete")?;
                 let program = self
                     .declarations
                     .program
@@ -722,9 +778,10 @@ impl Derivation<'_> {
                     program,
                     &self.models,
                     &parent.ty,
-                    &variant,
-                    &[field],
+                    &edit.variant,
+                    &fields,
                 )?);
+                parent.origin = edit.original;
             }
             LocalOrigin::Exclusive(parent) => {
                 let value = alias.value.ok_or("typed release: unavailable held value")?;
@@ -1130,10 +1187,18 @@ impl Derivation<'_> {
                     crate::CaseAccess::Borrow(crate::Mode::Mut),
                     Place::Loc(parent),
                 ) if !branch.arm.binds.is_empty() => {
-                    locals
+                    let local = locals
                         .get_mut(parent)
-                        .ok_or("typed enum match: missing parent")?
-                        .value = None;
+                        .ok_or("typed enum match: missing parent")?;
+                    let original = std::mem::replace(&mut local.origin, LocalOrigin::Binding);
+                    let fields = branch.arm.binds.len();
+                    local.value = None;
+                    local.origin = LocalOrigin::OpenEnum(Box::new(OpenEnum {
+                        original,
+                        variant: branch.arm.variant.as_str().into(),
+                        fields: vec![None; fields],
+                        remaining: fields,
+                    }));
                     if let Some(trace) = &mut child {
                         trace.remove(parent);
                     }
@@ -1156,7 +1221,7 @@ impl Derivation<'_> {
                             origin: if let Some(parent) = payload_parent {
                                 LocalOrigin::EnumPayload {
                                     parent: parent.into(),
-                                    variant: branch.arm.variant.as_str().into(),
+                                    field: index,
                                 }
                             } else if matches!(
                                 subject,
