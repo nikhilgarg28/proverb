@@ -174,7 +174,8 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
                 .any(|other| *other != id && w.item(*other).kind == item.kind)
         });
     if competing {
-        format!("{name}#{}", id.0)
+        let file = &w.file(item.file).package_path;
+        format!("{name}#file#{}", blake3::hash(file.as_bytes()).to_hex())
     } else {
         name
     }
