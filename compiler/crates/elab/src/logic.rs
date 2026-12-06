@@ -1560,6 +1560,18 @@ impl<'a> Context<'a> {
         }
     }
 
+    fn reduce_proof_type(&mut self, ty: &Term) -> Option<Term> {
+        let closed = self.close(ty.clone(), false);
+        let mut reduced = self.environment.reduce_type(closed).ok()?;
+        for _ in &self.parameters {
+            let Term::Pi { body, .. } = reduced else {
+                return None;
+            };
+            reduced = *body;
+        }
+        Some(reduced)
+    }
+
     fn proof_base(&mut self, original_goal: &Term) -> Option<Term> {
         let (head, arguments) = search::spine(original_goal);
         if let (Term::Constant { name, levels }, [ty, left, right]) = (head, arguments.as_slice())
@@ -1574,17 +1586,8 @@ impl<'a> Context<'a> {
                 return Some(refl);
             }
         }
-        let reduced = self
-            .environment
-            .reduce_type(self.close(original_goal.clone(), false))
-            .ok()?;
-        let mut goal = &reduced;
-        for _ in &self.parameters {
-            let Term::Pi { body, .. } = goal else {
-                return None;
-            };
-            goal = body;
-        }
+        let reduced = self.reduce_proof_type(original_goal)?;
+        let goal = &reduced;
         let mut candidates = self.visible_proof_parameters();
         let mut visible_arguments = candidates.clone();
         for value in self.runtime_values.values() {

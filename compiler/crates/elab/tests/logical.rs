@@ -67,6 +67,25 @@ fn opaque_enum_snapshots_use_the_selected_target_width_for_payloads() {
 }
 
 #[test]
+fn opaque_enum_snapshots_use_nested_record_field_ranges() {
+    let source = include_str!("nested-enum-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let narrower = source.replace(
+        "    let saved = snap!(packet);",
+        "    prove(match packet { Packet::Read(row, _) => row.item.code <= 254, _ => true === true });\n\
+         let saved = snap!(packet);",
+    );
+    let (_, diagnostics) = elaborate(&narrower);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("row.item.code <= 254"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));

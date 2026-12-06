@@ -1472,12 +1472,38 @@ fn integer_range(ty: &Ty, value: Term) -> Result<Term> {
     Ok(app(range, value))
 }
 
+fn range_at_path(
+    program: Option<&crate::Program>,
+    models: &Models,
+    ty: &Ty,
+    mut value: Term,
+    path: &[u32],
+) -> Result<Term> {
+    use crate::runtime_model::{marker, project, struct_model};
+    let mut projected_type;
+    let mut ty = ty;
+    for field in path {
+        let p = program.ok_or("typed postcondition: an entry range field needs a declaration")?;
+        let (record, types) = struct_model(p, models, ty)?;
+        let field = *field as usize;
+        projected_type = record
+            .fields
+            .into_iter()
+            .nth(field)
+            .ok_or("typed postcondition: unknown entry range field")?
+            .1;
+        ty = &projected_type;
+        value = project(&types, &marker(&record.origin)?.0, value, field)?;
+    }
+    integer_range(ty, value)
+}
+
 fn enum_entry_range(
     p: &crate::Program,
     models: &Models,
     ty: &Ty,
     root: Term,
-    positions: &[Vec<u32>],
+    positions: &[Vec<crate::EnumRangeField>],
 ) -> Result<Term> {
     use crate::runtime_model::{
         enum_elimination::eliminate, enum_model, enum_payload_type, marker, project, shift,
@@ -1492,17 +1518,51 @@ fn enum_entry_range(
         .zip(&variants)
         .zip(positions)
         .map(|(((_, fields), domains), indices)| -> Result<Term> {
-            if indices.windows(2).any(|pair| pair[0] >= pair[1]) {
+            use crate::EnumRangeField;
+            if indices
+                .windows(2)
+                .any(|pair| pair[0].path() >= pair[1].path())
+            {
                 return Err(
                     "typed postcondition: entry range positions must be strictly increasing".into(),
                 );
             }
-            let facts = indices.iter().map(|&i| {
+            let payload_models = indices
+                .iter()
+                .any(|field| matches!(field, EnumRangeField::Nested(_)))
+                .then(|| {
+                    models
+                        .iter()
+                        .map(|(name, term)| {
+                            Ok((name.clone(), shift(term, domains.len() as u32, 0)?))
+                        })
+                        .collect::<Result<Models>>()
+                })
+                .transpose()?;
+            let facts = indices.iter().map(|field| {
+                let (i, path) = match field {
+                    EnumRangeField::Direct(i) => (*i, [].as_slice()),
+                    EnumRangeField::Nested(positions) => match positions.as_slice() {
+                        [i, rest @ ..] if !rest.is_empty() => (*i, rest),
+                        _ => {
+                            return Err(
+                                "typed postcondition: nested entry range needs a record field"
+                                    .into(),
+                            );
+                        }
+                    },
+                };
                 let ty = fields
                     .get(i as usize)
                     .ok_or("typed postcondition: unknown entry range payload")?;
                 let index = (domains.len() - 1 - i as usize) as u32;
-                integer_range(ty, Term::Bound { index })
+                range_at_path(
+                    Some(p),
+                    payload_models.as_ref().unwrap_or(models),
+                    ty,
+                    Term::Bound { index },
+                    path,
+                )
             });
             let body = conjoin_ranges(facts)?.unwrap_or_else(|| c("True"));
             domains
@@ -1547,7 +1607,6 @@ pub fn entry_range_premise(
     params: &[crate::Param],
     post: &TypedPostcondition,
 ) -> Result<Option<Term>> {
-    use crate::runtime_model::{marker, project, struct_model};
     let positions = &post.entry_range_parameters;
     let fields = &post.entry_range_fields;
     let variants = &post.entry_range_variants;
@@ -1575,23 +1634,9 @@ pub fn entry_range_premise(
             u32::try_from(params.len() - 1 - i).map_err(|_| "too many runtime parameters")?;
         Ok((&parameter.ty, Term::Bound { index }))
     };
-    let facts = subjects.map(|(position, path)| -> Result<Term> {
-        let (parameter, mut value) = parameter_model(position)?;
-        let mut ty = parameter.clone();
-        for field in path {
-            let p =
-                program.ok_or("typed postcondition: an entry range field needs a declaration")?;
-            let (record, types) = struct_model(p, models, &ty)?;
-            let field = *field as usize;
-            ty = record
-                .fields
-                .get(field)
-                .ok_or("typed postcondition: unknown entry range field")?
-                .1
-                .clone();
-            value = project(&types, &marker(&record.origin)?.0, value, field)?;
-        }
-        integer_range(&ty, value)
+    let facts = subjects.map(|(position, path)| {
+        let (ty, value) = parameter_model(position)?;
+        range_at_path(program, models, ty, value, path)
     });
     conjoin_ranges(facts.chain(variants.iter().map(|(position, fields)| {
         let p = program.ok_or("typed postcondition: an entry range variant needs a declaration")?;

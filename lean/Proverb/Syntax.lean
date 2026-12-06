@@ -811,6 +811,26 @@ structure ProofArguments where
   evidence : List TraitApplication := []
   deriving Repr, Inhabited
 
+/-- A direct variant payload position or a path through a record payload. -/
+inductive EnumRangeField where
+  | direct (position : Nat)
+  | nested (positions : List Nat)
+  deriving Repr, Inhabited
+
+def EnumRangeField.path : EnumRangeField → List Nat
+  | .direct i => [i]
+  | .nested positions => positions
+
+instance : Lean.FromJson EnumRangeField where
+  fromJson? j := match j with
+    | .arr _ => EnumRangeField.nested <$> Lean.fromJson? j
+    | _ => EnumRangeField.direct <$> j.getNat?
+
+instance : Lean.ToJson EnumRangeField where
+  toJson
+    | .direct i => Lean.toJson i
+    | .nested positions => Lean.toJson positions
+
 structure TypedPostcondition where
   /-- Types whose logical models instantiate the closed predicate/certificate.
   Substitution retains these arguments through specialization. -/
@@ -831,8 +851,8 @@ structure TypedPostcondition where
   entryRangeParameters : List Nat := []
   /-- A parameter position and a nonempty path of physical record field positions. -/
   entryRangeFields : List (Nat × List Nat) := []
-  /-- A parameter position and selected integer field positions for each variant. -/
-  entryRangeVariants : List (Nat × List (List Nat)) := []
+  /-- A parameter position and selected integer field paths for each variant. -/
+  entryRangeVariants : List (Nat × List (List EnumRangeField)) := []
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`

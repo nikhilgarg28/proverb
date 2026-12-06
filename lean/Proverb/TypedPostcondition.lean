@@ -584,17 +584,32 @@ private def conjoinRanges (facts : List LTerm) : Option LTerm :=
   facts.head?.map fun head =>
     facts.drop 1 |>.foldl (fun a b => .app (.app (c "And") a) b) head
 
+private def rangeAtPath (program : Program) (models : RuntimeModel.Models)
+    (ty : Ty) (value : LTerm) (path : List Nat) : Except String LTerm := do
+  let (physical,value) ← path.foldlM (init := (ty,value)) fun (ty,value) field => do
+    let (shape,types) ← RuntimeModel.structModel program models ty
+    let some (_,fieldType) := shape.fields[field]? | throw "typed postcondition: unknown entry range field"
+    let fieldValue ← RuntimeModel.project types (RuntimeModel.marker shape.origin).1 value field
+    return (fieldType,fieldValue)
+  integerRange physical value
+
 private def variantRange (program : Program) (models : RuntimeModel.Models) (ty : Ty)
-    (root : LTerm) (positions : List (List Nat)) : Except String LTerm := do
+    (root : LTerm) (positions : List (List EnumRangeField)) : Except String LTerm := do
   let (shape,variants) ← RuntimeModel.enumModel program models ty
   unless positions.length == variants.length && positions.any (!·.isEmpty) do
     throw "typed postcondition: entry range requires positions for every variant"
   let handlers ← (shape.variants.zip variants |>.zip positions).mapM fun (((_,physical),domains),indexes) => do
-    unless indexes == indexes.mergeSort && indexes == indexes.eraseDups do
+    let paths := indexes.map EnumRangeField.path
+    unless paths == paths.mergeSort (fun a b => a == b || a.lex b) && paths == paths.eraseDups do
       throw "typed postcondition: entry range positions must be strictly increasing"
-    let facts ← indexes.mapM fun i => do
+    let underPayload := shiftModels domains.length models
+    let facts ← indexes.mapM fun field => do
+      let (i, path) ← match field with
+        | .direct i => pure (i, [])
+        | .nested (i :: field :: rest) => pure (i, field :: rest)
+        | .nested _ => throw "typed postcondition: nested entry range needs a record field"
       let some ty := physical[i]? | throw "typed postcondition: unknown entry range payload"
-      integerRange ty (.bound (domains.length - 1 - i))
+      rangeAtPath program underPayload ty (.bound (domains.length - 1 - i)) path
     let shifted := domains.zipIdx.map fun (domain,i) => shift i domain
     return shifted.foldr ProofKernel.Term.lam ((conjoinRanges facts).getD (c "True"))
   let payload ← RuntimeModel.project [EnumModel.payloadType variants] (RuntimeModel.marker shape.origin).1 root 0
@@ -620,12 +635,7 @@ def entryRangePremise (program : Program) (models : RuntimeModel.Models)
   let facts ← positions.mapM fun (i,path) => do
     let some parameter := f.params[i]? | throw "typed postcondition: unknown entry range parameter"
     let root := ProofKernel.Term.bound (f.params.length - 1 - i)
-    let (physical,value) ← path.foldlM (init := (parameter.ty,root)) fun (ty,value) field => do
-      let (shape,types) ← RuntimeModel.structModel program models ty
-      let some (_,fieldType) := shape.fields[field]? | throw "typed postcondition: unknown entry range field"
-      let fieldValue ← RuntimeModel.project types (RuntimeModel.marker shape.origin).1 value field
-      return (fieldType,fieldValue)
-    integerRange physical value
+    rangeAtPath program models parameter.ty root path
   let variants ← post.entryRangeVariants.mapM fun (i,positions) => do
     let some parameter := f.params[i]? | throw "typed postcondition: unknown entry range parameter"
     variantRange program models parameter.ty (.bound (f.params.length - 1 - i)) positions

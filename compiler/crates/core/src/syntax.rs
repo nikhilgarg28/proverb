@@ -367,6 +367,23 @@ pub struct ProofArguments {
     pub evidence: Vec<TraitApplication>,
 }
 
+/// A direct variant payload position or a path through a record payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EnumRangeField {
+    Direct(u32),
+    Nested(Vec<u32>),
+}
+
+impl EnumRangeField {
+    pub(crate) fn path(&self) -> &[u32] {
+        match self {
+            Self::Direct(position) => std::slice::from_ref(position),
+            Self::Nested(positions) => positions,
+        }
+    }
+}
+
 /// A typed predicate and certificate for a runtime function body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedPostcondition {
@@ -388,9 +405,9 @@ pub struct TypedPostcondition {
     /// Entry parameter positions with nonempty paths of physical record fields.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entry_range_fields: Vec<(u32, Vec<u32>)>,
-    /// Entry parameter positions with selected integer fields for each variant.
+    /// Entry parameter positions with selected integer field paths for each variant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entry_range_variants: Vec<(u32, Vec<Vec<u32>>)>,
+    pub entry_range_variants: Vec<(u32, Vec<Vec<EnumRangeField>>)>,
     /// Parameter entry models, mutable parameter finals, then the result model.
     /// An exclusive accessor also binds the final model of its yielded place.
     pub condition: crate::proof_kernel::Term,

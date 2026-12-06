@@ -591,6 +591,14 @@ impl Context<'_> {
         // Each projection removes one And constructor from a finite fact type.
         while at < facts.len() {
             let (proof, ty) = facts[at].clone();
+            // A constructor equality can make an enum range recursor reduce
+            // to a conjunction. Expose its head before projecting the facts
+            // of the selected variant, which can contain several ranges.
+            let ty = if matches!(spine(&ty).0, Term::Constant { name, .. } if name == "Bool.rec") {
+                self.reduce_proof_type(&ty).unwrap_or(ty)
+            } else {
+                ty
+            };
             let (head, arguments) = spine(&ty);
             if let (Term::Constant { name, levels }, [left, right]) = (head, arguments.as_slice())
                 && name == "And"

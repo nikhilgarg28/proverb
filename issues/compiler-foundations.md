@@ -1364,3 +1364,13 @@ enum still needs its own evidence, as do abstract and nested payloads.
 Snapshot conversion also handles `usize` and `isize` in aggregate
 payloads. The source test checks the actual maximum and minimum for each
 supported pointer width against its selected target.
+
+The constructor-specific entry evidence now follows field paths through
+record payloads as well. A shared enum can be captured when its tag is
+unknown and a selected variant contains a generic record instantiated with
+a nested concrete integer field. The source proof search exposes each
+range even when the selected variant supplies several facts. Both Core
+checkers resolve paths against the physical declarations. A sibling field
+of the same type and a nonexistent field both reject. This covers records
+inside a root enum. A nested enum inside the payload, an abstract field, and
+an opaque call result still need separate support.
