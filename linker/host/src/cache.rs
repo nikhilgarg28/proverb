@@ -1,6 +1,6 @@
 //! Local receipts for verified module bytes. The original objects remain authoritative.
 use super::{Location, Segment};
-use object::{Object, ObjectSymbol};
+use object::Object;
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -55,28 +55,18 @@ impl Cache {
     pub fn key(
         &self,
         bytes: &[u8],
-        object: &object::File<'_>,
         placements: &[Segment],
-        globals: &HashMap<&str, (u64, u32, bool)>,
-    ) -> Option<blake3::Hash> {
-        let mut h = blake3::Hasher::new_derive_key("Proverb native module output v1");
+        bindings: &blake3::Hasher,
+    ) -> blake3::Hash {
+        let mut h = blake3::Hasher::new_derive_key("Proverb native module output v2");
         h.update(self.tool.as_bytes());
         h.update(blake3::hash(bytes).as_bytes());
         h.update(&(placements.len() as u64).to_le_bytes());
         for seg in placements {
             h.update(&seg.address.to_le_bytes());
         }
-        // Local definitions, relocation kinds, offsets and addends are already in bytes.
-        // Only imports can bind outside this object in the supported relocation subset.
-        for symbol in object
-            .symbols()
-            .filter(|s| s.is_undefined() || s.name().is_ok_and(super::stubs::is_canonical))
-        {
-            let resolved = globals.get(symbol.name().ok()?).map(|g| g.0);
-            h.update(&[u8::from(resolved.is_some())]);
-            h.update(&resolved.unwrap_or_default().to_le_bytes());
-        }
-        Some(h.finalize())
+        h.update(bindings.finalize().as_bytes());
+        h.finalize()
     }
 
     pub fn recover(&self, key: blake3::Hash, segments: &[Segment], image: &mut [u8]) -> bool {

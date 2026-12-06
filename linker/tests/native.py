@@ -391,8 +391,11 @@ def fanout(linker, work, data, count=24):
     caller = "mov datum(%rip), %eax" if data else "call pv_dev_6162"
     refs = [assemble(f"caller{i}", f".text\n.globl c{i}\nc{i}:\n{caller}\nret") for i in range(count)]
     calls = "".join(f"call c{i}\nadd %eax, %ebx\n" for i in range(count))
-    start = assemble("entry", ".text\n.globl _start\n_start:\nxor %ebx,%ebx\n" +
+    unused_import = ".globl datum\n" if data else ""
+    start = assemble("entry", unused_import + ".text\n.globl _start\n_start:\nxor %ebx,%ebx\n" +
                      calls + "mov %ebx,%edi\nmov $60,%eax\nsyscall")
+    if data:
+        assert "U datum" in subprocess.check_output(["nm", "-u", start], text=True)
     image = directory / "image"
     args = [linker, "--stats", "--audit", "--cache-dir", directory / "cache",
             "--previous", image, "-o", image, start, *refs]

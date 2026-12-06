@@ -353,7 +353,8 @@ fn link(
         }
     }
     let mut needed = std::collections::BTreeSet::new();
-    for file in &files {
+    let mut referrers = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+    for (module, file) in files.iter().enumerate() {
         for section in file.sections() {
             for (_, rel) in section.relocations() {
                 if let object::RelocationTarget::Symbol(id) = rel.target() {
@@ -361,6 +362,11 @@ fn link(
                     let name = symbol.name()?;
                     if stubs::is_canonical(name) {
                         needed.insert(name);
+                    }
+                    if (symbol.is_undefined() || stubs::is_canonical(name))
+                        && sections.contains_key(&(module, section.index()))
+                    {
+                        referrers.entry(name).or_default().insert(module);
                     }
                 }
             }
@@ -375,12 +381,23 @@ fn link(
     if flags & 1 == 0 || !inside {
         return Err("entry outside executable code".into());
     }
+    let mut bindings = vec![blake3::Hasher::new(); files.len()];
+    for (name, modules) in referrers {
+        let address = globals.get(name).ok_or("unresolved symbol")?.0;
+        for module in modules {
+            let hash = &mut bindings[module];
+            hash.update(&(name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update(&address.to_le_bytes());
+        }
+    }
     for (module, file) in files.iter().enumerate() {
         let placements = cache::ordered_sections(module, file, &sections);
-        let receipt = cache.and_then(|cache| {
-            cache
-                .key(&inputs[module], file, &placements, &globals)
-                .map(|key| (cache, key))
+        let receipt = cache.map(|cache| {
+            (
+                cache,
+                cache.key(&inputs[module], &placements, &bindings[module]),
+            )
         });
         if let Some((cache, key)) = receipt
             && cache.recover(key, &placements, &mut image)
