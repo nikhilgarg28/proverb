@@ -490,23 +490,6 @@ pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
     erase_monomorphic(checked.prepare()?, threads, &FxMap::default())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn admission_defers_layouts_until_erasure() {
-        let source =
-            serde_json::from_str(r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#).unwrap();
-        let checked = Checked::admit(&source).unwrap();
-        assert!(checked.lowering.get().is_none());
-
-        let erased = erase(&checked, 1).unwrap();
-        assert!(checked.lowering.get().unwrap().is_ok());
-        assert_eq!(erased, erase(&Checked::new(&source).unwrap(), 1).unwrap());
-    }
-}
-
 fn erase_monomorphic(
     checked: &LoweringInput<'_>,
     threads: usize,
@@ -558,5 +541,22 @@ fn static_elements(t: &core::Term) -> Option<Vec<core::Term>> {
             Some(es)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admission_defers_layouts_until_erasure() {
+        let source =
+            serde_json::from_str(r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#).unwrap();
+        let checked = Checked::admit(&source).unwrap();
+        assert!(checked.lowering.get().is_none());
+
+        let erased = erase(&checked, 1).unwrap();
+        assert!(checked.lowering.get().unwrap().is_ok());
+        assert_eq!(erased, erase(&Checked::new(&source).unwrap(), 1).unwrap());
     }
 }
