@@ -13,8 +13,8 @@ core-semantics/empty-linear-discard.reject.prvb: core rejects
 core-semantics/linear-double-move.reject.prvb: core rejects
 core-semantics/linear-field-write-discard.reject.prvb: core rejects
 core-semantics/linear-return-aggregate.accept.prvb: core accepts
-core-semantics/permission-struct-reuse.reject.prvb: 3 left out
-core-semantics/permission-struct.accept.prvb: 3 left out
+core-semantics/permission-struct-reuse.reject.prvb: 5 left out
+core-semantics/permission-struct.accept.prvb: 5 left out
 core-semantics/plain-join-read.reject.prvb: core rejects
 core-semantics/plain-join-reinitialize.accept.prvb: core accepts
 core-semantics/plain-join-unused.accept.prvb: core accepts
@@ -31,7 +31,7 @@ fn-closure/move-closure-called-twice.reject.prvb: 2 left out
 fn-closure/move-closure-captures-borrow.reject.prvb: 1 left out
 fn-closure/move-closure-stored.accept.prvb: 1 left out
 fn-contract/index-by-needs.accept.prvb: core accepts
-fn-contract/perm-ambiguous.reject.prvb: 2 left out
+fn-contract/perm-ambiguous.reject.prvb: 4 left out
 fn-pointer/fn-pointer-compare.reject.prvb: 1 left out
 fn-pointer/fn-pointer-contract.reject.prvb: 2 left out
 fn-pointer/fn-pointer-result-fact.reject.prvb: 1 left out
@@ -39,11 +39,11 @@ fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-assoc/known-at-the-instance.accept.prvb: core accepts
 gen-assoc/linear-item-declared.accept.prvb: core accepts
 gen-assoc/one-type-two-arguments.accept.prvb: core accepts
-gen-impl/identity-differs.reject.prvb: 7 left out
-gen-impl/identity-matches.accept.prvb: 7 left out
+gen-impl/identity-differs.reject.prvb: 5 left out
+gen-impl/identity-matches.accept.prvb: 5 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts
-gen-instance/index-tied-to-logical-parameter.accept.prvb: 7 left out
+gen-instance/index-tied-to-logical-parameter.accept.prvb: 5 left out
 gen-instance/same-key-meets-bound.accept.prvb: core accepts
 gen-instance/two-keys-one-instance.accept.prvb: 1 left out
 gen-param/checked-once.accept.prvb: core accepts
@@ -68,12 +68,9 @@ logic-prop/forall-applied.accept.prvb: 1 left out
 logic-prop/witness-as-logical-result.accept.prvb: 2 left out
 logic-prop/witness-leaves-proof.reject.prvb: 1 left out
 logic-prop/witness-used-in-proof.accept.prvb: 1 left out
-mem-alloc/free-interior.reject.prvb: 1 left out
-mem-alloc/free-with-empty-block.reject.prvb: 1 left out
-mem-alloc/free-with-wrong-allocator.reject.prvb: 1 left out
-mem-containers/container-not-released.reject.prvb: 1 left out
-mem-containers/deinit-nonempty.reject.prvb: 1 left out
-mem-frac/write-with-half.reject.prvb: 1 left out
+mem-alloc/free-interior.reject.prvb: 2 left out
+mem-cell/cell-freed-with-value-inside.reject.prvb: 18 left out
+mem-frac/write-with-half.reject.prvb: 4 left out
 mod-prelude/prelude-name-hidden.accept.prvb: core accepts
 mod-prelude/prelude-names-need-no-import.accept.prvb: 1 left out
 mod-std/interface-for-primitive.accept.prvb: core accepts
@@ -133,15 +130,14 @@ ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
 static-class/static-linear.reject.prvb: 1 left out
-static-mut/static-mut-acquire.accept.prvb: 2 left out
-static-mut/static-mut-initial-value.reject.prvb: 2 left out
+static-mut/static-mut-acquire.accept.prvb: 6 left out
+static-mut/static-mut-initial-value.reject.prvb: 5 left out
 static-mut/static-mut-no-permission.reject.prvb: 2 left out
 static-mut/static-mut-not-released.reject.prvb: 2 left out
 static-read/static-table.accept.prvb: 2 left out
 static-read/static-written.reject.prvb: 2 left out
 trust-abi/extern-fn-call-untrusted.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm-unmatched.reject.prvb: 1 left out
-trust-conditional/conditional-result-perm.accept.prvb: 1 left out
 trust-import/import-without-trusted.reject.prvb: 1 left out
 type-numeric/accessor-place.accept.prvb: 2 left out
 type-numeric/aggregate-equality.accept.prvb: 2 left out
@@ -201,11 +197,9 @@ type-numeric/zero-counts.accept.prvb: 3 left out
 type-numeric/zero-counts.reject.prvb: 1 left out
 types-class/not-discard-dropped.reject.prvb: core rejects
 types-float/float-arithmetic-fact.reject.prvb: 1 left out
-types-logical/model-of-opaque-element.accept.prvb: 1 left out
-types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
+types-logical/snapshot-grants-nothing.reject.prvb: 6 left out
 types-param/copy-param-used-twice.accept.prvb: 2 left out
 types-param/generic-discards-param.reject.prvb: core rejects
-types-param/linear-elements-consumed.accept.prvb: 1 left out
 types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts

@@ -1,4 +1,57 @@
-// Values on the heap.
+// Values on the heap (`mem.containers`).
 //
-// Still to be written here: `Box`. Until then the compiler finds the name
-// here with no declaration (`issues/compiler-reads-std.md`).
+// A skeleton. `BoxIn<a, T>` owns one cell from the allocator `a`: the
+// pointer, the `Block` that returns its bytes to `a`, and the whole
+// `PointsTo` for the value in it. Every allocating call takes the allocator
+// and needs its `Needs` (RFC 0003). The name follows `VecIn`.
+//
+// `Box<T>`, bound to the system allocator, is not declared yet: it needs the
+// name `SYS` (std/alloc).
+//
+// Bodies written `{ .. }` wait for a gap named beside them.
+
+use std::alloc::{AllocId, Allocator, Block};
+use std::mem::{Frac, PointsTo, cell_ref, cell_mut};
+use std::result::Result;
+
+#[derive(!Discard)]
+pub struct BoxIn<a: AllocId, T: ?Discard> {
+    ptr: Ptr<T>,
+    block: Block(a, ptr.addr, size_of<T>()),
+    cell: PointsTo<T>(ptr.addr, Frac::one()),
+}
+
+impl<a: AllocId, T: ?Discard> BoxIn<a, T> {
+    // Moves `x` into a new cell from `alloc`, or hands it back if the
+    // allocation fails.
+    //
+    // Waits for: retyping the allocation's `UninitRange<u8>` into an
+    // `Uninit<T>` (`mem.retype`, `as_cells`), and a cell for a zero-sized `T`
+    // without an allocation.
+    pub fn new<A: Allocator<a>>(alloc: &mut A, x: T) -> (r: Result<BoxIn<a, T>, T>)
+        needs(&A::Needs)
+    { .. }
+
+    // The value, as a shared place.
+    pub fn get(&self) -> (r: &T)
+        gives(@(snap(r) === self.cell.value))
+    {
+        cell_ref(self.ptr) # (&self.cell)
+    }
+
+    // The value, as an exclusive place.
+    pub fn get_mut(&mut self) -> (r: &mut T)
+        gives(@(snap(r) === self.cell.value),
+              @(final(self).cell.value === snap(final(r))))
+    {
+        cell_mut(self.ptr) # (&mut self.cell)
+    }
+
+    // Moves the value out and returns the cell's bytes to `alloc`.
+    //
+    // Waits for: retyping the emptied `Uninit<T>` back into the bytes
+    // `free` needs (`mem.retype`).
+    pub fn into_inner<A: Allocator<a>>(self, alloc: &mut A) -> (x: T)
+        gives(@(snap(x) === self.cell.value))
+    { .. }
+}

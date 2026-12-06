@@ -3,13 +3,13 @@
 // `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
 // have no source.
 //
-// Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
-// `Uninit`, `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
-// `cell_mut`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut`,
-// `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; and the
-// logic functions `as_bytes` and `as_cells`. Until then
-// the compiler finds these names here with no declaration
-// (`issues/compiler-reads-std.md`).
+// Still to be written here: `Cell`, `UninitCells`, `range_slice`,
+// `range_slice_mut`, `with_cell`, `free` and `leak`, and the logic functions
+// `as_bytes` and `as_cells`. Until then the compiler finds these names here
+// with no declaration (`issues/compiler-reads-std.md`).
+
+use std::class::{Copy, Logical};
+use std::logical::{Nat, Seq, Snap};
 
 // -- Exchanging values through `&mut` (`values.element.move`) -----------------
 //
@@ -33,3 +33,124 @@ pub fn swap<T: ?Discard>(a: &mut T, b: &mut T)
     a = b;
     b = x;
 }
+
+// -- Addresses and fractions (`mem.model`, `mem.frac`) ----------------------
+
+// An address: a block and a byte offset in it. Opaque; `p.addr` is a
+// pointer's. The representation is private.
+#[derive(Logical, Copy)]
+pub struct Addr { key: Nat }
+
+// A fraction of a cell's permission, in (0, 1]. Opaque: it is made only by
+// `Frac::one` and `Frac::half`, so the representation can grow from halvings
+// to general rationals without changing a client. A fraction of one writes;
+// any fraction reads (`mem.frac`).
+#[derive(Logical, Copy)]
+pub struct Frac { halvings: Nat }
+
+impl Frac {
+    pub logic fn one() -> Frac { Frac { halvings: 0 } }
+    pub logic fn half(f: Frac) -> Frac { Frac { halvings: f.halvings + 1 } }
+}
+
+// -- The memory permissions (`mem.tokens`) -------------------------------------
+//
+// Each is a logical struct whose type has the stable indices and whose
+// fields hold the state (`perm.state`). Two departures from the
+// specification, both until `Token` is lowered (std/perm):
+//
+// - The struct has no `tok: Token<Heap>(..)` field. A private field seals it
+//   instead: only the trusted steps of this module make or consume one.
+// - The type has no cell identity index (`mem.cell.identity`); `Ptr` does
+//   not carry one yet. The indices are the chapter's short notation.
+
+// A private field: nothing outside this module can build a permission.
+#[derive(Logical, Copy)]
+struct Seal {}
+
+// One initialized cell at `a`.
+#[derive(Logical, !Discard)]
+pub struct PointsTo<T: ?Discard>(a: Addr, frac: Frac) {
+    pub value: Snap<T>,
+    seal: Seal,
+}
+
+// One uninitialized cell at `a`.
+#[derive(Logical, !Discard)]
+pub struct Uninit<T: ?Discard>(a: Addr) {
+    seal: Seal,
+}
+
+// Cells `lo..hi` from base `a`, initialized; `values` has length `hi - lo`.
+#[derive(Logical, !Discard)]
+pub struct Range<T: ?Discard>(a: Addr, lo: Nat, hi: Nat, frac: Frac) {
+    pub values: Seq<Snap<T>>,
+    seal: Seal,
+}
+
+// Cells `lo..hi` from base `a`, uninitialized.
+#[derive(Logical, !Discard)]
+pub struct UninitRange<T: ?Discard>(a: Addr, lo: Nat, hi: Nat) {
+    seal: Seal,
+}
+
+// -- Fractions of a cell (`mem.frac`; library steps over Split and Join) -------
+
+pub trusted "Split divides a cell's permission into two halves that agree on its value"
+logic fn halves<T: ?Discard, a: Addr, f: Frac>(cell: PointsTo<T>(a, f))
+    -> (left: PointsTo<T>(a, Frac::half(f)), right: PointsTo<T>(a, Frac::half(f)))
+    gives(@(left.value === cell.value), @(right.value === cell.value));
+
+pub trusted "Join rejoins two halves of one cell's permission"
+logic fn whole<T: ?Discard, a: Addr, f: Frac>(left: PointsTo<T>(a, Frac::half(f)), right: PointsTo<T>(a, Frac::half(f)))
+    -> (cell: PointsTo<T>(a, f))
+    gives(@(cell.value === left.value), @(left.value === right.value));
+
+// -- The trusted primitives (`mem.trusted`) -------------------------------------
+//
+// Each needs a compiler binding before it can run (`mod.std.trusted`); none
+// has one yet.
+
+pub trusted "Init writes a value into an uninitialized cell"
+fn init<T: ?Discard>(p: Ptr<T>, x: T)
+    needs(Uninit<T>(p.addr))
+    gives(filled: PointsTo<T>(p.addr, Frac::one()), @(filled.value === snap(x)));
+
+pub trusted "Take moves the value out of a wholly owned cell"
+fn take<T: ?Discard>(p: Ptr<T>) -> (x: T)
+    needs(cell: PointsTo<T>(p.addr, Frac::one()))
+    gives(Uninit<T>(p.addr), @(snap(x) === cell.value));
+
+pub trusted "Any fraction of a cell lends its value as a shared place"
+fn cell_ref<T: ?Discard, f: Frac>(p: Ptr<T>) -> (e: &T)
+    needs(c: &PointsTo<T>(p.addr, f))
+    gives(@(snap(e) === c.value));
+
+pub trusted "The whole of a cell lends its value as an exclusive place"
+fn cell_mut<T: ?Discard>(p: Ptr<T>) -> (e: &mut T)
+    needs(c: &mut PointsTo<T>(p.addr, Frac::one()))
+    gives(@(snap(e) === c.value), @(final(c).value === snap(final(e))));
+
+pub trusted "A range lends one of its cells as a shared place"
+fn range_at<T: ?Discard, lo: Nat, hi: Nat, f: Frac>(p: Ptr<T>, i: usize) -> (e: &T)
+    needs(r: &Range<T>(p.addr, lo, hi, f), @(lo <= i && i < hi))
+    gives(@(snap(e) === r.values[i - lo]));
+
+pub trusted "A wholly owned range lends one of its cells as an exclusive place"
+fn range_at_mut<T: ?Discard, lo: Nat, hi: Nat>(p: Ptr<T>, i: usize) -> (e: &mut T)
+    needs(r: &mut Range<T>(p.addr, lo, hi, Frac::one()), @(lo <= i && i < hi))
+    gives(@(snap(e) === r.values[i - lo]),
+          @(final(r).values === r.values.update(i - lo, snap(final(e)))));
+
+pub trusted "Move copies n cells bitwise and leaves the source uninitialized"
+fn move_range<T: ?Discard>(src: Ptr<T>, dst: Ptr<T>, n: usize)
+    needs(from: Range<T>(src.addr, 0, n, Frac::one()), to: UninitRange<T>(dst.addr, 0, n))
+    gives(old: UninitRange<T>(src.addr, 0, n), moved: Range<T>(dst.addr, 0, n, Frac::one()),
+          @(moved.values === from.values));
+
+pub trusted "Offset moves a pointer i cells on within its block"
+fn offset<T: ?Discard>(p: Ptr<T>, i: usize) -> Ptr<T>;
+
+pub trusted "Cast keeps the address and changes the cell type"
+fn cast<T: ?Discard, U: ?Discard>(p: Ptr<T>) -> (q: Ptr<U>)
+    gives(@(q.addr === p.addr));

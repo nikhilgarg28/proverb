@@ -1,5 +1,71 @@
 // Allocation (`mem.alloc`).
 //
-// Still to be written here: `Allocator`, `AllocId`, `System`, `SYS`, `Block`,
-// `Raw` and `aligned_alloc`. Until then the compiler finds these names here
-// with no declaration (`issues/compiler-reads-std.md`).
+// The shape follows RFC 0003 (draft, PR #46; F16 decided): one family of
+// containers, each taking its allocator; `Allocator` has an associated
+// `Needs`, and that of `System` is `Heap`. Until RFC 0003 lands, `Needs` has
+// no `Fungible` bound and `Heap` is declared here as a plain permission.
+
+use std::class::{Copy, Logical};
+use std::logical::Nat;
+use std::mem::{Addr, UninitRange};
+use std::option::Option;
+
+// The identity of an allocator (`mem.alloc.id`). Opaque.
+#[derive(Logical, Copy)]
+pub struct AllocId { key: Nat }
+
+// `SYS`, the identity of the system allocator, is not declared yet: no
+// form names a fixed logical value where a type argument needs one
+// (`Raw<SYS>`, `Allocator<SYS>`; issues/generic-argument-expressions.md).
+
+// The authority to obtain a block from the system allocator (RFC 0003).
+pub perm Heap;
+
+// An address aligned to `align` bytes. Opaque.
+pub logic fn aligned(a: Addr, align: Nat) -> Prop { .. }
+
+#[derive(Logical, Copy)]
+struct Seal {}
+
+// The authority to return the `n` bytes at `a` to the allocator `by`
+// (`mem.alloc.block`). Linear; `Block(by, a, 0)` is "no allocation".
+#[derive(Logical, !Discard)]
+pub struct Block(by: AllocId, a: Addr, n: Nat) {
+    seal: Seal,
+}
+
+impl Block {
+    pub trusted "A block of no bytes stands for no allocation and may be dropped"
+    logic fn discard_empty<by: AllocId, a: Addr>(b: Block(by, a, 0));
+}
+
+// A successful allocation: the bytes, the authority to free them, and their
+// alignment.
+#[derive(!Discard)]
+pub struct Raw<by: AllocId> {
+    pub ptr: Ptr<u8>,
+    pub size: usize,
+    pub align: usize,
+    pub block: Block(by, ptr.addr, size),
+    pub bytes: UninitRange<u8>(ptr.addr, 0, size),
+    pub aligned: @(aligned(ptr.addr, align)),
+}
+
+// An allocator (`mem.alloc.trait`).
+pub trait Allocator<by: AllocId> {
+    // The permission an allocation needs: `Heap` for `System`, nothing for
+    // an arena that owns its memory.
+    type Needs;
+
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<Raw<by>>)
+        needs(&Self::Needs, @(size > 0))
+        gives(@(match r { Some(m) => m.size === size && m.align === align, None => true }));
+
+    fn free(&mut self, p: Ptr<u8>, size: usize)
+        needs(Block(by, p.addr, size), UninitRange<u8>(p.addr, 0, size), @(size > 0));
+}
+
+// The system allocator. Zero-sized; anyone may make one, and it is inert
+// without `&Heap`. Its `impl Allocator<SYS>` (with `type Needs = Heap`,
+// over the C import `aligned_alloc`) waits for `SYS` above.
+pub struct System {}

@@ -21,7 +21,11 @@ gen-impl/overlapping.reject.prvb: P0235
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-param/field-of-parameter.reject.prvb: P0203
-mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
+mem-alloc/free-with-empty-block.reject.prvb: P0203 P0203
+mem-alloc/free-with-wrong-allocator.reject.prvb: P0202 P0202
+mem-cell/nested-ownership.accept.prvb: P0203 P0202
+mem-containers/container-not-released.reject.prvb: P0202
+mem-containers/deinit-nonempty.reject.prvb: P0202 P0202
 mod-vis/field-other-file.reject.prvb: P0204
 name-binding/constant-call.reject.prvb: P0209
 name-binding/nearest-call.reject.prvb: P0209
@@ -30,6 +34,7 @@ name-binding/struct-field-hidden.reject.prvb: P0204
 ops-int/shift-by-usize.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
 ops-using/token-borrowed-by-helper.accept.prvb: P0203
+trust-conditional/conditional-result-perm.accept.prvb: P0200 P0203 P0203
 type-numeric/accessor-dependent-parent.reject.prvb: P0217 P0217
 type-numeric/accessor-forward.accept.prvb: P0217 P0217 P0217 P0217 P0220
 type-numeric/accessor-forward.reject.prvb: P0217 P0217 P0217 P0217
@@ -55,6 +60,8 @@ type-numeric/tuple-accessor.reject.prvb: P0217 P0217
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/linear-field-undeclared.reject.prvb: P0216
+types-logical/model-of-opaque-element.accept.prvb: P0202
+types-param/linear-elements-consumed.accept.prvb: P0202
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 values-drop/not-discard-with-drop.reject.prvb: P0216
 values-second-class/ref-not-storable.reject.prvb: P0217

@@ -38,6 +38,9 @@ app/main.prvb:
   81:9 chars: [char; 2]
   82:9 label: str
   83:9 neg: i8
+std/boxed/boxed.prvb:
+  36:17 self: BoxIn<a, T>, held by `&`
+  43:25 self: BoxIn<a, T>, held by `&mut`
 std/lifetime/lifetime.prvb:
   25:16 self: Ref<k, T>
 std/mem/mem.prvb:
@@ -91,3 +94,11 @@ std/test/test.prvb:
   50:24 report: Report
   53:24 failure: TestFailure
   58:15 condition: bool
+std/vec/vec.prvb:
+  39:17 self: VecIn<a, T>, held by `&`
+  45:22 self: VecIn<a, T>, held by `&`
+  51:22 self: VecIn<a, T>, held by `&`
+  61:17 self: VecIn<a, T>, held by `&`
+  61:23 i: usize
+  69:25 self: VecIn<a, T>, held by `&mut`
+  69:31 i: usize
