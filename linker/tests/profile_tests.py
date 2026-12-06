@@ -47,11 +47,14 @@ def sample(proverb, manifest, policy, selection=(), backend=None):
 
 
 def run(args):
-    cases = [(ROOT / "linker", "region_edges"),
-             (ROOT / "examples/code-organization", "new_is_zero")]
+    cases = [
+        (ROOT / "linker", "region_edges", "assert(fits_region(8u64, 4u64, 4u64));",
+         lambda i: f"assert(fits_region(9u64, {i % 4 + 1}u64, 1u64));"),
+        (ROOT / "examples/code-organization", "new_is_zero", "assert(counter.value() == 0u32);",
+         lambda i: f"assert(counter.value() < {i + 1}u32);"),
+    ]
     policies = ("auto", "system") if args.compare_system else ("auto",)
-    for package, test_name in cases:
-        marker = f"    fn {test_name}() {{"
+    for package, test_name, marker, edited in cases:
         results = {policy: {mode: [] for mode in ("cold", "no_edit", "test_edit", "focused")}
                    for policy in policies}
         for i in range(args.samples):
@@ -68,7 +71,7 @@ def run(args):
                     lib = dest / "src/lib.prvb"
                     source = lib.read_text()
                     assert source.count(marker) == 1
-                    lib.write_text(source.replace(marker, marker + f"\n        assert({i}u32 == {i}u32);"))
+                    lib.write_text(source.replace(marker, edited(i)))
                     measurements["test_edit"].append(sample(args.proverb, manifest, policy, backend=args.backend))
                     measurements["focused"].append(sample(args.proverb, manifest, policy, [test_name], args.backend))
         for policy, measurements in results.items():

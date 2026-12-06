@@ -467,6 +467,43 @@ impl Text {
                 );
             }
         }
+        let mut seen = BTreeSet::new();
+        for symbol in file.symbols() {
+            let label = symbol.name()?;
+            if !seen.insert(label) || !symbol.is_global() || symbol.is_weak() {
+                return Err("unexpected Mach-O output symbol attributes".into());
+            }
+            if symbol.is_undefined() {
+                if symbol.address() != 0 || !self.imports.values().any(|name| name == label) {
+                    return Err("wrong Mach-O import symbol".into());
+                }
+            } else {
+                let section = if self.definitions.contains_key(label) {
+                    "__text"
+                } else if self.constant_symbols.contains_key(label) {
+                    "__const"
+                } else {
+                    "__data"
+                };
+                let actual_section = file.section_by_index(
+                    symbol
+                        .section_index()
+                        .ok_or("missing Mach-O symbol section")?,
+                )?;
+                let target = (TEXT_OFFSET + self.target_offset(label, prefix)?) as u64;
+                if actual_section.name()? != section || symbol.address() != BASE + target {
+                    return Err("wrong Mach-O output symbol address or section".into());
+                }
+            }
+        }
+        if seen.len()
+            != self.definitions.len()
+                + self.constant_symbols.len()
+                + self.data_symbols.len()
+                + self.imports.len()
+        {
+            return Err("incomplete Mach-O output symbol table".into());
+        }
         self.audit_fixups(image, prefix)
     }
 
@@ -564,7 +601,10 @@ impl Text {
         let data_base = self.data_start();
         for (&offset, (name, kind)) in &self.page_refs {
             let site = TEXT_OFFSET + prefix + offset;
-            let target = data_base + self.got.get(name).copied().unwrap_or(0);
+            let target = match kind {
+                PageRef::GotAdrp | PageRef::GotLoad => data_base + self.got[name],
+                _ => TEXT_OFFSET + self.target_offset(name, prefix)?,
+            };
             let word = || -> Result<u32> {
                 Ok(u32::from_le_bytes(
                     image
@@ -574,14 +614,14 @@ impl Text {
                 ))
             };
             match kind {
-                PageRef::GotAdrp => {
+                PageRef::Adrp | PageRef::GotAdrp => {
                     let word = word()?;
                     let immediate = (((word >> 5) & 0x7ffff) << 2) | ((word >> 29) & 3);
                     let displacement = i64::from(((immediate as i32) << 11) >> 11) * 4096;
                     if word & 0x9f00_0000 != 0x9000_0000
                         || (site as i64 & !4095) + displacement != (target as i64 & !4095)
                     {
-                        return Err("wrong Mach-O GOT page address".into());
+                        return Err("wrong Mach-O relocated page address".into());
                     }
                 }
                 PageRef::GotLoad => {
@@ -592,7 +632,16 @@ impl Text {
                         return Err("wrong Mach-O GOT page offset".into());
                     }
                 }
-                _ => (),
+                PageRef::Offset { scale } => {
+                    let word = word()?;
+                    let add = *scale == 0 && word & 0xffc0_0000 == 0x9100_0000;
+                    let load = word & 0x3fc0_0000 == 0x3940_0000 && (word >> 30) == *scale;
+                    if (!add && !load)
+                        || ((((word >> 10) & 4095) as usize) << scale) != target & 4095
+                    {
+                        return Err("wrong Mach-O relocated page offset".into());
+                    }
+                }
             }
         }
         for &offset in self.import_stubs.values() {
@@ -1385,7 +1434,7 @@ mod tests {
     }
 
     #[test]
-    fn independently_audits_signed_entry_and_segment_protection() {
+    fn independently_audits_signed_entry_symbols_and_segment_protection() {
         let input = module("main", &[0x5280_0540, 0xd65f_03c0], None);
         let image = link(std::slice::from_ref(&input), "_main").unwrap();
         let mut expected = Text::default();
@@ -1400,7 +1449,10 @@ mod tests {
             } else if command.cmd() == m::LC_SEGMENT_64 && &command.raw_data()[8..14] == b"__TEXT" {
                 Some(offset + 60)
             } else {
-                None
+                command
+                    .symtab()
+                    .unwrap()
+                    .map(|table| table.symoff.get(LittleEndian) as usize + 8)
             };
             if let Some(field) = field {
                 let mut edited = image.clone();
