@@ -128,6 +128,26 @@ theorem reclassify_empty {live : List Nat} {width selected : Nat}
 #guard !validate 64 0 [⟨0, 17⟩, ⟨16, 32⟩]
 #guard !validate 64 0 [⟨0, 0⟩]
 #guard !validate 64 0 [⟨48, 32⟩]
+-- ARM64 B/BL's sign bit belongs to its 26-bit word displacement.
+def branchTarget (site field : Int) : Int :=
+  if field < 33554432 then site + 4 * field
+  else site - 4 * (67108864 - field)
+
+theorem branch26_exact (site target field : Int)
+    (width : 0 ≤ field ∧ field < 67108864) :
+    branchTarget site field = target ↔
+      ((0 ≤ target - site ∧ target - site = 4 * field) ∨
+       (target < site ∧ site - target = 4 * (67108864 - field))) ∧
+      -134217728 ≤ target - site ∧ target - site ≤ 134217724 := by
+  unfold branchTarget
+  split <;> omega
+
+theorem branch26_unique (site a b : Int)
+    (ha : 0 ≤ a ∧ a < 67108864) (hb : 0 ≤ b ∧ b < 67108864)
+    (same : branchTarget site a = branchTarget site b) : a = b := by
+  unfold branchTarget at same
+  split at same <;> split at same <;> omega
+
 end ProverbLink
 
 -- The Rust reader checks these same 400 pairs after authenticating their

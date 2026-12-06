@@ -72,6 +72,21 @@ fn signed_pair(hi: u32, lo: u32) -> i128 {
     if hi >= 2147483648u32 { raw - 18446744073709551616i128 } else { raw }
 }
 
+// ARM64 B and BL encode a signed count of four-byte instructions.
+pub extern fn proverb_link_check_branch26(site: u32, target: u32, original: u32, word: u32) -> bool {
+    if (site & 3u32) != 0u32 || (target & 3u32) != 0u32 { return false; }
+    if original != 335544320u32 && original != 2483027968u32 { return false; }
+    let field = word & 67108863u32;
+    if (word ^ field) != original { return false; }
+    if field < 33554432u32 {
+        if target < site { return false; }
+        (target - site) == (field << 2u32)
+    } else {
+        if site < target { return false; }
+        (site - target) == ((67108864u32 - field) << 2u32)
+    }
+}
+
 // Absolute COFF data pointers are encoded at the image's preferred load base.
 pub extern fn proverb_link_check_va64(base_hi: u32, base_lo: u32, target: u32,
                                       addend_hi: u32, addend_lo: u32,
@@ -186,6 +201,15 @@ mod tests {
         let valid = [first, second];
         assert(apply_plan(&mut image[..], &data[..], &valid[..]));
         assert(image[0] == 1u8 && image[1] == 8u8 && image[2] == 3u8 && image[3] == 9u8);
+    }
+
+    #[test]
+    fn arm64_branch_reaches_selected_target() {
+        assert(proverb_link_check_branch26(0u32, 134217724u32, 335544320u32, 369098751u32));
+        assert(proverb_link_check_branch26(134217728u32, 0u32, 2483027968u32, 2516582400u32));
+        assert(!proverb_link_check_branch26(0u32, 134217728u32, 335544320u32, 369098752u32));
+        assert(!proverb_link_check_branch26(0u32, 0u32, 335544320u32, 2483027968u32));
+        assert(!proverb_link_check_branch26(2u32, 2u32, 335544320u32, 335544320u32));
     }
 
     #[test]

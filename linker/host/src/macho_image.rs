@@ -7,6 +7,10 @@ use object::{
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+unsafe extern "C" {
+    fn proverb_link_check_branch26(site: u32, target: u32, original: u32, word: u32) -> bool;
+}
+
 const BASE: u64 = 1 << 32;
 const PAGE: usize = 16 << 10;
 const TEXT_OFFSET: usize = 1024;
@@ -105,21 +109,30 @@ impl Text {
         }
         for (&site, name) in &self.branches {
             let target = self.definitions[name];
-            let field = match branch_field(site, target) {
-                Some(field) => field,
-                None => {
-                    let island = if site < length / 2 {
-                        head[&target]
-                    } else {
-                        prefix + length + tail[&target]
-                    };
-                    branch_field(prefix + site, island)
-                        .ok_or("ARM64 branch cannot reach its island")?
-                }
+            let destination = if branch_field(site, target).is_some() {
+                prefix + target
+            } else if site < length / 2 {
+                head[&target]
+            } else {
+                prefix + length + tail[&target]
             };
-            let bytes = &mut self.code[prefix + site..prefix + site + 4];
+            let site = prefix + site;
+            let field =
+                branch_field(site, destination).ok_or("ARM64 branch cannot reach its island")?;
+            let bytes = &mut self.code[site..site + 4];
             let opcode = u32::from_le_bytes(bytes[..].try_into()?);
             bytes.copy_from_slice(&(opcode | field).to_le_bytes());
+            let encoded = u32::from_le_bytes(bytes[..].try_into()?);
+            if !unsafe {
+                proverb_link_check_branch26(
+                    site.try_into()?,
+                    destination.try_into()?,
+                    opcode,
+                    encoded,
+                )
+            } {
+                return Err("ARM64 branch failed destination audit".into());
+            }
         }
         Ok(prefix)
     }

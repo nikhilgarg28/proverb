@@ -322,3 +322,7 @@ Distant branches share a three-instruction veneer per destination at the nearer 
 ## Mach-O text address materialization
 
 The PAGE21 and unshifted 64-bit ADD PAGEOFF12 handlers resolve against final text placement, after reserving branch islands. Tests cover same-page and next-page targets, arbitrary registers and rejection of encoded addends. The native fixture takes a function address across object boundaries and calls it through x16. Load/store page offsets and loader rebases remain separate work.
+
+## ARM64 branch audit in Proverb
+
+The writer passes the emitted instruction, original opcode, site and selected body or island to the compiled Proverb checker. A direction-sensitive subtraction checks reach without signed casts or overflow. The predicate rejects a call changed into a jump even if its destination still matches. Lean proves the mathematical reach interval and uniqueness of the field. The host still selects the symbol and island, and the proof covers the arithmetic model. It does not certify Mach-O symbol resolution or the compiler translation.
