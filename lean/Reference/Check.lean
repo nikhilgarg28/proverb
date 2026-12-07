@@ -1750,7 +1750,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         let some name := f.child item "Ident" | continue
         let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
         let (mode, ty) := modeTy w sc written
-        if let .adt "Alive" [_] := ty then
+        if (match ty with | .adt "Alive" [_] | .adt "Token" [_] => true | _ => false) then
           let l : Local := { ty, mode, mutable := mode == .mut }
           modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then

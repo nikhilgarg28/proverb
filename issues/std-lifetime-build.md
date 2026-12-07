@@ -1565,3 +1565,39 @@ Five matched elaboration controls against `41b466e0` changed by
 instructions. The base reports three elaboration errors for it.
 Type ascriptions that change a separate index, and passing these
 permissions through `needs` and `gives`, remain open.
+
+### 2026-12-07, explicit primitive Token contract transfer
+
+A runtime function can accept a primitive token in `needs` and return
+an owned token in `gives` beside ordinary data. The caller can name the
+permission with `let value # returned` and pass it to another checked
+call. The elaborator selects the unique live owned token of the exact
+type at each return. Branches that reach a join must agree on ownership.
+Borrowed, consumed, ambiguous and wrong-location permissions cannot
+satisfy the outgoing contract. Neither the token nor the location
+occupies a runtime argument or result slot.
+
+The source client exercises two return paths and returns 42 on C,
+Cranelift and LLVM in both profiles. It checks at both target widths
+and Lean independently checks and runs its emitted Core. A unit-result
+client also checks and returns 42 in Cranelift development. The source
+tests reject a shared input offered as an owned output, a wrong
+location, an ambiguous output and a join with inconsistent ownership.
+The 26 focused Rust source tests and eight Core fixture tests passed.
+Lean passed 1,263 fixed cases, 20,000 random checks and the generated
+suites. Removing the ownership check admits the model's borrowed
+output. `diff-core --fuzz 32` found no disagreements.
+
+The targeted resolution and type comparisons agree on represented
+cases at both widths. The reference directly confirms that the named
+`needs` binding has the generic `Token<R>` carrier and by-value mode.
+Clippy and repository checks passed.
+
+Six matched elaboration controls against `5e1ad0a2` changed by
+-0.019% to +0.167% in instructions. The two type controls changed
+by +0.086% and +0.321%. The new client uses 1.43 billion elaboration
+instructions. The base reports two diagnostics for it.
+
+Unnamed outputs, omitted token inputs, loop exits and user-defined
+Fungible contract entries remain open. This checkpoint uses explicit
+arguments and named outgoing bindings.

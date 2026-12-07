@@ -1072,6 +1072,53 @@ private def runtimeTokenCases : List Test :=
     prog := runtimeTokenProgram test, run := if test == .correct then some (.returned "42") else none
   }
 
+private inductive TokenContractOutputCase where
+  | valid | borrowed | consumed | differentKey
+  deriving BEq
+
+private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.run do
+  let base := tokenStepProgram .accept
+  let [main] := base.fns | panic! "expected one entry"
+  let some (.seq creation _) := main.body | panic! "expected a creation"
+  let .tokenStep (.create carrier piece validity _ token) := creation
+    | panic! "expected a creation"
+  let .ok (_, _, locationType) := LogicalWitness.tokenDomains base {} [] carrier
+    | panic! "expected a location type"
+  let input : TokenType := {carrier, contribution := piece, location := .bound 0}
+  let output : TokenType := {input with location :=
+    if test == .differentKey then .bound 1 else .bound 0}
+  let relay : FnDecl := {
+    name := "relay", ret := u32,
+    params := [{name := "input", mode := .val, ty := u32}],
+    tokenContract := some {
+      domains := if test == .differentKey then [locationType, locationType] else [locationType],
+      needs := [{name := "permission", mode := if test == .borrowed then .shr else .val, ty := input}],
+      results := [], gives := [output]}
+    body := some (blk ([.tokenStep (.validate "permission" "validity")] ++
+      (if test == .consumed then [.tokenStep (.split "permission" piece piece "left" "right")] else []) ++
+      [.ret (.copy (.loc "input")) ["permission"]]))}
+  let call := Stmt.tokenStep (.runtimeCall (.loc "answer") relay.name [.val (.nat 42)]
+    (if test == .differentKey then [.bound 0, .bound 1] else [.bound 0])
+    [if test == .borrowed then .shr token else .own token] ["returned"])
+  let main := {main with body := some (blk (
+    [creation] ++ (if test == .differentKey then [
+      .tokenStep (.create carrier piece validity "other location" "other token")] else []) ++
+    [.var "answer" u32, call, .tokenStep (.validate "returned" "returned validity"),
+      .ret (.copy (.loc "answer")) []]))}
+  return {base with fns := [main, relay]}
+
+
+def tokenContractOutputCases : List Test :=
+  let cases : List (TokenContractOutputCase × String) := [
+    (.valid, "an owned permission returns through a checked output slot"),
+    (.borrowed, "a shared permission cannot satisfy an owned output slot"),
+    (.consumed, "a consumed permission cannot satisfy an output slot"),
+    (.differentKey, "an output slot requires the declared resource location")]
+  cases.map fun (which, name) => {
+    name, rule := "fn.contract.return", accept := which == TokenContractOutputCase.valid,
+    run := if which == TokenContractOutputCase.valid then some (.returned "42") else none,
+    prog := permissionOutputs which }
+
 private def erasedTokenWrapperCases (number := 42) : List Test := Id.run do
   let base := tokenStepProgram .accept
   let [entry] := base.fns | panic! "expected one entry"
@@ -2548,7 +2595,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

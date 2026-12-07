@@ -905,13 +905,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             else {
                 continue;
             };
-            let is_alive = last_segment(path)
+            let represented_permission = last_segment(path)
                 .and_then(|token| self.cx.reader.def(self.file, token.index()))
                 .is_some_and(|def| {
                     matches!(def, Def::Item(id)
-                    if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive"))
+                    if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive")
+                        || self.cx.reader.resolved.world.is_std_item(id, "perm", "Token"))
                 });
-            if !is_alive {
+            if !represented_permission {
                 continue;
             }
             let mode = match entry.child(K::RefType) {

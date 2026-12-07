@@ -400,6 +400,7 @@ pub(crate) fn has_token_signature(
     }
     decl.child(K::Needs)
         .into_iter()
+        .chain(decl.child(K::Gives))
         .flat_map(children)
         .filter_map(path)
         .any(|p| token_path(resolved, f.file, p))
@@ -715,6 +716,7 @@ enum Destination<'a> {
     Return(&'a [Output]),
     Runtime {
         pattern: Option<Node<'a>>,
+        contract_binds: Option<Node<'a>>,
         place: Place,
         arguments: Vec<Arg>,
         records: &'a mut record::Records,
@@ -1062,17 +1064,18 @@ fn call(
             }
         }
     }
-    let bind_tokens = calls.track_token_types
-        && matches!(
-            destination,
-            Destination::Bind(_)
-                | Destination::Runtime {
-                    pattern: Some(_),
-                    ..
-                }
-                | Destination::Runtime { tail: Some(_), .. }
-        )
-        && !signature.gives.is_empty();
+    let bind_tokens = header.contract_gives != 0
+        || calls.track_token_types
+            && matches!(
+                destination,
+                Destination::Bind(_)
+                    | Destination::Runtime {
+                        pattern: Some(_),
+                        ..
+                    }
+                    | Destination::Runtime { tail: Some(_), .. }
+            )
+            && !signature.gives.is_empty();
     let mut result_types = if !bind_tokens && signature.results.is_empty() {
         TokenCallResults {
             logical: vec![],
@@ -1091,8 +1094,15 @@ fn call(
         .map_err(|_| cx.mismatch(call))?
     };
     let mut result_record = None;
+    let contract_results = result_types
+        .tokens
+        .split_off(result_types.tokens.len() - header.contract_gives);
+    let contract_binds = match &destination {
+        Destination::Runtime { contract_binds, .. } => *contract_binds,
+        _ => None,
+    };
     let BoundOutputs {
-        names: results,
+        names: mut results,
         logical: logical_results,
         tokens: token_results,
     } = if let Some(record) = &header.record_result {
@@ -1165,6 +1175,29 @@ fn call(
             0,
         )?
     };
+    let bindings: Vec<_> = contract_binds
+        .into_iter()
+        .flat_map(|binds| binds.children())
+        .filter(|binding| matches!(binding.kind(), K::Ident | K::Underscore))
+        .collect();
+    if bindings.len() != contract_results.len() || bindings.iter().any(|b| b.kind() != K::Ident) {
+        return Err(unsupported(
+            call,
+            "a token contract result without an explicit name",
+        ));
+    }
+    for (binding, ty) in bindings.into_iter().zip(contract_results) {
+        let name = format!("$resource contract result {}", binding.index());
+        bound.insert(
+            binding.index(),
+            BoundToken {
+                name: name.clone(),
+                ty: Some(ty),
+                depth: cx.parameters.len(),
+            },
+        );
+        results.push(name);
+    }
     let operation = if let Destination::Runtime {
         place, arguments, ..
     } = destination
@@ -1212,6 +1245,7 @@ fn call(
 struct Header {
     declaration: GenericFnDecl,
     explicit_needs: Vec<Mode>,
+    contract_gives: usize,
     outputs: Vec<Output>,
     tokens: Bindings,
     parameters: Vec<(u32, Term)>,
@@ -1308,9 +1342,9 @@ fn header(
         || decl.child(K::Extern).is_some()
         || decl.child(K::Gives).is_some_and(|gives| {
             f.resource_step
-                || children(gives)
-                    .iter()
-                    .any(|item| item.child(K::ProofType).is_none())
+                || children(gives).into_iter().any(|item| {
+                    item.child(K::ProofType).is_none() && !token_need(cx.resolved, cx.file, item)
+                })
         })
         || decl.child(K::WhereClause).is_some()
         || decl.child(K::TrustedNote).is_some()
@@ -1452,6 +1486,7 @@ fn header(
     let mut gives = vec![];
     let mut outputs = vec![];
     let mut record_result = None;
+    let result_base = cx.parameters.len();
     if runtime.map_or_else(|| !unit(cx.checked, f.ret), |shape| shape.count != 0) {
         let result = one(decl
             .child(K::Ret)
@@ -1473,7 +1508,6 @@ fn header(
         if types.len() != parameters.len() {
             return Err(unsupported(result, "this token result signature"));
         }
-        let depth = cx.parameters.len();
         let mut record_port = None;
         for (index, ((ty, binding), &ty_id)) in parameters.into_iter().zip(types).enumerate() {
             if runtime.is_some() && record_item(cx.checked, cx.names, ty_id).is_some() {
@@ -1541,8 +1575,18 @@ fn header(
                 token_prefix,
             });
         }
-        cx.parameters.truncate(depth);
     }
+    let ordinary_gives = gives.len();
+    for item in decl.child(K::Gives).into_iter().flat_map(children) {
+        if let Some(ty) = path(item).filter(|ty| token_path(cx.resolved, cx.file, *ty)) {
+            if item.child(K::If).is_some() || need_mode(item) != Mode::Val {
+                return Err(unsupported(item, "this token result contract"));
+            }
+            gives.push(token_type(cx, ty)?);
+        }
+    }
+    let contract_gives = gives.len() - ordinary_gives;
+    cx.parameters.truncate(result_base);
     let declaration = GenericFnDecl {
         parameters: crate::generic_parameters(&f.generics),
         bounds,
@@ -1576,6 +1620,7 @@ fn header(
     Ok(Header {
         declaration,
         explicit_needs,
+        contract_gives,
         outputs,
         tokens: bound,
         parameters: std::mem::take(&mut cx.parameters),
@@ -1606,7 +1651,10 @@ fn statement(
         K::ExprStmt => (one(node)?, Destination::Discard),
         K::CallExpr | K::WithPerms => (node, Destination::Discard),
         K::LetStmt => {
-            let parts = children(node);
+            let parts: Vec<_> = children(node)
+                .into_iter()
+                .filter(|part| part.kind() != K::PermBinds)
+                .collect();
             if let [pattern, initializer] | [pattern, _, initializer] = parts.as_slice()
                 && pattern.kind() == K::IdentPat
                 && initializer.kind() == K::PathExpr
@@ -1634,6 +1682,7 @@ fn statement(
                 Destination::Bind(pattern) => Some(pattern),
                 _ => None,
             },
+            contract_binds: node.child(K::PermBinds),
             place: place.clone(),
             arguments: arguments.clone(),
             records,
