@@ -75,7 +75,7 @@ proposes, and how should the choices it leaves open be settled?
    - (3f) Unpacking as a closure generic in a type, `d.unpack(|T, b: &Box<T>| ..)`, against the `using` form. The closure form needs closures generic in a type, which extends the existing closures generic in a logical value. The `using` form keeps `return`, `break` and `?`, and lets facts survive. To be explored by the owner.
    - (3g) The name of the type former. The owner prefers `Any` for this one and `Some` for the static form (decision 9), over `Dyn` and `Impl`: the names should say what the type means. Hiding static or dynamic dispatch is acceptable, as many types hide whether they live on the stack or the heap. Whether `Some` can be told apart from `Option::Some` cleanly, or which other pair to use, is open.
 
-   **Chosen by the owner, 2026-12-06:** the type is written `Any<|S: B| Body>` (3d with the name from 3g). The static form is `Some<|S: B| Body>`, and `One` is the fallback if the overlap with `Option::Some` proves confusing in practice. `Any` and `Some` are reserved in the type namespace, which keeps them apart from the `Some` variant. Diagnostics say "the `Some` type" or "the `Some` variant". The spelling of unpacking (3f) and the rest of the surface syntax are still open. The RFC text still uses `dyn<S: B> F` and will be rewritten once the remaining syntax is settled.
+   **Chosen by the owner, 2026-12-06:** the type is written `Any<|S: B| Body>` (3d with the name from 3g). The static form is `Some<|S: B| Body>`, and `One` is the fallback if the overlap with `Option::Some` proves confusing in practice. `Any` and `Some` are prelude names, kept apart from the `Some` variant by namespace (see 3h). The spelling of unpacking (3f) and the rest of the surface syntax are still open. The RFC text still uses `dyn<S: B> F` and will be rewritten once the remaining syntax is settled.
 
 3h. **Unpacking and constructing (the owner's direction).** An `Any` is conceptually a tuple struct with one field, `Any<|S: B| Body>(Body)`, so it has no `pack` or `unpack` operation in source. Tuple structs are to be added ([tuple-structs](tuple-structs.md)).
    - **Construction** uses the type as constructor: `AnyShow(Box::new(p))`, or bare `Any(..)` with an expected type. An alias of an `Any` type may be used as its constructor and pattern.
@@ -94,7 +94,8 @@ proposes, and how should the choices it leaves open be settled?
      - type-test patterns such as `is Point` and `T == Point`, which the owner disliked;
      - `pack` as an associated function;
      - `pack!` and `unpack!` as built-in forms or keywords.
-   - **Still open:** the method shorthand `d.m(..)`, which the owner frames as a question of `Deref`. An implementation of `Deref` cannot express it, because its `Target` would be the hidden type.
+   - **No method shorthand** (decided by the owner). A method of the bound is called after destructuring. Where a user wants direct calls, they write a newtype (a tuple struct around the `Any`) with a forwarding implementation, which is ordinary Proverb. `Deref` cannot express a shorthand, because its `Target` would be the hidden type. Implicit opening (a built-in `d.m(..)` rule) and forwarding implementations on `Any` types themselves were considered, and either can be added later without breaking programs.
+   - **`Any` is a prelude name, not a keyword.** In the type namespace it is a compiler-provided type former whose one argument has the form `|binders| Type`. In the value namespace it is the tuple-struct constructor. `Some` exists only in the type namespace and has no constructor, so it never clashes with `Option::Some`. Both may be shadowed like any prelude name.
 
 4. **Inline storage.** Whether `F` may also be an inline buffer,
    `Inline<N, S>`, with a proof at `pack!` that the hidden type fits on the
@@ -203,3 +204,4 @@ Decisions 6 and 7 were added.
 - The method shorthand `d.m()` is still being considered, framed as a question of `Deref`.
 - He asked whether `pack` and `unpack` could be methods on `Any` and `Some` instead of built-in forms.
 - After exploring several forms, the owner settled on unpacking by pattern, as a tuple struct, with no `pack` operation (3h). Tuple structs are to be added generally ([tuple-structs](tuple-structs.md)). Type tests go through `same` and facts, not through type-test patterns.
+- The owner decided against a method shorthand: users destructure, or write a newtype with a forwarding implementation (3h). He agreed that `Any` is a prelude name rather than a keyword.
