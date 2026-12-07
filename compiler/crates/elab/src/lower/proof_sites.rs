@@ -71,10 +71,6 @@ pub(super) struct Stripped {
 }
 
 impl Markers {
-    pub(crate) fn event(&self, name: &str) -> Option<&ProofEvent> {
-        self.owned.get(name)
-    }
-
     /// Scope and branch IDs are private to the lowered body. Only diagnostic
     /// locations point back into the source tree.
     pub(crate) fn relocate_locations(&mut self, old: u32, new: u32, end: u32) -> Option<()> {

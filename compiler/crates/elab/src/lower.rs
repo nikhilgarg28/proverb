@@ -105,6 +105,14 @@ pub(crate) struct ProofSites {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ResourceSite {
+    pub marker: String,
+    pub source: u32,
+    // IDs are private to the lowered body and omit the root scope.
+    pub scopes: Vec<u32>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
     pub uses_never: bool,
@@ -114,7 +122,7 @@ pub(crate) struct LoweredFunction {
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
     #[serde(default)]
-    pub resource_sites: Vec<(String, u32)>,
+    pub resource_sites: Vec<ResourceSite>,
 }
 
 /// A construct not elaborated yet, as an error of this module.
@@ -449,7 +457,7 @@ struct Lw<'a> {
     proof_root: Option<u32>,
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
-    resource_sites: Option<Vec<(String, u32)>>,
+    resource_sites: Option<Vec<ResourceSite>>,
     discard_evidence: HashMap<Ty, bool>,
     /// The logical context for source permission transfers.
     resource_permissions: Vec<Param>,
@@ -4083,13 +4091,6 @@ impl<'a> Lw<'a> {
         {
             return Ok(false);
         }
-        if self.typed_proofs {
-            return Err(ny(
-                statement.span(),
-                "this resource call",
-                "a typed token call alongside a runtime proof certificate",
-            ));
-        }
         let signature = &self.checked.sigs.fns[self.current.0 as usize];
         if signature.owner.is_some()
             || signature.trait_owner.is_some()
@@ -4107,7 +4108,11 @@ impl<'a> Lw<'a> {
         let sites = self.resource_sites.as_mut().expect("resource caller");
         let name = format!("$token call {}", sites.len());
         assert!(self.taken.insert(name.clone()));
-        sites.push((name.clone(), statement.index()));
+        sites.push(ResourceSite {
+            marker: name.clone(),
+            source: statement.index(),
+            scopes: self.proof_scopes[1..].to_vec(),
+        });
         self.emit(Stmt::Var(name, CTy::Unit));
         Ok(true)
     }

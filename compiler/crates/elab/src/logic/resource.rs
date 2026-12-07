@@ -1,6 +1,7 @@
 //! Typed source resource helpers share Core's model and witness telescope.
 
 use super::*;
+use crate::lower::ResourceSite;
 mod primitives;
 mod runtime_body;
 use primitives::Primitive;
@@ -10,6 +11,7 @@ use proverb_core::{
     TokenCallResults, TokenContract, TokenParam, TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
+pub(super) use runtime_body::mask_resource_markers;
 
 fn token_path(resolved: &Resolved, file: FileId, path: Node<'_>) -> bool {
     path.kind() == K::PathType
@@ -877,8 +879,7 @@ pub(super) fn elaborate(
     names: &Names,
     traits: &Traits,
     mut environment: CheckedLogicEnv,
-    runtime_sites: &[(FnId, Vec<(String, u32)>)],
-    source_scopes: &[(FnId, crate::lower::SourceMarkers)],
+    runtime_sites: &[(FnId, Vec<ResourceSite>)],
     program: &mut Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) {
@@ -988,17 +989,7 @@ pub(super) fn elaborate(
                 witness_depth: cx.parameters.len(),
                 track_token_types: true,
             };
-            let scopes = source_scopes
-                .binary_search_by_key(&id.0, |(id, _)| id.0)
-                .ok()
-                .map(|i| &source_scopes[i].1)
-                .ok_or_else(|| {
-                    Box::new(codes::core_rejected(
-                        decl.span(),
-                        "token call lost its source scopes",
-                    ))
-                })?;
-            runtime_body::lower(&mut cx, &calls, tree, scopes, sites, &mut core_body)
+            runtime_body::lower(&mut cx, &calls, tree, sites, &mut core_body)
         })();
         environment = cx.environment;
         match lowered {

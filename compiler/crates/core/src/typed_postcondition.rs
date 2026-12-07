@@ -684,7 +684,8 @@ impl Derivation<'_> {
                 }
             }
             match statement {
-                Stmt::Skip => {}
+                // The ledger checks the resource action separately.
+                Stmt::Skip | Stmt::TokenStep(_) => {}
                 Stmt::Block(statements) => {
                     if TRACE {
                         trace

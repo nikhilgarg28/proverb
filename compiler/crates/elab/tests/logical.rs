@@ -682,6 +682,54 @@ fn runtime_source_checks_resource_calls_before_erasure() {
 }
 
 #[test]
+fn runtime_snapshots_coexist_with_checked_resource_actions() {
+    use proverb_core::Stmt;
+
+    let source = format!(
+        "use std::perm::Resource;\n{}",
+        include_str!("token-runtime.prvb")
+            .replace("invoke<Piece>(42)", "42")
+            .replace(
+                "    let saved = value;",
+                "    let mut saved = value;\n    let frozen = snap!(saved);",
+            )
+            .replace(
+                "    saved\n",
+                "    saved = 42;\n    prove(frozen === snap!(value));\n    saved\n",
+            ),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let invoke = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "invoke")
+        .expect("source runtime function");
+    assert!(invoke.definition.typed_postcondition.is_some());
+    let Some(Stmt::Block(body)) = &invoke.definition.body else {
+        panic!("missing runtime function body");
+    };
+    assert!(body.iter().any(|s| matches!(s, Stmt::TokenStep(_))));
+
+    let stale = source.replace("frozen === snap!(value)", "frozen === snap!(saved)");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("frozen === snap!(saved)"),
+        "{diagnostics}"
+    );
+
+    let moved = source.replace("validate(&carried)", "validate(&original)");
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("uses a token after transferring it"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_resource_results_stay_in_their_source_scope() {
     let source = format!(
         "use std::perm::Resource;\n{}",

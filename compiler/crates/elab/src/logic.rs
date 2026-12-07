@@ -2009,8 +2009,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
 pub(crate) struct BodyInputs<'a> {
     pub proofs: &'a crate::HashMap<FnId, crate::lower::ProofSites>,
     pub typed_contracts: &'a [Option<bool>],
-    pub resource_sites: &'a [(FnId, Vec<(String, u32)>)],
-    pub source_scopes: &'a [(FnId, crate::lower::SourceMarkers)],
+    pub resource_sites: &'a [(FnId, Vec<crate::lower::ResourceSite>)],
 }
 
 /// Returns exactly the function declarations handled here, including failures
@@ -2029,7 +2028,6 @@ pub(crate) fn elaborate(
         proofs: proof_sites,
         typed_contracts,
         resource_sites,
-        source_scopes,
     } = inputs;
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
@@ -2296,6 +2294,11 @@ pub(crate) fn elaborate(
                 let (mut core, scope) = target.data(program);
                 if matches!(part, Certificate(_)) {
                     core.typed_postcondition = source_predicates.get(&id).cloned();
+                    if let Ok(i) = resource_sites.binary_search_by_key(&fid.0, |(id, _)| id.0)
+                        && let Some(body) = &mut core.body
+                    {
+                        resource::mask_resource_markers(body, &resource_sites[i].1);
+                    }
                 }
                 let result = runtime::check_source_structure(resolved, checked, fid)
                     .and_then(|()| {
@@ -2437,7 +2440,6 @@ pub(crate) fn elaborate(
             &traits,
             environment,
             resource_sites,
-            source_scopes,
             program,
             diags,
         );
