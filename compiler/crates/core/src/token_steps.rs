@@ -75,6 +75,14 @@ impl<'a> Token<'a> {
         }
         Ok(token)
     }
+
+    fn into_type(self) -> TokenType {
+        TokenType {
+            carrier: self.carrier.as_ref().clone(),
+            location: self.location,
+            contribution: self.contribution,
+        }
+    }
 }
 
 struct Owned<'a> {
@@ -192,6 +200,62 @@ pub fn token_call_argument_type(
     substitute(&images, domain)
 }
 
+fn token_call_images<'a>(
+    program: &Program,
+    scope: &Scope,
+    callee: &GenericFnDecl,
+    types: &[Ty],
+    arguments: &'a [Term],
+    depth: usize,
+) -> Result<(Cow<'a, [Term]>, Option<Substitution>)> {
+    if callee.parameters.is_empty() && callee.bounds.is_empty() {
+        return Ok((Cow::Borrowed(arguments), None));
+    }
+    let (mut witnesses, substitution) = instance_witnesses(program, scope, callee, types, depth)?;
+    witnesses.extend_from_slice(arguments);
+    Ok((Cow::Owned(witnesses), Some(substitution)))
+}
+
+/// Instantiate the permission slots an elaborator must supply with existing tokens.
+pub fn token_call_needs(
+    program: &Program,
+    scope: &Scope,
+    callee: &GenericFnDecl,
+    types: &[Ty],
+    arguments: &[Term],
+    depth: usize,
+    slots: std::ops::Range<usize>,
+) -> Result<Vec<TokenType>> {
+    let contract = callee
+        .definition
+        .token_contract
+        .as_ref()
+        .ok_or("typed resource call needs a typed token signature")?;
+    if arguments.len() != contract.domains.len() {
+        return Err("typed resource call has the wrong logical arity".into());
+    }
+    let needs = contract
+        .needs
+        .get(slots)
+        .ok_or("typed resource call has no such permission formals")?;
+    let (images, substitution) =
+        token_call_images(program, scope, callee, types, arguments, depth)?;
+    let mut environment = Environment::new(program);
+    needs
+        .iter()
+        .map(|p| {
+            Token::instantiate_in(
+                &p.ty,
+                &images,
+                &mut environment,
+                scope,
+                substitution.as_ref(),
+            )
+            .map(Token::into_type)
+        })
+        .collect()
+}
+
 /// Derive result types for elaboration. Core independently checks the logical
 /// inputs and ledger transfers before admitting any result.
 pub fn token_call_results(
@@ -211,14 +275,8 @@ pub fn token_call_results(
     if arguments.len() != contract.domains.len() {
         return Err("typed resource call has the wrong logical arity".into());
     }
-    let (inputs, substitution) = if callee.parameters.is_empty() && callee.bounds.is_empty() {
-        (Cow::Borrowed(arguments), None)
-    } else {
-        let (mut witnesses, substitution) =
-            instance_witnesses(program, scope, callee, types, depth)?;
-        witnesses.extend_from_slice(arguments);
-        (Cow::Owned(witnesses), Some(substitution))
-    };
+    let (inputs, substitution) =
+        token_call_images(program, scope, callee, types, arguments, depth)?;
     let logical = contract
         .results
         .iter()
@@ -232,11 +290,7 @@ pub fn token_call_results(
         for ty in &contract.gives {
             let token =
                 Token::instantiate_in(ty, &images, &mut environment, scope, substitution.as_ref())?;
-            tokens.push(TokenType {
-                carrier: token.carrier.as_ref().clone(),
-                location: token.location,
-                contribution: token.contribution,
-            });
+            tokens.push(token.into_type());
         }
     }
     Ok(TokenCallResults { logical, tokens })

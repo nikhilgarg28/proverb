@@ -1074,7 +1074,7 @@ private def runtimeTokenCases : List Test :=
 
 private inductive TokenContractOutputCase where
   | valid | borrowed | consumed | differentKey | loop | loopBackedge | loopExits
-  | forward | reuseForwarded
+  | forward | reuseForwarded | readForwarded | readConsumed
   deriving BEq
 
 private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.run do
@@ -1109,13 +1109,23 @@ private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.r
     body := some (blk ([.tokenStep (.validate "permission" "validity")] ++
       loops ++ (if test == .consumed then [split] else []) ++
       [.ret (.copy (.loc "input")) ["permission"]]))}
-  let forwards := test == .forward || test == .reuseForwarded
-  let forwarding := {relay with name := "forward", body := some (blk [
+  let reads := test == .readForwarded || test == .readConsumed
+  let forwards := test == .forward || test == .reuseForwarded || reads
+  let some signature := relay.tokenContract | panic! "expected one token signature"
+  let [permission] := signature.needs | panic! "expected one permission input"
+  let observe := {relay with
+    name := "observe",
+    tokenContract := some {signature with needs := [{permission with mode := .shr}], gives := []},
+    body := some (blk [.tokenStep (.validate "permission" "checked"), .ret (.copy (.loc "input")) []])}
+  let observed := if reads then [Stmt.var "seen" u32,
+    .tokenStep (.runtimeCall (.loc "seen") observe.name [.val (.copy (.loc "answer"))]
+      [.bound 0] [.shr (if test == .readConsumed then "permission" else "unnamed output")] [])] else []
+  let forwarding := {relay with name := "forward", body := some (blk ([
     .var "answer" u32,
     .tokenStep (.runtimeCall (.loc "answer") relay.name [.val (.copy (.loc "input"))]
-      [.bound 0] [.own "permission"] ["unnamed output"]),
-    .ret (.copy (.loc "answer"))
-      [if test == .reuseForwarded then "permission" else "unnamed output"]])}
+      [.bound 0] [.own "permission"] ["unnamed output"])] ++ observed ++
+    [.ret (.copy (.loc (if reads then "seen" else "answer")))
+      [if test == .reuseForwarded then "permission" else "unnamed output"]]))}
   let callee := if forwards then forwarding.name else relay.name
   let call := Stmt.tokenStep (.runtimeCall (.loc "answer") callee [.val (.nat 42)]
     (if test == .differentKey then [.bound 0, .bound 1] else [.bound 0])
@@ -1125,7 +1135,8 @@ private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.r
       .tokenStep (.create carrier piece validity "other location" "other token")] else []) ++
     [.var "answer" u32, call, .tokenStep (.validate "returned" "returned validity"),
       .ret (.copy (.loc "answer")) []]))}
-  return {base with fns := if forwards then [main, relay, forwarding] else [main, relay]}
+  return {base with fns := [main, relay] ++ (if forwards then [forwarding] else []) ++
+    (if reads then [observe] else [])}
 
 
 def tokenContractOutputCases : List Test :=
@@ -1138,9 +1149,11 @@ def tokenContractOutputCases : List Test :=
     (.loopBackedge, "a backedge cannot consume a returned primitive permission"),
     (.loopExits, "breaks must agree on ownership of a returned primitive permission"),
     (.forward, "a relay forwards an unbound primitive permission output"),
-    (.reuseForwarded, "a relay cannot return the permission consumed by its call")]
+    (.reuseForwarded, "a relay cannot return the permission consumed by its call"),
+    (.readForwarded, "borrow a forwarded permission without consuming it"),
+    (.readConsumed, "cannot borrow the consumed input of a forwarding call")]
   cases.map fun (which, name) =>
-    let accept := which == .valid || which == .loop || which == .forward
+    let accept := which == .valid || which == .loop || which == .forward || which == .readForwarded
     { name, rule := "fn.contract.return", accept,
       run := if accept then some (.returned "42") else none,
       prog := permissionOutputs which }
