@@ -32,7 +32,7 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
                 || !f.gives_p.is_empty()
                 || !f.lparams.is_empty()
                 || !f.lresults.is_empty()
-                || signature.needs.iter().any(|n| n.mode == Mode::Mut)
+                || (!f.resource_step && signature.needs.iter().any(|n| n.mode == Mode::Mut))
                 || (signature.needs.is_empty()
                     && signature.results.is_empty()
                     && signature.gives.is_empty()))

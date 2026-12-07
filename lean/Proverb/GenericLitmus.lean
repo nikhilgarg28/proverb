@@ -2184,6 +2184,39 @@ def tokenCallProgram (which : TokenCallCase) : Program := Id.run do
   return {base with fns := [{name := "main", ret := u32, body := some mainBody},worker] ++
     if which == .forward then [relay] else []}
 
+private def exclusiveTokenPrograms : List (String × Bool × Program) := Id.run do
+  let base := tokenCallProgram .borrow
+  let [client, worker] := base.fns | panic! "expected a caller and borrower"
+  let some (.seq create _) := client.body | panic! "expected a creation"
+  let some contract := worker.tokenContract | panic! "expected a token contract"
+  let [input] := contract.needs | panic! "expected one token input"
+  let exclusive := {worker with tokenContract := some {contract with needs := [{input with mode := .mut}]}}
+  let overlapNeeds := [{input with mode := .mut}, {input with name := "other", mode := .shr}]
+  let overlap := {exclusive with tokenContract := some {contract with needs := overlapNeeds}}
+  let splitBody := blk [.tokenStep (.split "input" tokenFalse tokenTrue "left" "right"), .ret .unit []]
+  let split := {exclusive with body := some splitBody}
+  let relay (mode : Mode) : FnDecl :=
+    let needs := [{input with mode := mode}]
+    let relayContract := {contract with needs := needs}
+    let relayBody := blk [.tokenStep (.call "worker" [.bound 1, .bound 0] [.mut "input"] []), .ret .unit []]
+    {worker with name := "relay", tokenContract := some relayContract, body := some relayBody}
+  let client (name : String) (args : List LArg) : FnDecl :=
+    let call : Stmt := .tokenStep (.call name [.bound 0, .constant "Bool.true" []] args [])
+    let body := blk [create,call,.tokenStep (.validate "whole" "still live"), .ret (.nat 42) []]
+    {client with body := some body}
+  return [
+    ("typed resource helpers preserve the token after an exclusive loan", true, {base with fns := [client "worker" [.mut "whole"], exclusive]}),
+    ("typed resource helpers can reborrow an exclusive token", true, {base with fns := [client "relay" [.mut "whole"], relay .mut, exclusive]}),
+    ("shared token loans cannot be reborrowed exclusively", false, {base with fns := [client "relay" [.shr "whole"], relay .shr, exclusive]}),
+    ("exclusive and shared token arguments cannot overlap", false, {base with fns := [client "worker" [.mut "whole", .shr "whole"], overlap]}),
+    ("exclusive token loans cannot consume their contribution", false,
+      {base with fns := [client "worker" [.mut "whole"], split]})]
+
+private def exclusiveTokenCases : List Test :=
+  exclusiveTokenPrograms.map fun (name, accept, prog) => {
+    name, accept, prog, rule := "core.check.step"
+    run := if accept then some (.returned "42") else none }
+
 private def tokenCallCases : List Test :=
   let test which name accept : Test := {
     name, rule := "core.check.step", prog := tokenCallProgram which, accept
@@ -3090,7 +3123,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

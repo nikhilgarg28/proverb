@@ -1731,7 +1731,7 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
       unless f.body.isSome && f.trusted.isNone &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams.isEmpty && f.lresults.isEmpty &&
-          signature.needs.all (·.mode != .mut) &&
+          (f.resourceStep || signature.needs.all (·.mode != .mut)) &&
           !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
         err s!"{f.name}: invalid typed token signature"
       unless f.resourceStep || (f.name != "main" &&

@@ -107,7 +107,7 @@ impl<'a> State<'a> {
         Owned {
             ty,
             binder_depth: self.domains.len(),
-            borrowed: false,
+            mode: Mode::Val,
             // A slot is not a live ledger binding. A take declares a new one.
             introduced_at: 0,
         }
@@ -216,7 +216,7 @@ impl<'a> State<'a> {
                     .tokens
                     .get(source.as_str())
                     .ok_or("put needs a live resource token")?;
-                if held.borrowed {
+                if held.borrowed() {
                     return Err("put cannot consume a borrowed token".into());
                 }
                 let held = self.stored(self.type_in(held)?);
@@ -239,7 +239,7 @@ impl<'a> State<'a> {
                 self.records.get_mut(name.as_str()).unwrap().fields[field]
                     .1
                     .held = None;
-                self.bind(destination, ty, false);
+                self.bind(destination, ty, Mode::Val);
             }
             TokenRecordStep::Pack(name, proofs) => {
                 let record = self.record(name)?;
@@ -315,7 +315,7 @@ impl<'a> State<'a> {
                     .ok_or("borrow needs an occupied token field")?;
                 let ty = self.type_in(held)?;
                 self.declare(destination)?;
-                self.bind(destination, ty, true);
+                self.bind(destination, ty, Mode::Shr);
                 self.restore_record_loan(
                     destination,
                     Loan {
