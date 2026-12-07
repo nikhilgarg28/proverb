@@ -331,11 +331,15 @@ fn source_resource_laws_are_checked_and_available_to_generic_code() {
 
 #[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
-    use proverb_core::{Ty, generics::environment::Scope, logical_witness::check_create_inputs};
+    use proverb_core::{
+        Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
+    };
 
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
         r#"
+        use std::perm::Loc;
+        logic fn keep_location(slot: Loc<Piece>) -> Loc<Piece> { slot }
         logic fn contribution() -> Piece { Piece::empty() }
         logic fn contribution_is_valid() -> @(Piece::valid(contribution())) {
             rewrite contribution() => Piece::empty() using unfold!(contribution());
@@ -380,6 +384,38 @@ fn create_checks_inputs_against_the_selected_source_resource() {
     assert!(check(&mut env, &carrier, &constant("Bool.true"), &proof).is_err());
     assert!(check(&mut env, &carrier, &contribution, &constant("True.intro")).is_err());
     assert!(check(&mut env, &Ty::Bool, &contribution, &proof).is_err());
+
+    let location = core
+        .program
+        .logical_definitions
+        .iter()
+        .find(|definition| definition.name == "$source logical keep_location")
+        .expect("the logical location signature is emitted");
+    let Term::Pi { domain, .. } = &location.r#type else {
+        panic!("keep_location must accept its location argument");
+    };
+    let use_location = Term::LetE {
+        r#type: domain.clone(),
+        value: Box::new(Term::Bound { index: 0 }),
+        body: Box::new(proof.clone()),
+    };
+    let create = |location: &str, token: &str, proof| {
+        Stmt::TokenStep(Box::new(TokenStep::Create(
+            carrier.clone(),
+            contribution.clone(),
+            proof,
+            location.into(),
+            token.into(),
+        )))
+    };
+    let mut program = core.program;
+    let main = program.fns.iter_mut().find(|f| f.name == "main").unwrap();
+    main.body = Some(Stmt::Block(vec![
+        create("first", "first token", proof),
+        create("second", "second token", use_location),
+        main.body.take().unwrap(),
+    ]));
+    proverb_core::check_program(&program).unwrap();
 }
 
 #[test]
@@ -388,10 +424,25 @@ fn resource_locations_retain_their_carrier() {
         use std::perm::{Loc, Resource};
         logic fn preserve<R: ?Discard + Resource, S: ?Discard + Resource>(slot: Loc<R>)
             -> Loc<R> { slot }
+        fn with_resource_bound<R: ?Discard + Resource>() -> u32 { 42 }
     "#;
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
+    let location = core
+        .program
+        .generics
+        .traits
+        .iter()
+        .find(|interface| interface.resource)
+        .and_then(|interface| interface.resource_location.as_ref())
+        .expect("the selected Resource interface designates its Loc family");
+    assert!(
+        core.program
+            .logical_definitions
+            .iter()
+            .any(|definition| { &definition.name == location && definition.opaque_body })
+    );
 
     let (_, diagnostics) = elaborate(&source.replace("-> Loc<R>", "-> Loc<S>"));
     assert!(diagnostics.contains("P0200"), "{diagnostics}");

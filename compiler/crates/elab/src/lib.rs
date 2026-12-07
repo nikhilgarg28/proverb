@@ -1193,8 +1193,20 @@ fn run(
                 bounds,
             });
         }
+        let resource = resolved.world.is_std_item(id, "perm", "Resource");
+        let resource_location = if resource {
+            names.logical_types.iter().find_map(|(id, name)| {
+                resolved
+                    .world
+                    .is_std_item(*id, "perm", "Loc")
+                    .then(|| name.clone())
+            })
+        } else {
+            None
+        };
         program.generics.traits.push(proverb_core::TraitDecl {
-            resource: resolved.world.is_std_item(id, "perm", "Resource"),
+            resource,
+            resource_location,
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,

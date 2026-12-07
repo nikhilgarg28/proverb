@@ -611,6 +611,9 @@ pub struct TraitDecl {
     /// Declares the checked witness family used by primitive resource steps.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resource: bool,
+    /// Opaque logical family for the locations issued by this Resource interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_location: Option<String>,
     /// Checked logical interface; erased before runtime dictionary construction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logical_interface: Option<crate::proof_kernel::Term>,

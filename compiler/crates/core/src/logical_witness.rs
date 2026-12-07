@@ -75,31 +75,6 @@ fn pi(domain: Term, body: Term) -> Term {
     }
 }
 
-fn shift(term: &Term, depth: u32) -> Result<Term> {
-    Ok(match term {
-        Term::Bound { index } if *index >= depth => Term::Bound {
-            index: index
-                .checked_add(1)
-                .ok_or("logical witness binder overflow")?,
-        },
-        Term::App { r#fn, arg } => app(shift(r#fn, depth)?, shift(arg, depth)?),
-        Term::Pi { domain, body } => pi(shift(domain, depth)?, shift(body, depth + 1)?),
-        Term::Lam { domain, body } => Term::Lam {
-            domain: Box::new(shift(domain, depth)?),
-            body: Box::new(shift(body, depth + 1)?),
-        },
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => Term::LetE {
-            r#type: Box::new(shift(r#type, depth)?),
-            value: Box::new(shift(value, depth)?),
-            body: Box::new(shift(body, depth + 1)?),
-        },
-        _ => term.clone(),
-    })
-}
 /// Shared ABI for witness validation, source construction and runtime contracts.
 /// Bounds are deduplicated in the declaration, never after substitution.
 pub struct Scope {
@@ -152,10 +127,10 @@ impl Scope {
             })?;
             scope.domains.push(domain);
             for term in scope.models.values_mut() {
-                *term = shift(term, 0)?;
+                *term = crate::runtime_model::shift(term, 1, 0)?;
             }
             for (_, term) in &mut scope.evidence {
-                *term = shift(term, 0)?;
+                *term = crate::runtime_model::shift(term, 1, 0)?;
             }
             scope
                 .evidence
@@ -193,7 +168,11 @@ struct WitnessNode {
     value: Term,
 }
 pub(crate) fn shifted_by(term: &Term, count: usize) -> Result<Term> {
-    (0..count).try_fold(term.clone(), |t, _| shift(&t, 0))
+    if count == 0 {
+        return Ok(term.clone());
+    }
+    let count = u32::try_from(count).map_err(|_| "logical witness binder overflow")?;
+    crate::runtime_model::shift(term, count, 0)
 }
 impl WitnessRef {
     fn at(&self, depth: usize) -> Result<Term> {
@@ -529,6 +508,36 @@ pub fn check_create_inputs(
     env.check_in_context(&domains, validity, &required)
 }
 
+pub(crate) fn check_create_result(
+    env: &mut CheckedLogicEnv,
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+    validity: &Term,
+) -> Result<Term> {
+    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
+    let location = program
+        .generics
+        .traits
+        .iter()
+        .find(|t| t.resource)
+        .and_then(|t| t.resource_location.as_ref())
+        .ok_or("Create needs a checked Loc family")?;
+    let required = [model.clone(), witness, value.clone()]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    env.check_in_context(&domains, validity, &required)?;
+    Ok(app(
+        Term::Constant {
+            name: location.clone(),
+            levels: vec![],
+        },
+        model,
+    ))
+}
+
 /// The complete unchecked candidate type of an implementation's witness.
 /// Used by independent admission and by actual-kernel comparison requests.
 pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
@@ -579,7 +588,7 @@ pub fn checked_interface_type(
     }
 }
 
-fn check_resource_interface(env: &mut CheckedLogicEnv, t: &TraitDecl) -> Result<()> {
+fn check_resource_interface(env: &mut CheckedLogicEnv, p: &Program, t: &TraitDecl) -> Result<()> {
     if t.logical_models != ["Self"]
         || t.logical_self_snapshot
         || !t.parameters.is_empty()
@@ -596,6 +605,20 @@ fn check_resource_interface(env: &mut CheckedLogicEnv, t: &TraitDecl) -> Result<
         .ok_or("Resource declaration has no logical interface")?;
     let expected = crate::proof_kernel::resource_interface();
     let family = pi(Term::Sort { level: 1 }, Term::Sort { level: 1 });
+    if let Some(name) = &t.resource_location {
+        let definition = p
+            .logical_definitions
+            .iter()
+            .find(|definition| &definition.name == name)
+            .ok_or("missing definition of the Resource location family")?;
+        let infinite = matches!(&definition.value, Term::Lam { domain, body }
+            if **domain == (Term::Sort {level: 1})
+                && matches!(body.as_ref(), Term::Constant {name, levels}
+                    if matches!(name.as_str(), "Nat" | "Int") && levels.is_empty()));
+        if !definition.opaque_body || definition.r#type != family || !infinite {
+            return Err("invalid opaque Resource location family".into());
+        }
+    }
     let constant = |name: &str| Term::Constant {
         name: name.into(),
         levels: vec![2],
@@ -615,8 +638,11 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
                 return Err("more than one Resource interface declaration".into());
             }
             resource_seen = true;
-            check_resource_interface(env, t)?;
+            check_resource_interface(env, p, t)?;
             continue;
+        }
+        if t.resource_location.is_some() {
+            return Err("only the Resource interface can designate its location family".into());
         }
         if (!t.logical_models.is_empty() || t.logical_self_snapshot)
             && t.logical_interface.is_none()

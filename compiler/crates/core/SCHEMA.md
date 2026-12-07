@@ -34,9 +34,9 @@ resource-step cycle check. Preparation rewrites it to a checked `Step`.
 `Update` is `[token, replacement, frame_proof, token_name]`.
 `ValidateTwo` is `[first, second, disequality_proof, proof_name]`.
 Values and proofs are typed kernel terms. Their binders are the function's
-type models and logical witnesses, followed by the proof results of
-preceding `Validate` and `ValidateTwo` steps in order. `Create` issues an
-opaque location and an owned token. `Split`, `Join` and `Update` consume
+type models and logical witnesses, followed in order by the location
+values from `Create` and the proofs from `Validate` and `ValidateTwo`.
+`Create` issues an opaque `Loc<R>` and an owned token. `Split`, `Join` and `Update` consume
 their inputs and keep the location. `Update` requires evidence of validity
 preservation under every frame of the carrier. `Validate` borrows one token
 and binds a proof of its contribution's validity. `ValidateTwo` borrows two
@@ -52,7 +52,11 @@ A trait declaration may set `resource` to mark the program's `Resource`
 interface. The checker requires the single carrier model binder `Self`
 and a logical witness family convertible to the dependent layout for
 `join`, `valid`, `empty` and their five laws. Implementations still
-supply witnesses through ordinary kernel checking.
+supply witnesses through ordinary kernel checking. `resource_location`
+names the opaque type family used to bind each `Create` result. Both
+checkers require a closed `Type -> Type` family with the supported
+unbounded private representation, `Nat` or `Int`. A `Create` requires that
+family. The carrier is the same checked model as the selected witness uses.
 
 ## Retained logical model identity
 
