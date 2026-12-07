@@ -193,6 +193,22 @@ fn discard_unused_captures(body: &mut Stmt, used: &BTreeSet<String>) {
     }
 }
 
+fn record_required_captures(action: &Stmt, used: &mut BTreeSet<String>) {
+    match action {
+        Stmt::Block(steps) => {
+            for step in steps {
+                record_required_captures(step, used);
+            }
+        }
+        Stmt::TokenStep(step) => {
+            if let Some((_, TokenProof::Captured { captures, .. })) = step.required_proof() {
+                used.extend(captures.iter().cloned());
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn proof_predicate(
     parameters: &[(u32, Term)],
     witnesses: usize,
@@ -557,11 +573,8 @@ impl Body<'_, '_> {
                     );
                     self.cx.resource_snapshots.clear();
                     let mut action = action?;
-                    if let Stmt::TokenStep(step) = &mut action
-                        && let Some((_, TokenProof::Captured { captures, .. })) =
-                            step.required_proof()
-                    {
-                        self.used_captures.extend(captures.iter().cloned());
+                    if !self.bridges.inputs.is_empty() {
+                        record_required_captures(&action, &mut self.used_captures);
                     }
                     if !self.bridges.outputs.is_empty()
                         && let Stmt::TokenStep(step) = &mut action

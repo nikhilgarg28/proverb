@@ -272,6 +272,9 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("ExportValue", payload) =>
       let a ← args payload 3
       return .tokenStep (.exportValue (← a[0]!.getStr?) (← a[1]!.getNat?) (← tokenProof a[2]!))
+    | ("ImportProof", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.importProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← tokenProof a[2]!))
     | ("Split", payload) =>
       let a ← args payload 5
       return .tokenStep (.split (← a[0]!.getStr?) (← fromJson? a[1]!) (← fromJson? a[2]!)

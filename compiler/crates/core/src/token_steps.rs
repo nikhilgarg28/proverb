@@ -169,6 +169,29 @@ pub struct TokenCallResults {
     pub tokens: Vec<TokenType>,
 }
 
+/// Derive one logical formal's type at the caller's preceding arguments.
+pub fn token_call_argument_type(
+    program: &Program,
+    scope: &Scope,
+    callee: &GenericFnDecl,
+    types: &[Ty],
+    preceding: &[Term],
+    depth: usize,
+) -> Result<Term> {
+    let domain = callee
+        .definition
+        .token_contract
+        .as_ref()
+        .and_then(|contract| contract.domains.get(preceding.len()))
+        .ok_or("typed resource call has no such logical formal")?;
+    if callee.parameters.is_empty() && callee.bounds.is_empty() {
+        return substitute(preceding, domain);
+    }
+    let (mut images, _) = instance_witnesses(program, scope, callee, types, depth)?;
+    images.extend_from_slice(preceding);
+    substitute(&images, domain)
+}
+
 /// Derive result types for elaboration. Core independently checks the logical
 /// inputs and ledger transfers before admitting any result.
 pub fn token_call_results(
@@ -1039,6 +1062,16 @@ impl<'a> State<'a> {
                 self.declare(name)?;
                 self.captures.insert(name, self.domains.len() - index - 1);
             }
+            TokenStep::ImportProof(_, name, predicate) => {
+                if !cx.certified {
+                    return Err(
+                        "a resource proof import needs a checked runtime certificate".into(),
+                    );
+                }
+                let domain = self.applied_predicate(cx, predicate)?;
+                self.declare(name)?;
+                self.domains.push(domain);
+            }
             TokenStep::Update(token, value, frame, result) => {
                 let owned = self
                     .tokens
@@ -1297,8 +1330,7 @@ pub(crate) fn check_selected(
             contract,
             resource_step: decl.resource_step,
             runtime_calls: !decl.resource_step,
-            certified: contract.is_none()
-                && decl.typed_postcondition.is_some()
+            certified: decl.typed_postcondition.is_some()
                 && decl.trusted.is_none()
                 && decl.intrinsic.is_none()
                 && !decl.resource_step

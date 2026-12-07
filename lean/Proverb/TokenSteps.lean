@@ -369,6 +369,11 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
       "exported resource value does not have the requested type"
     let declared ← declare s [name]
     return {declared with captures := (name,s.domains.length - index - 1) :: s.captures}
+  | .importProof _ name predicate => do
+    unless s.certified do throw "a resource proof import needs a checked runtime certificate"
+    let goal ← appliedPredicate env p scope s predicate
+    let declared ← declare s [name]
+    return {declared with domains := s.domains ++ [goal]}
   | .update token value frame result =>
     let some owned := s.tokens.lookup token | throw "Update needs a live resource token"
     if owned.borrowed then throw "Update cannot consume a borrowed token"
@@ -513,7 +518,7 @@ def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
   unless contract.isSome || containsStep body do return
   let some checked := env | throw "token steps require the checked Resource interface and body"
   unless p.traits.any (·.resource) do throw "token steps require the checked Resource interface and body"
-  let mut entry : State := {certified := certified && contract.isNone}
+  let mut entry : State := {certified}
   if let some signature := contract then
     let witness ← LogicalWitness.scope p scope.parameters scope.bounds
     for type in signature.domains do

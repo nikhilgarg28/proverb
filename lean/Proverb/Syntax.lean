@@ -756,6 +756,7 @@ inductive TokenStep where
   | validateProof (token proof : String) (predicate : TokenProof)
   | exportProof (name : String) (evidence : ProofKernel.Term) (predicate : TokenProof)
   | exportValue (name : String) (index : Nat) (domain : TokenFamily)
+  | importProof (site name : String) (predicate : TokenProof)
   | update (token : String) (value : ProofKernel.Term) (frame : TokenInput) (result : String)
   | validateTwo (first second : String) (distinct : TokenInput) (proof : String)
   | validateTwoProof (first second : String) (distinct : TokenInput) (proof : String)
@@ -771,6 +772,7 @@ inductive TokenStep where
   deriving Repr, BEq, Inhabited
 
 def TokenStep.requiredProof : TokenStep → Option (String × TokenProof)
+  | .importProof site _ predicate => some (site,predicate)
   | .create _ _ (.required site proof) _ _ | .update _ _ (.required site proof) _
   | .validateTwo _ _ (.required site proof) _ | .validateTwoProof _ _ (.required site proof) _ _ =>
     some (site,proof)

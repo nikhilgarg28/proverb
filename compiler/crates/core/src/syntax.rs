@@ -314,6 +314,8 @@ pub enum TokenStep {
     ExportProof(String, crate::proof_kernel::Term, TokenProof),
     /// Share the exact ledger binder with the ordinary certificate.
     ExportValue(String, usize, TokenFamily),
+    /// Require a checked certificate proof and bind it in the ledger.
+    ImportProof(String, String, TokenProof),
     /// Consume an old token, checking the replacement against every frame.
     Update(String, crate::proof_kernel::Term, TokenInput, String),
     /// Borrow two tokens at one location, with proof of distinct contributions.
@@ -361,6 +363,7 @@ pub enum TokenStep {
 impl TokenStep {
     pub fn required_proof(&self) -> Option<(&str, &TokenProof)> {
         match self {
+            Self::ImportProof(site, _, predicate) => Some((site, predicate)),
             Self::Create(_, _, TokenInput::Required { required, proof }, _, _)
             | Self::Update(_, _, TokenInput::Required { required, proof }, _)
             | Self::ValidateTwo(_, _, TokenInput::Required { required, proof }, _)
