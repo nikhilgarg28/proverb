@@ -1653,6 +1653,12 @@ impl<'a> Context<'a> {
                 _ => {}
             }
         }
+        if let Some(proof) = self.first_proof_candidate(&candidates, goal, original_goal) {
+            return Some(proof);
+        }
+        // Witness projections carry the full dependent method telescope.
+        // Build them only when local facts and primitive certificates fail.
+        let first_law = candidates.len();
         for (receiver, tr, position) in &self.witness_parameters {
             let interface = &self.traits.interfaces[tr];
             let Some(inputs) = interface.inputs_at(self, receiver) else {
@@ -1676,12 +1682,10 @@ impl<'a> Context<'a> {
                 }
             }
         }
-        for candidate in &candidates {
-            if self.possible_bound_candidate(candidate, goal)
-                && let Some(proof) = self.convert(candidate.clone(), original_goal)
-            {
-                return Some(proof);
-            }
+        if let Some(proof) =
+            self.first_proof_candidate(&candidates[first_law..], goal, original_goal)
+        {
+            return Some(proof);
         }
         if let Some(proof) = self.proof_from_facts(original_goal, &candidates) {
             return Some(proof);
@@ -1698,6 +1702,21 @@ impl<'a> Context<'a> {
         let left = self.comparison_form(left)?;
         let right = self.comparison_form(right)?;
         self.convert(search::numeral_order(&left, &right)?, original_goal)
+    }
+
+    fn first_proof_candidate(
+        &mut self,
+        candidates: &[Term],
+        goal: &Term,
+        original: &Term,
+    ) -> Option<Term> {
+        candidates.iter().find_map(|candidate| {
+            if self.possible_bound_candidate(candidate, goal) {
+                self.convert(candidate.clone(), original)
+            } else {
+                None
+            }
+        })
     }
 }
 
