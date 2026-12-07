@@ -62,8 +62,14 @@ impl Context<'_> {
         let [segment] = segments.as_slice() else {
             return None;
         };
-        let token = segment.child(K::Ident)?;
-        if let Some(Def::Item(id)) = resolved_at(self.resolved, self.file, token.index())
+        let token = segment
+            .child(K::Ident)
+            .or_else(|| segment.child(K::SelfUpper))?;
+        let definition = resolved_at(self.resolved, self.file, token.index());
+        if definition == Some(Def::SelfType) {
+            return self.traits.receiver(self, annotation).ok();
+        }
+        if let Some(Def::Item(id)) = definition
             && self
                 .checked
                 .sigs
@@ -73,7 +79,7 @@ impl Context<'_> {
         {
             return self.traits.receiver(self, annotation).ok();
         }
-        if !matches!(resolved_at(self.resolved, self.file, token.index()),
+        if !matches!(definition,
             Some(Def::Planned(i)) if proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf")
         {
             return None;

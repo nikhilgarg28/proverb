@@ -1,0 +1,26 @@
+use std::perm::Fungible;
+
+#[derive(Logical, Copy)]
+enum Marker { Only }
+
+impl Fungible for Marker {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        match a { Marker::Only => match b { Marker::Only => _ } }
+    }
+}
+
+logic fn compare<T: Logical + Copy + Fungible>(a: &T, b: &T)
+    -> @(snap!(a) === snap!(b))
+{
+    T::same(&a, &b)
+}
+
+logic fn witness(m: Marker) -> @(m === m) {
+    let known = <Marker as Fungible>::same(&m, &m);
+    compare<Marker>(&m, &m)
+}
+
+fn main() -> u32 {
+    prove(Marker::Only === Marker::Only) by witness(Marker::Only);
+    42
+}

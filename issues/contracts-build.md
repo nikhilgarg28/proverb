@@ -364,3 +364,25 @@ passed. Matched elaboration instruction counts changed by -0.242%
 to +0.003% across six controls against `a6304e3f`. The passing
 stateful fixture uses 1.47 billion instructions. The base reports four
 diagnostics for that fixture.
+
+### 2026-12-07, checked Fungible evidence for pure logical data
+
+The library declares `Fungible::same` with two shared inputs and a
+proof of equality of their snapshots. For Copy logical data the usual
+checked logical witness handles both concrete calls and explicitly
+pure generic calls. The source rejects the wrong borrow mode and
+rejects an implementation that claims distinct enum values equal.
+An abstract bound without purity evidence cannot supply a pure proof.
+Stateful permission implementations and general contract admission
+still need the erased resource witness path.
+
+Lean checks independently written unit and distinct-Boolean witnesses.
+Source and exact emitted Core check at both widths and run in Lean.
+C, Cranelift and LLVM return 42 in both profiles on the 64-bit host.
+Lean passed 1,292 fixed cases and 20,000 generated programs. Core
+comparison, Clippy and targeted Rust regressions passed.
+
+Eight matched resolution, typing and elaboration workloads changed
+by -0.296% to +0.262% in instructions against `f4e3185f`.
+The new fixture elaborates in 226.7 million instructions. The base
+reports an unresolved `Fungible` import.

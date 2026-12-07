@@ -283,7 +283,41 @@ private def genericWitnessTests : List Test := [
       {d with bounds := [truth (wrapped (wrapped (.param "T")))]} else d}}
 ]
 
-def tests : List Test := genericWitnessTests ++ [
+private def pureFungible (unit : Bool) : Program :=
+  let model : LTerm := if unit then .constant "PUnit" [1] else .constant "Bool" []
+  let equal : LTerm :=
+    .app (.app (.app (.constant "Eq" [1]) (.bound 2)) (.bound 1)) (.bound 0)
+  let packed (law : LTerm) : LTerm :=
+    .app (.app (.constant "PSigma" [0,1]) law) (.lam law (.constant "PUnit" [1]))
+  let family : LTerm := .lam (.sort 1) (packed (.pi (.bound 0) (.pi (.bound 1) equal)))
+  let reflexive : LTerm := .app (.app (.constant "Eq.refl" [1]) model) (.bound 1)
+  let unitValue : LTerm := .constant "PUnit.unit" [1]
+  let eq (a b : LTerm) : LTerm :=
+    .app (.app (.app (.constant "Eq" [1]) model) a) b
+  let recUnit (motive base value : LTerm) : LTerm :=
+    .app (.app (.app (.constant "PUnit.rec" [0, 1]) motive) base) value
+  let compare := recUnit (.lam model (eq (.bound 0) (.bound 1)))
+    (recUnit (.lam model (eq unitValue (.bound 0)))
+      (.app (.app (.constant "Eq.refl" [1]) model) unitValue) (.bound 0))
+    (.bound 1)
+  let proof : LTerm := .lam model (.lam model (if unit then compare else reflexive))
+  let law : LTerm := .pi model (.pi model (eq (.bound 1) (.bound 0)))
+  let witness : LTerm := .app (.app (.app (.app (.constant "PSigma.mk" [0,1]) law)
+    (.lam law (.constant "PUnit" [1]))) proof) unitValue
+  let receiver : Ty := if unit then .unit else .bool
+  let application : TraitApplication := {name := "Fungible", receiver}
+  let implementation : ImplDecl := {name := "checked same", application, logicalWitness := some witness}
+  {traits := [{name := "Fungible", logicalModels := ["Self"], logicalInterface := some family}],
+    impls := [implementation],
+    fns := [main]}
+
+def pureFungibleCases : List Test :=
+  [{name := "a pure Fungible witness proves equality of all unit snapshots",
+    rule := "perm.fungible", accept := true, prog := pureFungible true, run := some (.returned "42")},
+   {name := "distinct boolean snapshots cannot constitute a Fungible witness by reflexivity",
+    rule := "perm.fungible", accept := false, prog := pureFungible false}]
+
+def tests : List Test := genericWitnessTests ++ pureFungibleCases ++ [
   {name := "a record snapshot witness preserves nested field ranges",rule := "core.check.generic-logic",accept := true,
     prog := recordSnapshot 8 8,run := some (.returned "42")},
   {name := "a record snapshot cannot substitute a wider nested field",rule := "core.check.generic-logic",accept := false,
