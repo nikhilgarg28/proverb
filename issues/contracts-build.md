@@ -148,3 +148,26 @@ Matched instruction counts changed by +0.105% in parsing and -0.019%
 in resolution. Eight matched elaboration workloads were within 0.012%
 of the base. The new sparse-name fixture uses 1.07 billion elaboration
 instructions. The previous compiler reports diagnostics for that source.
+
+### 2026-12-07, unit snapshots of borrowed primitive tokens
+
+An erased resource helper can read the unit snapshot of a shared
+primitive token parameter. The logical type and value `()` translate
+to the kernel's unit type and inhabitant. A proof of snapshot equality
+can return from the helper and satisfy another checked resource call.
+The ledger still checks both shared arguments. A moved token cannot
+supply a snapshot, and a false disequality fails proof checking.
+
+Lean independently checks the unit proof and rejects the model call
+that borrows a consumed token. Removing the model's split consumption
+admits that case. The source checks and its emitted Core runs in Lean
+at both widths. The six native backend and profile combinations return
+42 on the 64-bit host. This covers shared primitive formals of erased
+helpers. General record snapshots and the `Fungible` witness remain
+open.
+
+Lean passed 1,274 fixed cases and 20,000 generated programs. The Core
+comparison found zero disagreements. Four matched elaboration workloads
+were within 0.003% in instruction count against `9ffcb27b`. The new
+fixture uses 1.30 billion instructions. The base reports two
+unsupported-snapshot diagnostics before checking those contracts.

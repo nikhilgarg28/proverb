@@ -1289,6 +1289,34 @@ fn erased_token_helpers_select_and_return_primitive_permissions() {
 }
 
 #[test]
+fn an_erased_helper_can_compare_shared_primitive_token_snapshots() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-unit-snapshot.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let mut moved = source.replace(
+        "    let equality = snapshots_agree<Piece, key>(&token, &token);",
+        "    let spent = spend<key>(0) # (token);\n    let equality = snapshots_agree<Piece, key>(&token, &token);",
+    );
+    assert_ne!(moved, source);
+    moved.push_str("\nfn spend<k: Loc<Piece>>(value: u32) -> u32 needs(Token<Piece>(k, Piece::empty())) { value }\n");
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("uses a token after transferring it"),
+        "{diagnostics}"
+    );
+
+    let false_snapshot = source.replacen("-> @(snap!(a) === ())", "-> @(snap!(a) !== ())", 1);
+    assert_ne!(false_snapshot, source);
+    let (_, diagnostics) = elaborate(&false_snapshot);
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+}
+
+#[test]
 fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

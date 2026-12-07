@@ -10,6 +10,7 @@ fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Targe
 
 enum SnapshotSource {
     LogicalValue,
+    SharedPrimitiveToken,
     Runtime(Receiver),
 }
 
@@ -173,7 +174,12 @@ impl Context<'_> {
 
     fn snapshot_source(&self, place: Node<'_>) -> Result<SnapshotSource> {
         if capture_form(self.resolved, self.file, place) == Some("final") {
-            return self.snapshot_source(final_operand(place)?);
+            return match self.snapshot_source(final_operand(place)?)? {
+                SnapshotSource::SharedPrimitiveToken => {
+                    Err(unsupported(place, "a final snapshot of a shared token"))
+                }
+                source => Ok(source),
+            };
         }
         match place.kind() {
             K::ParenExpr => return self.snapshot_source(one(place)?),
@@ -226,6 +232,14 @@ impl Context<'_> {
         let receiver = if local.kind == proverb_resolve::LocalKind::Result {
             Receiver::from_type(self.checked, scope.ret, &scope.generics)
         } else if let Some(param) = scope.params.iter().find(|p| p.decl == local.decl) {
+            if scope.resource_step
+                && param.mode == proverb_types::Mode::Shr
+                && resource::token(self.checked, param.ty)
+            {
+                // The typed ledger keeps the shared parameter live throughout
+                // the step. A primitive token's snapshot carries only unit.
+                return Ok(SnapshotSource::SharedPrimitiveToken);
+            }
             if scope.logic
                 && self
                     .resolved
@@ -265,6 +279,7 @@ impl Context<'_> {
         let place = one(at)?;
         let receiver = match self.snapshot_source(place)? {
             SnapshotSource::LogicalValue => return self.expr(place),
+            SnapshotSource::SharedPrimitiveToken => return Ok(cu("PUnit.unit", vec![1])),
             SnapshotSource::Runtime(receiver) => receiver,
         };
         let ty = self

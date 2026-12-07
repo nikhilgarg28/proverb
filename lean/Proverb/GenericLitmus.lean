@@ -1185,6 +1185,36 @@ def erasedTokenContractCases : List Test :=
       name, rule := "fn.contract.return", accept := !reuse,
       run := if reuse then none else some (.returned "42"), prog := erasedTokenContract reuse }
 
+private def primitivePermissionSnapshot (consume : Bool) : Program := Id.run do
+  let base := tokenStepProgram .accept
+  let [main] := base.fns | panic! "expected one entry"
+  let some (.seq creation _) := main.body | panic! "expected a creation"
+  let .tokenStep (.create carrier contribution _ _ token) := creation | panic! "expected a creation"
+  let .ok (_, _, location) := LogicalWitness.tokenDomains base {} [] carrier
+    | panic! "expected a location type"
+  let ty : TokenType := {carrier, contribution, location := .bound 0}
+  let unit : LT := .constant "PUnit" [1]
+  let equality : LT := .app (.app (.app (.constant "Eq" [1]) unit) unitPiece) unitPiece
+  let proof : LT := .app (.app (.constant "Eq.refl" [1]) unit) unitPiece
+  let same : FnDecl := {
+    name := "same snapshots", resourceStep := true,
+    tokenContract := some {
+      domains := [location],
+      needs := [{name := "first", mode := .shr, ty}, {name := "second", mode := .shr, ty}],
+      results := [equality], gives := [] },
+    body := some (.tokenStep (.return_ [proof] [])) }
+  let split := Stmt.tokenStep (.split token contribution contribution "left" "right")
+  let run := Stmt.tokenStep (.call same.name [.bound 0] [.shr token, .shr token] ["equality"])
+  let main := {main with body := some (blk ([creation] ++
+    (if consume then [split] else []) ++ [run, .ret (.nat 42) []]))}
+  return {base with fns := [main, same]}
+
+def primitivePermissionSnapshotCases : List Test :=
+  [(false, "two shared reads of a primitive token have the unit snapshot"),
+    (true, "a unit snapshot proof cannot borrow a consumed token")].map fun (consume, name) => {
+      name, rule := "types.logical.snapshot.perm", accept := !consume,
+      run := if consume then none else some (.returned "42"), prog := primitivePermissionSnapshot consume }
+
 private def erasedTokenWrapperCases (number := 42) : List Test := Id.run do
   let base := tokenStepProgram .accept
   let [entry] := base.fns | panic! "expected one entry"
@@ -2661,7 +2691,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
