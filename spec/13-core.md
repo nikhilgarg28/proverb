@@ -186,14 +186,14 @@ static mut X: T = t;
 ```
 
 r[core.syntax.none]
-The core has no methods, no trait values, no operators with implicit
+The core has no methods, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no
 implicit search for permissions, and no assignment to an initialized place.
 It knows no lifetime, reference or lending, and no `assert`: those are
 declarations of `std` ([life.rules](10-lifetimes.md), [ops.assert](06-operations.md)),
 checked against their contracts as any function is.
 
-*Proposed revision under RFC 0012, not accepted:* the core has trait value
+The core has trait value
 types, as an existential type with an introduction and a statement that
 eliminates it by binding type variables for a block
 ([gen.any.type](23-trait-values.md)); it has no other trait values.
