@@ -1322,3 +1322,21 @@ check for token callees admits the false-guarantee case.
 Across three matched controls against `0ef57cad`, instruction counts
 changed by -0.006% to +0.005%. The mixed source fixture elaborates
 in 1.73 billion instructions. The base reports 3 diagnostics for it.
+
+### 2026-12-07, source proofs inside calls with owned token records
+
+When a typed runtime function takes an owned token record, elaboration
+places ledger initialization before the source body. The certificate now
+visits proof statements and match binders at their original source
+positions within that body. The regression proves a local's value after
+an assignment. Changing the assignment invalidates the proof at the
+written expression.
+
+The focused Rust regression and Clippy pass. Lean separately accepts the
+emitted Core. The valid source checks at both target widths and returns
+42 on C, Cranelift and LLVM in development and release. The base compiler
+rejects the valid source.
+
+Across three matched controls against `821c9679`, instruction counts
+changed by -0.039% to +0.065%. The new fixture elaborates in
+1.68 billion instructions and the base reports one diagnostic for it.

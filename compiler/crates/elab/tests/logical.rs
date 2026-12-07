@@ -739,6 +739,36 @@ fn runtime_token_helpers_check_data_requirements_and_guarantees() {
 }
 
 #[test]
+fn owned_token_record_storage_preserves_source_proof_boundaries() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime-contracts.prvb"),
+    );
+    let owned = source
+        .replace("record: &Wrapped<R>", "record: Wrapped<R>")
+        .replace(
+            "    let held = &record.owned;\n    let valid = Token<R>::validate(&held);",
+            "    let mut stored = false;\n    stored = true;\n    \
+             let actual = prove(model!(stored) === true);\n    let data = unpack<R>(record);",
+        )
+        .replace(
+            "known<Piece>(&wrapped, result);\n    let consumed = unpack<Piece>(wrapped);",
+            "known<Piece>(wrapped, result);",
+        );
+    let (checked, diagnostics) = elaborate(&owned);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let stale = owned.replace("stored = true;", "stored = false;");
+    assert_ne!(stale, owned);
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("model!(stored) === true") && diagnostics.contains("cannot"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_source_checks_resource_calls_before_erasure() {
     use proverb_core::{Stmt, TokenStep};
 

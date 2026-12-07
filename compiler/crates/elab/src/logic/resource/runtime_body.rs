@@ -103,7 +103,7 @@ pub(super) fn lower(
     body: &mut Stmt,
     bridges: &ProofBridges,
     entry: Option<&Header>,
-) -> Result<()> {
+) -> Result<usize> {
     if let Some(entry) = entry {
         cx.parameters.clone_from(&entry.parameters);
         cx.witness_parameters.clone_from(&entry.witness_parameters);
@@ -144,11 +144,12 @@ pub(super) fn lower(
     if !bridges.is_empty() && sites.iter().any(|site| !site.snapshots.is_empty()) {
         discard_unused_captures(body, &lowering.used_captures);
     }
-    if !parameter_storage.is_empty() {
+    let prefix = parameter_storage.len();
+    if prefix != 0 {
         parameter_storage.push(std::mem::replace(body, Stmt::Skip));
         *body = Stmt::Block(parameter_storage);
     }
-    Ok(())
+    Ok(prefix)
 }
 
 struct Body<'a, 'source> {

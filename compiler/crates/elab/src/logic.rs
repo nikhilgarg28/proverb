@@ -2384,11 +2384,14 @@ pub(crate) fn elaborate(
                                 body,
                                 &requested,
                             );
-                            preparation = prepared.map(|contract| core.token_contract = contract);
-                            if preparation.is_ok() {
-                                resource_proof_sites =
-                                    requested.attach_input_sites(body, proof_sites.get(&fid));
-                            }
+                            preparation = prepared.map(|prepared| {
+                                core.token_contract = prepared.token_contract;
+                                resource_proof_sites = requested.attach_input_sites(
+                                    body,
+                                    proof_sites.get(&fid),
+                                    prepared.parameter_prefix,
+                                );
+                            });
                             let sources = std::mem::take(&mut cx.resource_proof_sources);
                             cx = Context::new(
                                 resolved,
