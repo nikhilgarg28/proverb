@@ -29,8 +29,12 @@ Free runtime functions can call these operations in statements and
 bindings inside blocks, branches, matches and loops. The logical inputs
 must be available at the call. Implicit proof search uses facts from the
 current source scope, and continuing paths must agree on live tokens.
-Runtime snapshots, typed runtime proof certificates and token ports on
-runtime signatures remain outside this fragment.
+The same function can capture runtime snapshots and prove ordinary typed
+obligations. A token action leaves the runtime model unchanged and the
+resource ledger still checks it at that point in control flow. Passing a
+runtime snapshot to a resource action, using a resource-produced proof
+in a runtime certificate, and token ports on runtime signatures remain
+outside this fragment.
 
 ## Input and output
 

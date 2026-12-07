@@ -414,7 +414,9 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
         ((name,ty)::types) ((name,none)::locals) inputs post (.assign (.loc name) call :: rest)
   match code with
   | [] => .error "typed postcondition: the body does not return a value"
-  | .skip :: rest => body holds finalNames p context models evidence types locals inputs post rest
+  -- Token actions have their own ledger check. They leave runtime models alone.
+  | .skip :: rest | .tokenStep _ :: rest =>
+    body holds finalNames p context models evidence types locals inputs post rest
   | .seq a b :: rest => body holds finalNames p context models evidence types locals inputs post (a::b::rest) edit
   | .var x t :: rest => do
     let _ ← modelType p models t
@@ -853,7 +855,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         pure (.assign (.loc name) call,
           {s with sharedHolds := name::s.sharedHolds, locals := {name,ty,value := none}::s.locals})
     let next ← match code with
-      | .skip => after s post
+      | .skip | .tokenStep _ => after s post
       | .var x ty => do
         discard <| modelType p s.models ty
         if (s.locals.find? (·.name == x)).isSome then throw "proof-site plan: duplicate local"

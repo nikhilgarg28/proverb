@@ -288,7 +288,7 @@ impl Engine<'_> {
                     .into();
                     continue;
                 }
-                Stmt::Skip => {
+                Stmt::Skip | Stmt::TokenStep(_) => {
                     pending = after.into();
                     continue;
                 }

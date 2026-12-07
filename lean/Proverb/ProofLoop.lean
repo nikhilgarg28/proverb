@@ -136,7 +136,7 @@ private def valueEffects : RVal → Except String (List String)
 
 mutual
 private def effects : Stmt → Except String Effects
-  | .skip | .var _ _ => pure [(.normal,[])]
+  | .skip | .tokenStep _ | .var _ _ => pure [(.normal,[])]
   | .assign (.loc name) value => return [(.normal,name :: (← valueEffects value))]
   | .drop (.loc name) | .end_ name | .release name => pure [(.normal,[name])]
   | .eliminateFalse | .ret _ _ => pure [(.returned,[])]
@@ -411,7 +411,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     (frames : List Frame) : List Stmt → Except String Term
   | [] => throw "proof loop: a path does not return or jump"
   | .seq a b :: rest => body program context state inputs post frames (a::b::rest)
-  | .skip :: rest => body program context state inputs post frames rest
+  | .skip :: rest | .tokenStep _ :: rest => body program context state inputs post frames rest
   | .var name ty :: rest => do
     discard <| model state.models ty program
     if state.types.lookup name |>.isSome then throw "proof loop: duplicate local"

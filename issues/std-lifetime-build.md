@@ -652,3 +652,16 @@ A primitive can use the most recent visible proof directly when its
 type matches the required proposition. The emitted Core still checks
 that proof against the resource witness. The source regression checks
 that this lookup cannot use a proof from a closed block.
+
+### 2026-12-07, runtime proof certificates alongside token actions
+
+A free runtime function can capture a value, perform checked token
+operations, and prove facts about the captured version. The runtime
+certificate follows the actual runtime statements and the resource
+ledger checks every token operation at its original position. Both
+checks still run on the emitted Core. The source regression rejects a
+proof about the overwritten value and use of a transferred token.
+
+The two proof contexts are still separate. Passing runtime snapshots
+to token operations, using token results as ordinary proof evidence,
+and exposing token ports on runtime signatures remain open.

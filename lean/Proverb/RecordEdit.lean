@@ -108,7 +108,7 @@ private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
     (fieldTy : Place → Except String Ty)
     (outside : Operand → Except String LTerm) : Except String (Option OpenRecord × List Change) := do
   match s with
-  | .skip => return (some r,[])
+  | .skip | .tokenStep _ => return (some r,[])
   | .var x ty =>
     if declared x then throw "duplicate local inside open record edit"
     return (some r,[.declare x ty])
@@ -167,7 +167,7 @@ def extractionState (edit : Option OpenRecord) (s : Stmt) : Option OpenRecord :=
   edit.bind fun r =>
     if !r.destructured then some r else
       match s with
-      | .seq .. | .skip | .var .. => some r
+      | .seq .. | .skip | .tokenStep _ | .var .. => some r
       | .assign (.loc _) (.use (.copy (.field x _)))
       | .assign (.loc _) (.use (.move (.field x _))) =>
         if x == r.parent then some r else none

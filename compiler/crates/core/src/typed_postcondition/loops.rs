@@ -69,7 +69,7 @@ fn consumed(operand: &Operand, writes: &mut BTreeSet<String>) -> Result<()> {
 fn effects(code: &Stmt) -> Result<Effects> {
     let mut writes = BTreeSet::new();
     match code {
-        Stmt::Skip | Stmt::Var(..) => {}
+        Stmt::Skip | Stmt::TokenStep(_) | Stmt::Var(..) => {}
         Stmt::Assign(Place::Loc(name), value) => {
             writes.insert(name.clone());
             match value {
@@ -442,7 +442,7 @@ fn walk<'a>(
                 }
                 continue;
             }
-            Stmt::Skip => {}
+            Stmt::Skip | Stmt::TokenStep(_) => {}
             Stmt::Var(name, ty) => {
                 d.declarations.model(&d.models, ty)?;
                 if state.locals.contains_key(name) {
