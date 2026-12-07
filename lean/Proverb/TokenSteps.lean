@@ -15,7 +15,7 @@ private structure State where
   locations : Array Ty := #[]
   tokens : List (String × Owned) := []
   names : List String := []
-  proofs : List ProofKernel.Term := []
+  domains : List ProofKernel.Term := []
 
 private def declare (s : State) (names : List String) : Except String State := do
   let names := names ++ s.names
@@ -23,10 +23,10 @@ private def declare (s : State) (names : List String) : Except String State := d
   return {s with names}
 
 private def valueIn (s : State) (owned : Owned) : ProofKernel.Term :=
-  LogicalWitness.liftTerm (s.proofs.length - owned.depth) owned.value
+  LogicalWitness.liftTerm (s.domains.length - owned.depth) owned.value
 
 private def bindToken (s : State) (token : String) (location : Nat) (value : ProofKernel.Term) : State :=
-  {s with tokens := (token, {location,value,depth := s.proofs.length}) :: s.tokens}
+  {s with tokens := (token, {location,value,depth := s.domains.length}) :: s.tokens}
 
 private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKernel.Term)
     (term goal : ProofKernel.Term) : Except String Unit :=
@@ -41,13 +41,14 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
   match operation with
   | .create carrier value validity location token =>
     let s ← declare s [location,token]
-    let (domains,required) ← LogicalWitness.createRequirement p scope s.proofs carrier value
+    let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value
     prove env p domains validity required
-    return bindToken {s with locations := s.locations.push carrier} token s.locations.size value
+    let result := bindToken {s with locations := s.locations.push carrier} token s.locations.size value
+    return {result with domains := s.domains ++ [locType]}
   | .split token left right first second =>
     let some owned := s.tokens.lookup token | throw "Split needs a live resource token"
     let some carrier := s.locations[owned.location]? | throw "invalid resource location"
-    let (domains,model,joined) ← LogicalWitness.joinedContribution p scope s.proofs carrier left right
+    let (domains,model,joined) ← LogicalWitness.joinedContribution p scope s.domains carrier left right
     let current := valueIn s owned
     let eq := [model,current,joined].foldl ProofKernel.Term.app (.constant "Eq" [1])
     let refl := [model,current].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
@@ -61,7 +62,7 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let some b := s.tokens.lookup second | throw "Join needs two owned resource tokens"
     unless a.location == b.location do throw "Join needs tokens of the same location"
     let some carrier := s.locations[a.location]? | throw "invalid resource location"
-    let (_,_,joined) ← LogicalWitness.joinedContribution p scope s.proofs carrier (valueIn s a) (valueIn s b)
+    let (_,_,joined) ← LogicalWitness.joinedContribution p scope s.domains carrier (valueIn s a) (valueIn s b)
     let s ← declare s [token]
     let s := {s with tokens := s.tokens.filter (fun (name,_) => name != first && name != second)}
     return bindToken s token a.location joined
@@ -70,12 +71,12 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let some carrier := s.locations[owned.location]? | throw "invalid resource location"
     let s ← declare s [proof]
     let value := valueIn s owned
-    let (_,required) ← LogicalWitness.createRequirement p scope s.proofs carrier value
-    return {s with proofs := s.proofs ++ [required]}
+    let (_,required) ← LogicalWitness.createRequirement p scope s.domains carrier value
+    return {s with domains := s.domains ++ [required]}
   | .update token value frame result =>
     let some owned := s.tokens.lookup token | throw "Update needs a live resource token"
     let some carrier := s.locations[owned.location]? | throw "invalid resource location"
-    let (domains, required) ← LogicalWitness.updateRequirement p scope s.proofs carrier (valueIn s owned) value
+    let (domains, required) ← LogicalWitness.updateRequirement p scope s.domains carrier (valueIn s owned) value
     prove env p domains frame required
     let s ← declare s [result]
     let s := {s with tokens := s.tokens.filter (·.1 != token)}
@@ -85,10 +86,10 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let some b := s.tokens.lookup second | throw "Validate-two needs two live resource tokens"
     unless a.location == b.location do throw "Validate-two needs tokens of the same location"
     let some carrier := s.locations[a.location]? | throw "invalid resource location"
-    let (domains, required, conclusion) ← LogicalWitness.borrowedValidation p scope s.proofs carrier (valueIn s a) (valueIn s b)
+    let (domains, required, conclusion) ← LogicalWitness.borrowedValidation p scope s.domains carrier (valueIn s a) (valueIn s b)
     prove env p domains distinct required
     let s ← declare s [proof]
-    return {s with proofs := s.proofs ++ [conclusion]}
+    return {s with domains := s.domains ++ [conclusion]}
 
 /-- Leaving a control-flow region forgets its local proofs, locations and
 affine tokens. An inherited token is immutable while live, and declaring a

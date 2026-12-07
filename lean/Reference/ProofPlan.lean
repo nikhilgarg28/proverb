@@ -311,11 +311,12 @@ private def associatedDecl (j : Json) : Except String AssociatedDecl := do
     discard := ← (field j "discard" (.bool true)).getBool?
     bounds := ← items application j "bounds"}
 private def traitDecl (j : Json) : Except String TraitDecl := do
-  fields j ["name","resource","logical_interface","logical_models","logical_self_snapshot","parameters","indices","bounds","associated","members"]
+  fields j ["name","resource","resource_location","logical_interface","logical_models","logical_self_snapshot","parameters","indices","bounds","associated","members"]
   return {
     name := ← (← j.getObjVal? "name").getStr?
     resource := ← (field j "resource" (.bool false)).getBool?
     logicalInterface := ← optional (fromJson? (α := ProofKernel.Term)) (field j "logical_interface")
+    resourceLocation := ← optional Json.getStr? (field j "resource_location")
     logicalModels := ← items Json.getStr? j "logical_models"
     logicalSelfSnapshot := ← (field j "logical_self_snapshot" (.bool false)).getBool?
     parameters := ← items typeParameter j "parameters"
