@@ -15,6 +15,7 @@ not be total.
 import Reference.Resolve
 import Reference.Check
 import Reference.ContractLookup
+import Reference.DependentRewrite
 import Reference.Unfolding
 import Reference.Organization.Checks
 import Reference.Organization.Compare

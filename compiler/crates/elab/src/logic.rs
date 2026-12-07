@@ -1525,6 +1525,9 @@ impl<'a> Context<'a> {
         }
     }
     fn proof(&mut self, original_goal: &Term) -> Option<Term> {
+        if let Some(proof) = self.rewrite_snapshot_proof(original_goal) {
+            return Some(proof);
+        }
         if let Some(proof) = self.proof_base(original_goal) {
             return Some(proof);
         }

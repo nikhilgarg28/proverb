@@ -2586,6 +2586,27 @@ fn an_erased_record_snapshot_keeps_checked_logical_fields() {
 }
 
 #[test]
+fn a_snapshot_rewrite_keeps_dependent_proof_fields_well_typed() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-snapshot.prvb"),
+    );
+    let source = source
+        .replace("snap!(value) === snap!(value)", "snap!(value) === snap!(other)")
+        .replace(
+            "    _\n}\n\nfn main()",
+            "    rewrite value.count => 42 using value.evidence;\n    rewrite other.count => 42 using other.evidence;\n    _\n}\n\nfn main()",
+        );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let source = source.replace("other.count => 42", "other.count => 43");
+    let (_, diagnostics) = elaborate(&source);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
 fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

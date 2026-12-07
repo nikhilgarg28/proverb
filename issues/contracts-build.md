@@ -617,3 +617,33 @@ and −0.177% in elaboration instructions. The typed unit fixture took
 fixture checks two extra borrows and a final-value equality. Explicit
 lists mixing unit and proofs, normalized associated unit inputs, and
 unit inputs to erased resource calls remain open.
+
+### 2026-12-07, dependent proof fields in snapshot equality
+
+An erased resource helper can prove equality of two borrowed record
+snapshots after rewriting their state fields with checked evidence. A
+proof field indexed by a changed state is generalized in the rewritten
+goal. The elaborator checks the reflexive certificate there, then
+transports it back with the original field witnesses and the explicit
+equations. Nominal record identity and location indices remain in the
+snapshot type.
+
+The independent Lean reference checks the transport and rejects an
+attempt to omit a needed equation. The Rust case compares two formal
+record borrows carrying dependent evidence and rejects a rewrite
+whose proof establishes a different value. Disabling the new proof
+path made that case fail. Lean accepts the exact emitted Core and
+returns 42 at both pointer widths. All six native backend and
+profile combinations return 42 with the same object instructions as
+the reflexive version. Workspace checking, Clippy, the rewrite tests
+and all 1,310 fixed and sampled generated Core comparisons passed.
+
+This provides checked proof transport for resource-backed laws;
+dispatch and validation of resource-backed trait witnesses remain
+separate work.
+
+The unchanged 800-function control used 0.176% fewer elaboration
+instructions and the unchanged reflexive resource fixture used 0.023%
+more. The fixture with two dependent rewrites used 1.411 billion
+instructions and a median 253.695 ms, compared with 1.368 billion and
+246.294 ms for the reflexive version on the preceding compiler.

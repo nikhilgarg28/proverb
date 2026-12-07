@@ -134,9 +134,25 @@ impl Rewrite {
     /// a result of the opened type back to its original opaque type. Its base
     /// case is identity; no equality is assumed by the transport builder.
     fn fold(&self, goal: &Term, proof: Term, sort: u32) -> Term {
+        self.fold_generalized(goal, goal, &[], proof, sort)
+    }
+
+    fn fold_generalized(
+        &self,
+        goal: &Term,
+        generalized: &Term,
+        arguments: &[Term],
+        proof: Term,
+        sort: u32,
+    ) -> Term {
         let variable = Term::Bound { index: 1 };
         let original = shifted(goal, 2, 0);
-        let changed = replace(&original, &shifted(&self.left, 2, 0), &variable, 0);
+        let changed = replace(
+            &shifted(generalized, 2, 0),
+            &shifted(&self.left, 2, 0),
+            &variable,
+            0,
+        );
         let motive = lam(
             self.ty.clone(),
             lam(
@@ -156,7 +172,13 @@ impl Rewrite {
                     self.ty.clone(),
                     self.left.clone(),
                     motive,
-                    lam(goal.clone(), Term::Bound { index: 0 }),
+                    lam(
+                        generalized.clone(),
+                        apps(
+                            Term::Bound { index: 0 },
+                            arguments.iter().map(|term| shifted(term, 1, 0)),
+                        ),
+                    ),
                     self.right.clone(),
                     self.equation.clone(),
                 ],
@@ -194,6 +216,24 @@ impl Rewrite {
             ],
         )
     }
+}
+
+fn generalize_proofs(goal: &Term, proofs: &[(Term, Term)]) -> Term {
+    let bind = |term: &Term, count: usize| {
+        let mut body = shifted(term, count as u32, 0);
+        for (position, (proof, _)) in proofs.iter().take(count).enumerate() {
+            let variable = Term::Bound {
+                index: (count - 1 - position) as u32,
+            };
+            body = replace(&body, &shifted(proof, count as u32, 0), &variable, 0);
+        }
+        body
+    };
+    let mut result = bind(goal, proofs.len());
+    for (position, (_, proposition)) in proofs.iter().enumerate().rev() {
+        result = pi(bind(proposition, position), result);
+    }
+    result
 }
 
 impl Context<'_> {
@@ -516,6 +556,101 @@ impl Context<'_> {
                 .then(|| self.proof_rewritten_with_join(goal, true))
                 .flatten()
         })
+    }
+
+    /// An exact source rewrite of a snapshot field may change the type of
+    /// a proof stored beside it. Generalize that proof while changing the
+    /// field, then reapply the original witness in the reflexive case.
+    pub(super) fn rewrite_snapshot_proof(&mut self, goal: &Term) -> Option<Term> {
+        if self.rewrites.is_empty() {
+            return None;
+        }
+        let (head, arguments) = search::spine(goal);
+        let [model, left, right] = arguments.as_slice() else {
+            return None;
+        };
+        if !matches!(head, Term::Constant { name, .. } if name == "Eq")
+            || left == right
+            || !matches!(search::spine(model).0, Term::Constant { name, .. } if name == "PSigma")
+        {
+            return None;
+        }
+        let mut rewritten = self.comparison_form(goal)?;
+        let visible = self.visible_proof_parameters();
+        let mut steps = Vec::new();
+        for entry in self.rewrites.clone() {
+            let rule = entry.lift(self.parameters.len());
+            let replaced = replace(&rewritten, &rule.left, &rule.right, 0);
+            if replaced == rewritten {
+                continue;
+            }
+            let mut proofs = Vec::<(Term, Term)>::new();
+            for position in 0..self.parameters.len() {
+                let index = (self.parameters.len() - 1 - position) as u32;
+                let local = Term::Bound { index };
+                if !visible.contains(&local) || !contains(&rewritten, &local, 0) {
+                    continue;
+                }
+                let proposition =
+                    self.comparison_form(&shifted(&self.parameters[position].1, index + 1, 0))?;
+                if (contains(&proposition, &rule.left, 0)
+                    || proofs
+                        .iter()
+                        .any(|(other, _)| contains(&proposition, other, 0)))
+                    && self.check(proposition.clone(), Term::Sort { level: 0 })
+                {
+                    proofs.push((local, proposition));
+                }
+            }
+            let (generalized, arguments, next) = if proofs.is_empty() {
+                (rewritten.clone(), Vec::new(), replaced)
+            } else {
+                let generalized = generalize_proofs(&rewritten, &proofs);
+                let next = replace(&generalized, &rule.left, &rule.right, 0);
+                (
+                    generalized,
+                    proofs.into_iter().map(|(value, _)| value).collect(),
+                    next,
+                )
+            };
+            steps.push((rule, rewritten, generalized, arguments));
+            rewritten = next;
+        }
+        if steps
+            .iter()
+            .all(|(_, _, _, arguments)| arguments.is_empty())
+        {
+            return None;
+        }
+        let mut domains = Vec::new();
+        let mut conclusion = &rewritten;
+        while let Term::Pi { domain, body } = conclusion {
+            domains.push((**domain).clone());
+            conclusion = body;
+        }
+        let (Term::Constant { name, levels }, parts) = search::spine(conclusion) else {
+            return None;
+        };
+        let [model, left, _] = parts.as_slice() else {
+            return None;
+        };
+        if name != "Eq" {
+            return None;
+        }
+        let mut proof = apps(
+            cu("Eq.refl", levels.clone()),
+            [(*model).clone(), (*left).clone()],
+        );
+        for domain in domains.into_iter().rev() {
+            proof = lam(domain, proof);
+        }
+        if !self.check(proof.clone(), rewritten) {
+            return None;
+        }
+        for (rule, goal, generalized, arguments) in steps.into_iter().rev() {
+            proof = rule.fold_generalized(&goal, &generalized, &arguments, proof, 0);
+        }
+        self.check(proof.clone(), goal.clone()).then_some(proof)
     }
     fn proof_rewritten_with_join(&mut self, goal: &Term, include_join: bool) -> Option<Term> {
         let (rewritten, steps) = self.rewrite_steps_with_join(goal, include_join)?;
