@@ -1430,6 +1430,7 @@ fn run(
             proofs: &proof_sites,
             typed_contracts: &typed_contracts,
             resource_sites: &resource_sites,
+            source_scopes: &source_scopes,
         },
         &mut program,
         &mut diags,

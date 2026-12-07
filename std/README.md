@@ -104,10 +104,10 @@ returns the new contribution when the frame proof checks.
 `Token::validate(&token)` gives a validity proof for the contribution.
 `Token::validate_two(&first, &second, distinct)` gives a validity proof
 for the join of distinct borrowed contributions at one location. A free
-runtime function can call these operations and resource helpers directly
-in its outer body with logical inputs. The lifetime task tracks scoped
-runtime calls and general permission wrappers. A source resource step with
-only borrowed `Alive` requirements
+runtime function can call these operations and resource helpers in
+statements and bindings, including in branches and loops. The lifetime
+task tracks runtime snapshots and general permission wrappers. A
+source resource step with only borrowed `Alive` requirements
 erases at its call site. Its caller fixes each lifetime key
 before looking for a permission of the exact type.
 

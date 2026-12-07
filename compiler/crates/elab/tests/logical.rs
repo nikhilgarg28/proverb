@@ -682,6 +682,60 @@ fn runtime_source_checks_resource_calls_before_erasure() {
 }
 
 #[test]
+fn runtime_resource_results_stay_in_their_source_scope() {
+    let source = format!(
+        "use std::perm::Resource;\n{}",
+        include_str!("token-runtime-nested.prvb")
+            .replace("invoke<Piece>(42, true, Choice::Right)", "42"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let continuing = "        observe<R>(place, hidden, &original, left);\n    } else {";
+    assert_eq!(source.matches(continuing).count(), 1);
+    let returning = source.replace(
+        continuing,
+        "        let (moved_at, moved) = relay<R>(place, hidden, original);\n        return value;\n    } else {",
+    );
+    let (core, diagnostics) = elaborate(&returning);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (from, to, message) in [
+        (
+            "        let (local_at, local_token) = Permission<R>::create(hidden, _);\n        observe<R>(local_at, hidden, &local_token, local_proof);\n    }",
+            "    }\n    let (escaped_at, escaped_token) = Permission<R>::create(hidden, _);",
+            "this hole needs a proof",
+        ),
+        (
+            "        let right = Permission<R>::validate(&original);\n        observe<R>(place, hidden, &original, right);",
+            "        let (escaped_at, escaped_token) = Permission<R>::create(hidden, _);",
+            "this hole needs a proof",
+        ),
+        (
+            "    let after = Permission<R>::validate(&original);",
+            "    let (escaped_at, escaped_token) = Permission<R>::create(hidden, _);\n    let after = Permission<R>::validate(&original);",
+            "this hole needs a proof",
+        ),
+        (
+            continuing,
+            "        let (moved_at, moved) = relay<R>(place, hidden, original);\n    } else {",
+            "paths that merge must agree",
+        ),
+        (
+            "        if repeat { repeat = false; continue; }",
+            "        if repeat { let (moved_at, moved) = relay<R>(place, hidden, original); repeat = false; continue; }",
+            "path to the next loop iteration transfers an incoming resource token",
+        ),
+    ] {
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        let (_, diagnostics) = elaborate(&source.replace(from, to));
+        assert!(diagnostics.contains(message), "{message}: {diagnostics}");
+    }
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
