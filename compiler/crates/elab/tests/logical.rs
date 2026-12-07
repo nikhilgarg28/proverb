@@ -715,6 +715,30 @@ fn runtime_source_instantiates_a_token_call_with_data() {
 }
 
 #[test]
+fn runtime_token_helpers_check_data_requirements_and_guarantees() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime-contracts.prvb"),
+    );
+    let (checked, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&checked.program).unwrap();
+
+    for invalid in [
+        source.replace(
+            "forward<Piece>(location, owned, 42)",
+            "forward<Piece>(location, owned, 7)",
+        ),
+        source.replace("(n, zero_is_zero(), owned)", "(7, zero_is_zero(), owned)"),
+    ] {
+        assert_ne!(invalid, source);
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
 fn runtime_source_checks_resource_calls_before_erasure() {
     use proverb_core::{Stmt, TokenStep};
 

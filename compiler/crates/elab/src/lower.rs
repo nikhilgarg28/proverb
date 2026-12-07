@@ -806,8 +806,7 @@ pub(crate) fn function(
         }
     }
     let runtime_token_result = if names.token_steps.contains(&id.0) && !f.resource_step {
-        if typed_contract
-            || f.owner.is_some()
+        if f.owner.is_some()
             || f.trait_owner.is_some()
             || f.generics
                 .iter()

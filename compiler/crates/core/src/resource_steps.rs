@@ -45,7 +45,6 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
                     || f.linkage != Linkage::Internal
                     || f.ret_mode != Mode::Val
                     || f.intrinsic.is_some()
-                    || f.typed_postcondition.is_some()
                     || program.is_enter(&f.name)
                     || program.is_exit(&f.name))
             {

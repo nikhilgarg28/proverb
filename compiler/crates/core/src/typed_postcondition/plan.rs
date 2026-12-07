@@ -259,7 +259,13 @@ impl Trace {
     }
     fn consume(&mut self, statement: &Stmt, open: Option<&str>, locals: &Locals) -> Result<()> {
         match statement {
-            Stmt::Unpack(name) | Stmt::Destruct(name) => {
+            Stmt::Unpack(name) => {
+                if !locals.contains_key(name) {
+                    return Err("typed proof plan: unpack of an undeclared record".into());
+                }
+                self.remove(name);
+            }
+            Stmt::Destruct(name) => {
                 self.read(name)?;
                 self.remove(name);
             }

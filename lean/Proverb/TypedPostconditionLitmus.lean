@@ -295,7 +295,26 @@ private def recordEntryRangeTests : List Test :=
         accept := false,prog := {structureOnly with fns := [read [3]]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ [
+private def recordInitializationTests : List Test :=
+  let test (name : String) (accept : Bool) (written : Nat) : Test :=
+    let ty := Ty.named "Box"
+    let code := [.var "box" ty,.unpack "box",
+      .assign (.field "box" "value") (.use (.nat written)),.pack "box",
+      .ret (.copy (.field "box" "value")) []]
+    let natTy := c "Nat"
+    let eq42 (t : ProofKernel.Term) := apps (.constant "Eq" [1]) [natTy,t,nat 42]
+    let m := {mainFn u32 code with typedPostcondition := some {
+      condition := .lam natTy (eq42 (.bound 0)),
+      proof := apps (.constant "Eq.refl" [1]) [natTy,nat 42]}}
+    {name,rule := "core.check.pack",accept,
+      prog := {structs := [{name := "Box",plain := true, fields := [("value",u32)]}],fns := [m]},
+      run := if accept then some (.returned "42") else none}
+  [
+    test "typed certificates can read a newly packed record" true 42,
+    test "a newly packed record must prove its actual data" false 7
+  ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ recordInitializationTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

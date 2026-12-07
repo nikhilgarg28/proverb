@@ -394,7 +394,17 @@ private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Mod
     RuntimeModel.substitute (closed ++ inputs ++ [.bound 0,.bound 0]) term
   return (⟨parent, shift 1 (entries.foldl .app predicate), .bound 0⟩, ← modelType p models f.ret, required, early)
 
+-- The resource ledger checks the exact logical and token results. The
+-- runtime certificate must account for the operand at the same return.
+def runtimeEffect (tokenReturns : Bool) (stmt : Stmt) : Stmt :=
+  if tokenReturns then
+    match stmt with
+    | .ret o _ | .tokenStep (.runtimeReturn o ..) => .ret o []
+    | _ => stmt.runtimeTokenAssignment?.getD stmt
+  else stmt.runtimeTokenAssignment?.getD stmt
+
 private structure HoldModels where
+  tokenReturns : Bool := false
   pending : List (String × PendingRelease) := []
   payloads : List (String × (String × Ty × String)) := []
   shared : List String := []
@@ -412,7 +422,7 @@ statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (holds : HoldModels) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   let code := match code with
-    | statement :: rest => statement.runtimeTokenAssignment?.getD statement :: rest
+    | statement :: rest => runtimeEffect holds.tokenReturns statement :: rest
     | [] => []
   let edit := code.head?.bind (RecordEdit.extractionState edit)
   if let .tokenStep action :: rest := code then
@@ -706,7 +716,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let values := f.params.zipIdx |>.map fun (p,i) => (p.name,some (ProofKernel.Term.bound (f.params.length - 1 - i)))
   let inputs := values.map (fun (_,v) => v.getD (c "False"))
   let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
-  let goal ← body {} ((finalParameters f).map (·.name)) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
+  let goal ← body {tokenReturns := f.tokenContract.isSome} ((finalParameters f).map (·.name)) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
   let goal := required.elim goal (implies · goal)
   let goal := (← entryRangePremise p boundModels f post).elim goal (implies · goal)
@@ -779,6 +789,7 @@ structure LocalModel where
   value : Option LTerm
   deriving BEq, Repr, Inhabited
 structure PointState where
+  tokenReturns : Bool := false
   pending : List (String × PendingRelease) := []
   exclusivePayloads : List (String × (String × Ty × String)) := []
   exclusiveParents : List (String × String) := []
@@ -876,7 +887,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       ((path ++ [.seqLeft],some a)::(path ++ [.seqRight],some b)::tail) edit
     return if control then .point {path,phase := .before} s next else next
   | (path,some code) :: rest => do
-    let code := code.runtimeTokenAssignment?.getD code
+    let code := runtimeEffect s.tokenReturns code
     let edit := RecordEdit.extractionState edit code
     let before := Plan.point {path,phase := .before} s
     let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
@@ -1127,6 +1138,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let locals := f.params.zipIdx.map fun (p,i) =>
     ({name := p.name,ty := p.ty,value := some (.bound (f.params.length-1-i))} : LocalModel)
   let s : PointState := {
+    tokenReturns := f.tokenContract.isSome
     telescope
     models := shiftModels f.params.length scope.models
     evidence := shiftEvidence f.params.length scope.evidence

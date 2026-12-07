@@ -1289,3 +1289,36 @@ with SIGABRT.
 
 Across three matched controls against `14005aa8`, counts
 changed by -0.001% to +0.000%.
+
+### 2026-12-07, typed data contracts on runtime token calls
+
+An internal runtime token function can declare a typed requirement and
+guarantee over its ordinary data models. A caller must prove the requirement
+at the actual argument values and satisfy the token ledger at the same
+call. The callee proves the guarantee from the actual data operand at
+return. Logical results and owned tokens still use their checked output
+types. The rule also applies when a certified loop ends at a token return.
+
+The model of a fresh record starts with vacant slots. It derives the
+whole value from the fields actually initialized before pack. This lets a
+typed caller build a token record locally and use its runtime data model.
+Both the value model and the source proof plan track the availability of
+that value.
+
+An explicit proof in a typed body that takes an owned token record still
+needs its source boundary carried through the ledger's parameter storage
+block. Proofs from arbitrary erased logical operands and results still
+need a bridge to ordinary data certificates.
+
+The source fixture returns data, a proof and an owned token through a
+certified loop, constructs a token record and uses the first call's data
+guarantee to prove a shared call's requirement. Both pointer widths check.
+All six native backend and profile combinations return 42. Lean admits
+the emitted Core. The exact Rust Core and erasure suites and the focused
+source test pass. The Rust and Lean checkers agree on 1,232 fixed cases
+and the samples from `diff-core --fuzz 32`. Disabling the Lean certificate
+check for token callees admits the false-guarantee case.
+
+Across three matched controls against `0ef57cad`, instruction counts
+changed by -0.006% to +0.005%. The mixed source fixture elaborates
+in 1.73 billion instructions. The base reports 3 diagnostics for it.

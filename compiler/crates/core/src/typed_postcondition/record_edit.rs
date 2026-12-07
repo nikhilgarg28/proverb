@@ -10,10 +10,15 @@ enum Slot {
     Written(Term),
 }
 
+enum Origin {
+    Whole(Term),
+    Vacant(Term),
+}
+
 pub(super) struct OpenRecord {
     pub(super) parent: String,
     destructured: bool,
-    original: Term,
+    origin: Origin,
     slots: Vec<(String, Slot)>,
     readers: HashMap<String, usize>,
     domains: Vec<Term>,
@@ -30,22 +35,32 @@ impl OpenRecord {
         let record = locals
             .get_mut(parent)
             .ok_or("unpack of an undeclared local")?;
-        let original = record.value.take().ok_or("unpack requires a whole value")?;
+        let original = record.value.take();
+        if destructured && original.is_none() {
+            return Err("destruct requires a whole value".into());
+        }
         let program = d
             .declarations
             .program
             .ok_or("field edit needs runtime declarations")?;
         let (shape, domains) = struct_model(program, &d.models, &record.ty)?;
-        let (tail, _) = marker(&shape.origin)?;
+        let (tail, marker) = marker(&shape.origin)?;
         let slots = shape
             .fields
             .into_iter()
-            .map(|(name, _)| (name, Slot::Original))
+            .map(|(name, _)| {
+                let slot = if original.is_some() {
+                    Slot::Original
+                } else {
+                    Slot::Vacant
+                };
+                (name, slot)
+            })
             .collect();
         Ok(Box::new(Self {
             parent: parent.to_owned(),
             destructured,
-            original,
+            origin: original.map_or(Origin::Vacant(marker), Origin::Whole),
             slots,
             readers: HashMap::new(),
             domains,
@@ -88,7 +103,10 @@ impl OpenRecord {
         Ok(Box::new(Self {
             parent: self.parent.clone(),
             destructured: self.destructured,
-            original: lift(&self.original)?,
+            origin: match &self.origin {
+                Origin::Whole(value) => Origin::Whole(lift(value)?),
+                Origin::Vacant(marker) => Origin::Vacant(lift(marker)?),
+            },
             domains: self.domains.iter().map(lift).collect::<Result<_>>()?,
             tail: lift(&self.tail)?,
             readers: self.readers.clone(),
@@ -112,7 +130,12 @@ impl OpenRecord {
 
     fn value(&self, i: usize) -> Result<Term> {
         match &self.slots[i].1 {
-            Slot::Original => project(&self.domains, &self.tail, self.original.clone(), i),
+            Slot::Original => {
+                let Origin::Whole(original) = &self.origin else {
+                    return Err("open record has no original value".into());
+                };
+                project(&self.domains, &self.tail, original.clone(), i)
+            }
             Slot::Vacant => Err("open record field has no value".into()),
             Slot::Held(_) => Err("open record field is held exclusively".into()),
             Slot::Written(v) => Ok(v.clone()),
@@ -125,18 +148,19 @@ impl OpenRecord {
         if !self.readers.is_empty() {
             return Err("cannot pack a record with an active field reader".into());
         }
-        let Some(last) = self
+        let count = self
             .slots
             .iter()
             .rposition(|(_, s)| !matches!(s, Slot::Original))
-        else {
-            return Ok(self.original);
-        };
-        let count = last + 1;
+            .map_or(0, |last| last + 1);
         let fields = (0..count)
             .map(|i| self.value(i))
             .collect::<Result<Vec<_>>>()?;
-        let rest = suffix(&self.domains, &self.tail, self.original, count)?;
+        let rest = match self.origin {
+            Origin::Whole(original) if count == 0 => return Ok(original),
+            Origin::Whole(original) => suffix(&self.domains, &self.tail, original, count)?,
+            Origin::Vacant(marker) => marker,
+        };
         let rest_ty = product_type(&self.domains[count..], self.tail)?;
         product_value(&self.domains[..count], rest_ty, &fields, rest)
     }
@@ -238,7 +262,8 @@ impl OpenRecord {
                 // that identity lets paths agree after a failed guard releases
                 // a borrow without writing through it.
                 self.slots[i].1 = if matches!(latest, Term::App { .. })
-                    && project(&self.domains, &self.tail, self.original.clone(), i)? == latest
+                    && let Origin::Whole(original) = &self.origin
+                    && project(&self.domains, &self.tail, original.clone(), i)? == latest
                 {
                     Slot::Original
                 } else {
