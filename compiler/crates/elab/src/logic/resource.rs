@@ -653,6 +653,7 @@ impl BoundToken {
 struct ScopedToken {
     mode: Mode,
     scope: Option<u32>,
+    order: usize,
 }
 
 type LiveTokens = BTreeMap<String, ScopedToken>;
@@ -664,6 +665,7 @@ struct Bindings {
     field_arguments: BTreeMap<u32, BoundToken>,
     branch: Option<Vec<(u32, Option<BoundToken>)>>,
     live: Option<LiveTokens>,
+    next_order: usize,
 }
 
 impl Bindings {
@@ -682,27 +684,46 @@ impl Bindings {
         }
     }
 
-    fn all(&self) -> impl Iterator<Item = &BoundToken> {
-        self.tokens.values().chain(&self.unnamed)
+    fn select(
+        &self,
+        cx: &mut Context<'_>,
+        at: Node<'_>,
+        expected: &TokenType,
+        eligible: impl Fn(&ScopedToken, &str) -> bool,
+    ) -> Option<&str> {
+        let live = self.live.as_ref()?;
+        self.tokens
+            .values()
+            .map(|token| (false, token))
+            .chain(self.unnamed.iter().map(|token| (true, token)))
+            .filter_map(|(unnamed, token)| {
+                let binding = live.get(&token.name)?;
+                (eligible(binding, &token.name) && token.matches(cx, at, expected))
+                    .then_some(((unnamed, binding.order), token.name.as_str()))
+            })
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, name)| name)
     }
 
     fn start_tracking(&mut self, entry: Option<&Header>) {
-        self.live = Some(
-            entry
-                .and_then(|entry| entry.declaration.definition.token_contract.as_ref())
-                .into_iter()
-                .flat_map(|contract| &contract.needs)
-                .map(|p| {
-                    (
-                        p.name.clone(),
-                        ScopedToken {
-                            mode: p.mode,
-                            scope: None,
-                        },
-                    )
-                })
-                .collect(),
-        );
+        let live: LiveTokens = entry
+            .and_then(|entry| entry.declaration.definition.token_contract.as_ref())
+            .into_iter()
+            .flat_map(|contract| &contract.needs)
+            .enumerate()
+            .map(|(order, p)| {
+                (
+                    p.name.clone(),
+                    ScopedToken {
+                        mode: p.mode,
+                        scope: None,
+                        order,
+                    },
+                )
+            })
+            .collect();
+        self.next_order = live.len();
+        self.live = Some(live);
     }
 
     fn track(&mut self, calls: &Calls<'_>, scope: Option<u32>, stmt: &Stmt) {
@@ -710,10 +731,6 @@ impl Bindings {
 
         let Some(live) = &mut self.live else {
             return;
-        };
-        let owned = ScopedToken {
-            mode: Mode::Val,
-            scope,
         };
         let step = match stmt {
             Stmt::Block(steps) => {
@@ -725,20 +742,25 @@ impl Bindings {
             Stmt::TokenStep(step) => step.as_ref(),
             _ => return,
         };
+        let mut introduce = |live: &mut LiveTokens, name: &str, mode| {
+            live.insert(
+                name.to_owned(),
+                ScopedToken {
+                    mode,
+                    scope,
+                    order: self.next_order,
+                },
+            );
+            self.next_order += 1;
+        };
         let (call, arguments, results) = match step {
             TokenStep::Create(_, _, _, _, result)
             | TokenStep::Record(TokenRecordStep::Take(_, _, result)) => {
-                live.insert(result.clone(), owned);
+                introduce(live, result, Mode::Val);
                 return;
             }
             TokenStep::Record(TokenRecordStep::Borrow(_, _, result)) => {
-                live.insert(
-                    result.clone(),
-                    ScopedToken {
-                        mode: Mode::Shr,
-                        scope,
-                    },
-                );
+                introduce(live, result, Mode::Shr);
                 return;
             }
             TokenStep::Record(
@@ -749,14 +771,14 @@ impl Bindings {
             }
             TokenStep::Transfer(input, _, result) | TokenStep::Update(input, _, _, result) => {
                 if live.remove(input).is_some() {
-                    live.insert(result.clone(), owned);
+                    introduce(live, result, Mode::Val);
                 }
                 return;
             }
             TokenStep::Split(input, _, _, first, second) => {
                 if live.remove(input).is_some() {
-                    live.insert(first.clone(), owned);
-                    live.insert(second.clone(), owned);
+                    introduce(live, first, Mode::Val);
+                    introduce(live, second, Mode::Val);
                 }
                 return;
             }
@@ -764,7 +786,7 @@ impl Bindings {
                 let first = live.remove(first);
                 let second = live.remove(second);
                 if first.is_some() && second.is_some() {
-                    live.insert(result.clone(), owned);
+                    introduce(live, result, Mode::Val);
                 }
                 return;
             }
@@ -792,8 +814,8 @@ impl Bindings {
                 .then_some(definition.token_contract.as_ref())
                 .flatten()
         }) {
-            for name in results.iter().rev().take(contract.gives.len()) {
-                live.insert(name.clone(), owned);
+            for name in &results[results.len() - contract.gives.len()..] {
+                introduce(live, name, Mode::Val);
             }
         }
     }
@@ -810,9 +832,6 @@ impl Bindings {
         if entry.contract_gives == 0 {
             return Ok(());
         }
-        let Some(live) = &self.live else {
-            return Ok(());
-        };
         let contract = entry
             .declaration
             .definition
@@ -828,25 +847,9 @@ impl Bindings {
             .collect::<Vec<_>>();
         for expected in &contract.gives[contract.gives.len() - entry.contract_gives..] {
             let expected = record::instantiate_token_type(cx, at, expected, &images)?;
-            let mut found = None;
-            for token in self.all() {
-                if live
-                    .get(&token.name)
-                    .is_some_and(|binding| binding.mode == Mode::Val)
-                    && !names.contains(&token.name)
-                    && token.matches(cx, at, &expected)
-                {
-                    if found.is_some_and(|previous| previous != &token.name) {
-                        return Err(Box::new(Diagnostic::new(
-                            codes::PERMISSION_NOT_IN_SCOPE,
-                            "more than one live token matches a returned permission",
-                            at.span(),
-                            "the permission to give must be unique",
-                        )));
-                    }
-                    found = Some(&token.name);
-                }
-            }
+            let found = self.select(cx, at, &expected, |binding, name| {
+                binding.mode == Mode::Val && names.iter().all(|taken| taken != name)
+            });
             let Some(found) = found else {
                 return Err(Box::new(Diagnostic::new(
                     codes::PERMISSION_NOT_IN_SCOPE,
@@ -855,7 +858,7 @@ impl Bindings {
                     "no available token matches the declared permission",
                 )));
             };
-            names.push(found.clone());
+            names.push(found.to_owned());
         }
         Ok(())
     }
@@ -1077,36 +1080,13 @@ fn select_token_input(
     expected: &TokenType,
     mode: Mode,
 ) -> Result<LArg> {
-    let Some(live) = &bound.live else {
-        return Err(unsupported(
-            call,
-            "implicit token lookup in an erased resource helper",
-        ));
-    };
-    let mut selected = None;
-    for token in bound.all() {
-        let Some(binding) = live.get(&token.name) else {
-            continue;
-        };
-        if mode == Mode::Val && binding.mode != Mode::Val
-            || supplied.iter().any(|argument| match argument {
-                LArg::Own(name) | LArg::Mut(name) => *name == token.name,
-                LArg::Shr(name) => mode == Mode::Val && *name == token.name,
+    let selected = bound.select(cx, call, expected, |binding, token| {
+        (mode != Mode::Val || binding.mode == Mode::Val)
+            && !supplied.iter().any(|argument| match argument {
+                LArg::Own(name) | LArg::Mut(name) => name == token,
+                LArg::Shr(name) => mode == Mode::Val && name == token,
             })
-            || !token.matches(cx, call, expected)
-        {
-            continue;
-        }
-        if selected.is_some_and(|previous| previous != &token.name) {
-            return Err(Box::new(Diagnostic::new(
-                codes::PERMISSION_NOT_IN_SCOPE,
-                "more than one live token matches this call's required permission",
-                call.span(),
-                "pass the intended token explicitly after `#`",
-            )));
-        }
-        selected = Some(&token.name);
-    }
+    });
     let Some(name) = selected else {
         return Err(Box::new(Diagnostic::new(
             codes::PERMISSION_NOT_IN_SCOPE,
@@ -1116,9 +1096,9 @@ fn select_token_input(
         )));
     };
     Ok(if mode == Mode::Val {
-        LArg::Own(name.clone())
+        LArg::Own(name.to_owned())
     } else {
-        LArg::Shr(name.clone())
+        LArg::Shr(name.to_owned())
     })
 }
 

@@ -1067,8 +1067,8 @@ fn a_runtime_token_contract_returns_a_live_owned_permission() {
         "{diagnostics}"
     );
 
-    let mut ambiguous = source.clone();
-    ambiguous.push_str(
+    let mut several = source.clone();
+    several.push_str(
         r#"
 fn choose<k: Loc<Piece>>(data: u32) -> u32
     needs(first: Token<Piece>(k, Piece::empty()), second: Token<Piece>(k, Piece::empty()))
@@ -1078,10 +1078,24 @@ fn choose<k: Loc<Piece>>(data: u32) -> u32
 }
 "#,
     );
-    let (_, diagnostics) = elaborate(&ambiguous);
+    let (core, diagnostics) = elaborate(&several);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let choose = core
+        .program
+        .fns
+        .iter()
+        .chain(
+            core.program
+                .generics
+                .functions
+                .iter()
+                .map(|f| &f.definition),
+        )
+        .find(|f| f.name.ends_with("choose"))
+        .expect("lowered choose function");
     assert!(
-        diagnostics.contains("more than one live token matches a returned permission"),
-        "{diagnostics}"
+        matches!(choose.body.as_ref(), Some(proverb_core::Stmt::Block(statements))
+        if matches!(statements.last(), Some(proverb_core::Stmt::Ret(_, names)) if names == &["second"]))
     );
 }
 
@@ -1172,17 +1186,44 @@ fn a_token_contract_can_find_implicit_inputs_by_exact_type() {
             "{diagnostics}"
         );
     }
+}
 
-    let ambiguous = source.replace(
-        "    needs(Token<R>(k, R::empty()))",
-        "    needs(first: Token<R>(k, R::empty()), second: Token<R>(k, R::empty()))",
+#[test]
+fn primitive_contract_lookup_prefers_unnamed_then_newest_without_retry() {
+    let fixture = include_str!("token-contract-selection.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let mut no_retry = source.clone();
+    no_retry.push_str(
+        r#"
+fn require_two<k: Loc<Piece>>(data: u32) -> u32
+    needs(read: &Token<Piece>(k, Piece::empty()), take: Token<Piece>(k, Piece::empty()))
+{ data }
+
+fn competing<k: Loc<Piece>>(data: u32) -> u32
+    needs(older: &Token<Piece>(k, Piece::empty()), newer: Token<Piece>(k, Piece::empty()))
+{
+    let value = require_two<k>(data);
+    value
+}
+"#,
     );
-    assert_ne!(ambiguous, source);
-    let (_, diagnostics) = elaborate(&ambiguous);
+    let (_, diagnostics) = elaborate(&no_retry);
     assert!(
-        diagnostics.contains("more than one live token matches this call's required permission"),
+        diagnostics.contains("no live token matches this call's required permission"),
         "{diagnostics}"
     );
+
+    let reserved = no_retry.replace(
+        "require_two<k>(data)",
+        "require_two<k>(data) # (&older, newer)",
+    );
+    assert_ne!(reserved, no_retry);
+    let (_, diagnostics) = elaborate(&reserved);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
 }
 
 #[test]
