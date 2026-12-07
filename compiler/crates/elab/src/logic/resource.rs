@@ -283,14 +283,26 @@ pub(crate) fn has_token_signature(
         return true;
     }
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let named_ret = decl.child(K::Ret).and_then(|ret| ret.child(K::NamedRet));
+    if !f.resource_step
+        && !names.token_records.is_empty()
+        && named_ret.is_some()
+        && let Kind::Tuple(results) = checked.sigs.interner.global_kind(f.ret)
+        && checked
+            .sigs
+            .interner
+            .global_list(results)
+            .iter()
+            .any(|ty| record_item(checked, names, *ty).is_some())
+    {
+        return true;
+    }
     decl.child(K::Needs)
         .into_iter()
         .flat_map(children)
         .filter_map(path)
         .any(|p| token_path(resolved, f.file, p))
-        || decl
-            .child(K::Ret)
-            .and_then(|ret| ret.child(K::NamedRet))
+        || named_ret
             .into_iter()
             .flat_map(children)
             .filter_map(path)
@@ -621,6 +633,7 @@ fn bind_outputs(
     destination: &Destination<'_>,
     shapes: &[Output],
     types: TokenCallResults,
+    trailing_logical: usize,
 ) -> Result<BoundOutputs> {
     let output_bindings = match destination {
         Destination::Discard if shapes.contains(&Output::Logical) => {
@@ -655,7 +668,7 @@ fn bind_outputs(
         _ => vec![None; shapes.len()],
     };
     let logical_count = types.logical.len();
-    let depth = cx.parameters.len() + logical_count;
+    let depth = cx.parameters.len() + logical_count + trailing_logical;
     let mut domains = types.logical.into_iter();
     let mut token_types = types.tokens.into_iter();
     let mut logical_names = Vec::with_capacity(logical_count);
@@ -761,6 +774,20 @@ fn call(
     }
     let declaration = &header.declaration;
     let signature = declaration.definition.token_contract.as_ref().unwrap();
+    if header.record_result.is_some()
+        && !matches!(
+            destination,
+            Destination::Runtime {
+                pattern: Some(_),
+                ..
+            } | Destination::Runtime { tail: Some(_), .. }
+        )
+    {
+        return Err(unsupported(
+            call,
+            "a token record result without an owned local binding",
+        ));
+    }
     let declared_needs = needs(
         cx.resolved
             .world
@@ -853,7 +880,7 @@ fn call(
                 | Destination::Runtime { tail: Some(_), .. }
         )
         && !signature.gives.is_empty();
-    let result_types = if !bind_tokens && signature.results.is_empty() {
+    let mut result_types = if !bind_tokens && signature.results.is_empty() {
         TokenCallResults {
             logical: vec![],
             tokens: vec![],
@@ -875,7 +902,23 @@ fn call(
         names: results,
         logical: logical_results,
         tokens: token_results,
-    } = if let Some(layout) = &header.record_result {
+    } = if let Some(record) = &header.record_result {
+        // Core puts all logical values before the tokens, with the record's
+        // fields after the explicit results in each group.
+        let record_types = TokenCallResults {
+            logical: result_types.logical.split_off(record.logical_prefix),
+            tokens: result_types.tokens.split_off(record.token_prefix),
+        };
+        let logical_count = record_types.logical.len();
+        let BoundOutputs { mut names, .. } = bind_outputs(
+            cx,
+            call,
+            bound,
+            &destination,
+            &header.outputs,
+            result_types,
+            logical_count,
+        )?;
         let Destination::Runtime {
             pattern,
             tail,
@@ -889,9 +932,16 @@ fn call(
             ));
         };
         let binding = match (*pattern, *tail) {
-            (Some(pattern), _) => crate::pattern_binding(cx.resolved, cx.file, pattern)
-                .ok_or_else(|| unsupported(pattern, "this token record result binding"))?
-                .index(),
+            (Some(pattern), _) => {
+                let slot = if pattern.kind() == K::TuplePat {
+                    children(pattern)[record.position]
+                } else {
+                    pattern
+                };
+                crate::pattern_binding(cx.resolved, cx.file, slot)
+                    .ok_or_else(|| unsupported(slot, "this token record result binding"))?
+                    .index()
+            }
             (None, Some(tail)) => tail,
             (None, None) => {
                 return Err(unsupported(
@@ -900,7 +950,10 @@ fn call(
                 ));
             }
         };
-        let (names, local) = layout.result(cx, binding, result_types);
+        let (mut record_names, local) = record.layout.result(cx, binding, record_types);
+        let record_tokens = record_names.split_off(logical_count);
+        names.splice(record.logical_prefix..record.logical_prefix, record_names);
+        names.extend(record_tokens);
         result_record = Some(local.store(binding, cx.parameters.len()));
         records.insert(binding, std::rc::Rc::new(local));
         BoundOutputs {
@@ -909,7 +962,15 @@ fn call(
             tokens: vec![],
         }
     } else {
-        bind_outputs(cx, call, bound, &destination, &header.outputs, result_types)?
+        bind_outputs(
+            cx,
+            call,
+            bound,
+            &destination,
+            &header.outputs,
+            result_types,
+            0,
+        )?
     };
     let operation = if let Destination::Runtime {
         place, arguments, ..
@@ -965,7 +1026,14 @@ struct Header {
     model_values: BTreeMap<u32, Receiver>,
     witness_depth: usize,
     record_parameters: Vec<record::Parameter>,
-    record_result: Option<record::LocalRecord>,
+    record_result: Option<RecordResult>,
+}
+
+struct RecordResult {
+    position: usize,
+    layout: record::LocalRecord,
+    logical_prefix: usize,
+    token_prefix: usize,
 }
 
 fn bind_signature_witnesses(
@@ -1203,23 +1271,31 @@ fn header(
                 }
             }
         }
-        if let Some((_, ty)) = runtime.and_then(|shape| shape.data)
+        if let Some((position, ty)) = runtime.and_then(|shape| shape.data)
             && record_item(cx.checked, cx.names, ty).is_some()
         {
-            if outputs.as_slice() != [Output::Runtime] {
-                return Err(unsupported(
-                    result,
-                    "a token record returned alongside other values",
-                ));
-            }
+            let logical_prefix = results.len();
+            let token_prefix = gives.len();
+            let prefix_depth = cx.parameters.len();
             let layout = schemas.signature(cx, result, ty)?;
+            let added = (cx.parameters.len() - prefix_depth) as u32;
             results.extend(
-                cx.parameters[depth..]
+                cx.parameters[prefix_depth..]
                     .iter()
                     .map(|(_, domain)| domain.clone()),
             );
+            for ty in &mut gives {
+                // Explicit tokens also live under the record's logical binders.
+                ty.location = traits::shifted(&ty.location, added, 0);
+                ty.contribution = traits::shifted(&ty.contribution, added, 0);
+            }
             gives.extend(layout.types(cx.parameters.len()).map(|(_, ty)| ty));
-            record_result = Some(layout);
+            record_result = Some(RecordResult {
+                position,
+                layout,
+                logical_prefix,
+                token_prefix,
+            });
         }
         cx.parameters.truncate(depth);
     }
@@ -1382,7 +1458,12 @@ fn prove_indices(
             return Ok(None);
         }
         let domain = cx.infer(old.clone(), source)?;
+        let reflexivity = apps(cu("Eq.refl", vec![1]), [domain.clone(), old.clone()]);
         let goal = apps(cu("Eq", vec![1]), [domain, old.clone(), value.clone()]);
+        // Core checks this same reflexivity proof when an index has no explicit evidence.
+        if cx.check(reflexivity, goal.clone()) {
+            return Ok(None);
+        }
         cx.proof(&goal).map(Some).ok_or_else(|| {
             Box::new(
                 Diagnostic::new(
@@ -1409,6 +1490,20 @@ fn prove_indices(
     })
 }
 
+fn returned_parts<'a>(cx: &Context<'_>, value: Node<'a>, count: usize) -> Result<Vec<Node<'a>>> {
+    let values = if count == 1 {
+        vec![value]
+    } else if value.kind() == K::TupleExpr {
+        children(value)
+    } else {
+        return Err(unsupported(value, "this resource result expression"));
+    };
+    if values.len() != count {
+        return Err(cx.mismatch(value));
+    }
+    Ok(values)
+}
+
 fn returned_values(
     cx: &mut Context<'_>,
     header: &Header,
@@ -1416,16 +1511,7 @@ fn returned_values(
     value: Node<'_>,
     entry: usize,
 ) -> Result<(Vec<Term>, Vec<String>)> {
-    let values = if header.outputs.len() == 1 {
-        vec![value]
-    } else if value.kind() == K::TupleExpr {
-        children(value)
-    } else {
-        return Err(unsupported(value, "this resource result expression"));
-    };
-    if values.len() != header.outputs.len() {
-        return Err(cx.mismatch(value));
-    }
+    let values = returned_parts(cx, value, header.outputs.len())?;
     let signature = header
         .declaration
         .definition

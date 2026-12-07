@@ -1131,3 +1131,30 @@ for it. Wall times varied under concurrent validation.
 Generic logical fields whose type is the carrier itself, borrowed record
 arguments, field assignment, mixed results containing a record and general
 permission wrappers remain open.
+
+### 2026-12-07, returning a token record with separate logical results
+
+A function can return an owned token record alongside separately named
+logical values, proofs and tokens. Elaboration keeps the record as the
+runtime result and appends its fields to the ordinary logical and token
+ports. The ordinary results and the record fields use one Core telescope.
+This keeps each token indexed by its original location even when the
+results on either side of the record add logical binders.
+
+The source fixture returns both a record and a separate token, checks the
+separate token against its returned location, and uses the returned proof
+to create another token. Source rejects an unrelated proof at the return.
+The independent Core case rejects a returned term that does not inhabit
+the declared proof type. Its positive counterpart erases to the same
+runtime IR as the data-only call. Lean checks the emitted Core and returns
+the same value.
+
+The source checker tries kernel-checked reflexivity before looking for an
+explicit index equality proof. Core rechecks the same equality. The mixed
+fixture uses 2.12 billion elaboration instructions with this path and
+21.97 billion with the previous proof search, a 90.3% reduction on the
+same accepting source. The preceding commit reports one diagnostic for it.
+Five matched controls changed by −0.027% to +0.026% in instruction count.
+The fixture checks at both target widths and returns 42 in development and
+release on C, Cranelift and LLVM. A Cranelift development build also passes
+the record and proof through a manifest dependency.

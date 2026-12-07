@@ -1,0 +1,41 @@
+use std::perm::{Loc, Token};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Resource> {
+    location: Loc<R>,
+    owned: Token<R>(location, R::empty()),
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Resource>(value: u32) -> Wrapped<R> {
+    let (location, owned) = Token<R>::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { location, owned, value };
+    wrapped
+}
+
+fn unpack<R: ?Discard + Resource>(record: Wrapped<R>) -> u32 {
+    let Wrapped { location, owned, value } = record;
+    let token: Token<R>(location, R::empty()) = owned;
+    let valid = Token<R>::validate(&token);
+    value
+}
+
+fn bundle<R: ?Discard + Resource>(value: u32) -> (
+    origin: Loc<R>,
+    extra: Token<R>(origin, R::empty()),
+    wrapped: Wrapped<R>,
+    valid: @(R::valid(R::empty())),
+) {
+    let wrapped = make_wrapped<R>(value);
+    let (origin, extra) = Token<R>::create(R::empty(), R::valid_empty());
+    (origin, extra, wrapped, R::valid_empty())
+}
+
+fn main() -> u32 {
+    let (origin, extra, wrapped, valid) = bundle<Piece>(42);
+    let token_at_origin: Token<Piece>(origin, Piece::empty()) = extra;
+    let extra_valid = Token<Piece>::validate(&token_at_origin);
+    let (location, token) = Token<Piece>::create(Piece::empty(), valid);
+    let proof = Token<Piece>::validate(&token);
+    unpack<Piece>(wrapped)
+}
