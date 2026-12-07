@@ -3219,6 +3219,56 @@ fn runtime_trait_members_transfer_checked_token_proofs() {
 }
 
 #[test]
+fn runtime_token_methods_preserve_ordinary_receiver_modes() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime-receiver.prvb"),
+    );
+    let dot = source.replace(
+        "<bool as ObserveRuntime>::read<Piece, key>(&receiver, ",
+        "receiver.read(",
+    );
+    let generic = dot
+        .replace(
+            "fn main() -> u32 {",
+            "fn observe<S: ObserveRuntime>(receiver: S) -> u32 {",
+        )
+        .replace("    let receiver = true;\n", "")
+        + "\nfn main() -> u32 { observe<bool>(true) }";
+    let exclusive = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime-mutable-receiver.prvb"),
+    );
+    for source in [&source, &dot, &generic, &exclusive] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    }
+
+    let requires_data = dot.replace(
+        ") -> (output: u32, proof: @(R::valid(R::empty()))) {",
+        ") -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(model!(input) === 42)) {",
+    );
+    let (core, diagnostics) = elaborate(&requires_data);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let wrong_input = requires_data.replace("receiver.read(42,", "receiver.read(41,");
+    let (_, diagnostics) = elaborate(&wrong_input);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let immutable = exclusive.replace("let mut receiver", "let receiver");
+    let resolved = resolve(PackageSource::from_example(&immutable));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(
+        checked.errors() > 0 && diagnostics.contains("borrowed by `&mut`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

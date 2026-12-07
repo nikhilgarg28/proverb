@@ -108,7 +108,35 @@ fn typed_runtime_members_execute_with_erased_permissions() {
         .replace("<bool as ObserveRuntime>", "<S as ObserveRuntime>")
         + "\nfn main() -> u32 { observe<bool>() }";
     let fallback = direct.replace("<bool as ObserveRuntime>", "<u32 as ObserveRuntime>");
-    let sources = [direct, generic, fallback].map(|text| {
+    let receiver = include_str!("../../elab/tests/resource-laws.prvb")
+        .replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("../../elab/tests/token-runtime-receiver.prvb"),
+        )
+        .replace(
+            "<bool as ObserveRuntime>::read<Piece, key>(&receiver, ",
+            "receiver.read(",
+        );
+    let receiver_generic = receiver
+        .replace(
+            "fn main() -> u32 {",
+            "fn observe<S: ObserveRuntime>(receiver: S) -> u32 {",
+        )
+        .replace("    let receiver = true;\n", "")
+        + "\nfn main() -> u32 { observe<bool>(true) }";
+    let exclusive = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-runtime-mutable-receiver.prvb"),
+    );
+    let sources = [
+        direct,
+        generic,
+        fallback,
+        receiver,
+        receiver_generic,
+        exclusive,
+    ]
+    .map(|text| {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());

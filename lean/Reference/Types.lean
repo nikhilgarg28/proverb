@@ -889,7 +889,11 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let parts := (f.nodes nr).filterMap fun p =>
           (f.nodes p).find? (fun c => isType (f.kind c))
         let values := parts.toList.map fun t =>
-          if logicalTy w fi t && !linearLogicalResult w fi t then (.val, .unknown) else modeTy w sc t
+          let (mode, ty) := modeTy w sc t
+          match ty with
+          | .adt "Token" [_] => (mode, ty)
+          | _ => if logicalTy w fi t && !linearLogicalResult w fi t then (.val, .unknown)
+                 else (mode, ty)
         match values with
         | [value] => value
         | _ => (.val, .tuple (values.map Prod.snd))
