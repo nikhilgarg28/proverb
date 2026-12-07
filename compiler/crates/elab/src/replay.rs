@@ -93,6 +93,7 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
     for site in &mut function.resource_sites {
         for source in std::iter::once(&mut site.source)
             .chain(site.snapshots.iter_mut().map(|capture| &mut capture.source))
+            .chain(site.snapshot_binding.iter_mut())
         {
             let relative = source.checked_sub(node)?;
             *source = decl

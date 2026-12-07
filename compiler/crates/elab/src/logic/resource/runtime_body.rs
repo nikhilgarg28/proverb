@@ -90,6 +90,19 @@ impl Body<'_, '_> {
             Stmt::Var(name, Ty::Unit) => {
                 if let Some(site) = self.sites.remove(name.as_str()) {
                     self.lexical_at(&site.scopes);
+                    if let Some(binding) = site.snapshot_binding {
+                        let [snapshot] = site.snapshots.as_slice() else {
+                            return Err(self.lost_position());
+                        };
+                        let domain = proverb_core::runtime_model::scalar_snapshot(&snapshot.ty)
+                            .map_err(|_| self.lost_position())?;
+                        self.cx.parameters.push((binding, domain));
+                        *stmt = Stmt::TokenStep(Box::new(TokenStep::Snapshot(
+                            snapshot.local.clone(),
+                            snapshot.ty.clone(),
+                        )));
+                        return Ok(());
+                    }
                     let mut steps = Vec::new();
                     let mut places = BTreeMap::new();
                     for snapshot in &site.snapshots {

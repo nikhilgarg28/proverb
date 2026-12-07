@@ -774,6 +774,60 @@ fn token_operands_can_read_scalar_snapshots_at_the_call() {
 }
 
 #[test]
+fn resource_calls_can_use_a_locally_bound_snapshot_after_assignment() {
+    use proverb_core::{Place, Stmt, TokenStep};
+
+    let source = r#"
+        use std::perm::{Loc, Resource, Token};
+        logic fn valid_at<R: ?Discard + Resource>(
+            a: Snap<u32>, b: Snap<u32>, same: @(a === b)
+        ) -> @(R::valid(R::empty())) { R::valid_empty() }
+
+        fn worker<R: ?Discard + Resource>(entry: u32, replacement: u32) -> u32 {
+            let mut current = entry;
+            let frozen = snap!(current);
+            current = replacement;
+            let (at, token) = Token<R>::create(R::empty(), valid_at<R>(frozen, frozen, _));
+            prove(frozen === snap!(entry));
+            current
+        }
+        fn main() -> u32 { 42 }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let worker = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "worker")
+        .expect("source runtime function");
+    let Some(Stmt::Block(body)) = &worker.definition.body else {
+        panic!("missing runtime function body");
+    };
+    let read = body
+        .iter()
+        .position(|stmt| {
+            matches!(stmt, Stmt::TokenStep(step)
+        if matches!(step.as_ref(), TokenStep::Snapshot(name, _) if name == "current"))
+        })
+        .unwrap();
+    let replace = body
+        .iter()
+        .rposition(|stmt| {
+            matches!(stmt, Stmt::Assign(Place::Loc(name), _)
+        if name == "current")
+        })
+        .unwrap();
+    assert!(read < replace, "the snapshot must precede the replacement");
+
+    let changed = source.replace("frozen, frozen, _", "frozen, snap!(current), _");
+    let (_, diagnostics) = elaborate(&changed);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
     let free = include_str!("token-runtime.prvb");
     let (helpers, rest) = free

@@ -691,3 +691,19 @@ silently retargeted to the later one.
 Reusing a named snapshot from an earlier statement, importing ordinary
 proof facts into the ledger, and exporting resource-produced proofs to
 the runtime proof checker remain open.
+
+### 2026-12-07, named snapshots in resource calls
+
+An immutable binding such as `let saved = snap!(x)` can supply a later
+resource call. Elaboration records the read at the binding and identifies
+the snapshot by its source declaration. An assignment to `x` leaves
+`saved` usable. The source regression checks a proof about `saved` after
+assignment and rejects substituting a fresh read of `x` for it in the
+resource call. Non-resource uses of named snapshots keep using the
+ordinary runtime proof machinery.
+
+A checked result of `Token::validate` can still be passed to another
+resource action only. A source probe that names the result and supplies
+it with `prove(R::valid(R::empty())) by valid` fails in the ordinary
+runtime proof translation. That translation needs the proof binder
+derived from the ledger's checked result at the call site.
