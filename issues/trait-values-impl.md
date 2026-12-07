@@ -50,3 +50,10 @@ them land.
 - The Lean core has the existential type, its introduction and a by-value elimination, with the checks of `gen.any.construct`, `gen.any.destructure`, `gen.any.destructure.fresh`, `gen.any.scope` and `gen.any.class`, interpreter support and 19 core litmus programs. See `lean/LOG.md`.
 - Least committal choice: equality of trait value types in the core is syntactic, and elaboration chooses binder names. This does not change any rule.
 - Still to do in stage 1: destructuring through `&` and `&mut`, logical binders, and `gen.any.held` in the logic. Exporting the new programs to `litmus-core` waits for stage 2.
+
+### 2026-12-07, build PR #107
+- Stage 1 (Lean): by-value and borrowed destructures (`existOpen`, `existOpenAt`, a payload hold the body releases; at the release of an exclusive one the trait value is a new term), and `gen.any.fn-address`. 28 trait value core programs, exported to `litmus-core`.
+- Stage 2 (Rust core): the same forms and checks; `cargo xtask diff-core` agrees on all 1052 core programs. Least committal choice kept: trait value types are compared syntactically, with binder names chosen by elaboration from the type alone.
+- Stage 3 (front end): parsing, names, types and elaboration of trait value types and aliases, `Any(..)`/`Alias(..)`, `let`/`match` destructures by value, `&` and `&mut`, nested in a payload; `gen.any.layout` and its marker (P0241), `gen.any.prebuilt` (P0240), `gen.any.scope` (P0239), `gen.any.no-impl` (P0242), `gen.any.destructure.fresh` (P0101). std's `Ref` and `RefMut` declare `LayoutIndependent(T)`.
+- Stage 4: decision 14 (C now, A later): every destructure is specialized per witness in every profile. Source programs run on C, Cranelift and LLVM in both profiles.
+- Still to do: logical binders (Lean, both cores, front end); `gen.any.keys`; `gen.any.held`; `gen.any.model` facts beyond the fresh term at release; a source diagnostic for a use of a place while a destructure holds it (the core rejects it); `gen.any.fn-address` from source waits for function pointers in elaboration; the ten package cases that need syntax not yet parsed.
