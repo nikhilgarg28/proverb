@@ -42,7 +42,9 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
                 || !f.lparams.is_empty()
                 || !f.lresults.is_empty()
                 || signature.needs.iter().any(|n| n.mode == Mode::Mut)
-                || (signature.needs.is_empty() && signature.gives.is_empty())
+                || (signature.needs.is_empty()
+                    && signature.results.is_empty()
+                    && signature.gives.is_empty())
             {
                 return Err(format!("{}: invalid typed token signature", f.name));
             }

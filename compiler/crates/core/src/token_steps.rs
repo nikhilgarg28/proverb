@@ -67,6 +67,20 @@ fn equality(env: &mut CheckedLogicEnv, domains: &[Term], ty: Term, a: Term, b: T
     env.check_in_context(domains, &refl, &goal)
 }
 
+fn bound(index: usize) -> Result<Term> {
+    Ok(Term::Bound {
+        index: u32::try_from(index).map_err(|_| "typed resource binder overflow")?,
+    })
+}
+
+fn result_images(arguments: &[Term], output_count: usize) -> Result<Vec<Term>> {
+    arguments
+        .iter()
+        .map(|argument| shifted_by(argument, output_count))
+        .chain((0..output_count).rev().map(bound))
+        .collect()
+}
+
 #[derive(Default)]
 struct State<'a> {
     tokens: FxMap<&'a str, Owned<'a>>,
@@ -258,6 +272,26 @@ impl<'a> State<'a> {
         cx.env.check_in_context(&domains, &ty.contribution, &model)
     }
 
+    fn check_domain(&mut self, env: &mut CheckedLogicEnv, domain: &Term) -> Result<()> {
+        let body = |name: &str| {
+            Box::new(Term::Constant {
+                name: name.into(),
+                levels: vec![],
+            })
+        };
+        let inhabitant = Term::Lam {
+            domain: Box::new(domain.clone()),
+            body: body("True.intro"),
+        };
+        let ty = Term::Pi {
+            domain: Box::new(domain.clone()),
+            body: body("True"),
+        };
+        env.check_in_context(&self.domains, &inhabitant, &ty)?;
+        self.domains.push(domain.clone());
+        Ok(())
+    }
+
     fn seed(&mut self, cx: &mut Context<'a, '_>, signature: &'a TokenContract) -> Result<()> {
         if !cx.scope.parameters.is_empty() || !cx.scope.bounds.is_empty() {
             return Err(
@@ -265,22 +299,7 @@ impl<'a> State<'a> {
             );
         }
         for domain in &signature.domains {
-            let body = |name: &str| {
-                Box::new(Term::Constant {
-                    name: name.into(),
-                    levels: vec![],
-                })
-            };
-            let inhabitant = Term::Lam {
-                domain: Box::new(domain.clone()),
-                body: body("True.intro"),
-            };
-            let ty = Term::Pi {
-                domain: Box::new(domain.clone()),
-                body: body("True"),
-            };
-            cx.env.check_in_context(&self.domains, &inhabitant, &ty)?;
-            self.domains.push(domain.clone());
+            self.check_domain(cx.env, domain)?;
         }
         for param in &signature.needs {
             self.check_type(cx, &param.ty)?;
@@ -295,9 +314,14 @@ impl<'a> State<'a> {
                 param.mode == Mode::Shr,
             );
         }
+        let entry_depth = self.domains.len();
+        for result in &signature.results {
+            self.check_domain(cx.env, result)?;
+        }
         for ty in &signature.gives {
             self.check_type(cx, ty)?;
         }
+        self.domains.truncate(entry_depth);
         Ok(())
     }
 
@@ -315,7 +339,7 @@ impl<'a> State<'a> {
             .ok_or("typed resource call needs a typed token signature")?;
         if arguments.len() != signature.domains.len()
             || tokens.len() != signature.needs.len()
-            || results.len() != signature.gives.len()
+            || results.len() != signature.results.len() + signature.gives.len()
         {
             return Err("typed resource call has the wrong arity".into());
         }
@@ -361,9 +385,22 @@ impl<'a> State<'a> {
                 self.consume(name);
             }
         }
-        for (name, ty) in results.iter().zip(&signature.gives) {
+        let (logical, permissions) = results.split_at(signature.results.len());
+        let instantiated;
+        let images = if logical.is_empty() {
+            arguments
+        } else {
+            for (count, (name, domain)) in logical.iter().zip(&signature.results).enumerate() {
+                self.declare(name)?;
+                self.domains
+                    .push(substitute(&result_images(arguments, count)?, domain)?);
+            }
+            instantiated = result_images(arguments, logical.len())?;
+            &instantiated
+        };
+        for (name, ty) in permissions.iter().zip(&signature.gives) {
             self.declare(name)?;
-            self.bind(name, Token::instantiate(ty, arguments)?, false);
+            self.bind(name, Token::instantiate(ty, images)?, false);
         }
         Ok(())
     }
@@ -372,6 +409,7 @@ impl<'a> State<'a> {
         &self,
         cx: &mut Context<'a, '_>,
         signature: &'a TokenContract,
+        values: &[Term],
         names: &[String],
     ) -> Result<()> {
         let count = self.domains.len() - signature.domains.len();
@@ -379,6 +417,23 @@ impl<'a> State<'a> {
         if names.len() != signature.gives.len() {
             return Err("typed resource return has the wrong arity".into());
         }
+        if values.len() != signature.results.len() {
+            return Err("typed resource return has the wrong logical result arity".into());
+        }
+        let images = if values.is_empty() {
+            None
+        } else {
+            let mut images = (count..self.domains.len())
+                .rev()
+                .map(bound)
+                .collect::<Result<Vec<_>>>()?;
+            for (value, domain) in values.iter().zip(&signature.results) {
+                cx.env
+                    .check_in_context(&self.domains, value, &substitute(&images, domain)?)?;
+                images.push(value.clone());
+            }
+            Some(images)
+        };
         for (name, expected) in names.iter().zip(&signature.gives) {
             let binding = self
                 .tokens
@@ -389,15 +444,15 @@ impl<'a> State<'a> {
                     "typed resource return needs distinct owned tokens for every result".into(),
                 );
             }
-            self.match_type(
-                cx,
-                self.type_in(binding)?,
-                Token {
+            let expected = match &images {
+                Some(images) => Token::instantiate(expected, images)?,
+                None => Token {
                     carrier: &expected.carrier,
                     location: shifted_by(&expected.location, count)?,
                     contribution: shifted_by(&expected.contribution, count)?,
                 },
-            )?;
+            };
+            self.match_type(cx, self.type_in(binding)?, expected)?;
         }
         Ok(())
     }
@@ -571,6 +626,9 @@ impl<'a> State<'a> {
             TokenStep::Call(name, arguments, tokens, results) => {
                 self.call(cx, name, arguments, tokens, results)?;
             }
+            TokenStep::Return(..) => {
+                return Err("typed token returns must end a resource step".into());
+            }
         }
         Ok(())
     }
@@ -601,7 +659,16 @@ impl<'a> State<'a> {
         statement: &'a Stmt,
     ) -> Result<bool> {
         match statement {
-            Stmt::TokenStep(step) => self.step(cx, step)?,
+            Stmt::TokenStep(step) => {
+                if let TokenStep::Return(values, names) = step.as_ref() {
+                    let signature = cx
+                        .contract
+                        .ok_or("typed token return needs a typed token signature")?;
+                    self.return_tokens(cx, signature, values, names)?;
+                    return Ok(false);
+                }
+                self.step(cx, step)?;
+            }
             Stmt::Block(statements) => {
                 for statement in statements {
                     if !self.visit(cx, loops, statement)? {
@@ -644,7 +711,7 @@ impl<'a> State<'a> {
             }
             Stmt::Ret(_, names) => {
                 if let Some(signature) = cx.contract {
-                    self.return_tokens(cx, signature, names)?;
+                    self.return_tokens(cx, signature, &[], names)?;
                 }
                 return Ok(false);
             }

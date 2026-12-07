@@ -620,9 +620,13 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Step(g, largs, binds) => {
                 IStmt::Step(self.name(g), self.largs(largs), self.names(binds))
             }
-            Stmt::TokenStep(_) => {
+            Stmt::TokenStep(step) => {
                 self.unchecked_token_steps |= !self.checked_token_steps;
-                IStmt::Skip
+                if matches!(step.as_ref(), crate::TokenStep::Return(..)) {
+                    IStmt::Ret(IOperand::Unit, self.names(&[]))
+                } else {
+                    IStmt::Skip
+                }
             }
             Stmt::Take(k, p) => IStmt::Take(self.name(k), self.place(p)),
             Stmt::Put(p, k) => IStmt::Put(self.place(p), self.name(k)),

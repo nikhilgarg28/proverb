@@ -280,6 +280,8 @@ pub enum TokenStep {
         Vec<LArg>,
         Vec<String>,
     ),
+    /// Return typed logical results and owned tokens from a checked resource function.
+    Return(Vec<crate::proof_kernel::Term>, Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,6 +302,8 @@ pub struct TokenParam {
 pub struct TokenContract {
     pub domains: Vec<crate::proof_kernel::Term>,
     pub needs: Vec<TokenParam>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<crate::proof_kernel::Term>,
     pub gives: Vec<TokenType>,
 }
 

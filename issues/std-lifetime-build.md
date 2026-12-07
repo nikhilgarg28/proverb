@@ -530,3 +530,27 @@ Against the preceding PR head, counted Core instructions stayed within
 The 8,000-branch control used 1.59% fewer instructions. The new forwarding
 and dependent-proof fixtures took 8.21 ms and 5.00 ms respectively on the
 same machine. Matched measurements are in the performance log.
+
+### 2026-12-07, dependent logical results of resource calls
+
+Checked resource helpers can now return typed logical values and proofs
+alongside owned primitive tokens. The checkers verify each result
+against its type instantiated with the actual earlier values. They then
+check the exact token types at those values. The caller gets fresh
+logical binders with the types in the signature, and returned tokens
+whose indices refer to those binders.
+
+A Create wrapper returns a location and its token. A borrowed Validate
+wrapper returns a logical value and proof of its validity. The caller
+uses that proof for another Create, then validates the token it borrowed.
+The independent rejection cases cover an unrelated returned location
+or proof, joining locations from separate calls, and malformed result
+types and bindings. Both positive Core programs return 42 on C,
+Cranelift and LLVM in both profiles. Their emitted code is identical
+with the runtime caller's ghost steps removed.
+
+Counted Core instructions stayed within 0.14% on the four unchanged
+controls against the preceding PR head. The location and validity
+result fixtures took 4.39 and 7.61 ms respectively. Matched samples are
+in the performance log. Generic typed signatures, source calls, and
+general storage of primitive tokens remain open.
