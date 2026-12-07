@@ -62,6 +62,7 @@ impl Records {
 struct Schema {
     fields: Vec<(String, Field)>,
     domains: Vec<Term>,
+    indices: Vec<Term>,
     outer_depth: usize,
     models: Vec<usize>,
     witnesses: Vec<(usize, ItemId)>,
@@ -329,6 +330,15 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
     for &(index, interface) in &witnesses {
         cx.bind_witness(Receiver::Local(record.generics[index].decl), interface, at)?;
     }
+    let witnesses_end = cx.parameters.len();
+    for parameter in at.child(K::Params).into_iter().flat_map(children) {
+        let binding = parameter
+            .child(K::Ident)
+            .ok_or_else(|| unsupported(parameter, "this token record index"))?;
+        let annotation = one(parameter)?;
+        let ty = cx.ty(annotation)?;
+        cx.parameters.push((binding.index(), ty));
+    }
     let prefix = cx.parameters.len();
     for &(label, annotation, is_token) in &fields {
         if !is_token {
@@ -352,9 +362,24 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
         };
         layout.push((label.text(cx.text).to_owned(), field));
     }
+    // A typed port can identify each supported stable index through an
+    // exact token location. Other indices need checked value ports of their own.
+    for position in witnesses_end..prefix {
+        let index = (depth - 1 - position) as u32;
+        if !layout.iter().any(|(_, field)| {
+            matches!(field, Field::Token(ty) if ty.location == (Term::Bound { index }))
+        }) {
+            return Err(unsupported(at, "a token record index without a matching token location"));
+        }
+    }
+    let indices = cx.parameters[witnesses_end..prefix]
+        .iter()
+        .map(|(_, domain)| domain.clone())
+        .collect();
     Ok(Schema {
         fields: layout,
         domains: cx.parameters.drain(prefix..).map(|(_, ty)| ty).collect(),
+        indices,
         outer_depth: 0,
         models,
         witnesses,
@@ -363,22 +388,24 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
 }
 
 impl Schema {
-    /// Replace only the type models and evidence. The logical siblings remain
-    /// binders for later record initialization or transfer.
+    /// Replace the type models, evidence and stable indices. Logical siblings
+    /// remain binders for later record initialization or transfer.
     fn instantiate(
         &self,
-        cx: &Context<'_>,
+        cx: &mut Context<'_>,
         at: Node<'_>,
         item: ItemId,
         view: proverb_types::View<'_>,
         arguments: proverb_types::List,
+        index_arguments: Option<Node<'_>>,
     ) -> Result<Self> {
         let record = &cx.checked.sigs.adts[&item];
         let arguments = view.list(arguments);
         let (parameters, _) = cx.generic_signature();
         let mut receivers = Vec::with_capacity(self.models.len());
         let mut substitution = Substitution::default();
-        let mut images = Vec::with_capacity(self.models.len() + self.witnesses.len());
+        let mut images =
+            Vec::with_capacity(self.models.len() + self.witnesses.len() + self.indices.len());
         for &index in &self.models {
             let argument = *arguments.get(index).ok_or_else(|| cx.mismatch(at))?;
             let receiver = Receiver::from_view(view, argument, parameters)
@@ -400,6 +427,21 @@ impl Schema {
                 .binary_search(&index)
                 .expect("a bound has a model binder");
             images.push(cx.traits.witness(cx, &receivers[position], interface, at)?);
+        }
+        let indices = index_arguments.map(children).unwrap_or_default();
+        if indices.len() != self.indices.len() {
+            return Err(unsupported(
+                at,
+                "a token record without its explicit logical indices",
+            ));
+        }
+        for (value, domain) in indices.into_iter().zip(&self.indices) {
+            let expected = substitute(&images, domain).map_err(|_| cx.mismatch(value))?;
+            let actual = cx.expr(value)?;
+            if !cx.check(actual.clone(), expected) {
+                return Err(cx.mismatch(value));
+            }
+            images.push(actual);
         }
         let prefix = |siblings: usize| -> Vec<Term> {
             let depth = siblings as u32;
@@ -435,6 +477,7 @@ impl Schema {
         Ok(Self {
             fields,
             domains,
+            indices: vec![],
             outer_depth: cx.parameters.len(),
             models: vec![],
             witnesses: vec![],
@@ -495,7 +538,7 @@ impl Schemas {
         ty: proverb_types::Ty,
         mode: Mode,
     ) -> Result<LocalRecord> {
-        let schema = self.for_type(cx, at, ty, false)?;
+        let schema = self.for_type(cx, at, ty, false, at.child(K::ValueArgs))?;
         cx.parameters.extend(
             schema
                 .domains
@@ -517,6 +560,7 @@ impl Schemas {
         at: Node<'_>,
         ty: proverb_types::Ty,
         in_body: bool,
+        index_arguments: Option<Node<'_>>,
     ) -> Result<Rc<Schema>> {
         let global = &cx.checked.sigs.interner;
         let local = if in_body {
@@ -532,12 +576,17 @@ impl Schemas {
             return Err(cx.mismatch(at));
         };
         let template = self.get(cx, at, item)?;
-        if template.witnesses.is_empty() {
+        if template.witnesses.is_empty() && template.indices.is_empty() {
             return Ok(template);
         }
-        Ok(Rc::new(
-            template.instantiate(cx, at, item, view, arguments)?,
-        ))
+        Ok(Rc::new(template.instantiate(
+            cx,
+            at,
+            item,
+            view,
+            arguments,
+            index_arguments,
+        )?))
     }
 }
 
@@ -762,7 +811,10 @@ pub(super) fn construct(
         .and_then(|body| body.exprs.get(&init.index()))
         .copied()
         .ok_or_else(|| cx.mismatch(init))?;
-    let schema = schemas.for_type(cx, init, ty, true)?;
+    let indices = statement
+        .child(K::PathType)
+        .and_then(|annotation| annotation.child(K::ValueArgs));
+    let schema = schemas.for_type(cx, init, ty, true, indices)?;
     let mut fields = Vec::with_capacity(schema.fields.len());
     // Preserve the caller's models and evidence while replacing the sibling binders.
     let mut arguments = Vec::with_capacity(schema.outer_depth + schema.domains.len());
