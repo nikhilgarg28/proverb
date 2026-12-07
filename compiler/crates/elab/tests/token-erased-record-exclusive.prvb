@@ -1,0 +1,26 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct Right<R: ?Discard + Resource>(location: Loc<R>) {
+    owned: Token<R>(location, R::empty()),
+}
+
+logic fn verify_token<R: ?Discard + Resource, key: Loc<R>>(
+    loan: &mut Token<R>(key, R::empty())
+) -> @(R::valid(R::empty())) { Token<R>::validate(&loan) }
+
+logic fn certify<R: ?Discard + Resource, key: Loc<R>>(right: &mut Right<R>(key)) -> @(R::valid(R::empty())) {
+    verify_token<R, key>(&mut right.owned)
+}
+
+logic fn relay<R: ?Discard + Resource, key: Loc<R>>(right: &mut Right<R>(key))
+    -> @(R::valid(R::empty())) { certify<R, key>(&mut right) }
+
+fn main() -> u32 {
+    let (location, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let mut right: Right<Piece>(location) = Right { owned };
+    let checked = relay<Piece, location>(&mut right);
+    let Right { owned } = right;
+    let verified = Token<Piece>::validate(&owned);
+    42
+}

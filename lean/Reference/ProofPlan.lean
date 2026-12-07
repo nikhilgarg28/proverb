@@ -226,6 +226,9 @@ private def tokenRecord (j : Json) : Except String TokenRecordStep := do
   | ("Borrow",payload) =>
     let a ← args payload 3
     return .borrow (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("BorrowMut",payload) =>
+    let a ← args payload 3
+    return .borrowMut (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
   | ("Release",payload) => return .release (← payload.getStr?)
   | (name,_) => throw s!"unsupported token record operation {name}"
 

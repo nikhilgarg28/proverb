@@ -784,6 +784,10 @@ impl Bindings {
                 introduce(live, result, Mode::Shr);
                 return;
             }
+            TokenStep::Record(TokenRecordStep::BorrowMut(_, _, result)) => {
+                introduce(live, result, Mode::Mut);
+                return;
+            }
             TokenStep::Record(
                 TokenRecordStep::Put(_, _, input) | TokenRecordStep::Release(input),
             ) => {
@@ -886,6 +890,22 @@ impl Bindings {
     }
 }
 
+fn mutable_token_place(cx: &Context<'_>, source: u32) -> bool {
+    cx.checked.bodies[cx.function_id().0 as usize]
+        .as_ref()
+        .and_then(|body| body.locals.get(&source))
+        .is_some_and(|binding| binding.mutable)
+}
+
+fn immutable_token_place(value: Node<'_>) -> Box<Diagnostic> {
+    Box::new(Diagnostic::new(
+        proverb_types::codes::NOT_MUTABLE,
+        "this token place cannot be borrowed exclusively",
+        value.span(),
+        "the token must be mutable or already held by `&mut`",
+    ))
+}
+
 fn argument<'a>(
     cx: &Context<'_>,
     mut value: Node<'_>,
@@ -900,7 +920,7 @@ fn argument<'a>(
     } else if mode == Mode::Mut {
         return Err(cx.mismatch(value));
     }
-    if mode == Mode::Shr
+    if mode != Mode::Val
         && let Some(token) = bound.field_arguments.get(&value.index())
     {
         return Ok(token);
@@ -922,18 +942,8 @@ fn argument<'a>(
         && let Some(Def::Local(local)) = resolved_at(cx.resolved, cx.file, name.index())
         && let Some(name) = bound.get(&local.decl)
     {
-        if mode == Mode::Mut
-            && !cx.checked.bodies[cx.function_id().0 as usize]
-                .as_ref()
-                .and_then(|body| body.locals.get(&local.decl))
-                .is_some_and(|binding| binding.mutable)
-        {
-            return Err(Box::new(Diagnostic::new(
-                proverb_types::codes::NOT_MUTABLE,
-                "this token place cannot be borrowed exclusively",
-                value.span(),
-                "the token must be mutable or already held by `&mut`",
-            )));
+        if mode == Mode::Mut && !mutable_token_place(cx, local.decl) {
+            return Err(immutable_token_place(value));
         }
         return Ok(name);
     }
@@ -1228,7 +1238,7 @@ fn call(
         mut record_ports,
     } = source;
     if let Some((records, loans)) = &mut record_ports {
-        loans.arguments(cx, expression, records, bound);
+        loans.arguments(cx, expression, records, bound)?;
     }
     let named = expression.child(K::NamedPerms);
     let (call, positional) = if expression.kind() == K::WithPerms {
@@ -1499,12 +1509,13 @@ fn call(
                 value
             };
             let binding = record::local_binding(cx, place)?;
-            let local = if parameter.layout.mode == Mode::Shr {
+            let local = if parameter.layout.mode != Mode::Val {
                 let (binding, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
                 local.borrow(
                     binding,
                     call.index(),
                     cx.parameters.len(),
+                    parameter.layout.mode,
                     loans,
                     &mut logical,
                     &mut tokens,
@@ -2084,8 +2095,11 @@ fn header(
     }
     let mut record_parameters = Vec::new();
     for (position, p, annotation) in pending_records {
-        if mode(p.mode) == Mode::Mut {
-            return Err(unsupported(annotation, "a mutable token record parameter"));
+        if mode(p.mode) == Mode::Mut && runtime_parameter(cx.resolved, cx.checked, f, p.ty) {
+            return Err(unsupported(
+                annotation,
+                "a mutable token record parameter with runtime fields",
+            ));
         }
         let annotation = if annotation.kind() == K::RefType {
             one(annotation)?
@@ -2094,7 +2108,7 @@ fn header(
         };
         let (layout, schema) = schemas.signature(cx, annotation, p.ty, mode(p.mode))?;
         if runtime.is_none()
-            && layout.mode == Mode::Shr
+            && layout.mode != Mode::Val
             && let Some(item) = record_item(cx.checked, cx.names, p.ty)
         {
             cx.shared_record_values
@@ -3119,7 +3133,9 @@ pub(super) fn elaborate(
                 "this function leaves a linear permission unconsumed",
                 "transfer, return or take apart the permission on every path that leaves its scope",
             )
-        } else if error.contains("overlapping token arguments") {
+        } else if error.contains("overlapping token arguments")
+            || error.contains("overlapping loan")
+        {
             (
                 "this call passes the same token to overlapping arguments",
                 "use separate tokens when one of the arguments moves or exclusively borrows a token",

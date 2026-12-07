@@ -407,8 +407,10 @@ pub enum TokenRecordStep {
     Pack(String, Vec<(String, TokenEquality)>),
     Unpack(String),
     Move(String, String),
-    /// Borrow a packed field without moving its token out of the record.
+    /// Share a packed field without moving its token out of the record.
     Borrow(String, String, String),
+    /// Exclusively borrow a packed field without changing its token type.
+    BorrowMut(String, String, String),
     /// End a borrowed field binding before leaving its lexical scope.
     Release(String),
 }

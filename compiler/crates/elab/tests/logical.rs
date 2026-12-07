@@ -330,6 +330,36 @@ fn source_resource_laws_are_checked_and_available_to_generic_code() {
 }
 
 #[test]
+fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-exclusive.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let overlap = source
+        .replace(
+            "fn relay<R: ?Discard + Resource, key: Loc<R>>(right: &mut Right<R>(key))",
+            "fn relay<R: ?Discard + Resource, key: Loc<R>>(right: &mut Right<R>(key), shared: &Right<R>(key))",
+        )
+        .replace("relay<Piece, location>(&mut right)", "relay<Piece, location>(&mut right, &right)");
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("same token to overlapping arguments"),
+        "{diagnostics}"
+    );
+
+    let immutable = source.replace("let mut right", "let right");
+    let resolved = resolve(PackageSource::from_example(&immutable));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(diagnostics.contains("P0210"), "{diagnostics}");
+}
+
+#[test]
 fn exclusive_token_arguments_reborrow_and_restore_the_original_contribution() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

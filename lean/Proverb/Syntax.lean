@@ -743,6 +743,7 @@ inductive TokenRecordStep where
   | unpack (record : String)
   | move (source destination : String)
   | borrow (record field destination : String)
+  | borrowMut (record field destination : String)
   | release (loan : String)
   deriving Repr, BEq, Inhabited
 

@@ -744,3 +744,42 @@ runtime contract changing shared to exclusive used
 1,016.690M to 1,016.438M instructions (-0.025%) and 203.122 to 214.740 ms median in elaboration and
 1,345.817M to 1,345.794M instructions (-0.002%) and 255.786 to 238.476 ms median in Core, with three
 interleaved timings per case.
+
+### 2026-12-07, exclusive loans of permission record fields
+
+A wholly logical permission record can be passed by `&mut`, and its
+callee can immediately pass a token field by `&mut` to another checked
+resource helper. The source fixture has an indexed record and returns
+a Resource validity proof through two helper calls. Destructuring the
+original record afterwards recovers its unchanged token.
+
+Core tracks a field's active shared or exclusive loans and rejects
+overlap in either order. Different fields can be borrowed together.
+Taking the record apart requires every loan to have ended. An
+exclusive loan cannot leave its region or change the borrowed token's
+identity, location or contribution. Lean implements these rules
+independently. Removing its field overlap guard made all three
+overlap fixtures incorrectly accept.
+
+The source rejects overlapping calls and immutable record places.
+All 37 focused Rust token tests and 1,328 fixed Lean programs pass,
+along with the full generated Lean suite, workspace checking and
+Clippy. Named subloans of exclusive record formals, changing dependent
+record state through a borrow, and permission record contract entries
+remain build work.
+
+The source fixture supplies the carrier and stable location explicitly.
+Inference from an omitted carrier on a borrowed field remains open.
+Both target widths check from source through emitted Core in Lean.
+Rust and Lean agree on all 1,328 fixed Core programs and sampled
+generated cases. The shared and exclusive source fixtures below
+return 42 and have identical object instructions in C, Cranelift
+and LLVM through both profiles.
+
+Against `73142802`, unchanged ordinary typing, ordinary elaboration
+and shared-record elaboration used +0.008%, -0.171%
+and +0.013% instructions, respectively. With exclusive
+record borrows, elaboration used 1,539.959M to 1,540.044M instructions (+0.005%) and 260.232 to 263.330 ms median.
+Core used 2,262.261M to 2,262.313M instructions (+0.002%) and 463.251 to 371.108 ms median. Both
+comparisons use the equivalent shared fixture and three interleaved
+timings per case.
