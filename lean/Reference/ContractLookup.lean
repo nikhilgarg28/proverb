@@ -1,0 +1,45 @@
+import Proverb.Syntax
+
+namespace Reference.ContractLookup
+
+open Proverb
+
+structure Candidate (α : Type) where
+  name : String
+  ty : α
+  owned : Bool
+  unnamed : Bool
+
+/-- Primitive token candidates are listed from newest to oldest. Their types
+have already been fixed by the signature. Core checks the resulting arguments. -/
+def select [BEq α] (scope : List (Candidate α)) (taken : List (String × Mode))
+    (mode : Mode) (ty : α) : Option String :=
+  let available c := c.ty == ty && mode != .mut && (mode != .val || c.owned) &&
+    !(taken.any fun (name, useMode) =>
+      name == c.name && (mode != .shr || useMode != .shr))
+  let eligible := scope.filter available
+  ((eligible.find? (·.unnamed)).orElse fun _ => eligible.head?).map (·.name)
+
+def discharge [BEq α] (scope : List (Candidate α)) (taken : List (String × Mode)) :
+    List (Mode × α) → Option (List String)
+  | [] => some []
+  | (mode, ty) :: rest => do
+    let name ← select scope taken mode ty
+    let later ← discharge scope ((name, mode) :: taken) rest
+    pure (name :: later)
+
+def cases : Bool :=
+  let newest : Candidate Nat := ⟨"new", 0, true, false⟩
+  let earlier : Candidate Nat := ⟨"unnamed", 0, true, true⟩
+  let oldest : Candidate Nat := ⟨"old", 0, false, false⟩
+  let other : Candidate Nat := ⟨"other", 1, true, true⟩
+  discharge [newest, earlier, oldest, other] [] [(.val, 0), (.val, 0), (.shr, 0)] ==
+    some ["unnamed", "new", "old"] &&
+  discharge [newest, earlier, oldest] [("unnamed", .shr)] [(.val, 0), (.shr, 0)] ==
+    some ["new", "unnamed"] &&
+  (discharge [newest, oldest] [] [(.shr, 0), (.val, 0)]).isNone &&
+  (discharge [other] [] [(.shr, 0)]).isNone
+
+example : cases = true := by decide
+
+end Reference.ContractLookup

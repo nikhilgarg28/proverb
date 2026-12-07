@@ -17,79 +17,66 @@ accepted, in pull requests that are merged after it. Until then every pull
 request under this task says that it implements rules that do not yet
 bind.
 
-## What the compiler can and cannot do today
+## Baseline
 
-Measured on the branch this task was opened from.
+This build depends on the [reconciled design](https://github.com/nikhilgarg28/proverb/pull/46)
+and the [primitive token foundation](https://github.com/nikhilgarg28/proverb/pull/106).
+Generic Core, the two generic compilation profiles, fixed-width integer
+lowering and the `linear` proof procedure are available. Typed primitive
+tokens already carry exact resource witnesses, locations and contributions
+through ordinary calls, erased resource steps, named and unnamed
+contract outputs and control-flow edges. Scope lookup on the foundation
+requires one matching primitive permission.
 
-| Area | State | Consequence |
-|---|---|---|
-| Permissions in `needs` and `gives` | Elaboration reports "a permission in a contract" as not yet supported | No rule about finding a permission can be built in the front end before this is |
-| Generic functions, interfaces and implementations | Not in the implemented core; RFC 0001 on pull request 44 is a draft | `Fungible`, `Assurance` and `Allocator::Needs` cannot be declared or checked |
-| Operators | Elaborated for `u32` and `bool` only, to two-operand primitives | `as`, the other integer types and the methods that take an assurance wait on integers and generics |
-| The core's proof search | Evaluates constants, finds a known fact, and handles two special cases. It has no `linear` procedure, in the model or in the compiler | See the measurement below |
-| `abort` | A statement of the core, accepted anywhere. The front end does not emit it yet | The operand of `ops.abort.authority` can be added without breaking a source program |
-| Entries | `core.check.foreign` and the launcher reject any `needs` block | The grant of `fn.entry.roots` is a change to both |
+User-written `Fungible` evidence, associated permission entries, sparse
+contract arguments and bindings, and precise mutable contract places
+remain build work. A concrete law probe currently needs elaboration
+support for a `Logical` supertrait, shared logical formals and permission
+snapshots. Roots, generic scope dispatch and arithmetic migration depend
+on this general contract path.
 
-**Proved arithmetic, measured.** `add`, `sub` and `mul` on `u32` were made
-to need their bound in the compiler's core checker, as an experiment that
-was not kept.
+## Slices
+
+1. Use the approved candidate order for exact primitive token contracts.
+   Reserve explicitly used places first. Make omitted choices in
+   declaration order and let each choice constrain the following ones.
+   Retain source ownership and check the explicit result in Core.
+2. Add checked `Fungible` evidence and general permission entries, with
+   snapshot equality for concrete and abstract uses. Check associated
+   bounds and keep nonfungible values on the ordinary argument and
+   result paths. Implement complete positional and sparse named
+   contract lists, written-argument type determination, actual unit
+   slots and borrowing an actual mutable tuple place.
+3. Connect the runtime and erased paths to the lifetime lifecycle and
+   coordinate the generic scope build. Scope hooks use the same
+   contract rules. Pinned scope tokens remain separate from authority
+   borrowed for a hook call.
+4. Grant the executable's listed `Abort`, `Heap` and `Globals` roots.
+   Check the existing C entry boundary, the authority for abort and
+   global acquisition, and allocator needs. Defer `Host` and designated
+   foreign entries.
+5. Complete F23 and the arithmetic evidence migration. Check an
+   assurance call in both generic profiles before moving bare
+   arithmetic and casts to the proved path. Record changes to decided
+   examples for the owner before changing them.
+
+## Validation
+
+Each slice needs an accepted source client, rejected variants and an
+independent Lean check of the relevant behavior. Validate execution in
+the affected backends and profiles, mutate a check so its rejection can
+fail, and report any omitted cases. Compare affected measured stages
+against the preceding implementation on the same machine. The build
+branch is checked against the design dependency while the RFC remains
+separate.
+
+The December 2 experiment below predates the generic compiler and
+`linear` and measures only the earlier checked-arithmetic transition.
 
 | Suite | Before | With the bound needed |
 |---|---|---|
 | `litmus-core`, accepted fixtures | 81 accepted | 16 rejected |
 | `litmus/` through the front end, programs that reach the core | 42 accepted by the core | 8 rejected |
-
-Every one of the 24 fails on an addition whose bound is not a known fact.
-Most are a counter stepped under a test, `i < n` and then `i + 1`, which
-`linear` would prove and the core's search cannot. One,
-`multiplication-overflow-aborts`, exists to show an abort on overflow and
-changes meaning under the RFC. So `ops.no-test` cannot be switched on
-before the core has `linear`: nearly every program with a loop would be
-rejected.
-
-## Slices
-
-In the order they can be built. Each is model first.
-
-| # | Slice | Rules | Needs first | Touches |
-|---|---|---|---|---|
-| 1 | The four root types in the core; the grant at an executable's entry and at a defined `extern fn`; `abort` takes `&Abort` | `perm.root`, `fn.entry.roots`, `ops.abort.authority` | Nothing | Lean model, core checker, core format, the launcher's entry check, erasure of the operand, core fixtures |
-| 2 | `linear` in the model's search and the compiler's | None of the RFC's; `logic.hole.linear` | Nothing | Lean model, core search |
-| 3 | Arithmetic proved in the core; the checked primitives removed | `ops.no-test` | 2 | Lean model, core checker, back ends (which stop compiling a test), the 24 fixtures and programs above |
-| 4 | Permissions in `needs` and `gives` in the type checker and elaboration, found by exact type, any of several, with explicit parameters fixed by a generic argument or a passed entry | `fn.contract.determined`, `fn.contract.determined.gives`, `fn.contract.find`, `fn.contract.find.choice` | Nothing in the core | Type checker, elaboration, their Lean references |
-| 5 | Roots in source: `needs(&Abort)`, entries that list roots, `abort` and `assert` | `perm.root`, `fn.entry.roots`, `ops.abort.authority` | 1, 4 | Type checker, elaboration, `std` |
-| 6 | `Fungible`, the declaration check, and the library's implementations | `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible` | 4, and generics and interfaces | Type checker, `std` |
-| 7 | `Assurance`, the integer methods, operators elaborated to them, `as` | `ops.assurance`, `ops.as.value` | 3, 6 | `std`, elaboration |
-| 8 | One family of containers, `Allocator::Needs`, `Heap` on the system allocator | `mem.alloc.heap` | 5, 6 | `std` |
-| 9 | `Globals` on `acquire`; roots on the library's trusted imports | `static.mut.globals`, `trust.import.roots` | 5 | `std`, elaboration |
-
-Slices 1, 2 and 4 depend on nothing unbuilt and can start now. Slice 1 is
-the part of the trusted base that the RFC changes, and is first.
-
-## Required behavior
-
-- Every slice adds its rules' examples as litmus programs, moved from the
-  package cases of the RFC, with the verdicts the RFC gives.
-- For each rule a slice builds, switching the rule off makes its rejected
-  examples accepted.
-- The model and the compiler agree on every fixture after every slice.
-- Slice 3 lists each decided example whose program changes, which is F23
-  of [the decision issue](fungible-contracts.md). No decided example is
-  changed before the owner has seen that list.
-- Each new error follows `design/diagnostics.md`, with a code, a page and
-  a test of its rendered text.
-
-## Out of scope
-
-- Generic declarations in the core, which are RFC 0001.
-- Defaults for generic parameters and the grammar of generic arguments
-  that are expressions, each with its own issue.
-- Threads, and whether a root permission can be shared.
-
-## How it is verified
-
-`cargo xtask check`, `cargo xtask diff-core`, `cargo test --workspace` and
-the Lean suite on every slice, with what each printed in the pull request.
 
 ## Log
 
@@ -101,3 +88,33 @@ above were taken first, since they decide the order. The Lean toolchain
 could not be installed in the session that opened this: the host that
 `elan` downloads from was refused by that session's network policy, so no
 Lean was run there. Continuous integration runs it.
+
+### 2026-12-07, current compiler baseline
+
+The build now starts from the reconciled RFC and the primitive token
+implementation. The old entry-grant prototype and search prerequisite
+are superseded. F23 remains open.
+
+### 2026-12-07, ordered primitive contract lookup
+
+Primitive arguments and returns on the RFC build branch now select the
+newest eligible unnamed token, or the newest eligible named token if
+there is no unnamed match. Written ordinary arguments are reserved
+before omitted entries are chosen. The search respects input modes and
+previous choices and does not retry. Types are instantiated by the
+existing checked primitive signatures before selection.
+
+The source regression consumes the latest named token, prefers an older
+unnamed token to a later named one, and preserves a token passed
+explicitly by shared borrow. A shared choice may make a later owned
+requirement fail. A fully explicit permission list can resolve that
+case. The independent Lean reference checks these ordering and
+reservation cases. Removing its unnamed preference falsifies a case.
+
+The source checks at both target widths. Lean checks and executes the
+actual emitted Core at both widths. C, Cranelift and LLVM dev and release
+return 42 on the 64-bit host. The focused Rust contract tests, Clippy,
+the Lean reference and repository checks passed. Seven matched
+elaboration workloads changed by at most 0.018% in instructions
+against `9e188754`. The new passing fixture uses 1.08 billion
+instructions. The baseline reports two diagnostics for that source.
