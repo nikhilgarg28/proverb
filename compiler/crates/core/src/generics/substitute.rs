@@ -164,6 +164,19 @@ impl Substitution {
             Stmt::Let(n, t) => Stmt::Let(n.clone(), self.term(t)),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o), k.clone()),
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                        destination.clone(),
+                        name.clone(),
+                        args.iter().map(|arg| self.arg(arg)).collect(),
+                        logical.clone(),
+                        tokens.clone(),
+                        results.clone(),
+                    )))
+                }
+                _ => s.clone(),
+            },
             Stmt::HoldCall(x, n, args, ls, bs) => Stmt::HoldCall(
                 x.clone(),
                 n.clone(),

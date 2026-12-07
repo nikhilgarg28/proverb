@@ -445,6 +445,20 @@ impl Builder<'_> {
                     gives.clone(),
                 )
             }
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
+                    self.import_ordinary(scope, rename, name)?;
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                        destination.clone(),
+                        name.clone(),
+                        self.args(scope, rename, args)?,
+                        logical.clone(),
+                        tokens.clone(),
+                        results.clone(),
+                    )))
+                }
+                _ => s.clone(),
+            },
             Stmt::HoldCall(x, n, args, ls, gs) => {
                 self.import_ordinary(scope, rename, n)?;
                 Stmt::HoldCall(

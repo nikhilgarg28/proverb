@@ -155,11 +155,11 @@ impl<'p> Builder<'p> {
             recheck_bodies: bodies,
             resource_proofs: false,
             pending: if bodies {
-                // Checked typed-resource calls erase with their logical operands.
+                // Pure resource steps erase. Runtime calls still need their bodies.
                 original
                     .fns
                     .iter()
-                    .filter(|f| f.token_contract.is_none())
+                    .filter(|f| !f.resource_step || f.token_contract.is_none())
                     .cloned()
                     .collect()
             } else {
@@ -590,37 +590,42 @@ impl<'p> Builder<'p> {
             _ => r.clone(),
         })
     }
-    fn case_arms(&mut self, arms: &[Arm]) -> Result<Vec<Arm>> {
+    fn case_arms(&mut self, arms: &[Arm], token_returns: bool) -> Result<Vec<Arm>> {
         arms.iter()
             .map(|a| {
                 Ok(Arm {
-                    body: self.statement(&a.body)?,
+                    body: self.statement(&a.body, token_returns)?,
                     ..a.clone()
                 })
             })
             .collect::<Result<_>>()
     }
 
-    fn statement(&mut self, s: &Stmt) -> Result<Stmt> {
+    fn statement(&mut self, s: &Stmt, token_returns: bool) -> Result<Stmt> {
         Ok(match s {
             Stmt::Block(ss) => Stmt::Block(
                 ss.iter()
-                    .map(|s| self.statement(s))
+                    .map(|s| self.statement(s, token_returns))
                     .collect::<Result<_>>()?,
             ),
             Stmt::Var(n, t) => Stmt::Var(n.clone(), self.ty(t)?),
             Stmt::Assign(p, r) => Stmt::Assign(p.clone(), self.rval(r)?),
             Stmt::Ite(o, a, b) => Stmt::Ite(
                 self.operand(o)?,
-                Box::new(self.statement(a)?),
-                Box::new(self.statement(b)?),
+                Box::new(self.statement(a, token_returns)?),
+                Box::new(self.statement(b, token_returns)?),
             ),
-            Stmt::CaseE(o, arms) => Stmt::CaseE(self.operand(o)?, self.case_arms(arms)?),
-            Stmt::CasePlace(mode, p, arms) => {
-                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms)?)
+            Stmt::CaseE(o, arms) => {
+                Stmt::CaseE(self.operand(o)?, self.case_arms(arms, token_returns)?)
             }
-            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b)?)),
-            Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o)?, gs.clone()),
+            Stmt::CasePlace(mode, p, arms) => {
+                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms, token_returns)?)
+            }
+            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b, token_returns)?)),
+            Stmt::Ret(o, gs) => Stmt::Ret(
+                self.operand(o)?,
+                if token_returns { vec![] } else { gs.clone() },
+            ),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)?),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
             Stmt::StepInstance(target, needs, gives) => {
@@ -636,7 +641,13 @@ impl<'p> Builder<'p> {
                 self.resource_proofs = true;
                 s.clone()
             }
-            Stmt::TokenStep(_) => Stmt::Skip,
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeCall(destination, name, args, ..) => Stmt::Assign(
+                    destination.clone(),
+                    RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
+                ),
+                _ => Stmt::Skip,
+            },
             Stmt::HoldCall(x, n, args, ls, gs) => Stmt::HoldCall(
                 x.clone(),
                 n.clone(),
@@ -718,7 +729,12 @@ impl<'p> Builder<'p> {
             for (_, t) in &mut f.gives {
                 *t = self.ty(t)?;
             }
-            f.body = f.body.as_ref().map(|s| self.statement(s)).transpose()?;
+            let token_returns = f.token_contract.take().is_some();
+            f.body = f
+                .body
+                .as_ref()
+                .map(|s| self.statement(s, token_returns))
+                .transpose()?;
             self.out.fns.push(f);
         }
         let functions: BTreeSet<_> = self.out.fns.iter().map(|f| &f.name).collect();

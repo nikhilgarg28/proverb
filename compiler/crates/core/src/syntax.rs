@@ -326,6 +326,15 @@ pub enum TokenStep {
     ),
     /// Return typed logical results and owned tokens from a checked resource function.
     Return(Vec<crate::proof_kernel::Term>, Vec<String>),
+    /// Destination, function, runtime arguments, logical arguments, tokens and token results.
+    RuntimeCall(
+        Place,
+        String,
+        Vec<Arg>,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
 }
 
 impl TokenStep {

@@ -1297,6 +1297,21 @@ impl Plan {
                     ),
                 ])
             }
+            c::Stmt::TokenStep(step) => match step.as_ref() {
+                c::TokenStep::RuntimeCall(destination, name, args, ..) => {
+                    let mut roots = vec![];
+                    roots_place(destination, &mut roots);
+                    roots_args(args, &mut roots);
+                    self.operation(
+                        c::Stmt::Assign(
+                            destination.clone(),
+                            c::RVal::Call(name.clone(), args.clone(), vec![], vec![]),
+                        ),
+                        roots,
+                    )?
+                }
+                _ => Control::Block(vec![]),
+            },
             c::Stmt::Loop(n, b) => Control::Loop(n.clone(), Box::new(self.control(b)?)),
             c::Stmt::Brk(n) => Control::Break(n.clone()),
             c::Stmt::Cont(n) => Control::Continue(n.clone()),
@@ -1307,7 +1322,6 @@ impl Plan {
             | c::Stmt::Var(..)
             | c::Stmt::Step(..)
             | c::Stmt::StepInstance(..)
-            | c::Stmt::TokenStep(_)
             | c::Stmt::Take(..)
             | c::Stmt::Put(..)
             | c::Stmt::Unpack(..)
@@ -1468,6 +1482,13 @@ impl<'p> Builder<'p> {
             c::Stmt::Ret(o, gs) => c::Stmt::Ret(self.operand(o)?, gs.clone()),
             c::Stmt::Assert(o) => c::Stmt::Assert(self.operand(o)?),
             c::Stmt::Store(n, o, k) => c::Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
+            c::Stmt::TokenStep(step) => match step.as_ref() {
+                c::TokenStep::RuntimeCall(destination, name, args, ..) => c::Stmt::Assign(
+                    destination.clone(),
+                    c::RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
+                ),
+                _ => s.clone(),
+            },
             // Core has checked the instance already. An erased step does
             // not require a dictionary entry or a runtime specialization.
             c::Stmt::StepInstance(..) => c::Stmt::Skip,
@@ -1515,7 +1536,7 @@ impl<'p> Builder<'p> {
             .program
             .fns
             .iter()
-            .filter(|f| f.token_contract.is_none());
+            .filter(|f| !f.resource_step || f.token_contract.is_none());
         self.functions.extend(roots.clone().cloned());
         for (index, f) in roots.enumerate() {
             let mut out = self.signature(f.clone())?;

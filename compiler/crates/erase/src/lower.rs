@@ -563,6 +563,19 @@ impl<'a, 'p> Lower<'a, 'p> {
         ))
     }
 
+    fn assignment(&mut self, place: &'p c::Place, value: Value, ty: TypeId) -> Result<Stmt> {
+        if let c::Place::Loc(name) = place
+            && matches!(self.env.get(name.as_str()), Some(Binding::Infer))
+        {
+            self.slot(name, ty);
+        }
+        let place = self.place(place)?;
+        if self.place_ty(place) != ty {
+            return Err(Error::new("assignment changes erased type"));
+        }
+        Ok(Stmt::Assign(place, value))
+    }
+
     /// The bool is fallthrough, so dead code (which the core checker does
     /// not inspect) never reaches code generation.
     fn stmt(&mut self, s: &'p c::Stmt) -> Result<(StmtId, bool)> {
@@ -581,9 +594,16 @@ impl<'a, 'p> Lower<'a, 'p> {
                     empty()
                 }
             }
+            c::Stmt::TokenStep(step) => match step.as_ref() {
+                c::TokenStep::RuntimeCall(destination, name, args, ..) => {
+                    let (value, ty) =
+                        self.value(&c::RVal::Call(name.clone(), args.clone(), vec![], vec![]))?;
+                    (self.assignment(destination, value, ty)?, true)
+                }
+                _ => empty(),
+            },
             c::Stmt::Skip
             | c::Stmt::Step(..)
-            | c::Stmt::TokenStep(_)
             | c::Stmt::Take(..)
             | c::Stmt::Put(..)
             | c::Stmt::Destruct(..)
@@ -622,16 +642,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::Assign(p, r) => {
                 let (v, ty) = self.value(r)?;
-                if let c::Place::Loc(name) = p
-                    && matches!(self.env.get(name.as_str()), Some(Binding::Infer))
-                {
-                    self.slot(name, ty);
-                }
-                let p = self.place(p)?;
-                if self.place_ty(p) != ty {
-                    return Err(Error::new("assignment changes erased type"));
-                }
-                (Stmt::Assign(p, v), true)
+                (self.assignment(p, v, ty)?, true)
             }
             c::Stmt::Ite(o, a, b) => {
                 let o = self.operand(o)?;

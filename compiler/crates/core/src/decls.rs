@@ -97,6 +97,7 @@ pub enum ResourceCall {
     Ordinary,
     Legacy,
     Typed,
+    TypedRuntime,
 }
 
 impl Sig {
@@ -347,7 +348,11 @@ impl<'p> Decls<'p> {
                 Sig {
                     intrinsic: f.intrinsic,
                     resource_call: if f.token_contract.is_some() {
-                        ResourceCall::Typed
+                        if f.resource_step {
+                            ResourceCall::Typed
+                        } else {
+                            ResourceCall::TypedRuntime
+                        }
                     } else if f.resource_step {
                         ResourceCall::Legacy
                     } else {

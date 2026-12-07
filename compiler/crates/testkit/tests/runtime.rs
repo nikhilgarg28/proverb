@@ -2,6 +2,57 @@ use proverb_erase::{Checked, erase};
 use proverb_testkit::*;
 
 #[test]
+fn runtime_token_transfer_preserves_the_call_in_both_profiles() {
+    use proverb_core::{Fixture, RVal, Stmt, TokenStep, generics::specialize::Specialized};
+
+    let fixture = Fixture::from_json(include_str!(
+        "../../../../litmus-core/a-runtime-call-transfers-an-owned-token-with-a-data-argument.accept.json"
+    ))
+    .unwrap();
+    fn remove_ghosts(statement: &mut Stmt) {
+        match statement {
+            Stmt::Block(code) => code.iter_mut().for_each(remove_ghosts),
+            Stmt::TokenStep(step) => {
+                *statement = match step.as_ref() {
+                    TokenStep::RuntimeCall(destination, name, arguments, ..) => Stmt::Assign(
+                        destination.clone(),
+                        RVal::Call(name.clone(), arguments.clone(), vec![], vec![]),
+                    ),
+                    _ => Stmt::Skip,
+                };
+            }
+            Stmt::Ret(_, tokens) => tokens.clear(),
+            _ => {}
+        }
+    }
+    let mut ordinary = fixture.program.clone();
+    for function in &mut ordinary.fns {
+        function.token_contract = None;
+        if let Some(body) = &mut function.body {
+            remove_ghosts(body);
+        }
+    }
+
+    for release in [false, true] {
+        let compiled;
+        let control;
+        let (checked, baseline) = if release {
+            compiled = Specialized::new(&fixture.program).unwrap();
+            control = Specialized::new(&ordinary).unwrap();
+            (compiled.program(), control.program())
+        } else {
+            (&fixture.program, &ordinary)
+        };
+        let emit_ir =
+            |p| serde_json::to_value(erase(&Checked::new(p).unwrap(), 1).unwrap()).unwrap();
+        assert_eq!(emit_ir(checked), emit_ir(baseline));
+        assert_eq!(run_program(checked, release, true).unwrap(), "returns 42");
+        assert_eq!(run_cranelift(checked, release).unwrap(), "returns 42");
+        assert_eq!(run_llvm(checked, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
 fn compiled_programs_match_lean_with_and_without_optimization() {
     let mut accepted = 0;
     for (path, f) in fixtures() {
