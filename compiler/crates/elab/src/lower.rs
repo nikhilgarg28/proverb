@@ -2345,6 +2345,16 @@ impl<'a> Lw<'a> {
         base: Node<'a>,
         unsupported: impl FnOnce() -> Box<Diagnostic>,
     ) -> R<String> {
+        if !self.tys.names.token_records.is_empty()
+            && self.token_record_type(base).is_some()
+            && let Some(local) = self.local_of(base)
+            && self.checked.sigs.fns[self.current.0 as usize]
+                .params
+                .iter()
+                .any(|p| p.decl == local && p.mode == Mode::Shr)
+        {
+            return self.name_of(local, base.span());
+        }
         let place = self.place(base)?;
         match place {
             Place::Loc(root) => Ok(root),
@@ -3132,6 +3142,10 @@ impl<'a> Lw<'a> {
 
     fn borrowed_argument_place(&mut self, inner: Node<'a>, mode: Mode) -> R<Place> {
         let p = self.place(inner)?;
+        self.check_borrowed_argument(inner, mode, p)
+    }
+
+    fn check_borrowed_argument(&mut self, inner: Node<'a>, mode: Mode, p: Place) -> R<Place> {
         if matches!(p, Place::Stat(_)) && mode == Mode::Mut {
             return Err(ny(
                 inner.span(),
@@ -4320,6 +4334,21 @@ impl<'a> Lw<'a> {
             if resource::runtime_parameter(self.resolved, self.checked, callee, parameter.ty) {
                 if self.token_record_type(argument).is_some() && parameter.mode == Mode::Val {
                     arguments.push(Arg::Val(self.token_record_operand(argument)?));
+                } else if parameter.mode == Mode::Shr
+                    && resource::record_item(self.checked, self.tys.names, parameter.ty).is_some()
+                {
+                    let value = if argument.kind() == K::RefExpr {
+                        first_expr(argument)
+                            .ok_or_else(|| ny(argument.span(), "here", "this record borrow"))?
+                    } else {
+                        argument
+                    };
+                    let place = self.token_record_place(value)?;
+                    arguments.push(Arg::Shr(self.check_borrowed_argument(
+                        value,
+                        Mode::Shr,
+                        place,
+                    )?));
                 } else {
                     arguments.push(self.arg(argument, parameter.mode)?);
                 }

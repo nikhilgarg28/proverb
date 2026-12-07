@@ -18,6 +18,7 @@ enum Field {
 pub(super) struct LocalRecord {
     fields: Vec<(String, Field)>,
     depth: usize,
+    pub mode: Mode,
 }
 
 pub(super) type Records = BTreeMap<u32, Rc<LocalRecord>>;
@@ -44,6 +45,124 @@ pub(super) struct Parameter {
     pub position: usize,
     pub binding: u32,
     pub layout: Rc<LocalRecord>,
+}
+
+/// Temporary ledger names for the fields borrowed by a single source action.
+/// Repeated shared arguments reuse the same token instead of duplicating it.
+#[derive(Default)]
+pub(super) struct Loans {
+    steps: Vec<Stmt>,
+    taken: BTreeMap<u32, BTreeMap<String, String>>,
+}
+
+impl Loans {
+    fn token(&mut self, binding: u32, field: &str, mode: Mode, site: u32) -> String {
+        if mode == Mode::Shr {
+            return token_name(binding, field);
+        }
+        let record = name(binding);
+        let taken = self.taken.entry(binding).or_insert_with(|| {
+            self.steps
+                .push(operation(TokenRecordStep::Unpack(record.clone())));
+            BTreeMap::new()
+        });
+        taken
+            .entry(field.to_owned())
+            .or_insert_with(|| {
+                let token = format!("$token record loan {site} {binding} {field}");
+                self.steps.push(operation(TokenRecordStep::Take(
+                    record,
+                    field.to_owned(),
+                    token.clone(),
+                )));
+                token
+            })
+            .clone()
+    }
+
+    pub fn append(self, steps: &mut Vec<Stmt>, action: Stmt) {
+        steps.extend(self.steps);
+        steps.push(action);
+        for (binding, taken) in self.taken {
+            let record = name(binding);
+            for (label, token) in taken {
+                steps.push(operation(TokenRecordStep::Put(
+                    record.clone(),
+                    label,
+                    token,
+                )));
+            }
+            steps.push(operation(TokenRecordStep::Pack(record, vec![])));
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    pub fn arguments(
+        &mut self,
+        cx: &Context<'_>,
+        expression: Node<'_>,
+        records: &Records,
+        tokens: &mut Bindings,
+    ) {
+        if records.is_empty() {
+            return;
+        }
+        let call = if expression.kind() == K::WithPerms {
+            expression.child(K::CallExpr)
+        } else {
+            Some(expression)
+        };
+        for arg in call
+            .and_then(|call| call.child(K::Args))
+            .into_iter()
+            .chain(
+                expression
+                    .child(K::Args)
+                    .filter(|_| expression.kind() == K::WithPerms),
+            )
+            .flat_map(children)
+        {
+            if arg.kind() != K::RefExpr || arg.child(K::Mut).is_some() {
+                continue;
+            }
+            let Some(field) = arg.children().find(|n| n.kind() == K::FieldExpr) else {
+                continue;
+            };
+            let Some(base) = field.children().find(|n| n.kind() == K::PathExpr) else {
+                continue;
+            };
+            let Ok(binding) = local_binding(cx, base) else {
+                continue;
+            };
+            let Some(record) = records.get(&binding) else {
+                continue;
+            };
+            let Some(label) = field
+                .children()
+                .skip_while(|n| n.kind() != K::Dot)
+                .find(|n| n.kind() == K::Ident)
+            else {
+                continue;
+            };
+            let label = label.text(cx.text);
+            let Some((_, Field::Token(ty))) = record.fields.iter().find(|(name, _)| name == label)
+            else {
+                continue;
+            };
+            let name = self.token(binding, label, record.mode, expression.index());
+            tokens.field_arguments.insert(
+                field.index(),
+                BoundToken {
+                    name,
+                    ty: Some(ty.clone()),
+                    depth: record.depth,
+                },
+            );
+        }
+    }
 }
 
 fn name(binding: u32) -> String {
@@ -300,6 +419,7 @@ impl Schemas {
         cx: &mut Context<'_>,
         at: Node<'_>,
         ty: proverb_types::Ty,
+        mode: Mode,
     ) -> Result<LocalRecord> {
         let schema = self.for_type(cx, at, ty, false)?;
         cx.parameters.extend(
@@ -312,6 +432,7 @@ impl Schemas {
         Ok(LocalRecord {
             fields: schema.fields.clone(),
             depth: cx.parameters.len(),
+            mode,
         })
     }
 
@@ -350,6 +471,21 @@ fn token_name(binding: u32, field: &str) -> String {
 }
 
 impl LocalRecord {
+    pub fn require_owned(&self, at: Node<'_>) -> Result<()> {
+        if self.mode == Mode::Shr {
+            return Err(Box::new(
+                Diagnostic::new(
+                    proverb_types::codes::WRONG_MODE,
+                    "cannot move a shared token record",
+                    at.span(),
+                    "this record is available through a shared borrow",
+                )
+                .help("borrow the record or move it from its owner"),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn types(&self, depth: usize) -> impl Iterator<Item = (&str, TokenType)> {
         let shift = (depth - self.depth) as u32;
         self.fields.iter().filter_map(move |(label, field)| {
@@ -388,7 +524,15 @@ impl LocalRecord {
 
     /// Move fields from a whole owned record to the checked call or return
     /// telescope. The runtime operand consumes the enclosing value.
-    pub fn extract(&self, source: u32, site: u32, depth: usize, transfer: &mut Transfer) {
+    pub fn extract(
+        &self,
+        source: u32,
+        at: Node<'_>,
+        depth: usize,
+        transfer: &mut Transfer,
+    ) -> Result<()> {
+        self.require_owned(at)?;
+        let site = at.index();
         let record = name(source);
         transfer
             .steps
@@ -408,6 +552,28 @@ impl LocalRecord {
                         token.clone(),
                     )));
                     transfer.tokens.push(token);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn borrow(
+        &self,
+        source: u32,
+        site: u32,
+        depth: usize,
+        loans: &mut Loans,
+        logical: &mut Vec<Term>,
+        tokens: &mut Vec<LArg>,
+    ) {
+        for (label, field) in &self.fields {
+            match field {
+                Field::Value(value) => {
+                    logical.push(traits::shifted(value, (depth - self.depth) as u32, 0))
+                }
+                Field::Token(_) => {
+                    tokens.push(LArg::Shr(loans.token(source, label, self.mode, site)))
                 }
             }
         }
@@ -445,14 +611,21 @@ impl LocalRecord {
             fields.push((label.clone(), value));
         }
         logical_names.extend(token_names);
-        (logical_names, LocalRecord { fields, depth })
+        (
+            logical_names,
+            LocalRecord {
+                fields,
+                depth,
+                mode: Mode::Val,
+            },
+        )
     }
 }
 
 pub(super) fn ports(parameter: &Parameter, depth: usize) -> impl Iterator<Item = TokenParam> {
     parameter.layout.types(depth).map(|(label, ty)| TokenParam {
         name: token_name(parameter.binding, label),
-        mode: Mode::Val,
+        mode: parameter.layout.mode,
         ty,
     })
 }
@@ -600,6 +773,7 @@ pub(super) fn construct(
         LocalRecord {
             fields: logical,
             depth,
+            mode: Mode::Val,
         },
     ))
 }
@@ -611,6 +785,7 @@ pub(super) fn destruct(
     binding: u32,
     local: &LocalRecord,
 ) -> Result<Stmt> {
+    local.require_owned(statement)?;
     let pattern = statement
         .child(K::StructPat)
         .ok_or_else(|| unsupported(statement, "this token record pattern"))?;

@@ -1428,6 +1428,27 @@ fn mixed_results_transfer_the_record_and_independent_proof_and_token() {
 }
 
 #[test]
+fn shared_token_record_arguments_keep_their_owned_fields() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-record-shared.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let moved = source.replace(
+        "    let good = Token<R>::validate(&record.owned);\n    record.value",
+        "    unpack<R>(record)",
+    );
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("P0202") && diagnostics.contains("cannot move a shared token record"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

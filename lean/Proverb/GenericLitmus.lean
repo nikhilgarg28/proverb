@@ -2021,6 +2021,46 @@ private def recordCarrierCases : List Test :=
     fixture .withProof "a runtime call returns a token record alongside a proof" "core.check.call" true,
     fixture .wrongProof "returning a token record still checks the accompanying proof" "core.check.call" false]
 
+private def sharedRecordProgram (consume : Bool) : Except String Program := do
+  let base ← recordCarrierProgram .correct
+  let original ← runtimeTokenInstanceProgram .correct
+  let [main] := original.fns | throw "expected the runtime entry"
+  let [inspect] := base.genericFns | throw "expected a generic function"
+  let [shape] := base.genericStructs | throw "expected a generic record"
+  let some (.seq (.tokenStep (.create carrier value validity location token)) _) := main.body
+    | throw "expected the original token creation"
+  let some contract := inspect.definition.tokenContract | throw "expected a token contract"
+  let borrowed := {contract with needs := contract.needs.map fun p => {p with mode := .shr}, gives := []}
+  let read := if consume then TokenStep.transfer "owned" none "stolen" else .validate "owned" "valid"
+  let inspect := {inspect with definition := {inspect.definition with
+    name := "inspect", params := inspect.definition.params.map fun p => {p with mode := .shr},
+    ret := u32, tokenContract := some borrowed,
+    body := some (blk [.tokenStep read, .ret (.copy (.field "record" "value")) []])}}
+  let field (step : TokenRecordStep) := Stmt.tokenStep (.record step)
+  let ty : TokenType := {carrier, location := .bound 0, contribution := value}
+  let body := blk [
+    .tokenStep (.create carrier value validity location token),
+    .var "input" (.apply shape.definition.name [carrier] []),
+    .unpack "input", .assign (.field "input" "value") (.use (.nat 42)), .pack "input",
+    field (.declare "fields" [("permission",ty)]), field (.put "fields" "permission" token),
+    field (.pack "fields" []), field (.unpack "fields"), field (.take "fields" "permission" "loan"),
+    .var "output" u32,
+    .tokenStep (.runtimeCallInstance (.loc "output") (.function inspect.definition.name [carrier] [])
+      [.shr (.loc "input")] [.bound 0,value] [.shr "loan"] []),
+    field (.put "fields" "permission" "loan"), field (.pack "fields" []),
+    .destruct "input", field (.unpack "fields"), field (.take "fields" "permission" "recovered"),
+    .tokenStep (.validate "recovered" "still valid"), .ret (.copy (.loc "output")) []]
+  return {base with genericFns := [inspect], fns := [{main with body := some body}]}
+
+private def sharedRecordCases : List Test :=
+  [(false, "a shared call returns a record's token to the owner"),
+   (true, "a shared record parameter cannot consume its token")].map fun (consume,name) => {
+    name, rule := "perm.value", accept := !consume,
+    prog := match sharedRecordProgram consume with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if consume then none else some (.returned "42") }
+
 inductive GenericTokenCallCase where
   | create | forward | missingResource | incorrectProof | wrongArity | untypedCall | cycle
   deriving BEq, Inhabited
@@ -2078,7 +2118,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
