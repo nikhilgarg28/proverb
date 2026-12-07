@@ -183,6 +183,8 @@ partial def stmt : Stmt → String
   | .assign p r => con "Assign" [place p, rval r]
   | .step g largs binds => con "Step" [jstr g, jarr (largs.map larg), strs binds]
   | .stepInstance f largs binds => con "StepInstance" [target f, jarr (largs.map larg), strs binds]
+  | .logicalIf condition yes no =>
+      con "LogicalIf" [(Lean.toJson condition).compress, stmt yes, stmt no]
   | .tokenStep (.snapshot name t) => con "TokenStep" [con "Snapshot" [jstr name, ty t]]
   | .tokenStep (.captureSnapshot name t capture) =>
       con "TokenStep" [con "CaptureSnapshot" [jstr name, ty t, jstr capture]]

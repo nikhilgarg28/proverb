@@ -1216,6 +1216,14 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           .typedRuntime (some call.signature)
         return (value,ty,next,a)
   | .tokenStep _, s, a => pure (some s, a)
+  | .logicalIf _ yes no, s, a => do
+      unless env.fn.resourceStep && env.fn.tokenContract.isSome do
+        err "a logical condition requires a typed erased resource body"
+      let (yesEnds, a) ← checkStmt env heads yes s a
+      let (noEnds, a) ← checkStmt env heads no s a
+      unless yesEnds.isNone && noEnds.isNone do
+        err "a terminal logical resource condition must return on both branches"
+      pure (none, a)
   | .take k p, s, a => do
       holdCheck s p false
       match ← ownFC env.prog s p with
@@ -1710,6 +1718,7 @@ private def resourceCallees : Stmt → Option (List String)
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]
+  | .logicalIf _ yes no => (· ++ ·) <$> resourceCallees yes <*> resourceCallees no
   | .seq left right => (· ++ ·) <$> resourceCallees left <*> resourceCallees right
   | _ => none
 

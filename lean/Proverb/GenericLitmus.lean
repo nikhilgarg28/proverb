@@ -2921,6 +2921,56 @@ def associatedResourceCallCases : List Test :=
         | .error message => panic! message,
       run := if other then none else some (.returned "42") }
 
+private inductive LogicalResourceCase
+  | checked | wrongArm | wrongCondition | fallThrough | hiddenRuntime
+  deriving BEq
+
+private def logicalResource (test : LogicalResourceCase) : Except String Program := do
+  let base ← erasedRecordBorrow false
+  let [entry] := base.fns | throw "expected the caller"
+  let [inspect] := base.genericFns | throw "expected the checked reader"
+  let some signature := inspect.definition.tokenContract | throw "expected a typed signature"
+  let boolTy := ProofKernel.Term.constant "Bool" []
+  let equal := [boolTy,.bound 1,.bound 0].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let needs := signature.needs.map fun parameter =>
+    {parameter with ty := {parameter.ty with
+      location := ProofLoop.shift 1 parameter.ty.location
+      contribution := ProofLoop.shift 1 parameter.ty.contribution}}
+  let contract := {signature with
+    domains := signature.domains ++ [boolTy]
+    needs := needs
+    results := [boolTy, equal]}
+  let arm (tag : String) := blk [
+    .tokenStep (.validate "owned" "valid"),
+    .tokenStep (.return_ [.constant tag [],.bound 1] [])]
+  let condition : LT := if test == .wrongCondition then .nat "0" else .bound 0
+  let yes := arm "Bool.true"
+  let no := match test with
+    | .fallThrough => .skip
+    | .hiddenRuntime => .seq (.var "runtime" u32) (arm "Bool.false")
+    | .wrongArm => arm "Bool.true"
+    | _ => arm "Bool.false"
+  let inspect := {inspect with definition := {inspect.definition with
+    tokenContract := some contract, body := some (.logicalIf condition yes no)}}
+  let rec finish : Stmt → Stmt
+    | .seq a b => .seq (finish a) (finish b)
+    | .tokenStep (.callInstance target values tokens _) =>
+        .tokenStep (.callInstance target (values ++ [.constant "Bool.false" []]) tokens ["choice","fact"])
+    | s => s
+  return {base with genericFns := [inspect], fns := [{entry with body := entry.body.map finish}]}
+
+def logicalResourceCases : List Test :=
+  [(LogicalResourceCase.checked, "an erased resource conditional checks both guarded token actions", true),
+    (.wrongArm, "an erased resource conditional cannot reuse a sibling guard", false),
+    (.wrongCondition, "an erased resource condition must be Boolean", false),
+    (.fallThrough, "a terminal erased resource conditional cannot fall through", false),
+    (.hiddenRuntime, "a logical resource branch cannot hide a runtime operation", false)].map fun (test,name,accept) => {
+      name, rule := "logic.fn.step.calls", accept,
+      prog := match logicalResource test with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if accept then some (.returned "42") else none }
+
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -3016,7 +3066,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

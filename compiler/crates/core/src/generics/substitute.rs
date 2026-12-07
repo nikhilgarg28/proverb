@@ -153,6 +153,11 @@ impl Substitution {
                 Box::new(self.statement(a)),
                 Box::new(self.statement(b)),
             ),
+            Stmt::LogicalIf(condition, yes, no) => Stmt::LogicalIf(
+                condition.clone(),
+                Box::new(self.statement(yes)),
+                Box::new(self.statement(no)),
+            ),
             Stmt::CaseE(o, arms) => Stmt::CaseE(self.operand(o), self.case_arms(arms)),
             Stmt::CasePlace(mode, p, arms) => {
                 Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms))

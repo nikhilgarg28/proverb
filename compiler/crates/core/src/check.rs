@@ -2433,7 +2433,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             IStmt::SourceScope(_, body) | IStmt::SourceLocation(_, body) | IStmt::Loop(_, body) => {
                 self.contains_source_proof(self.lists.stmt(*body))
             }
-            IStmt::Ite(_, a, b) => {
+            IStmt::Ite(_, a, b) | IStmt::LogicalIf(a, b) => {
                 self.contains_source_proof(self.lists.stmt(*a))
                     || self.contains_source_proof(self.lists.stmt(*b))
             }
@@ -2456,6 +2456,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 | IStmt::SourceScope(..)
                 | IStmt::SourceLocation(..)
                 | IStmt::Ite(..)
+                | IStmt::LogicalIf(..)
                 | IStmt::Case(..)
                 | IStmt::Loop(..)
         );
@@ -2800,6 +2801,20 @@ impl<'a, 'p> Cx<'a, 'p> {
                 s.facts.extend(known);
                 s.remove_consumed(x);
                 Ok(true)
+            }
+            IStmt::LogicalIf(yes, no) => {
+                if self.sig.resource_call != crate::decls::ResourceCall::Typed {
+                    return Err("a logical condition requires a typed erased resource body".into());
+                }
+                let mut other = s.clone();
+                let yes_continues = self.stmt(lists.stmt(*yes), s)?;
+                let no_continues = self.stmt(lists.stmt(*no), &mut other)?;
+                if yes_continues || no_continues {
+                    return Err(
+                        "a terminal logical resource condition must return on both branches".into(),
+                    );
+                }
+                Ok(false)
             }
             IStmt::Ite(o, t, e) => {
                 let (c, ty) = self.eval_op(s, *o)?;

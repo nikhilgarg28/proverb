@@ -417,6 +417,11 @@ impl Builder<'_> {
                 Box::new(self.statement(scope, rename, a)?),
                 Box::new(self.statement(scope, rename, b)?),
             ),
+            Stmt::LogicalIf(condition, yes, no) => Stmt::LogicalIf(
+                condition.clone(),
+                Box::new(self.statement(scope, rename, yes)?),
+                Box::new(self.statement(scope, rename, no)?),
+            ),
             Stmt::CaseE(o, arms) => Stmt::CaseE(
                 self.operand(scope, rename, o)?,
                 self.case_arms(scope, rename, arms)?,

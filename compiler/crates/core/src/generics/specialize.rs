@@ -615,6 +615,9 @@ impl<'p> Builder<'p> {
                 Box::new(self.statement(a, token_returns)?),
                 Box::new(self.statement(b, token_returns)?),
             ),
+            Stmt::LogicalIf(..) => {
+                return Err("an erased logical condition has no runtime lowering".into());
+            }
             Stmt::CaseE(o, arms) => {
                 Stmt::CaseE(self.operand(o)?, self.case_arms(arms, token_returns)?)
             }

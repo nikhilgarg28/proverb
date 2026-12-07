@@ -78,6 +78,7 @@ def substRVal (types : Types) (indices : Indices) : RVal → RVal
 mutual
 def substStmt (types : Types) (indices : Indices) : Stmt → Stmt
   | .seq a b => .seq (substStmt types indices a) (substStmt types indices b)
+  | .logicalIf c a b => .logicalIf c (substStmt types indices a) (substStmt types indices b)
   | .var n t => .var n (subst types indices t)
   | .assign p v => .assign p (substRVal types indices v)
   | .caseE o as => .caseE (substOperand types indices o) (substArms types indices as)

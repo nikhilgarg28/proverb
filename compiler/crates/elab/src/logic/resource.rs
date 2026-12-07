@@ -2668,28 +2668,7 @@ fn body(
     let body = decl
         .child(K::Block)
         .ok_or_else(|| unsupported(decl, "a token helper without a checked body"))?;
-    let pieces = children(body);
-    let (statements, tail) = match pieces.split_last() {
-        Some((statement, prefix)) if let Some(ret) = statement.child(K::ReturnExpr) => {
-            let value = children(ret).into_iter().next();
-            (prefix, value)
-        }
-        Some((tail, prefix)) if tail.kind() == K::ExprStmt && tail.child(K::Semi).is_none() => {
-            (prefix, Some(one(*tail)?))
-        }
-        _ => (pieces.as_slice(), None),
-    };
-    let mut tail = tail;
-    while let Some(value) = tail.filter(|value| value.kind() == K::ParenExpr) {
-        tail = Some(one(value)?);
-    }
-    if header.token_give_count() != 0
-        || statements
-            .iter()
-            .copied()
-            .chain(tail)
-            .any(|node| implicit_token_call(cx, &calls, node))
-    {
+    if header.token_give_count() != 0 || has_implicit_token_call(cx, &calls, body) {
         bound.start_tracking(Some(header));
         calls.track_token_types = true;
     }
@@ -2705,6 +2684,113 @@ fn body(
         }
         records.insert(parameter.binding, parameter.layout.clone());
     }
+    steps.extend(erased_block(
+        cx, body, &calls, header, bound, records, entry,
+    )?);
+    Ok(Stmt::Block(steps))
+}
+
+fn has_implicit_token_call(cx: &Context<'_>, calls: &Calls<'_>, node: Node<'_>) -> bool {
+    implicit_token_call(cx, calls, node)
+        || node.kind() != K::WithPerms
+            && node
+                .children()
+                .filter(|child| !child.is_token())
+                .any(|child| has_implicit_token_call(cx, calls, child))
+}
+
+fn erased_conditional(
+    cx: &mut Context<'_>,
+    conditional: Node<'_>,
+    calls: &Calls<'_>,
+    header: &Header,
+    bound: Bindings,
+    records: record::Records,
+    entry: usize,
+) -> Result<Stmt> {
+    let nodes = children(conditional);
+    let [condition, yes, no] = nodes.as_slice() else {
+        return Err(unsupported(
+            conditional,
+            "an erased resource conditional without two arms",
+        ));
+    };
+    let condition_value = cx.expr(*condition)?;
+    if !cx.check(condition_value.clone(), c("Bool")) {
+        return Err(unsupported(
+            *condition,
+            "a resource condition that is not Boolean",
+        ));
+    }
+    let depth = cx.parameters.len();
+    let locals = cx.local_values.clone();
+    let rewrites = cx.rewrites.len();
+    let equations = cx.join_rewrites.len();
+    let models = cx.model_values.clone();
+    let snapshots = cx.snapshot_values.clone();
+    let mut arm = |node, tag, bound, records| {
+        let selected = c(tag);
+        let guard = apps(
+            cu("Eq", vec![1]),
+            [c("Bool"), condition_value.clone(), selected.clone()],
+        );
+        cx.parameters.push((u32::MAX, guard));
+        cx.join_rewrites.push(opening::Rewrite {
+            left: traits::shifted(&condition_value, 1, 0),
+            right: selected,
+            ty: c("Bool"),
+            equation: Term::Bound { index: 0 },
+            level: 1,
+            parameters: cx.parameters.len(),
+        });
+        let result = erased_block(cx, node, calls, header, bound, records, entry);
+        cx.parameters.truncate(depth);
+        cx.local_values.clone_from(&locals);
+        cx.rewrites.truncate(rewrites);
+        cx.join_rewrites.truncate(equations);
+        cx.model_values.clone_from(&models);
+        cx.snapshot_values.clone_from(&snapshots);
+        result.map(Stmt::Block)
+    };
+    let yes = arm(*yes, "Bool.true", bound.clone(), records.clone())?;
+    let no = arm(*no, "Bool.false", bound, records)?;
+    Ok(Stmt::LogicalIf(
+        condition_value,
+        Box::new(yes),
+        Box::new(no),
+    ))
+}
+
+fn erased_block(
+    cx: &mut Context<'_>,
+    body: Node<'_>,
+    calls: &Calls<'_>,
+    header: &Header,
+    mut bound: Bindings,
+    mut records: record::Records,
+    entry: usize,
+) -> Result<Vec<Stmt>> {
+    if body.kind() == K::IfExpr {
+        return Ok(vec![erased_conditional(
+            cx, body, calls, header, bound, records, entry,
+        )?]);
+    }
+    let pieces = children(body);
+    let (statements, tail) = match pieces.split_last() {
+        Some((statement, prefix)) if let Some(ret) = statement.child(K::ReturnExpr) => {
+            let value = children(ret).into_iter().next();
+            (prefix, value)
+        }
+        Some((tail, prefix)) if tail.kind() == K::ExprStmt && tail.child(K::Semi).is_none() => {
+            (prefix, Some(one(*tail)?))
+        }
+        _ => (pieces.as_slice(), None),
+    };
+    let mut tail = tail;
+    while let Some(value) = tail.filter(|value| value.kind() == K::ParenExpr) {
+        tail = Some(one(value)?);
+    }
+    let mut steps = vec![];
     for node in statements {
         if erased_logical_statement(cx, *node) {
             let (ty, value) = cx.logical_statement(*node)?;
@@ -2725,7 +2811,7 @@ fn body(
         let mut loans = record::Loans::default();
         let statement = statement(
             cx,
-            &calls,
+            calls,
             &mut bound,
             *node,
             None,
@@ -2735,8 +2821,14 @@ fn body(
                 loans: &mut loans,
             }),
         )?;
-        bound.track(&calls, None, &statement);
+        bound.track(calls, None, &statement);
         loans.append(&mut steps, statement);
+    }
+    if let Some(condition) = tail.filter(|value| value.kind() == K::IfExpr) {
+        steps.push(erased_conditional(
+            cx, condition, calls, header, bound, records, entry,
+        )?);
+        return Ok(steps);
     }
     if header.outputs.is_empty() {
         if let Some(value) = tail
@@ -2744,7 +2836,7 @@ fn body(
         {
             let mut loans = record::Loans::default();
             let result = call(
-                &calls,
+                calls,
                 cx,
                 value,
                 &mut bound,
@@ -2755,7 +2847,7 @@ fn body(
                     record_ports: Some((&mut records, &mut loans)),
                 },
             )?;
-            bound.track(&calls, None, &result.statement);
+            bound.track(calls, None, &result.statement);
             loans.append(&mut steps, result.statement);
         }
         let mut names = vec![];
@@ -2768,7 +2860,7 @@ fn body(
         } else {
             steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(logical, names))));
         }
-        return Ok(Stmt::Block(steps));
+        return Ok(steps);
     }
     let value = tail.ok_or_else(|| unsupported(body, "a resource result without a value"))?;
     let plain_call = if value.kind() == K::WithPerms {
@@ -2797,7 +2889,7 @@ fn body(
     let (mut logical, mut tokens) = if resource_call {
         let mut loans = record::Loans::default();
         let output = call(
-            &calls,
+            calls,
             cx,
             value,
             &mut bound,
@@ -2808,7 +2900,7 @@ fn body(
                 record_ports: Some((&mut records, &mut loans)),
             },
         )?;
-        bound.track(&calls, None, &output.statement);
+        bound.track(calls, None, &output.statement);
         loans.append(&mut steps, output.statement);
         (output.logical, output.tokens)
     } else {
@@ -2826,7 +2918,7 @@ fn body(
     steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
         logical, tokens,
     ))));
-    Ok(Stmt::Block(steps))
+    Ok(steps)
 }
 
 #[allow(clippy::too_many_arguments)]

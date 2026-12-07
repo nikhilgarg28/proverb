@@ -164,6 +164,10 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             statement(a, out);
             statement(b, out);
         }
+        Stmt::LogicalIf(_, yes, no) => {
+            statement(yes, out);
+            statement(no, out);
+        }
         Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
             if let Stmt::CaseE(o, _) = s {
                 operand(o, out);

@@ -383,7 +383,7 @@ struct LoopEdges<'a> {
 
 fn contains_step(statement: &Stmt) -> bool {
     match statement {
-        Stmt::TokenStep(_) => true,
+        Stmt::TokenStep(_) | Stmt::LogicalIf(..) => true,
         Stmt::Block(statements) => statements.iter().any(contains_step),
         Stmt::Ite(_, yes, no) => contains_step(yes) || contains_step(no),
         Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
@@ -1265,6 +1265,49 @@ impl<'a> State<'a> {
                         return Ok(false);
                     }
                 }
+            }
+            Stmt::LogicalIf(condition, yes, no) => {
+                if !cx.resource_step || cx.contract.is_none() {
+                    return Err("a logical condition requires a typed erased resource body".into());
+                }
+                let bool_type = Term::Constant {
+                    name: "Bool".into(),
+                    levels: vec![],
+                };
+                let witnesses = cx.witnesses()?;
+                cx.env
+                    .check_in_context(
+                        self.with_witnesses(&witnesses.domains).iter(),
+                        condition,
+                        &bool_type,
+                    )
+                    .map_err(|_| "an erased resource condition must be Boolean")?;
+                let entry = self.enter_region();
+                for (tag, branch) in [("Bool.true", yes), ("Bool.false", no)] {
+                    let tag = Term::Constant {
+                        name: tag.into(),
+                        levels: vec![],
+                    };
+                    let equality = Term::Constant {
+                        name: "Eq".into(),
+                        levels: vec![1],
+                    };
+                    let guard = [bool_type.clone(), condition.clone(), tag]
+                        .into_iter()
+                        .fold(equality, |function, argument| Term::App {
+                            r#fn: Box::new(function),
+                            arg: Box::new(argument),
+                        });
+                    self.domains.push(guard);
+                    if self.visit(cx, loops, branch)? {
+                        return Err(
+                            "a terminal logical resource condition must return on both branches"
+                                .into(),
+                        );
+                    }
+                    self.rollback(entry);
+                }
+                return Ok(self.leave_region(entry, None));
             }
             Stmt::Ite(_, yes, no) => {
                 return self.case(cx, loops, [yes.as_ref(), no.as_ref()]);

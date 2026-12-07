@@ -498,3 +498,28 @@ fixture and passes the independent Lean checker and interpreter.
 C, Cranelift and LLVM return 42 in dev and release. The proof-kernel
 comparison covers 1,354 terms with zero disagreements. Core litmus and
 generated comparisons, focused Rust checks, and Clippy pass.
+
+### 2026-12-07, Boolean branches in erased resource functions
+
+An erased resource function can end in a Boolean conditional with
+token actions in either arm. Each arm checks with its own equality
+to the selected Boolean constructor and returns through the original
+typed signature. An arm's logical bindings and borrow state stay
+within that arm. The passing source validates a borrowed token on both
+paths and supplies each returned proof to a subsequent resource call.
+General continuation joins for erased branches remain open.
+
+The Lean model separately rejects a wrong branch proof, a non-Boolean
+condition, a fallthrough arm and a runtime operation hidden in an
+arm. The source checker rejects a non-Boolean condition. Source and
+exact emitted Core check at both widths and run in Lean. C,
+Cranelift and LLVM return 42 in both profiles on the 64-bit host.
+Their output is byte-identical to the equivalent helper that returns
+the input directly with no branch.
+
+Lean passed 1,303 fixed cases and 20,000 generated programs. Workspace
+checking, Clippy, the focused Rust test and Core comparisons passed.
+Four matched elaboration controls were within 0.018% in instructions
+against `7f1a311d`. The new conditional fixture uses 2.764 billion
+instructions. The preceding compiler rejects the resource action
+inside the conditional.

@@ -252,6 +252,9 @@ private partial def statement (j : Json) : Except String Stmt := do
   | ("StepInstance",v) =>
     let a ← args v 3
     return .stepInstance (← target a[0]!) (← list larg a[1]!) (← list Json.getStr? a[2]!)
+  | ("LogicalIf",v) =>
+    let a ← args v 3
+    return .logicalIf (← fromJson? a[0]!) (← statement a[1]!) (← statement a[2]!)
   | ("TokenStep", v) =>
     match ← tag v with
     | ("Snapshot", payload) =>

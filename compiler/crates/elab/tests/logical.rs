@@ -2627,6 +2627,25 @@ fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
 }
 
 #[test]
+fn a_terminal_erased_conditional_checks_both_resource_arms() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-conditional.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let non_boolean = source.replace("if flag {", "if 0 {");
+    assert_ne!(non_boolean, source);
+    let resolved = resolve(PackageSource::from_example(&non_boolean));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(diagnostics.contains("expected `bool`"), "{diagnostics}");
+}
+
+#[test]
 fn an_inherent_resource_function_checks_its_selected_contract() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
