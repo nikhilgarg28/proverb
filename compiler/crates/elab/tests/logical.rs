@@ -1296,6 +1296,29 @@ fn local_token_records_pack_proved_indices_and_return_their_fields() {
 }
 
 #[test]
+fn owned_token_records_move_with_their_fields() {
+    let source = include_str!("resource-laws.prvb")
+        .replace("fn main() -> u32 { 42 }", include_str!("token-record.prvb"))
+        .replace(
+            "    let Wrapped { location: saved_location, owned: saved, number } = wrapped;",
+            "    let forwarded = wrapped;\n    let Wrapped { location: saved_location, owned: saved, number } = forwarded;",
+        );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let reused = source.replace(
+        "    let forwarded = wrapped;",
+        "    let forwarded = wrapped;\n    let stale = wrapped;",
+    );
+    let (_, diagnostics) = elaborate(&reused);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("unavailable token record"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

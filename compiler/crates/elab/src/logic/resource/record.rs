@@ -22,6 +22,10 @@ fn operation(step: TokenRecordStep) -> Stmt {
     Stmt::TokenStep(Box::new(TokenStep::Record(step)))
 }
 
+pub(super) fn relocate(source: u32, destination: u32) -> Stmt {
+    operation(TokenRecordStep::Move(name(source), name(destination)))
+}
+
 fn initializer(cx: &mut Context<'_>, value: Node<'_>) -> Result<Term> {
     if value.kind() != K::Ident {
         return cx.expr(value);

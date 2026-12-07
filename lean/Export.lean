@@ -168,6 +168,7 @@ private def tokenRecord : TokenRecordStep → String
       jobj [("location",jopt (p.location.map fun e => (Lean.toJson e).compress)),
         ("contribution",jopt (p.contribution.map fun e => (Lean.toJson e).compress))]])]
   | .unpack name => con "Unpack" [jstr name]
+  | .move source destination => con "Move" [jstr source, jstr destination]
 
 mutual
 partial def stmt : Stmt → String

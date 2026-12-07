@@ -127,6 +127,7 @@ pub(crate) enum RuntimeTokenSite {
     Return,
     RecordConstruct(proverb_resolve::ItemId, u32),
     RecordDestruct(u32),
+    RecordMove { source: u32, destination: u32 },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

@@ -999,3 +999,24 @@ movement or passing, field mutation and borrows, generic aggregates, and
 general permission wrappers still need work. The storage operations on
 an enclosing record are currently unavailable inside a nested branch or
 loop in the ledger. This is an implementation limit.
+
+### 2026-12-07, moving a packed token record to a new local
+
+A local `let forwarded = record` moves the data and the packed record's
+typed permission storage to the new binding. Destructuring the destination
+still recovers the token with its checked indices and the same pure logical
+siblings. The original binding becomes unavailable. The model also rejects
+moving an open record and reusing an existing destination name. Removing the
+invalidation of the original binding from the Lean model makes the reuse
+case accept.
+
+The source checks at both target widths. C, Cranelift and LLVM return 42
+in both build profiles, as does Lean on the emitted program. The standalone
+Core fixture produces byte-identical runtime IR after removing the erased
+steps. Functions taking or returning a whole permission-bearing aggregate,
+generic aggregates, and field mutation and borrows remain open.
+
+Rust and Lean agree on 1,199 fixed Core programs and the comparison's sampled
+families. Matched instruction counts rise by 0.001% to 0.021% against
+`ea1dc15f`. The new source uses 1.05 billion elaboration instructions, and
+the base diagnoses two errors for it.

@@ -206,6 +206,19 @@ impl<'a> State<'a> {
                 }
                 self.records.get_mut(name.as_str()).unwrap().packed = false;
             }
+            TokenRecordStep::Move(source, destination) => {
+                if !self.record(source)?.packed {
+                    return Err("move needs a packed token record".into());
+                }
+                self.declare(destination)?;
+                let record = self.records.remove(source.as_str()).unwrap();
+                self.records.insert(destination, record);
+                if self.recording {
+                    // The source belongs to this region. Its declaration is
+                    // already logged, so rollback drops both bindings.
+                    self.changes.push(Change::Record(destination));
+                }
+            }
         }
         Ok(())
     }

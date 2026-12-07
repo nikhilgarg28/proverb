@@ -216,6 +216,9 @@ private def tokenRecord (j : Json) : Except String TokenRecordStep := do
       return ⟨← optional fromJson? (field v "location"), ← optional fromJson? (field v "contribution")⟩
     return .pack (← a[0]!.getStr?) (← list (pair Json.getStr? proof) a[1]!)
   | ("Unpack",payload) => return .unpack (← payload.getStr?)
+  | ("Move",payload) =>
+    let a ← args payload 2
+    return .move (← a[0]!.getStr?) (← a[1]!.getStr?)
   | (name,_) => throw s!"unsupported token record operation {name}"
 
 private partial def statement (j : Json) : Except String Stmt := do

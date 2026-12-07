@@ -26,47 +26,59 @@ impl<'a> Lw<'a> {
         let Some(item) = self.token_record_type(init) else {
             return Ok(false);
         };
-        if let Some(pattern) = statement.child(K::IdentPat)
-            && init.kind() == K::StructExpr
-        {
+        let operation = if let Some(pattern) = statement.child(K::IdentPat) {
             let binding = crate::pattern_binding(self.resolved, self.file, pattern)
                 .ok_or_else(|| ny(pattern.span(), "this binding", "this token record pattern"))?;
-            self.build_token_record(init, item, binding)?;
-            let marker = self.resource_site(
-                statement,
-                vec![],
-                None,
-                Some(RuntimeTokenSite::RecordConstruct(item, binding.index())),
-            );
-            self.emit(Stmt::Var(marker, CTy::Unit));
+            if init.kind() == K::StructExpr {
+                self.build_token_record(init, item, binding)?;
+                RuntimeTokenSite::RecordConstruct(item, binding.index())
+            } else if let Some(source) = self.local_of(init) {
+                let source_name = self.name_of(source, init.span())?;
+                let name = self.declare_token_record(item, binding);
+                self.emit(Stmt::Assign(
+                    Place::Loc(name),
+                    RVal::Use(Operand::Move(Place::Loc(source_name))),
+                ));
+                RuntimeTokenSite::RecordMove {
+                    source,
+                    destination: binding.index(),
+                }
+            } else {
+                return Err(ny(
+                    init.span(),
+                    "this struct",
+                    "this token record initializer",
+                ));
+            }
         } else if let Some(pattern) = statement.child(K::StructPat)
             && let Some(binding) = self.local_of(init)
         {
             self.destruct_token_record(init, pattern, item, binding)?;
-            let marker = self.resource_site(
-                statement,
-                vec![],
-                None,
-                Some(RuntimeTokenSite::RecordDestruct(binding)),
-            );
-            self.emit(Stmt::Var(marker, CTy::Unit));
+            RuntimeTokenSite::RecordDestruct(binding)
         } else {
             return Err(ny(
                 statement.span(),
                 "this struct",
                 "a token record outside direct local construction or destructuring",
             ));
-        }
+        };
+        let marker = self.resource_site(statement, vec![], None, Some(operation));
+        self.emit(Stmt::Var(marker, CTy::Unit));
         Ok(true)
     }
 
-    fn build_token_record(&mut self, init: Node<'a>, item: ItemId, binding: Node<'a>) -> R<()> {
+    fn declare_token_record(&mut self, item: ItemId, binding: Node<'a>) -> String {
         let name = self.declare(binding.index(), binding.text(self.text));
         self.emit(Stmt::Var(
             name.clone(),
             CTy::Named(self.tys.names.items[&item].clone()),
         ));
         self.scopes.last_mut().unwrap().push(name.clone());
+        name
+    }
+
+    fn build_token_record(&mut self, init: Node<'a>, item: ItemId, binding: Node<'a>) -> R<()> {
+        let name = self.declare_token_record(item, binding);
         self.emit(Stmt::Unpack(name.clone()));
         let declaration = &self.checked.sigs.adts[&item];
         for field in init.children().filter(|n| n.kind() == K::FieldInit) {

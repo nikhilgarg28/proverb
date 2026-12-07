@@ -1810,6 +1810,7 @@ def generatedTokenTransferChecks (env : Lean.Environment) (count : Nat) : Bool :
 
 private inductive TokenRecordCase where
   | correct | stale | empty | filled | alreadyTaken | packed | localArms | escaped
+  | moved | reusedAfterMove | movedWhileOpen | moveIntoUsedBinding
   deriving BEq
 
 private def tokenRecordProgram (which : TokenRecordCase) : Program := Id.run do
@@ -1829,6 +1830,14 @@ private def tokenRecordProgram (which : TokenRecordCase) : Program := Id.run do
     | .filled => [put "different",put "original"]
     | .alreadyTaken => [put "original",take "first take",take "second take"]
     | .packed => [put "original", pack,take "first take"]
+    | .moved => [put "original", pack, holder (.move "holder" "forwarded"),
+        holder (.unpack "forwarded"), holder (.take "forwarded" "owned" "restored"),
+        .tokenStep (.validate "restored" "valid"),
+        .tokenStep (.create .bool tokenTrue (.term (.bound 0)) "third" "third token")]
+    | .reusedAfterMove => [put "original", pack, holder (.move "holder" "forwarded"),
+        holder (.unpack "holder")]
+    | .movedWhileOpen => [put "original", holder (.move "holder" "forwarded")]
+    | .moveIntoUsedBinding => [put "original", pack, holder (.move "holder" "different")]
     | .localArms | .escaped => []
     | .correct => [put "different", take "actual", .tokenStep (.validate "actual" "valid"),
         .tokenStep (.create .bool tokenFalse (.term (.bound 0)) "third" "third token"),
@@ -1844,15 +1853,16 @@ private def tokenRecordProgram (which : TokenRecordCase) : Program := Id.run do
   return {base with fns := [main]}
 
 private def tokenRecordCases : List Test :=
-  let test which name : Test := {
+  let test which name : Test := let accepted := which == .correct || which == .localArms || which == .moved; {
     name, prog := tokenRecordProgram which,
     rule := match which with
       | .correct | .alreadyTaken | .packed => "core.check.take"
       | .filled => "core.check.put"
       | .localArms | .escaped => "core.check.join"
+      | .moved | .reusedAfterMove | .movedWhileOpen | .moveIntoUsedBinding => "core.check.move"
       | .stale | .empty => "core.check.pack",
-    accept := which == .correct || which == .localArms,
-    run := if which == .correct || which == .localArms then some (.returned "42") else none }
+    accept := accepted,
+    run := if accepted then some (.returned "42") else none }
   [test .correct "taking an open token field recovers its actual type",
     test .stale "packing a token field checks the declared indices",
     test .empty "packing a token record requires an occupied field",
@@ -1861,6 +1871,10 @@ private def tokenRecordCases : List Test :=
     test .packed "a packed token field must be opened before taking",
     test .localArms "token records declared in separate arms are independent",
     test .escaped "a token record declared in an arm cannot escape the join",
+    test .moved "moving a packed token record keeps its stored permission",
+    test .reusedAfterMove "the original token record is unavailable after moving it",
+    test .movedWhileOpen "moving a token record requires packing it first",
+    test .moveIntoUsedBinding "a moved token record needs a fresh destination",
     {name := "packing a token field can use proved index equalities", rule := "core.check.pack",
       prog := tokenTransferProgram .correct true true, accept := true, run := some (.returned "42")},
     {name := "packing a token field rejects an unrelated proof", rule := "core.check.pack",

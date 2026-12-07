@@ -1172,7 +1172,11 @@ fn statement(
             arguments: arguments.clone(),
         },
         Some(RuntimeTokenSite::Return) => unreachable!("a return is handled at its terminator"),
-        Some(RuntimeTokenSite::RecordConstruct(..) | RuntimeTokenSite::RecordDestruct(_)) => {
+        Some(
+            RuntimeTokenSite::RecordConstruct(..)
+            | RuntimeTokenSite::RecordDestruct(_)
+            | RuntimeTokenSite::RecordMove { .. },
+        ) => {
             unreachable!("a record marker is handled separately")
         }
         None => destination,
@@ -1604,6 +1608,11 @@ pub(super) fn elaborate(
             (
                 "this function uses a token after transferring it",
                 "borrow the token if the later use still needs it",
+            )
+        } else if !f.resource_step && error.contains("unknown token record") {
+            (
+                "this function uses an unavailable token record",
+                "use the destination binding after moving the record",
             )
         } else if !f.resource_step && error.contains("paths disagree on live primitive tokens") {
             (
