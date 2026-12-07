@@ -1727,8 +1727,7 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
         err s!"{f.name}: invalid typed token signature"
       unless f.resourceStep || (f.name != "main" &&
           f.linkage == .internal && f.retMode == .val &&
-          f.intrinsic.isNone && f.typedPostcondition.isNone &&
-          !prog.isEnter f.name && !prog.isExit f.name) do
+          f.intrinsic.isNone && !prog.isEnter f.name && !prog.isExit f.name) do
         err s!"{f.name}: unsupported runtime token signature"
   if (prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
       (·.definition.tokenContract.isSome) then

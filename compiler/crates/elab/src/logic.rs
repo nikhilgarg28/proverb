@@ -1782,7 +1782,15 @@ pub(crate) fn typed_postcondition(
     {
         return true;
     }
-    // Mixed token calls check these proof parameters in the token telescope.
+    if !f.resource_step
+        && names.token_steps.contains(&id.0)
+        && [K::Needs, K::Gives]
+            .into_iter()
+            .any(|clause| decl.child(clause).is_some_and(has_proof_item))
+    {
+        return true;
+    }
+    // Mixed token calls check explicit logical parameters in the token telescope.
     if crate::has_proof_inputs(f)
         && decl.child(K::Block).is_some()
         && !resource::has_token_signature(resolved, checked, names, f)
@@ -2360,11 +2368,15 @@ pub(crate) fn elaborate(
                             resource::requested_proofs(&cx, sites, proof_sites.get(&fid));
                         // Even without exported resource facts, certificate
                         // replay needs the runtime effects of mixed calls.
-                        if requested.is_empty() && sites.iter().all(|site| site.runtime.is_none()) {
+                        if !names.token_steps.contains(&id)
+                            && requested.is_empty()
+                            && sites.iter().all(|site| site.runtime.is_none())
+                        {
                             resource::mask_resource_markers(body, sites);
                         } else {
                             exports = true;
-                            (cx, preparation) = resource::lower_for_certificate(
+                            let prepared;
+                            (cx, prepared) = resource::lower_for_certificate(
                                 cx,
                                 program,
                                 scope.clone(),
@@ -2372,6 +2384,7 @@ pub(crate) fn elaborate(
                                 body,
                                 &requested,
                             );
+                            preparation = prepared.map(|contract| core.token_contract = contract);
                             if preparation.is_ok() {
                                 resource_proof_sites =
                                     requested.attach_input_sites(body, proof_sites.get(&fid));
@@ -2769,7 +2782,11 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional typed contract"));
         }
-        if crate::permissions::permission_contract_item(cx.resolved, cx.file, clause.kind(), item) {
+        if crate::permissions::permission_contract_item(cx.resolved, cx.file, clause.kind(), item)
+            || clause.kind() == K::Needs
+                && cx.names.token_steps.contains(&cx.function_id().0)
+                && resource::token_need(cx.resolved, cx.file, item)
+        {
             continue;
         }
         let proof = item
@@ -2876,10 +2893,15 @@ fn postcondition(
         )
         .ok()
     };
+    let token_function = cx.names.token_steps.contains(&cx.function_id().0);
     let source_parameters = f.receiver.iter().map(|(_, decl)| *decl).chain(
         f.params
             .iter()
-            .filter(|p| p.proof_type.is_none())
+            .filter(|p| {
+                p.proof_type.is_none()
+                    && (!token_function
+                        || resource::runtime_parameter(cx.resolved, cx.checked, f, p.ty))
+            })
             .map(|p| p.decl),
     );
     if source_parameters.clone().count() != core.params.len() {
@@ -2893,9 +2915,11 @@ fn postcondition(
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
         let mut requirements = Vec::new();
-        for proof in f.params.iter().filter_map(|p| p.proof_type) {
-            let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
-            requirements.push(cx.ty(proof)?);
+        if !token_function {
+            for proof in f.params.iter().filter_map(|p| p.proof_type) {
+                let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
+                requirements.push(cx.ty(proof)?);
+            }
         }
         if let Some(needs) = decl.child(K::Needs) {
             let proposition = contract_proposition(cx, needs)?;
@@ -2921,18 +2945,25 @@ fn postcondition(
             .and_then(|n| n.child(K::NamedRet))
             .map(children)
             .unwrap_or_default();
-        let result = match result.as_slice() {
-            [result] => Some(
-                result
-                    .child(K::Ident)
-                    .ok_or_else(|| unsupported(*result, "this result binder"))?,
-            ),
-            [] => None,
-            _ => {
-                return Err(unsupported(
-                    decl,
-                    "a typed postcondition without one named result",
-                ));
+        let result = if token_function && !result.is_empty() {
+            let shape = resource::runtime_result(cx.resolved, cx.checked, f)?;
+            shape
+                .data
+                .and_then(|(position, _)| result[position].child(K::Ident))
+        } else {
+            match result.as_slice() {
+                [result] => Some(
+                    result
+                        .child(K::Ident)
+                        .ok_or_else(|| unsupported(*result, "this result binder"))?,
+                ),
+                [] => None,
+                _ => {
+                    return Err(unsupported(
+                        decl,
+                        "a typed postcondition without one named result",
+                    ));
+                }
             }
         };
         let result_ty = model(&core.ret, cx.parameters.len())

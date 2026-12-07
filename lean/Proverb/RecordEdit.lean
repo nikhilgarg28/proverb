@@ -18,21 +18,23 @@ inductive Slot where
 structure OpenRecord where
   parent : String
   destructured : Bool := false
-  original : LTerm
+  original : Option LTerm
   fields : List (String × Slot)
   readers : List (String × String) := []
   domains : List LTerm
   tail : LTerm
+  markerValue : LTerm
 
-def beginEdit (p : Program) (models : Models) (parent : String) (ty : Ty) (current : LTerm) :
+def beginEdit (p : Program) (models : Models) (parent : String) (ty : Ty) (current : Option LTerm) :
     Except String OpenRecord := do
   let (shape,domains) ← structModel p models ty
   return {
     parent
     original := current
-    fields := shape.fields.map fun (name,_) => (name,.original)
+    fields := shape.fields.map fun (name,_) => (name,if current.isSome then .original else .vacant)
     domains
     tail := (marker shape.origin).1
+    markerValue := (marker shape.origin).2
   }
 
 /-- Crossing hypotheses shifts every stored term into the new context.
@@ -40,14 +42,17 @@ Slot ownership, field names and reader identities are unchanged. -/
 def OpenRecord.underBinders (count : Nat) (r : OpenRecord) : OpenRecord :=
   let lift := RuntimeModel.shift count
   { r with
-    original := lift r.original
+    original := r.original.map lift
     domains := r.domains.map lift
     tail := lift r.tail
+    markerValue := lift r.markerValue
     fields := r.fields.map fun (name,slot) =>
       (name,match slot with | .written v => .written (lift v) | other => other) }
 
 private def OpenRecord.value (r : OpenRecord) (i : Nat) : Slot → Except String LTerm
-  | .original => project r.domains r.tail r.original i
+  | .original => do
+    let some original := r.original | throw "open record has no original value"
+    project r.domains r.tail original i
   | .vacant => throw "open record field has no value"
   | .held _ => throw "open record field is held exclusively"
   | .written v => pure v
@@ -56,7 +61,9 @@ private def OpenRecord.close (r : OpenRecord) : Except String LTerm := do
   unless r.readers.isEmpty do throw "cannot pack a record with an active field reader"
   let count := (r.fields.zipIdx.foldl (fun n ((_,s),i) => if s == .original then n else i+1) 0)
   let values ← (r.fields.take count).zipIdx.mapM fun ((_,s),i) => r.value i s
-  let remainder ← suffix r.domains r.tail r.original count
+  let remainder ← match r.original with
+    | some original => suffix r.domains r.tail original count
+    | none => pure r.markerValue
   productValue (r.domains.take count) (productType (r.domains.drop count) r.tail) values remainder
 
 inductive Change where
@@ -131,9 +138,11 @@ private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
       | throw "release does not match an open field hold"
     let latest ← outside (.copy (.loc alias))
     let slot ← match latest with
-      | .app .. => do
-        let entry ← r.value i .original
-        pure (if entry == latest then .original else .written latest)
+      | .app .. =>
+        if r.original.isSome then do
+          let entry ← r.value i .original
+          pure (if entry == latest then .original else .written latest)
+        else pure (.written latest)
       | _ => pure (.written latest)
     return (some (r.write field slot),[.forget alias])
   | .end_ x =>
@@ -190,8 +199,11 @@ def transition (p : Program) (models : Models) (types : List (String × Ty))
   | some r,_ => some (step r s (fun x => (types.lookup x).isSome) (fun place => typeOf (.copy place)) outside)
   | none,.unpack x | none,.destruct x => some do
     let some ty := types.lookup x | throw "unpack of an undeclared local"
-    let r ← beginEdit p models x ty (← outside (.copy (.loc x)))
-    return (some {r with destructured := s matches .destruct _},[.set x none])
+    let destructured := s matches .destruct _
+    let current ← if destructured then some <$> outside (.copy (.loc x))
+      else pure (outside (.copy (.loc x))).toOption
+    let r ← beginEdit p models x ty current
+    return (some {r with destructured},[.set x none])
   | _,_ => none
 
 end Proverb.RecordEdit

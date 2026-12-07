@@ -176,14 +176,14 @@ pub(super) fn lower_for_certificate<'source>(
     sites: &[ResourceSite],
     body: &mut Stmt,
     bridges: &ProofBridges,
-) -> (Context<'source>, Result<()>) {
+) -> (Context<'source>, Result<Option<TokenContract>>) {
     let schemas = record::Schemas::default();
     let tree = &cx.resolved.world.file(cx.file).parsed.tree;
     let signature = &cx.checked.sigs.fns[cx.function_id().0 as usize];
     let checked_body = cx.checked.bodies[cx.function_id().0 as usize]
         .as_ref()
         .unwrap();
-    let helpers: BTreeSet<_> = checked_body
+    let mut helpers: BTreeSet<_> = checked_body
         .calls
         .values()
         .map(|call| call.function.0)
@@ -192,6 +192,10 @@ pub(super) fn lower_for_certificate<'source>(
             Primitive::of(cx.resolved, cx.checked, &cx.checked.sigs.fns[*id as usize]).is_none()
         })
         .collect();
+    let id = cx.function_id().0;
+    if cx.names.token_steps.contains(&id) {
+        helpers.insert(id);
+    }
     let mut headers = BTreeMap::new();
     for id in helpers {
         let signature = &cx.checked.sigs.fns[id as usize];
@@ -236,7 +240,9 @@ pub(super) fn lower_for_certificate<'source>(
             witness_depth: cx.parameters.len(),
             track_token_types: true,
         };
-        runtime_body::lower(&mut cx, &calls, tree, sites, body, bridges, None)
+        let entry = headers.get(&id);
+        runtime_body::lower(&mut cx, &calls, tree, sites, body, bridges, entry)?;
+        Ok(entry.and_then(|entry| entry.declaration.definition.token_contract.clone()))
     })();
     (cx, result)
 }
@@ -259,6 +265,10 @@ pub(crate) fn token(checked: &Checked, ty: proverb_types::Ty) -> bool {
 fn path(item: Node<'_>) -> Option<Node<'_>> {
     item.child(K::PathType)
         .or_else(|| item.child(K::RefType)?.child(K::PathType))
+}
+
+pub(super) fn token_need(resolved: &Resolved, file: FileId, item: Node<'_>) -> bool {
+    path(item).is_some_and(|path| token_path(resolved, file, path))
 }
 
 pub(crate) fn has_token_signature(
@@ -795,14 +805,7 @@ fn call(
             "a token record result without an owned local binding",
         ));
     }
-    let declared_needs = needs(
-        cx.resolved
-            .world
-            .file(callee.file)
-            .parsed
-            .tree
-            .node(callee.node),
-    );
+    let declared_needs = &header.explicit_needs;
     if explicit.len() != declared_needs.len() {
         return Err(Box::new(
             Diagnostic::new(
@@ -836,8 +839,8 @@ fn call(
             logical.push(cx.expr(value)?);
         }
     }
-    for (value, entry) in explicit.into_iter().zip(declared_needs) {
-        tokens.push(supply(cx, value, need_mode(entry))?);
+    for (value, &mode) in explicit.into_iter().zip(declared_needs) {
+        tokens.push(supply(cx, value, mode)?);
     }
     let mut transfer = record::Transfer::default();
     if let Destination::Runtime { records, loans, .. } = &mut destination {
@@ -1042,6 +1045,7 @@ fn call(
 
 struct Header {
     declaration: GenericFnDecl,
+    explicit_needs: Vec<Mode>,
     outputs: Vec<Output>,
     tokens: Bindings,
     parameters: Vec<(u32, Term)>,
@@ -1136,7 +1140,12 @@ fn header(
         || f.trait_owner.is_some()
         || mode(f.ret_mode) != Mode::Val
         || decl.child(K::Extern).is_some()
-        || decl.child(K::Gives).is_some()
+        || decl.child(K::Gives).is_some_and(|gives| {
+            f.resource_step
+                || children(gives)
+                    .iter()
+                    .any(|item| item.child(K::ProofType).is_none())
+        })
         || decl.child(K::WhereClause).is_some()
         || decl.child(K::TrustedNote).is_some()
         || f.generics.iter().any(|p| p.kind != GenericKind::Type)
@@ -1180,7 +1189,11 @@ fn header(
             ));
         }
     }
+    let mut explicit_needs = Vec::new();
     for item in needs(decl) {
+        if runtime.is_some() && item.child(K::ProofType).is_some() {
+            continue;
+        }
         let Some(path) = path(item).filter(|p| token_path(cx.resolved, cx.file, *p)) else {
             return Err(unsupported(item, "this requirement of a token helper"));
         };
@@ -1192,7 +1205,9 @@ fn header(
             || format!("$token need {}", item.index()),
             |binding| binding.text(cx.text).to_string(),
         );
-        pending.push((name, binding.map(|b| b.index()), need_mode(item), path));
+        let mode = need_mode(item);
+        explicit_needs.push(mode);
+        pending.push((name, binding.map(|b| b.index()), mode, path));
     }
     let mut record_parameters = Vec::new();
     if runtime.is_some() && !cx.names.token_records.is_empty() {
@@ -1355,6 +1370,7 @@ fn header(
     };
     Ok(Header {
         declaration,
+        explicit_needs,
         outputs,
         tokens: bound,
         parameters: std::mem::take(&mut cx.parameters),
@@ -1772,6 +1788,11 @@ pub(super) fn elaborate(
             continue;
         };
         owners.insert(target.source_declaration(), *id);
+        let entry = headers.get(&id.0);
+        if let Some(entry) = entry {
+            target.definition_mut(program).token_contract =
+                entry.declaration.definition.token_contract.clone();
+        }
         if prepared_exports.contains(&id.0) {
             continue;
         }
@@ -1783,11 +1804,6 @@ pub(super) fn elaborate(
             continue;
         };
         let mut cx = Context::new(resolved, checked, names, traits, *id, None, environment);
-        let entry = headers.get(&id.0);
-        if let Some(entry) = entry {
-            target.definition_mut(program).token_contract =
-                entry.declaration.definition.token_contract.clone();
-        }
         let lowered = (|| {
             let scope = target.scope(program);
             // The logical terms below must use the exact model and evidence

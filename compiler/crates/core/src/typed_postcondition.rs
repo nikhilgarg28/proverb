@@ -354,6 +354,7 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
 #[derive(Clone)]
 struct Derivation<'a> {
     function_params: &'a [crate::Param],
+    token_returns: bool,
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
     post: Term,
@@ -490,6 +491,19 @@ impl<'a> Derivation<'a> {
             binder,
             required,
         })
+    }
+
+    // Resource results are checked in the ledger. The ordinary certificate
+    // uses the exact data operand from either return form.
+    fn return_operand<'s>(&self, statement: &'s Stmt) -> Option<&'s Operand> {
+        match statement {
+            Stmt::Ret(operand, names) if names.is_empty() || self.token_returns => Some(operand),
+            Stmt::TokenStep(step) if self.token_returns => match step.as_ref() {
+                TokenStep::RuntimeReturn(operand, ..) => Some(operand),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     fn return_goal(&self, locals: &Locals, inputs: &[Term], operand: &Operand) -> Result<Term> {
@@ -712,6 +726,7 @@ impl<'a> Derivation<'a> {
     fn shifted(&self) -> Result<Self> {
         Ok(Self {
             function_params: self.function_params,
+            token_returns: self.token_returns,
             functions: self.functions,
             generic_functions: self.generic_functions,
             post: shift(&self.post, 0)?,
@@ -866,6 +881,13 @@ impl<'a> Derivation<'a> {
                     );
                 };
                 return self.check_call::<TRACE>(locals, inputs, &name, &call, rest, trace);
+            }
+            if let Some(operand) = self.return_operand(statement) {
+                let goal = self.return_goal(locals, inputs, operand)?;
+                if TRACE {
+                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                }
+                return Ok(goal);
             }
             match statement {
                 // The ledger checks the resource action separately.
@@ -1071,13 +1093,6 @@ impl<'a> Derivation<'a> {
                 }
                 Stmt::ReturnPlace(place, permissions) if permissions.is_empty() => {
                     let goal = self.place_goal(locals, inputs, place)?;
-                    if TRACE {
-                        trace.as_mut().expect("trace enabled").goal(goal.clone());
-                    }
-                    return Ok(goal);
-                }
-                Stmt::Ret(operand, permissions) if permissions.is_empty() => {
-                    let goal = self.return_goal(locals, inputs, operand)?;
                     if TRACE {
                         trace.as_mut().expect("trace enabled").goal(goal.clone());
                     }
@@ -1747,6 +1762,7 @@ fn obligation_scoped(
     }
     let mut derivation = Derivation {
         function_params: &function.params,
+        token_returns: function.token_contract.is_some(),
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,

@@ -36,6 +36,7 @@ def shiftEvidence (n : Nat) (evidence : LogicalWitness.Evidence) : LogicalWitnes
   evidence.map fun (application,term) => (application,shift n term)
 
 structure State where
+  tokenReturns : Bool := false
   sharedPayloads : List String := []
   types : List (String × Ty)
   locals : List (String × Option Term)
@@ -159,6 +160,7 @@ private def valueEffects : RVal → Except String (List String)
 
 mutual
 private def effects : Stmt → Except String Effects
+  | .tokenStep (.runtimeReturn ..) => pure [(.returned,[])]
   | .tokenStep action =>
     match (Stmt.tokenStep action).runtimeTokenAssignment? with
     | some (.assign (.loc name) value) => do return [(.normal,name :: (← valueEffects value))]
@@ -440,7 +442,9 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
   | [] => throw "proof loop: a path does not return or jump"
   | .seq a b :: rest => body program context state inputs post frames (a::b::rest)
   | .tokenStep action :: rest => do
-    if let some runtime := (Stmt.tokenStep action).runtimeTokenAssignment? then
+    let stmt := Stmt.tokenStep action
+    let runtime := TypedPostcondition.runtimeEffect state.tokenReturns stmt
+    if !(runtime matches .tokenStep _) then
       return ← body program context state inputs post frames (runtime :: rest)
     let transition ← state.tokenTransition context action
     let count := if transition.binder.isSome then 1 else 0
@@ -501,7 +505,9 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
       sharedPayloads := state.sharedPayloads.erase name
       types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
   | .eliminateFalse :: _ => pure (.constant "False" [])
-  | .ret operand [] :: _ => do
+  | .ret operand names :: _ => do
+    unless names.isEmpty || state.tokenReturns do
+      throw "proof loop: permission return is not represented"
     unless (← state.operandType operand program) == state.resultType do
       throw "proof loop: return has the wrong runtime type"
     TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand
@@ -575,6 +581,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let some code := f.body | throw "proof loop: missing runtime body"
   let inputs := (List.range domains.length).map fun index => ProofKernel.Term.bound (domains.length - 1 - index)
   let state : State := {
+    tokenReturns := f.tokenContract.isSome
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some)
     entryInputs := (f.params.map (·.name)).zip inputs

@@ -281,6 +281,17 @@ impl Engine<'_> {
                 },
                 before.clone(),
             ));
+            if let Some(o) = d.return_operand(code) {
+                let ty = if *o == Operand::Unit {
+                    Ty::Unit
+                } else {
+                    d.operand_type(&state.locals, o)?
+                };
+                if &ty != self.result_type {
+                    return Err("proof loop trace: return type mismatch".into());
+                }
+                break Report::terminal(d.return_goal(&state.locals, &inputs, o)?);
+            }
             let replay_call =
                 |mut state: State, name: &str, call: &crate::RVal| -> Result<Report> {
                     let transition = state.call(d, name, call)?;
@@ -496,17 +507,6 @@ impl Engine<'_> {
                     }
                 }
                 Stmt::EliminateFalse => Report::terminal(c("False")),
-                Stmt::Ret(o, permissions) if permissions.is_empty() => {
-                    let ty = if *o == Operand::Unit {
-                        Ty::Unit
-                    } else {
-                        d.operand_type(&state.locals, o)?
-                    };
-                    if &ty != self.result_type {
-                        return Err("proof loop trace: return type mismatch".into());
-                    }
-                    Report::terminal(d.return_goal(&state.locals, &inputs, o)?)
-                }
                 Stmt::Ite(test, yes, no) => self.branch(
                     d,
                     state,
@@ -918,6 +918,7 @@ pub fn derive(
     }
     let mut d = Derivation {
         function_params: &function.params,
+        token_returns: function.token_contract.is_some(),
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,

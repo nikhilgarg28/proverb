@@ -1164,6 +1164,57 @@ private def runtimeTokenCertificateCases : List Test := Id.run do
     test "a certificate cannot reuse the old value across a runtime token call" false
   ]
 
+private inductive MixedTokenContractCase where
+  | correct | wrongArgument | wrongReturn | missingToken | uncheckedCaller | runtimeReturn
+  deriving BEq
+
+private def mixedTokenContractProgram (test : MixedTokenContractCase) : Program := Id.run do
+  let base := runtimeTokenProgram .correct
+  let [main, forward] := base.fns | panic! "expected a runtime token call"
+  let some (.seq create _) := main.body | panic! "expected token creation"
+  let .tokenStep (.create _ _ _ _ token) := create | panic! "expected the original token"
+  let c (name : String) : LT := .constant name []
+  let nat := c "Nat"
+  let number : LT := .nat "42"
+  let equal (x : LT) := [nat,x,number].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let predicate := ProofKernel.Term.lam nat (equal (.bound 0))
+  let identity := ProofKernel.Term.lam nat (.lam (equal (.bound 0)) (.bound 0))
+  let value := if test == .wrongReturn then Operand.nat 7 else Operand.copy (.loc "number")
+  let ret := if test == .runtimeReturn then Stmt.tokenStep (.runtimeReturn value [] ["owned"])
+    else Stmt.ret value ["owned"]
+  let forward := {forward with
+    body := some ret
+    typedPostcondition := some {
+      requirement := some predicate,condition := .lam nat predicate,proof := identity}}
+  let result := Place.loc "answer"
+  let args := [.val (.nat (if test == .wrongArgument then 7 else 42))]
+  let resources := if test == .missingToken then [] else [.own token]
+  let validation := Stmt.tokenStep (.validate "forwarded" "still valid")
+  let body := blk [create,.var "answer" u32,
+    .tokenStep (.runtimeCall result "forward" args [.bound 0] resources ["forwarded"]),
+    validation,.ret (.copy result) []]
+  let refl := [nat,number].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+  let remaining := ProofKernel.Term.pi nat (.pi (equal (.bound 0)) (equal (.bound 1)))
+  let proof := [equal number,remaining,refl,identity].foldl ProofKernel.Term.app (c "And.intro")
+  let main := {main with
+    body := some body
+    typedPostcondition := if test == .uncheckedCaller then none else some {
+      condition := predicate,proof}}
+  return {base with fns := [main,forward]}
+
+private def mixedTokenContractCases : List Test :=
+  let fixture (test : MixedTokenContractCase) name accept : Test := {
+    name,rule := "core.check.call",accept,prog := mixedTokenContractProgram test,
+    run := if accept then some (.returned "42") else none}
+  [
+    fixture .correct "a runtime token call checks its typed requirement and guarantee" true,
+    fixture .runtimeReturn "a typed runtime token return proves its data guarantee" true,
+    fixture .wrongArgument "a token does not discharge a mismatched typed requirement" false,
+    fixture .wrongReturn "returning a token does not prove a wrong data guarantee" false,
+    fixture .missingToken "a typed requirement proof cannot replace an owned token" false,
+    fixture .uncheckedCaller "a token call still needs a typed requirement certificate" false
+  ]
+
 private def resourceField (family witness : LT) (index : Nat) : Except String LT := do
   let .app (.app (.constant "PSigma" levels) domain) (.lam binder body) := family
     | throw "malformed Resource test family"
@@ -2189,7 +2240,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

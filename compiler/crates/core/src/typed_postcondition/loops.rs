@@ -71,7 +71,7 @@ fn effects(code: &Stmt) -> Result<Effects> {
     let code = runtime_call.as_ref().unwrap_or(code);
     let mut writes = BTreeSet::new();
     match code {
-        Stmt::Skip | Stmt::TokenStep(_) | Stmt::Var(..) => {}
+        Stmt::Skip | Stmt::Var(..) => {}
         Stmt::Assign(Place::Loc(name), value) => {
             writes.insert(name.clone());
             match value {
@@ -115,6 +115,10 @@ fn effects(code: &Stmt) -> Result<Effects> {
         Stmt::EliminateFalse | Stmt::Ret(..) => {
             return Ok(BTreeMap::from([(Exit::Return, writes)]));
         }
+        Stmt::TokenStep(step) if matches!(step.as_ref(), TokenStep::RuntimeReturn(..)) => {
+            return Ok(BTreeMap::from([(Exit::Return, writes)]));
+        }
+        Stmt::TokenStep(_) => {}
         Stmt::Brk(label) => return Ok(BTreeMap::from([(Exit::Break(label.clone()), writes)])),
         Stmt::Cont(label) => return Ok(BTreeMap::from([(Exit::Continue(label.clone()), writes)])),
         Stmt::Block(code) => {
@@ -471,6 +475,17 @@ fn walk<'a>(
                 .map(|t| shifts(t, n))
                 .collect::<Result<Vec<_>>>()
         };
+        if let Some(o) = d.return_operand(statement) {
+            let ty = if *o == Operand::Unit {
+                Ty::Unit
+            } else {
+                d.operand_type(&state.locals, o)?
+            };
+            if &ty != result_ty {
+                return Err("typed loop: return type mismatch".into());
+            }
+            return d.return_goal(&state.locals, &inputs, o);
+        }
         match statement {
             Stmt::Block(statements) => {
                 for statement in statements.iter().rev() {
@@ -609,17 +624,6 @@ fn walk<'a>(
                 state.order.retain(|n| n != name);
             }
             Stmt::EliminateFalse => return Ok(c("False")),
-            Stmt::Ret(o, permissions) if permissions.is_empty() => {
-                let ty = if *o == Operand::Unit {
-                    Ty::Unit
-                } else {
-                    d.operand_type(&state.locals, o)?
-                };
-                if &ty != result_ty {
-                    return Err("typed loop: return type mismatch".into());
-                }
-                return d.return_goal(&state.locals, &inputs, o);
-            }
             Stmt::Ite(test, yes, no) => {
                 return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);
             }

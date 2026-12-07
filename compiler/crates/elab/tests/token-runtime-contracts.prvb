@@ -1,0 +1,49 @@
+use std::perm::{Loc, Token};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Resource> {
+    location: Loc<R>,
+    owned: Token<R>(location, R::empty()),
+    value: u32,
+}
+
+fn unpack<R: ?Discard + Resource>(record: Wrapped<R>) -> u32 {
+    let Wrapped { location, owned, value } = record;
+    let token: Token<R>(location, R::empty()) = owned;
+    let valid = Token<R>::validate(&token);
+    value
+}
+
+fn known<R: ?Discard + Resource>(record: &Wrapped<R>, value: u32) -> (r: u32)
+    needs(@(model!(value) === 42))
+    gives(@(r === 42))
+{
+    let held = &record.owned;
+    let valid = Token<R>::validate(&held);
+    value
+}
+
+logic fn zero_is_zero() -> @(0 === 0) { _ }
+
+fn forward<R: ?Discard + Resource>(
+    location: Loc<R>, owned: Token<R>(location, R::empty()), n: u32
+) -> (r: u32, witness: @(0 === 0), back: Token<R>(location, R::empty()))
+    needs(@(model!(n) === 42))
+    gives(@(r === 42))
+{
+    let valid = Token<R>::validate(&owned);
+    let mut again = true;
+    loop {
+        if again { again = false; continue; }
+        return (n, zero_is_zero(), owned);
+    }
+}
+
+fn main() -> u32 {
+    let (location, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (result, witness, back) = forward<Piece>(location, owned, 42);
+    let wrapped = Wrapped { location, owned: back, value: result };
+    let observed = known<Piece>(&wrapped, result);
+    let consumed = unpack<Piece>(wrapped);
+    observed
+}
