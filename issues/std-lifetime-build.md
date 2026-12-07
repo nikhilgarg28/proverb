@@ -1241,3 +1241,35 @@ instructions. The base reports two diagnostics for it.
 
 Local aliases of individual erased token fields, mutable record borrows
 and field assignment remain open.
+
+### 2026-12-07, named shared aliases of token fields
+
+Source can name `&record.owned`, reborrow that alias and pass it to a
+shared token operation. A field borrowed from an owned record keeps a Core
+ledger loan until the alias's block ends. The field keeps its original
+carrier, location and contribution. An alias of a field already borrowed
+through a shared parameter uses the existing token binding. These aliases
+have no runtime storage.
+
+The compiler rejects moving the owner while the field alias is live.
+Independent Core cases cover returning from inside an enclosing loan,
+releasing on both continuing arms, and ending a loop-local loan on both
+break and continue. Both checkers reject continuing branches that
+disagree on whether they closed the loan. Removing Lean's join check
+admits that case. The passing source takes a loop backedge, moves the
+record after release, and returns 42 under the independent Core model.
+
+The remaining exit case is `abort!()` while a named field loan is live.
+Both ledger checkers currently require release before abort, even though
+`ops.abort` terminates the process without cleanup. This checkpoint covers
+normal scope exits.
+
+The source checks at both target widths and returns 42 on C, Cranelift and
+LLVM in development and release. A provider dependency runs the same
+field-alias pattern in Cranelift development. The scoped Rust suite passed
+492 tests. Lean passed 1,223 fixed Core cases, 64 generated shared-record
+cases and 20,000 random programs. The sampled differential checks agree.
+
+Across nine matched controls against `2af08413`, instruction counts changed
+by -0.000% to +0.010%. The named-field fixture runs through
+elaboration in 1.54 billion instructions. The base reports 3 diagnostics.

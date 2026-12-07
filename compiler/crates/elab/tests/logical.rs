@@ -1438,7 +1438,7 @@ fn shared_token_record_arguments_keep_their_owned_fields() {
     proverb_core::check_program(&core.program).unwrap();
 
     let moved = source.replace(
-        "    let good = Token<R>::validate(&record.owned);\n    record.value",
+        "    let held = &record.owned;\n    let good = Token<R>::validate(&held);\n    record.value",
         "    unpack<R>(record)",
     );
     let (_, diagnostics) = elaborate(&moved);
@@ -1453,6 +1453,15 @@ fn shared_token_record_arguments_keep_their_owned_fields() {
     let (_, diagnostics) = elaborate(&held);
     assert!(
         diagnostics.contains("P0307") && diagnostics.contains("view"),
+        "{diagnostics}"
+    );
+    let held_field = source.replace(
+        "        let valid = Token<R>::validate(&held);",
+        "        let taken = unpack<R>(record);",
+    );
+    let (_, diagnostics) = elaborate(&held_field);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("held"),
         "{diagnostics}"
     );
 }

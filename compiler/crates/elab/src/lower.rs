@@ -129,6 +129,8 @@ pub(crate) enum RuntimeTokenSite {
     RecordDestruct(u32),
     RecordMove { source: u32, destination: u32 },
     RecordAlias { source: u32, destination: u32 },
+    TokenFieldAlias(u32),
+    ReleaseTokenFieldAlias(u32),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -521,6 +523,7 @@ struct Alias {
     /// the binding
     at: Span,
     lifetime: Option<LifetimeScope>,
+    token_field: Option<(u32, u32)>,
     borrowed_permission: Option<String>,
     temporary: bool,
     guard_binding: bool,
@@ -1559,6 +1562,95 @@ impl<'a> Lw<'a> {
         self.hold_source_place(name_tok, init, inner, place, core)
     }
 
+    fn bind_token_field_alias(&mut self, statement: Node<'a>) -> R<bool> {
+        if self.resource_sites.is_none() || statement.kind() != K::LetStmt {
+            return Ok(false);
+        }
+        let Some(name_tok) = statement
+            .child(K::IdentPat)
+            .and_then(|pat| pat.child(K::Ident))
+        else {
+            return Ok(false);
+        };
+        let Some(init) = first_expr(statement)
+            .filter(|init| init.kind() == K::RefExpr && init.child(K::Mut).is_none())
+        else {
+            return Ok(false);
+        };
+        if statement.child(K::PermBinds).is_some() {
+            return Ok(false);
+        }
+        let Some(inner) = first_expr(init) else {
+            return Ok(false);
+        };
+        let Some(place) = self.token_field_alias_place(inner)? else {
+            return Ok(false);
+        };
+        self.check_use(&place, Use::Read, inner.span())?;
+        let binding = name_tok.index();
+        let name = name_tok.text(self.text);
+        let core = self.declare(binding, name);
+        let marker = self.resource_site(
+            inner,
+            vec![],
+            None,
+            Some(RuntimeTokenSite::TokenFieldAlias(binding)),
+        );
+        self.emit(Stmt::Var(marker, CTy::Unit));
+        // The logical field has no runtime place. Keep its source path
+        // for overlap checks and close its ledger loan at alias cleanup.
+        self.aliases.push(Alias {
+            core,
+            place,
+            mode: Mode::Shr,
+            depth: self.scopes.len(),
+            name: name.to_owned(),
+            shown: inner.text(self.text).to_owned(),
+            at: init.span(),
+            lifetime: None,
+            borrowed_permission: None,
+            token_field: Some((binding, inner.index())),
+            temporary: false,
+            guard_binding: false,
+        });
+        Ok(true)
+    }
+
+    fn token_field_alias_place(&self, expression: Node<'a>) -> R<Option<Place>> {
+        if self.tys.names.token_records.is_empty() {
+            return Ok(None);
+        }
+        if expression.kind() == K::PathExpr
+            && let Some(local) = self.local_of(expression)
+            && let Some(name) = self.names.get(&local)
+            && self
+                .alias_of(name)
+                .is_some_and(|alias| alias.token_field.is_some())
+        {
+            return Ok(Some(Place::Loc(name.clone())));
+        }
+        if expression.kind() == K::FieldExpr
+            && let Some(base) = first_expr(expression)
+            && let Some(local) = self.local_of(base)
+            && let Some(item) = self.token_record_type(base)
+            && let Some(label) = expression
+                .children()
+                .skip_while(|child| child.kind() != K::Dot)
+                .find(|child| child.kind() == K::Ident)
+            && let label = label.text(self.text)
+            && self.checked.sigs.adts[&item]
+                .fields
+                .iter()
+                .any(|field| field.name == label && resource::token(self.checked, field.ty))
+        {
+            return Ok(Some(Place::Field(
+                self.name_of(local, base.span())?,
+                label.to_owned(),
+            )));
+        }
+        Ok(None)
+    }
+
     fn hold_source_place(
         &mut self,
         name_tok: Node<'a>,
@@ -1652,6 +1744,7 @@ impl<'a> Lw<'a> {
             at,
             lifetime: None,
             borrowed_permission: None,
+            token_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -1851,6 +1944,7 @@ impl<'a> Lw<'a> {
             at: expression.span(),
             lifetime: None,
             borrowed_permission: None,
+            token_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -1931,6 +2025,7 @@ impl<'a> Lw<'a> {
             at: expression.span(),
             lifetime: None,
             borrowed_permission,
+            token_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -2007,6 +2102,7 @@ impl<'a> Lw<'a> {
                 at: statement.span(),
                 lifetime: None,
                 borrowed_permission: None,
+                token_field: None,
                 temporary: false,
                 guard_binding: false,
             });
@@ -2052,6 +2148,7 @@ impl<'a> Lw<'a> {
                 exit,
             }),
             borrowed_permission: None,
+            token_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -2100,6 +2197,16 @@ impl<'a> Lw<'a> {
     fn release_alias(&mut self, i: usize, at: Span, end: bool) -> R<()> {
         let a = self.aliases[i].clone();
         // every alias made through this one is released by now
+        if let Some((binding, origin)) = a.token_field {
+            let marker = self.resource_site_at(
+                origin,
+                vec![],
+                None,
+                Some(RuntimeTokenSite::ReleaseTokenFieldAlias(binding)),
+            );
+            self.emit(Stmt::Var(marker, CTy::Unit));
+            return Ok(());
+        }
         if let Some(moved) = self.opened.get(&a.core) {
             if let Some((f, from)) = moved.iter().next() {
                 let what = if f == WHOLE {
@@ -4223,7 +4330,7 @@ impl<'a> Lw<'a> {
     }
 
     fn statement_inner(&mut self, s: Node<'a>) -> R<bool> {
-        if self.record_token_record_statement(s)? {
+        if self.record_token_record_statement(s)? || self.bind_token_field_alias(s)? {
             return Ok(true);
         }
         self.record_resource_snapshot_binding(s)?;
@@ -4448,12 +4555,22 @@ impl<'a> Lw<'a> {
         snapshot_binding: Option<u32>,
         runtime: Option<RuntimeTokenSite>,
     ) -> String {
+        self.resource_site_at(statement.index(), snapshots, snapshot_binding, runtime)
+    }
+
+    fn resource_site_at(
+        &mut self,
+        source: u32,
+        snapshots: Vec<ResourceSnapshot>,
+        snapshot_binding: Option<u32>,
+        runtime: Option<RuntimeTokenSite>,
+    ) -> String {
         let sites = self.resource_sites.as_mut().expect("resource caller");
         let name = format!("$token call {}", sites.len());
         assert!(self.taken.insert(name.clone()));
         sites.push(ResourceSite {
             marker: name.clone(),
-            source: statement.index(),
+            source,
             scopes: self.proof_scopes[1..].to_vec(),
             snapshots,
             snapshot_binding,

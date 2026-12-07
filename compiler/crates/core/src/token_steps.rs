@@ -286,6 +286,7 @@ enum Change<'a> {
     Declare(&'a str),
     Record(&'a str),
     Consume(&'a str, Owned<'a>),
+    ReleaseLoan(&'a str, records::Loan<'a>),
 }
 
 #[derive(Clone, Copy)]
@@ -431,6 +432,12 @@ impl<'a> State<'a> {
 
     fn consume(&mut self, name: &'a str) {
         let owned = self.tokens.remove(name).expect("checked live token");
+        if owned.borrowed
+            && let Some(loan) = self.remove_record_loan(name)
+            && self.recording
+        {
+            self.changes.push(Change::ReleaseLoan(name, loan));
+        }
         if self.recording {
             self.changes.push(Change::Consume(name, owned));
         }
@@ -450,7 +457,9 @@ impl<'a> State<'a> {
         while self.changes.len() > entry.changes {
             match self.changes.pop().expect("an outstanding change") {
                 Change::Declare(name) => {
-                    self.tokens.remove(name);
+                    if self.tokens.remove(name).is_some_and(|token| token.borrowed) {
+                        self.remove_record_loan(name);
+                    }
                     self.names.remove(name);
                     if !self.captures.is_empty() {
                         self.captures.remove(name);
@@ -462,6 +471,10 @@ impl<'a> State<'a> {
                 Change::Record(name) => {
                     self.records.remove(name);
                 }
+                Change::ReleaseLoan(name, loan) if loan.region < entry.region => {
+                    self.restore_record_loan(name, loan);
+                }
+                Change::ReleaseLoan(..) => {}
             }
         }
         self.domains.truncate(entry.domains);

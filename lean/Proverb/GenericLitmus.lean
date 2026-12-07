@@ -2023,7 +2023,7 @@ private def recordCarrierCases : List Test :=
 
 private inductive RecordBorrowCase where
   | straight | badCallee | branch | loop | active | escapeArm | escapeLoop | consumeLoan
-  | named | heldMove
+  | named | heldMove | earlyRelease | matchedRelease | asymmetricRelease | jumpRelease
   deriving BEq, Inhabited
 
 private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeArm := true) : Except String Program := do
@@ -2076,6 +2076,18 @@ private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeAr
         (blk ([.hold "view" .shr (.loc "input"), borrow "loan", read "loan" "view", release "loan"] ++
           moveOwner ++ [.release "view"]))
         (blk ([.assign (.loc "output") (.use (.nat number))] ++ moveOwner))]
+    | .earlyRelease => [.var "output" u32, borrow "loan",
+      choose takeArm (blk [validate "loan", release "loan", .destruct "input", .ret (.nat number) []])
+        (blk [validate "loan", .assign (.loc "output") (.use (.nat number))]),
+      release "loan"]
+    | .matchedRelease | .asymmetricRelease => [.var "output" u32, borrow "loan",
+      choose takeArm (release "loan") (if test == .matchedRelease then release "loan" else .skip),
+      .assign (.loc "output") (.use (.nat number))]
+    | .jumpRelease => [.var "output" u32,
+      .loop "again" (blk [borrow "loan", choose true
+        (blk [release "loan", .brk "again"])
+        (blk [release "loan", .cont "again"])]),
+      .assign (.loc "output") (.use (.nat number))]
   let finish := (if test == .heldMove then [] else [.destruct "input"]) ++ [
     field (.unpack "fields"), field (.take "fields" "permission" "recovered"),
     .tokenStep (.validate "recovered" "still valid"), .ret (.copy (.loc "output")) []]
@@ -2097,15 +2109,20 @@ private def sharedRecordCases : List Test :=
    fixture .escapeLoop "a record loan cannot escape through a loop backedge" "values.alias.extent" false,
    fixture .consumeLoan "a shared record loan cannot be consumed" "perm.value" false,
    fixture .named "a named shared record alias can be passed with its token field" "values.alias" true,
-   fixture .heldMove "a named shared record alias prevents moving the owner" "values.alias.exclusive" false]
+   fixture .heldMove "a named shared record alias prevents moving the owner" "values.alias.exclusive" false,
+   fixture .earlyRelease "an early return may release an enclosing token field loan" "values.alias.extent" true,
+   fixture .matchedRelease "both continuing arms may end the same inherited token field loan" "core.check.join" true,
+   fixture .asymmetricRelease "continuing arms must agree on an inherited token field loan" "core.check.join" false,
+   fixture .jumpRelease "a nested jump may release an enclosing token field loan" "values.alias.extent" true]
 
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
-    let test := ([.branch, .loop, .active, .escapeArm, .escapeLoop, .consumeLoan, .named, .heldMove]
-      : List RecordBorrowCase)[sample % 8]!
-    let accept := test == .branch || test == .loop || test == .named
-    match sharedRecordProgram test sample (sample / 8 % 2 == 0) with
+    let test := ([.branch, .loop, .active, .escapeArm, .escapeLoop, .consumeLoan, .named, .heldMove,
+      .earlyRelease, .matchedRelease, .asymmetricRelease, .jumpRelease] : List RecordBorrowCase)[sample % 12]!
+    let accept := ([.branch, .loop, .named, .earlyRelease, .matchedRelease, .jumpRelease]
+      : List RecordBorrowCase).contains test
+    match sharedRecordProgram test sample (sample / 12 % 2 == 0) with
     | .error _ => false
     | .ok program => (checkProgram program (some env)).isOk == accept &&
         (!accept || runMain program == .returned (toString sample))
