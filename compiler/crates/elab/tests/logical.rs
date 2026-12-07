@@ -2270,6 +2270,56 @@ fn mixed_results_transfer_the_record_and_independent_proof_and_token() {
 }
 
 #[test]
+fn erased_resource_steps_can_borrow_logical_records() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-borrow.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let bad_mode = source.replace("certify<R>(&right)", "certify<R>(right)");
+    let resolved = resolve(PackageSource::from_example(&bad_mode));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let diagnostics = proverb_types::check_with_locals(&resolved, 1).render(&resolved);
+    assert!(diagnostics.contains("P0202"), "{diagnostics}");
+
+    let used_as_term = source.replace(
+        "-> @(R::valid(R::empty())) { certify<R>(&right) }",
+        "-> @(certify<R>(&right) === certify<R>(&right)) { _ }",
+    );
+    assert_ne!(used_as_term, source);
+    let (_, diagnostics) = elaborate(&used_as_term);
+    assert!(diagnostics.contains("is a resource step"), "{diagnostics}");
+
+    let indexed = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-indexed-wrapper.prvb"),
+    );
+    let indexed = indexed
+        .replace(
+            "fn main() -> u32 {",
+            r#"logic fn certify<k: Loc<Piece>>(right: &Right(k)) -> @(Piece::valid(Piece::empty())) {
+    Token<Piece>::validate(&right.owned)
+}
+
+fn main() -> u32 {"#,
+        )
+        .replace("    observe<k>(right)", "    let valid = certify<k>(&right);\n    observe<k>(right)");
+    let (core, diagnostics) = elaborate(&indexed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_index = indexed.replace(
+        "    let valid = certify<k>(&right);",
+        "    let (other, unused) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let valid = certify<other>(&right);",
+    );
+    let (_, diagnostics) = elaborate(&wrong_index);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
 fn shared_token_record_arguments_keep_their_owned_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

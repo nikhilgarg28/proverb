@@ -241,3 +241,25 @@ same executable function bodies. Lean passed 1,278 fixed cases and
 disagreements. Seven matched elaboration workloads were within
 0.001% in instruction count against `7a6168cc`. The new fixture uses
 1.20 billion instructions. The base rejects both snapshot annotations.
+
+### 2026-12-07, shared permission-record arguments to erased helpers
+
+A logic helper which borrows a logical record containing a primitive token
+is checked as a resource step. An erased helper can reborrow the record
+for another checked step. The checker uses the existing record ports,
+ledger loans and logical index evidence. The caller retains its record.
+The source test rejects an incorrect borrowed location, a by-value call
+to a shared formal and using the step as a pure term. The independent
+Lean model rejects trying to transfer the shared field as owned.
+
+The source checks and the emitted Core runs in Lean at 32 and 64 bits.
+C, Cranelift and LLVM dev and release return 42 on the 64-bit host.
+Lean passed 1,280 fixed cases and 20,000 generated programs. Core
+differential checks found zero disagreements. Clippy, the focused Rust
+tests and the seven existing token-record regressions passed.
+
+Against `c308e0ec`, matched type checking instruction counts rose by
+0.019% to 0.342%. Eight matched elaboration workloads were within 0.006%.
+The new passing source uses 1.52 billion elaboration instructions. The
+base leaves the resource function unelaborated. Owned transfers,
+structural snapshots and arbitrary nested record fields remain open.
