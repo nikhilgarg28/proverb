@@ -844,6 +844,15 @@ def createInput (count : Nat) (value : ProofKernel.Term) (passProof : Bool) : Pr
 
 private abbrev LT := ProofKernel.Term
 
+private def locationModel : ProofKernel.Definition := {
+  name := "ResourceLocation"
+  type := .pi (.sort 1) (.sort 1)
+  value := .lam (.sort 1) (.constant "Nat" [])
+  opaqueBody := true }
+
+private def tokenResourceDecl : TraitDecl :=
+  {resourceDecl with resourceLocation := some locationModel.name}
+
 private def instantiateOne (argument : LT) (body : LT) : LT :=
   let rec go (depth : Nat) : LT → LT
     | .bound index =>
@@ -955,7 +964,7 @@ def tokenPairProgram (test : TokenPairCase) : Program := Id.run do
     | _ => [create tokenFalse "location" "left", .tokenStep (.validate "left" "before"), update,
         .tokenStep (.validate (if test == .stale then "left" else "updated") "valid"), verify tokenTrue]
   return {
-    traits := [resourceDecl]
+    traits := [tokenResourceDecl], logicalDefinitions := [locationModel]
     impls := [{
       name := "Boolean resource"
       application := {name := resourceDecl.name, receiver := .bool}
@@ -990,7 +999,7 @@ def tokenStepProgram (test : TokenStepCase) : Program := Id.run do
   let finalSteps := if test == .differentLocations then [.tokenStep (.join "token" "new token" "joined")] else []
   let body := blk ([first] ++ splitSteps ++ [proof,second] ++ finalSteps ++ [.ret (.nat 42) []])
   return {
-    traits := [resourceDecl]
+    traits := [tokenResourceDecl], logicalDefinitions := [locationModel]
     impls := [{
       name := "Unit resource"
       application := {name := resourceDecl.name, receiver := .unit}
@@ -1024,13 +1033,13 @@ private def genericTokenSteps (withUpdate : Bool := false) : Program := Id.run d
   let body := if withUpdate then
     let join := (resourceField family (.bound 0) 0).toOption.get!
     let valid := (resourceField family (.bound 0) 1).toOption.get!
-    let lift := LogicalWitness.liftTerm 2
+    let lift := LogicalWitness.liftTerm 3
     let premise := ProofKernel.Term.app (lift valid) (.app (.app (lift join) (lift empty)) (.bound 0))
-    let frame := ProofKernel.Term.lam (.bound 2) (.lam premise (.bound 0))
-    body ++ [.tokenStep (.update "token" (LogicalWitness.liftTerm 1 empty) frame "updated"),
+    let frame := ProofKernel.Term.lam (.bound 3) (.lam premise (.bound 0))
+    body ++ [.tokenStep (.update "token" (LogicalWitness.liftTerm 2 empty) frame "updated"),
       .tokenStep (.validate "updated" "new validity")]
     else body
-  let value := LogicalWitness.liftTerm (if withUpdate then 2 else 1) empty
+  let value := LogicalWitness.liftTerm (if withUpdate then 3 else 2) empty
   let body := blk (body ++ [.tokenStep (.create carrier value (.bound 0) "another location" "another token"), .ret (.nat 42) []])
   let worker : GenericFnDecl := {
     parameters := [{name := "R"}]
@@ -1164,7 +1173,40 @@ def tokenFlowCases : List Test := Id.run do
       (blk [acquire, .loop "outer" (.loop "inner" (blk [split "entry",
         choose (.brk "outer") (.cont "outer")])), next])]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ ([32,64].flatMap fun width => [
+private def tokenLocationCases : List Test := Id.run do
+  let model := (tokenPairProgram .pair)
+  let loc carrier := ProofKernel.Term.app (.constant locationModel.name []) carrier
+  let create name proof := Stmt.tokenStep (.create .bool tokenTrue proof name (name ++ " token"))
+  let first := create "first" (boolRefl tokenTrue)
+  let second := create "second" (boolRefl tokenTrue)
+  let next := Stmt.ret (.nat 42) []
+  let goal := proofApps "Eq" [1] [loc tokenBool,.bound 0,.bound 0]
+  let reflexivity := proofApps "Eq.refl" [1] [loc tokenBool,.bound 0]
+  let test name accept body : Test := {
+    name, rule := "perm.loc", accept, run := if accept then some (.returned "42") else none
+    prog := {model with fns := [{name := "main", ret := u32, body := some (blk (body ++ [next]))}]} }
+  let ordinary := test "create cannot use an unmarked location family" false [first]
+  let finite := test "a finite representation cannot back fresh resource locations" false [first]
+  let transparent := test "a resource location family must keep its representation opaque" false [first]
+  let other := test "a different trait cannot designate a resource location family" false [first]
+  let modelTests := [
+    {ordinary with prog := {ordinary.prog with traits := [resourceDecl]}},
+    {finite with prog := {finite.prog with logicalDefinitions := [
+      {locationModel with value := .lam (.sort 1) tokenBool}]} },
+    {transparent with prog := {transparent.prog with logicalDefinitions := [
+      {locationModel with opaqueBody := false}]} },
+    {other with prog := {other.prog with traits := model.traits ++ [
+      {name := "Other", resourceLocation := some locationModel.name}]}}]
+  return modelTests ++ [
+    test "create binds a typed location usable in a logical proof" true
+      [first,create "second" (.letE goal reflexivity (boolRefl tokenTrue))],
+    test "a created location keeps its resource carrier" false
+      [first,create "second" (.letE (loc resourceUnit) (.bound 0) (boolRefl tokenTrue))],
+    test "two creates do not yield definitionally equal location values" false
+      [first,second,create "third" (.letE
+        (proofApps "Eq" [1] [loc tokenBool,.bound 1,.bound 0]) reflexivity (boolRefl tokenTrue))]]
+
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

@@ -190,6 +190,15 @@ def createRequirement (p : Program) (context : Generics.Scope)
   let validity ← resourceValidity
   return (domains, [carrierModel,witness,value].foldl ProofKernel.Term.app validity)
 
+def createResult (p : Program) (context : Generics.Scope)
+    (locals : List ProofKernel.Term) (carrier : Ty) (value : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let some resource := p.traits.find? (·.resource) | throw "missing Resource interface"
+  let some location := resource.resourceLocation | throw "Create needs a checked Loc family"
+  let required := [model,witness,value].foldl ProofKernel.Term.app (← resourceValidity)
+  return (domains, required, .app (.constant location []) model)
+
 private def resourceJoin : Except String ProofKernel.Term := do
   let .lam carrierDomain witnessDomain := resourceInterface
     | throw "invalid canonical Resource family"
@@ -235,6 +244,14 @@ private def checkResourceInterface (env : Lean.Environment) (p : Program) (t : T
   let type := [family,resourceInterface,actual].foldl ProofKernel.Term.app (.constant "Eq" [2])
   if let .error _ := ProofKernel.check env {definitions := p.logicalDefinitions,term,type} then
     throw "Resource interface must declare join, valid, empty and their checked laws"
+  if let some name := t.resourceLocation then
+    let some location := p.logicalDefinitions.find? (·.name == name)
+      | throw "missing definition of the Resource location family"
+    let natural := ProofKernel.Term.lam (.sort 1) (.constant "Nat" [])
+    let integer := ProofKernel.Term.lam (.sort 1) (.constant "Int" [])
+    unless location.opaqueBody && location.type == family &&
+        (location.value == natural || location.value == integer) do
+      throw "invalid opaque Resource location family"
 
 def check (env : Lean.Environment) (p : Program) : Except String Unit := do
   if (p.traits.filter (·.resource)).length > 1 then
@@ -243,6 +260,8 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
     if t.resource then
       checkResourceInterface env p t
       continue
+    if t.resourceLocation.isSome then
+      throw "only the Resource interface can designate its location family"
     if (!t.logicalModels.isEmpty || t.logicalSelfSnapshot) && t.logicalInterface.isNone then
       throw "logical model binders require a declared interface"
     if let some interface := t.logicalInterface then
