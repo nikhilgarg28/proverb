@@ -279,13 +279,6 @@ impl<'a> Lw<'a> {
         ordinary_result: Option<String>,
     ) -> R<RVal> {
         let (call, arguments) = if expression.kind() == K::WithPerms {
-            if let Some(named) = expression.child(K::NamedPerms) {
-                return Err(ny(
-                    named.span(),
-                    "named arguments here",
-                    "named entries on this kind of contract",
-                ));
-            }
             (
                 first_expr(expression).ok_or_else(|| {
                     ny(
@@ -294,17 +287,38 @@ impl<'a> Lw<'a> {
                         "permission arguments without a call",
                     )
                 })?,
-                expression.child(K::Args),
+                expression
+                    .child(K::Args)
+                    .or_else(|| expression.child(K::NamedPerms)),
             )
         } else {
             (expression, None)
         };
-        if call.kind() != K::CallExpr || self.fn_called(call).is_none() {
+        let Some((_, callee)) = self.fn_called(call).filter(|_| call.kind() == K::CallExpr) else {
             return Err(ny(
                 expression.span(),
                 "here",
                 "permission arguments or bindings without a directly named call",
             ));
+        };
+        if let Some(named) = arguments.filter(|list| list.kind() == K::NamedPerms) {
+            let declaration = self
+                .resolved
+                .world
+                .file(callee.file)
+                .parsed
+                .tree
+                .node(callee.node);
+            if callee.unit_needs.is_empty()
+                || proverb_types::items::contract_entries(declaration, K::Needs).count()
+                    != callee.unit_needs.len()
+            {
+                return Err(ny(
+                    named.span(),
+                    "named arguments here",
+                    "named entries on this kind of contract",
+                ));
+            }
         }
         self.call_with_permissions(call, arguments, binds, ordinary_result)
     }

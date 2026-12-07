@@ -1142,40 +1142,6 @@ fn select_token_input<'a>(
     })
 }
 
-fn contract_labels<'a>(
-    cx: &Context<'_>,
-    list: Node<'a>,
-    declared: &[Option<&str>],
-) -> Result<Vec<Option<Node<'a>>>> {
-    let mut slots = vec![None; declared.len()];
-    for entry in list.children().filter(|entry| entry.kind() == K::PermEntry) {
-        let label = entry.child(K::Ident).ok_or_else(|| cx.mismatch(entry))?;
-        let name = label.text(cx.text);
-        let (message, note) =
-            if let Some(index) = declared.iter().position(|slot| *slot == Some(name)) {
-                if slots[index].replace(entry).is_none() {
-                    continue;
-                }
-                (
-                    "the same contract entry is supplied twice",
-                    "remove one use of this entry name",
-                )
-            } else {
-                (
-                    "the called function has no contract entry of this name",
-                    "use a name from the matching contract clause",
-                )
-            };
-        return Err(Box::new(Diagnostic::new(
-            codes::PERMISSION_NOT_IN_SCOPE,
-            message,
-            label.span(),
-            note,
-        )));
-    }
-    Ok(slots)
-}
-
 fn infer_direct_token_indices<'s>(
     cx: &mut Context<'_>,
     signature: &TokenContract,
@@ -1316,7 +1282,7 @@ fn call(
             .iter()
             .map(|param| param.label.as_deref())
             .collect::<Vec<_>>();
-        contract_labels(cx, named, &labels)?
+        crate::permissions::contract_labels(named, cx.text, &labels)?
             .into_iter()
             .map(|entry| entry.map(one).transpose())
             .collect::<Result<Vec<_>>>()?
@@ -1727,7 +1693,7 @@ fn call(
             .iter()
             .map(|entry| entry.label.as_deref())
             .collect::<Vec<_>>();
-        contract_labels(cx, named, &labels)?
+        crate::permissions::contract_labels(named, cx.text, &labels)?
             .into_iter()
             .map(|entry| {
                 entry.and_then(|entry| {

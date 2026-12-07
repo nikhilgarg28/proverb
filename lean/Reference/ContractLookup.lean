@@ -36,6 +36,31 @@ def labels (declaration : List String) (written : List (String × α)) :
     some (declaration.map fun label => (written.find? (·.1 == label)).map Prod.snd)
   else none
 
+inductive UnitInput where
+  | value
+  | written (place : String)
+  | temporary (position : Nat) (mode : Mode)
+  deriving BEq
+
+/-- An omitted borrow has a fresh place by its declaration position. A
+written place stays in the ordinary overlap checks, including at unit. -/
+def unitInputs (declaration : List (String × Mode)) (written : List (String × String)) :
+    Option (List UnitInput) := do
+  let slots ← labels (declaration.map Prod.fst) written
+  pure (((declaration.zip slots).zipIdx).map fun ((entry, source), position) =>
+    match source, entry.2 with
+    | some name, _ => .written name
+    | none, .val => .value
+    | none, mode => .temporary position mode)
+
+example : unitInputs [("left", .mut), ("value", .val), ("read", .shr), ("right", .mut)]
+    [("right", "actual")] == some [.temporary 0 .mut, .value, .temporary 2 .shr,
+      .written "actual"] := by decide
+
+example : (unitInputs [("left", .mut)] [("left", "a"), ("left", "b")]).isNone := by decide
+
+example : (unitInputs [("left", .mut)] [("right", "a")]).isNone := by decide
+
 /-- A direct parameter occurrence in a written token type fixes that
 parameter. Candidates in the ambient scope cannot contribute evidence. -/
 def directIndex [BEq α] (parameter : Nat) (written : Option α)

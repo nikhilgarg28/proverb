@@ -44,9 +44,11 @@ must supply every entry. A written unit argument is checked like an
 ordinary argument of type `()` in the declared borrow mode. A named
 unit entry also introduces a local of type `()` in the callee. For an
 omitted unit borrow, elaboration creates a distinct initialized place
-that lasts through the call. Core checks the call before the backends
-omit the zero-sized arguments from the ABI. Sparse unit lists and unit
-entries in typed proof or resource-call signatures still need support.
+that lasts through the call. A sparse named list can supply any subset
+when all the function's `needs` entries are unit. Core checks the call
+before the backends omit the zero-sized arguments from the ABI. Mixed
+sparse lists and unit entries in typed proof or resource-call signatures
+still need support.
 
 ## Types
 

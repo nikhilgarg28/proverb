@@ -3179,6 +3179,39 @@ fn unit_contract_inputs_are_checked_before_erasure() {
 }
 
 #[test]
+fn sparse_unit_arguments_use_the_selected_declaration_labels() {
+    let source = r#"
+        fn pass() -> u32 needs(value: (), read: &(), left: &mut (), right: &mut ()) { 42 }
+        fn main() -> u32 {
+            let mut actual = ();
+            pass() # {right: &mut actual, value: ()}
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (arguments, expected) in [
+        (
+            "right: &mut actual, right: &mut actual",
+            "the same contract entry is supplied twice",
+        ),
+        (
+            "other: &mut actual",
+            "the called function has no contract entry of this name",
+        ),
+        (
+            "right: &mut actual, left: &mut actual",
+            "overlapping mutable contract arguments",
+        ),
+    ] {
+        let rejected = source.replace("right: &mut actual, value: ()", arguments);
+        let (_, diagnostics) = elaborate(&rejected);
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+    }
+}
+
+#[test]
 fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
     let source = include_str!("shared-permission-tuples.prvb");
     let (core, diagnostics) = elaborate(source);
