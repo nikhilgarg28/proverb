@@ -1153,6 +1153,9 @@ impl<'a> Context<'a> {
                 if let Some(Def::Item(id)) = definition
                     && self.checked.sigs.adts.get(&id).is_some_and(|a| a.logical)
                 {
+                    if self.names.token_records.contains(&id) {
+                        return Err(unsupported(n, "a token record as a pure logical value"));
+                    }
                     let receiver = self.traits.receiver(self, n)?;
                     self.model_requirements(&receiver, n)?;
                     return self

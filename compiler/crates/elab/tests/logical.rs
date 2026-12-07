@@ -2320,6 +2320,48 @@ fn main() -> u32 {"#,
 }
 
 #[test]
+fn erased_resource_steps_transfer_owned_logical_records() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-owned.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let reused = source.replace(
+        "    let checked = relay<Piece>(returned);",
+        "    let checked = relay<Piece>(returned);\n    let repeated = relay<Piece>(right);",
+    );
+    assert_ne!(reused, source);
+    let (_, diagnostics) = elaborate(&reused);
+    assert!(
+        diagnostics.contains("uses an unavailable token record"),
+        "{diagnostics}"
+    );
+
+    let indexed = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-indexed-wrapper.prvb"),
+    );
+    let indexed = indexed.replace("fn forward<k:", "logic fn forward<k:");
+    let (core, diagnostics) = elaborate(&indexed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let different_result = indexed
+        .replace("logic fn forward<k: Loc<Piece>>(right: Right(k)) -> (out: Right(k))",
+            "logic fn forward<k: Loc<Piece>, other: Loc<Piece>>(right: Right(k)) -> (out: Right(other))")
+        .replace("let right = forward<k>(right);", "let right = forward<k, k>(right);");
+    assert_ne!(different_result, indexed);
+    let (_, diagnostics) = elaborate(&different_result);
+    assert!(
+        diagnostics.contains("this helper cannot satisfy its token contract"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn shared_token_record_arguments_keep_their_owned_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
