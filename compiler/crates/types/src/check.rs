@@ -2651,6 +2651,49 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     };
                 }
+                if let Some(Def::Item(id)) = base
+                    && self
+                        .cx
+                        .reader
+                        .resolved
+                        .world
+                        .is_std_item(id, "perm", "Token")
+                {
+                    let qualifier = callee
+                        .children()
+                        .filter(|n| n.kind() == K::PathSeg)
+                        .nth(names.len() - 2)
+                        .unwrap();
+                    let owner_type = if let Some(written) = qualifier.child(K::GenericArgs) {
+                        let types: Vec<_> = written.children().filter(|n| !n.is_token()).collect();
+                        let [resource] = types.as_slice() else {
+                            self.report(Diagnostic::new(
+                                codes::WRONG_COUNT,
+                                "`Token` takes one resource type",
+                                written.span(),
+                                "write one resource type here",
+                            ));
+                            self.unchecked_args(&args);
+                            return self.error_ty();
+                        };
+                        let resource = self.lower(*resource);
+                        let arguments = self.tys.mk_list(&[resource]);
+                        Some(self.mk(Kind::Std(Std::Token, arguments)))
+                    } else {
+                        None
+                    };
+                    let head = Kind::Std(Std::Token, self.tys.mk_list(&[]));
+                    return match self.find_primitive_method(head, "Token", &name, last) {
+                        Method::Fn(fid, owner) => {
+                            self.call_selected_on(n, fid, owner, last, &args, None, owner_type)
+                        }
+                        Method::Unknown => self.unchecked_args(&args),
+                        Method::Missing => {
+                            self.unchecked_args(&args);
+                            self.error_ty()
+                        }
+                    };
+                }
                 if names.len() >= 2
                     && let Some(Def::Item(id)) = base
                     && self.cx.sigs.adts.contains_key(&id)
@@ -3509,7 +3552,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 codes::NO_MEMBER,
                 format!("`{}` has no method `{name}`", shown),
                 at.span(),
-                "no such integer method",
+                if matches!(kind, Kind::Std(Std::Token, _)) {
+                    "no such token operation"
+                } else {
+                    "no such integer method"
+                },
             ));
             return Method::Missing;
         };

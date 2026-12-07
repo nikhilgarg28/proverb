@@ -1872,9 +1872,22 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
     }
     for (i, imp) in out.impls.iter().enumerate() {
         let head = out.interner.global_kind(imp.self_ty);
+        // Associated operations on the Token family dispatch by the
+        // declaration; inference still checks the member's full signature.
+        let head = if matches!(head, Kind::Std(Std::Token, _)) {
+            Kind::Std(Std::Token, out.interner.mk_list(&[]))
+        } else {
+            head
+        };
         let primitive = matches!(
             head,
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
+            Kind::Int(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Std(Std::Token, _)
         ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
         if primitive || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);

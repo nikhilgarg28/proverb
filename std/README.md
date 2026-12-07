@@ -95,9 +95,11 @@ can give the location for a returned token and a proof about an earlier
 logical result. Calls between these helpers carry the selected `Resource`
 witness. Pass token requirements explicitly using `# (..)`.
 
-Source calls to Create and the other primitive operations, calls from
-runtime code, and general permission wrappers remain tracked in the
-lifetime task. A source resource step with only borrowed `Alive`
+A resource helper can call `Token::create(value, valid)` to obtain a fresh
+location and its owned token. The validity proof uses the checked
+`Resource` implementation for the value's type. The lifetime task tracks
+the other primitive calls, calls from runtime code, and general
+permission wrappers. A source resource step with only borrowed `Alive`
 requirements erases at its call site. Its caller fixes each lifetime key
 before looking for a permission of the exact type.
 

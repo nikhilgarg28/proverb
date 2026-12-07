@@ -21,3 +21,9 @@ pub trait Resource: Logical {
 pub struct Loc<R: ?Discard + Resource> { key: Nat }
 
 pub perm Token<R: ?Discard + Resource>(loc: Loc<R>, value: R);
+
+impl<R: ?Discard + Resource, prior: Loc<R>, old: R> Token<R>(prior, old) {
+    pub trusted "Create supplies a fresh resource location" logic fn create(
+        value: R, valid: @(R::valid(value))
+    ) -> (at: Loc<R>, token: Token<R>(at, value));
+}
