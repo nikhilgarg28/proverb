@@ -1209,11 +1209,28 @@ private def primitivePermissionSnapshot (consume : Bool) : Program := Id.run do
     (if consume then [split] else []) ++ [run, .ret (.nat 42) []]))}
   return {base with fns := [main, same]}
 
+private def primitiveSnapshotValue (wrongResult : Bool) : Program := Id.run do
+  let base := primitivePermissionSnapshot false
+  let [main, read] := base.fns | panic! "expected a caller and snapshot helper"
+  let some contract := read.tokenContract | panic! "expected typed token inputs"
+  let signature := {contract with results := [.constant "PUnit" [1]]}
+  let value := if wrongResult then ProofKernel.Term.nat "0" else unitPiece
+  let read := {read with
+    tokenContract := some signature
+    body := some (.tokenStep (.return_ [value] []))}
+  return {base with fns := [main, read]}
+
 def primitivePermissionSnapshotCases : List Test :=
-  [(false, "two shared reads of a primitive token have the unit snapshot"),
-    (true, "a unit snapshot proof cannot borrow a consumed token")].map fun (consume, name) => {
-      name, rule := "types.logical.snapshot.perm", accept := !consume,
-      run := if consume then none else some (.returned "42"), prog := primitivePermissionSnapshot consume }
+  [(true, "two shared reads of a primitive token have the unit snapshot",
+      primitivePermissionSnapshot false),
+    (false, "a unit snapshot proof cannot borrow a consumed token",
+      primitivePermissionSnapshot true),
+    (true, "a primitive token snapshot can return as a typed unit value",
+      primitiveSnapshotValue false),
+    (false, "a natural number cannot inhabit a primitive token snapshot",
+      primitiveSnapshotValue true)].map fun (accept, name, prog) => {
+      name, rule := "types.logical.snapshot.perm", accept, prog,
+      run := if accept then some (.returned "42") else none }
 
 private def pureSharedView (valid : Bool) : Program :=
   let equality (shift : Nat) : LT := .app (.app (.app (.constant "Eq" [1])

@@ -1360,6 +1360,29 @@ fn an_erased_helper_can_compare_shared_primitive_token_snapshots() {
 }
 
 #[test]
+fn primitive_token_snapshot_types_check_their_indices_and_erase() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-snapshot-type.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_key = source.replacen(
+        "Snap<Token<R>(k, R::empty())>",
+        "Snap<Token<R>(0, R::empty())>",
+        1,
+    );
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(diagnostics.contains("type does not match"), "{diagnostics}");
+
+    let wrong_value = source.replace("(snap!(a), _)", "(0, _)");
+    let (_, diagnostics) = elaborate(&wrong_value);
+    assert!(!diagnostics.is_empty());
+}
+
+#[test]
 fn pure_logic_can_read_shared_copy_logical_inputs() {
     let source = include_str!("pure-shared-logical.prvb");
     let (core, diagnostics) = elaborate(source);

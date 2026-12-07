@@ -498,6 +498,10 @@ impl Context<'_> {
         let [arg] = arguments.as_slice() else {
             return Err(unsupported(path, "a snapshot without one type argument"));
         };
+        if resource::token_path(self.resolved, self.file, *arg) {
+            resource::token_type(self, *arg)?;
+            return Ok(cu("PUnit", vec![1]));
+        }
         if arg.kind() == K::ProofType {
             let proposition = self.ty(*arg)?;
             if !self.check(proposition.clone(), Term::Sort { level: 0 }) {

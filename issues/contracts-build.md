@@ -221,3 +221,23 @@ and all generated families. The focused Rust tests and Clippy passed.
 Six matched elaboration workloads were within 0.016% in instruction
 count against `586a440f`. The new source uses 1.07 billion instructions.
 The base reports a missing logical argument diagnostic.
+
+### 2026-12-07, explicit primitive token snapshot types
+
+`Snap<Token<R>(loc, value)>` is a logical unit value. Elaboration first
+checks the selected Resource witness and the location and contribution
+types. The helper can return a snapshot alongside a proof about it,
+then pass both to another erased helper while the caller keeps the
+token. The source rejects a natural-number location and an invalid
+snapshot result. The independent Lean Core model checks the typed
+unit result and rejects a natural number in that result slot.
+
+Both widths check from source and execute from the emitted Core in
+Lean. The six native configurations return 42 on the 64-bit host.
+Clif and LLVM IR match the empty client in both profiles. C emits an
+unused type declaration for the source's resource carrier and the
+same executable function bodies. Lean passed 1,278 fixed cases and
+20,000 generated programs, and the Core comparison found no
+disagreements. Seven matched elaboration workloads were within
+0.001% in instruction count against `7a6168cc`. The new fixture uses
+1.20 billion instructions. The base rejects both snapshot annotations.

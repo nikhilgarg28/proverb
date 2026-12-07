@@ -549,7 +549,7 @@ fn carrier(cx: &Context<'_>, receiver: &Receiver) -> Option<Ty> {
     }
 }
 
-fn token_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<TokenType> {
+pub(super) fn token_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<TokenType> {
     let args = path
         .children()
         .filter(|n| n.kind() == K::PathSeg)
