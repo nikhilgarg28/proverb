@@ -1888,6 +1888,54 @@ def generatedTokenRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
     let program := tokenTransferProgram which (sample / 5 % 2 == 0) true
     (checkProgram program (some env)).isOk == (which == .correct)
 
+private inductive RecordCallCase where
+  | correct | omittedToken | wrongContribution
+  deriving BEq
+
+private def recordCallProgram (which : RecordCallCase) : Program := Id.run do
+  let base := runtimeTokenResultProgram .correct
+  let [main,make,forward] := base.fns | panic! "expected runtime token fixtures"
+  let some contract := forward.tokenContract | panic! "expected a token signature"
+  let [location, _] := contract.domains | panic! "expected a location and a contribution"
+  let shape : StructDecl := {name := "Wrapped", fields := [("number",u32)], linear := true}
+  let wrapped := Ty.named shape.name
+  let contract := {contract with
+    results := [location]
+    gives := [{carrier := .bool, location := .bound 0, contribution := .bound 1}]}
+  let forward := {forward with
+    params := [{name := "value", mode := .val, ty := wrapped}]
+    ret := wrapped
+    tokenContract := some contract
+    body := some (blk [.tokenStep (.runtimeReturn (.move (.loc "value")) [.bound 1] ["borrowed"])])}
+  let field (operation : TokenRecordStep) := Stmt.tokenStep (.record operation)
+  let initial : TokenType := {carrier := .bool, location := .bound 0, contribution := tokenTrue}
+  let result := {initial with contribution := if which == .wrongContribution then tokenFalse else tokenTrue}
+  let body := blk [
+    .tokenStep (.call make.name [tokenTrue,boolRefl tokenTrue] [] ["location","first"]),
+    .var "initial" wrapped, .unpack "initial",
+    .assign (.field "initial" "number") (.use (.nat 42)), .pack "initial",
+    field (.declare "initial fields" [("permission",initial)]),
+    field (.put "initial fields" "permission" "first"), field (.pack "initial fields" []),
+    field (.unpack "initial fields"), field (.take "initial fields" "permission" "passed"),
+    .var "result" wrapped,
+    .tokenStep (.runtimeCall (.loc "result") forward.name [.val (.move (.loc "initial"))]
+      [.bound 0,tokenTrue] (if which == .omittedToken then [] else [.own "passed"])
+      ["result location","returned"]),
+    field (.declare "result fields" [("permission",result)]),
+    field (.put "result fields" "permission" "returned"), field (.pack "result fields" []),
+    .destruct "result", field (.unpack "result fields"),
+    field (.take "result fields" "permission" "recovered"), .tokenStep (.validate "recovered" "valid"),
+    .ret (.copy (.field "result" "number")) []]
+  return {base with structs := [shape], fns := [{main with body := some body},make,forward]}
+
+private def recordCallCases : List Test := [
+  {name := "a call moves a record with its permission fields", rule := "core.check.call",
+    prog := recordCallProgram .correct, accept := true, run := some (.returned "42")},
+  {name := "a call cannot omit a record permission field", rule := "core.check.call",
+    prog := recordCallProgram .omittedToken, accept := false},
+  {name := "a returned record cannot pack a different contribution", rule := "core.check.pack",
+    prog := recordCallProgram .wrongContribution, accept := false}]
+
 inductive GenericTokenCallCase where
   | create | forward | missingResource | incorrectProof | wrongArity | untypedCall | cycle
   deriving BEq, Inhabited
@@ -1945,7 +1993,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

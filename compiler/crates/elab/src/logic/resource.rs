@@ -12,6 +12,7 @@ use proverb_core::{
     TokenCallResults, TokenContract, TokenInput, TokenParam, TokenProof, TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
+pub(crate) use record::item as record_item;
 pub(super) use runtime_body::mask_resource_markers;
 
 #[derive(Default)]
@@ -258,11 +259,25 @@ fn path(item: Node<'_>) -> Option<Node<'_>> {
         .or_else(|| item.child(K::RefType)?.child(K::PathType))
 }
 
-pub(crate) fn has_token_signature(resolved: &Resolved, checked: &Checked, f: &FnSig) -> bool {
+pub(crate) fn has_token_signature(
+    resolved: &Resolved,
+    checked: &Checked,
+    names: &Names,
+    f: &FnSig,
+) -> bool {
     if f.logic && !f.resource_step {
         return false;
     }
     if token(checked, f.ret) || f.params.iter().any(|p| token(checked, p.ty)) {
+        return true;
+    }
+    if !f.resource_step
+        && !names.token_records.is_empty()
+        && (record_item(checked, names, f.ret).is_some()
+            || f.params
+                .iter()
+                .any(|p| record_item(checked, names, p.ty).is_some()))
+    {
         return true;
     }
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
@@ -580,6 +595,8 @@ enum Destination<'a> {
         pattern: Option<Node<'a>>,
         place: Place,
         arguments: Vec<Arg>,
+        records: &'a mut record::Records,
+        tail: Option<u32>,
     },
 }
 
@@ -700,7 +717,7 @@ fn call(
     cx: &mut Context<'_>,
     expression: Node<'_>,
     bound: &mut Bindings,
-    destination: Destination<'_>,
+    mut destination: Destination<'_>,
     inputs: Option<&ProofInputs<'_>>,
 ) -> Result<ResourceCall> {
     let (call, explicit) = if expression.kind() == K::WithPerms {
@@ -774,7 +791,7 @@ fn call(
     if arguments.len() != callee.params.len() {
         return Err(cx.mismatch(call));
     }
-    for (value, p) in arguments.into_iter().zip(&callee.params) {
+    for (value, p) in arguments.iter().copied().zip(&callee.params) {
         if token(cx.checked, p.ty) {
             tokens.push(supply(cx, value, mode(p.mode))?);
         } else if callee.resource_step || !runtime_parameter(cx.resolved, cx.checked, callee, p.ty)
@@ -784,6 +801,21 @@ fn call(
     }
     for (value, entry) in explicit.into_iter().zip(declared_needs) {
         tokens.push(supply(cx, value, need_mode(entry))?);
+    }
+    let mut transfer = record::Transfer::default();
+    if let Destination::Runtime { records, .. } = &destination {
+        for parameter in &header.record_parameters {
+            let value = arguments[parameter.position];
+            let binding = record::local_binding(cx, value)?;
+            let local = records.get(&binding).ok_or_else(|| cx.mismatch(value))?;
+            local.extract(binding, value.index(), cx.parameters.len(), &mut transfer);
+        }
+        logical.append(&mut transfer.logical);
+        tokens.extend(
+            std::mem::take(&mut transfer.tokens)
+                .into_iter()
+                .map(LArg::Own),
+        );
     }
     let name = declaration.definition.name.clone();
     let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
@@ -815,6 +847,7 @@ fn call(
                     pattern: Some(_),
                     ..
                 }
+                | Destination::Runtime { tail: Some(_), .. }
         )
         && !signature.gives.is_empty();
     let result_types = if !bind_tokens && signature.results.is_empty() {
@@ -834,11 +867,47 @@ fn call(
         )
         .map_err(|_| cx.mismatch(call))?
     };
+    let mut result_record = None;
     let BoundOutputs {
         names: results,
         logical: logical_results,
         tokens: token_results,
-    } = bind_outputs(cx, call, bound, &destination, &header.outputs, result_types)?;
+    } = if let Some(layout) = &header.record_result {
+        let Destination::Runtime {
+            pattern,
+            tail,
+            records,
+            ..
+        } = &mut destination
+        else {
+            return Err(unsupported(
+                call,
+                "a token record result without an owned local binding",
+            ));
+        };
+        let binding = match (*pattern, *tail) {
+            (Some(pattern), _) => crate::pattern_binding(cx.resolved, cx.file, pattern)
+                .ok_or_else(|| unsupported(pattern, "this token record result binding"))?
+                .index(),
+            (None, Some(tail)) => tail,
+            (None, None) => {
+                return Err(unsupported(
+                    call,
+                    "a token record result without an owned local binding",
+                ));
+            }
+        };
+        let (names, local) = layout.result(cx, binding, result_types);
+        result_record = Some(local.store(binding, cx.parameters.len()));
+        records.insert(binding, std::rc::Rc::new(local));
+        BoundOutputs {
+            names,
+            logical: vec![],
+            tokens: vec![],
+        }
+    } else {
+        bind_outputs(cx, call, bound, &destination, &header.outputs, result_types)?
+    };
     let operation = if let Destination::Runtime {
         place, arguments, ..
     } = destination
@@ -868,8 +937,16 @@ fn call(
     } else {
         TokenStep::Call(name, logical, tokens, results)
     };
+    let statement = Stmt::TokenStep(Box::new(operation));
+    let statement = if transfer.steps.is_empty() && result_record.is_none() {
+        statement
+    } else {
+        transfer.steps.push(statement);
+        transfer.steps.extend(result_record.into_iter().flatten());
+        Stmt::Block(transfer.steps)
+    };
     Ok(ResourceCall {
-        statement: Stmt::TokenStep(Box::new(operation)),
+        statement,
         logical: logical_results,
         tokens: token_results,
     })
@@ -884,6 +961,8 @@ struct Header {
     runtime_models: Vec<(Receiver, usize)>,
     model_values: BTreeMap<u32, Receiver>,
     witness_depth: usize,
+    record_parameters: Vec<record::Parameter>,
+    record_result: Option<record::LocalRecord>,
 }
 
 fn bind_signature_witnesses(
@@ -1015,7 +1094,24 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
         );
         pending.push((name, binding.map(|b| b.index()), need_mode(item), path));
     }
-    let needs = pending
+    let mut record_parameters = Vec::new();
+    if runtime.is_some() && !cx.names.token_records.is_empty() {
+        for (position, p) in f.params.iter().enumerate() {
+            let Some(item) = record_item(cx.checked, cx.names, p.ty) else {
+                continue;
+            };
+            if mode(p.mode) != Mode::Val {
+                return Err(unsupported(decl, "a borrowed token record parameter"));
+            }
+            let layout = record::signature(cx, decl, item)?;
+            record_parameters.push(record::Parameter {
+                position,
+                binding: p.decl,
+                layout: std::rc::Rc::new(layout),
+            });
+        }
+    }
+    let mut needs = pending
         .into_iter()
         .map(|(name, binding, mode, path)| {
             if mode == Mode::Mut {
@@ -1034,7 +1130,13 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
             }
             Ok(TokenParam { name, mode, ty })
         })
-        .collect::<Result<_>>()?;
+        .collect::<Result<Vec<_>>>()?;
+    let input_depth = cx.parameters.len();
+    needs.extend(
+        record_parameters
+            .iter()
+            .flat_map(|p| record::ports(p, input_depth)),
+    );
     let domains = cx.parameters[entry..]
         .iter()
         .map(|(_, ty)| ty.clone())
@@ -1042,6 +1144,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     let mut results = vec![];
     let mut gives = vec![];
     let mut outputs = vec![];
+    let mut record_result = None;
     if runtime.map_or_else(|| !unit(cx.checked, f.ret), |shape| shape.count != 0) {
         let result = one(decl
             .child(K::Ret)
@@ -1092,6 +1195,24 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
                 }
             }
         }
+        if let Some((_, ty)) = runtime.and_then(|shape| shape.data)
+            && let Some(record_item) = record_item(cx.checked, cx.names, ty)
+        {
+            if outputs.as_slice() != [Output::Runtime] {
+                return Err(unsupported(
+                    result,
+                    "a token record returned alongside other values",
+                ));
+            }
+            let layout = record::signature(cx, result, record_item)?;
+            results.extend(
+                cx.parameters[depth..]
+                    .iter()
+                    .map(|(_, domain)| domain.clone()),
+            );
+            gives.extend(layout.types(cx.parameters.len()).map(|(_, ty)| ty));
+            record_result = Some(layout);
+        }
         cx.parameters.truncate(depth);
     }
     let declaration = GenericFnDecl {
@@ -1133,6 +1254,8 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
         runtime_models: std::mem::take(&mut cx.runtime_models),
         model_values: std::mem::take(&mut cx.model_values),
         witness_depth: entry,
+        record_parameters,
+        record_result,
     })
 }
 
@@ -1142,10 +1265,11 @@ fn statement(
     tokens: &mut Bindings,
     node: Node<'_>,
     inputs: Option<&ProofInputs<'_>>,
-    runtime: Option<&RuntimeTokenSite>,
+    runtime: Option<(&RuntimeTokenSite, &mut record::Records)>,
 ) -> Result<Stmt> {
     let (expr, destination) = match node.kind() {
         K::ExprStmt => (one(node)?, Destination::Discard),
+        K::CallExpr | K::WithPerms => (node, Destination::Discard),
         K::LetStmt => {
             let parts = children(node);
             if let [pattern, initializer] | [pattern, _, initializer] = parts.as_slice()
@@ -1163,20 +1287,25 @@ fn statement(
         _ => return Err(unsupported(node, "this statement in a token helper")),
     };
     let destination = match runtime {
-        Some(RuntimeTokenSite::Call(place, arguments)) => Destination::Runtime {
+        Some((RuntimeTokenSite::Call(place, arguments), records)) => Destination::Runtime {
             pattern: match destination {
                 Destination::Bind(pattern) => Some(pattern),
                 _ => None,
             },
             place: place.clone(),
             arguments: arguments.clone(),
+            records,
+            tail: matches!(node.kind(), K::CallExpr | K::WithPerms).then(|| node.index()),
         },
-        Some(RuntimeTokenSite::Return) => unreachable!("a return is handled at its terminator"),
-        Some(
+        Some((RuntimeTokenSite::Return, _)) => {
+            unreachable!("a return is handled at its terminator")
+        }
+        Some((
             RuntimeTokenSite::RecordConstruct(..)
             | RuntimeTokenSite::RecordDestruct(_)
             | RuntimeTokenSite::RecordMove { .. },
-        ) => {
+            _,
+        )) => {
             unreachable!("a record marker is handled separately")
         }
         None => destination,
@@ -1609,7 +1738,10 @@ pub(super) fn elaborate(
                 "this function uses a token after transferring it",
                 "borrow the token if the later use still needs it",
             )
-        } else if !f.resource_step && error.contains("unknown token record") {
+        } else if !f.resource_step
+            && (error.contains("unknown token record")
+                || error.contains("unpack needs a packed token record"))
+        {
             (
                 "this function uses an unavailable token record",
                 "use the destination binding after moving the record",

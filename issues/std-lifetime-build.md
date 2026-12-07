@@ -1020,3 +1020,33 @@ Rust and Lean agree on 1,199 fixed Core programs and the comparison's sampled
 families. Matched instruction counts rise by 0.001% to 0.021% against
 `ea1dc15f`. The new source uses 1.05 billion elaboration instructions, and
 the base diagnoses two errors for it.
+
+### 2026-12-07, passing and returning an owned token record
+
+An internal free function can move in a monomorphic token record and return
+one as its sole result. The ordinary calling convention carries the data.
+The typed token signature separately carries the immutable logical siblings
+and owned token fields. On entry and after a call, the ledger checks and
+packs those fields. The caller receives the returned indices, including
+when the callee replaces the token and returns a different location. A
+direct call can also supply the tail result of a function.
+
+The source regression forwards a record, replaces its token and data, and
+reads the returned contents through another function. It checks at both
+target widths and returns 42 on C, Cranelift and LLVM in both profiles.
+It rejects reuse after passing a record by value and packing the previous
+token under the new location. Lean checks and executes the emitted Core.
+The independent Core fixtures reject an omitted token field and a returned
+token at a different contribution. Removing the argument count check in
+the Lean ledger makes the omitted-field case accept.
+
+Both checkers agree on 1,202 fixed Core programs and the sampled families.
+The checked fixture erases to byte-identical IR to the equivalent ordinary
+data call. Matched instruction counts rise by 0.002% to 0.006% against
+`c9f2db81`. The newly accepted source takes 1.07 billion elaboration
+instructions. The base reports six errors for it.
+
+This path covers whole owned values in the defining file. Generic shapes,
+borrowed arguments, mixed results containing a record, use across files and
+field mutation still need elaboration. The Lean comparisons exercise the
+Core path. There is no source comparison for this case yet.

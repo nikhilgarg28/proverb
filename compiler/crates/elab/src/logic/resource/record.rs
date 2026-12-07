@@ -3,6 +3,7 @@ use super::*;
 use crate::lower::token_records::field_pattern_name;
 use proverb_core::TokenRecordStep;
 use proverb_resolve::ItemId;
+use std::rc::Rc;
 
 enum Field {
     Value(Term),
@@ -10,8 +11,23 @@ enum Field {
 }
 
 pub(super) struct LocalRecord {
-    fields: BTreeMap<String, Field>,
+    fields: Vec<(String, Field)>,
     depth: usize,
+}
+
+pub(super) type Records = BTreeMap<u32, Rc<LocalRecord>>;
+
+#[derive(Default)]
+pub(super) struct Transfer {
+    pub steps: Vec<Stmt>,
+    pub logical: Vec<Term>,
+    pub tokens: Vec<String>,
+}
+
+pub(super) struct Parameter {
+    pub position: usize,
+    pub binding: u32,
+    pub layout: Rc<LocalRecord>,
 }
 
 fn name(binding: u32) -> String {
@@ -24,6 +40,225 @@ fn operation(step: TokenRecordStep) -> Stmt {
 
 pub(super) fn relocate(source: u32, destination: u32) -> Stmt {
     operation(TokenRecordStep::Move(name(source), name(destination)))
+}
+
+pub(crate) fn item(checked: &Checked, names: &Names, ty: proverb_types::Ty) -> Option<ItemId> {
+    match checked.sigs.interner.global_kind(ty) {
+        Kind::Adt(item, _) if names.token_records.contains(&item) => Some(item),
+        _ => None,
+    }
+}
+
+fn fields<'a>(
+    cx: &Context<'a>,
+    at: Node<'_>,
+    item: ItemId,
+) -> Result<Vec<(Node<'a>, Node<'a>, bool)>> {
+    let declaration = cx.resolved.world.item(item);
+    if declaration.file != cx.file {
+        return Err(unsupported(at, "a token record declared in another file"));
+    }
+    let declarations = cx
+        .resolved
+        .world
+        .file(declaration.file)
+        .parsed
+        .tree
+        .node(declaration.node)
+        .child(K::FieldList)
+        .ok_or_else(|| unsupported(at, "this token record layout"))?;
+    let signature = &cx.checked.sigs.adts[&item];
+    let mut result = Vec::new();
+    for field in declarations
+        .children()
+        .filter(|field| field.kind() == K::Field)
+    {
+        let label = field
+            .child(K::Ident)
+            .ok_or_else(|| unsupported(field, "this token record field"))?;
+        let slot = signature
+            .fields
+            .iter()
+            .find(|slot| slot.name == label.text(cx.text))
+            .ok_or_else(|| unsupported(field, "this token record field"))?;
+        if slot.logical {
+            let annotation = field
+                .child(K::PathType)
+                .ok_or_else(|| unsupported(field, "this logical field type"))?;
+            result.push((label, annotation, token(cx.checked, slot.ty)));
+        }
+    }
+    Ok(result)
+}
+
+/// Add the logical siblings to the signature telescope. A token field
+/// describes the contribution at the resulting depth, after those siblings.
+pub(super) fn signature(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<LocalRecord> {
+    let fields = fields(cx, at, item)?;
+    let locals = cx.local_values.len();
+    let result = (|| {
+        for &(label, annotation, is_token) in &fields {
+            if !is_token {
+                let domain = cx.ty(annotation)?;
+                cx.parameters.push((u32::MAX, domain));
+                cx.local_values.push((
+                    label.index(),
+                    Term::Bound { index: 0 },
+                    cx.parameters.len(),
+                ));
+            }
+        }
+        let depth = cx.parameters.len();
+        let mut layout = Vec::with_capacity(fields.len());
+        for (label, annotation, is_token) in fields {
+            let field = if is_token {
+                Field::Token(token_type(cx, annotation)?)
+            } else {
+                let (_, _, bound_at) = cx.local_values[locals..]
+                    .iter()
+                    .find(|(binding, _, _)| *binding == label.index())
+                    .expect("the logical field has a signature binder");
+                Field::Value(Term::Bound {
+                    index: (depth - bound_at) as u32,
+                })
+            };
+            layout.push((label.text(cx.text).to_owned(), field));
+        }
+        Ok(LocalRecord {
+            fields: layout,
+            depth,
+        })
+    })();
+    cx.local_values.truncate(locals);
+    result
+}
+
+fn token_name(binding: u32, field: &str) -> String {
+    format!("$token record port {binding} {field}")
+}
+
+impl LocalRecord {
+    pub fn types(&self, depth: usize) -> impl Iterator<Item = (&str, TokenType)> {
+        let shift = (depth - self.depth) as u32;
+        self.fields.iter().filter_map(move |(label, field)| {
+            let Field::Token(ty) = field else { return None };
+            Some((
+                label.as_str(),
+                TokenType {
+                    carrier: ty.carrier.clone(),
+                    location: traits::shifted(&ty.location, shift, 0),
+                    contribution: traits::shifted(&ty.contribution, shift, 0),
+                },
+            ))
+        })
+    }
+
+    pub fn store(&self, binding: u32, depth: usize) -> Vec<Stmt> {
+        let record = name(binding);
+        let types: Vec<_> = self
+            .types(depth)
+            .map(|(label, ty)| (label.to_owned(), ty))
+            .collect();
+        let mut code = Vec::with_capacity(types.len() + 2);
+        code.push(operation(TokenRecordStep::Declare(record.clone(), types)));
+        for (label, field) in &self.fields {
+            if matches!(field, Field::Token(_)) {
+                code.push(operation(TokenRecordStep::Put(
+                    record.clone(),
+                    label.clone(),
+                    token_name(binding, label),
+                )));
+            }
+        }
+        code.push(operation(TokenRecordStep::Pack(record, vec![])));
+        code
+    }
+
+    /// Move fields from a whole owned record to the checked call or return
+    /// telescope. The runtime operand consumes the enclosing value.
+    pub fn extract(&self, source: u32, site: u32, depth: usize, transfer: &mut Transfer) {
+        let record = name(source);
+        transfer
+            .steps
+            .push(operation(TokenRecordStep::Unpack(record.clone())));
+        for (label, field) in &self.fields {
+            match field {
+                Field::Value(value) => {
+                    transfer
+                        .logical
+                        .push(traits::shifted(value, (depth - self.depth) as u32, 0))
+                }
+                Field::Token(_) => {
+                    let token = format!("$token record field {site} {label}");
+                    transfer.steps.push(operation(TokenRecordStep::Take(
+                        record.clone(),
+                        label.clone(),
+                        token.clone(),
+                    )));
+                    transfer.tokens.push(token);
+                }
+            }
+        }
+    }
+
+    pub fn result(
+        &self,
+        cx: &mut Context<'_>,
+        binding: u32,
+        types: TokenCallResults,
+    ) -> (Vec<String>, LocalRecord) {
+        let logical_count = types.logical.len();
+        let depth = cx.parameters.len() + logical_count;
+        let mut values = types.logical.into_iter().enumerate();
+        let mut logical_names = Vec::new();
+        let mut token_names = Vec::new();
+        let mut tokens = types.tokens.into_iter();
+        let mut fields = Vec::with_capacity(self.fields.len());
+        for (label, field) in &self.fields {
+            let port = token_name(binding, label);
+            let value = match field {
+                Field::Value(_) => {
+                    let (index, domain) = values.next().expect("checked record result telescope");
+                    cx.parameters.push((u32::MAX, domain));
+                    logical_names.push(port);
+                    Field::Value(Term::Bound {
+                        index: (logical_count - 1 - index) as u32,
+                    })
+                }
+                Field::Token(_) => {
+                    token_names.push(port);
+                    Field::Token(tokens.next().expect("checked record result token types"))
+                }
+            };
+            fields.push((label.clone(), value));
+        }
+        logical_names.extend(token_names);
+        (logical_names, LocalRecord { fields, depth })
+    }
+}
+
+pub(super) fn ports(parameter: &Parameter, depth: usize) -> impl Iterator<Item = TokenParam> {
+    parameter.layout.types(depth).map(|(label, ty)| TokenParam {
+        name: token_name(parameter.binding, label),
+        mode: Mode::Val,
+        ty,
+    })
+}
+
+pub(super) fn local_binding(cx: &Context<'_>, value: Node<'_>) -> Result<u32> {
+    let mut segments = value.children().filter(|node| node.kind() == K::PathSeg);
+    if value.kind() == K::PathExpr
+        && let Some(segment) = segments.next()
+        && segments.next().is_none()
+        && let Some(name) = segment.child(K::Ident)
+        && let Some(Def::Local(local)) = resolved_at(cx.resolved, cx.file, name.index())
+    {
+        return Ok(local.decl);
+    }
+    Err(unsupported(
+        value,
+        "a token record argument or result without a local binding",
+    ))
 }
 
 fn initializer(cx: &mut Context<'_>, value: Node<'_>) -> Result<Term> {
@@ -62,45 +297,12 @@ pub(super) fn construct(
     item: ItemId,
     binding: u32,
 ) -> Result<(Stmt, LocalRecord)> {
-    let declaration = cx.resolved.world.item(item);
-    if declaration.file != cx.file {
-        return Err(unsupported(
-            statement,
-            "a token record declared in another file",
-        ));
-    }
-    let declarations = cx
-        .resolved
-        .world
-        .file(declaration.file)
-        .parsed
-        .tree
-        .node(declaration.node)
-        .child(K::FieldList)
-        .ok_or_else(|| unsupported(statement, "this token record layout"))?;
     let init = statement
         .child(K::StructExpr)
         .ok_or_else(|| unsupported(statement, "this token record initializer"))?;
     let mut fields = Vec::new();
-    for field in declarations
-        .children()
-        .filter(|field| field.kind() == K::Field)
-    {
-        let label = field
-            .child(K::Ident)
-            .ok_or_else(|| unsupported(field, "this token record field"))?;
+    for (label, annotation, is_token) in self::fields(cx, statement, item)? {
         let id = label.text(cx.text);
-        let signature = cx.checked.sigs.adts[&item]
-            .fields
-            .iter()
-            .find(|field| field.name == id)
-            .ok_or_else(|| unsupported(field, "this token record field"))?;
-        if !signature.logical {
-            continue;
-        }
-        let annotation = field
-            .child(K::PathType)
-            .ok_or_else(|| unsupported(field, "this logical field type"))?;
         let value = init
             .children()
             .filter(|f| f.kind() == K::FieldInit)
@@ -113,9 +315,7 @@ pub(super) fn construct(
             .into_iter()
             .next()
             .unwrap_or_else(|| value.child(K::Ident).unwrap());
-        let pure = (!token(cx.checked, signature.ty))
-            .then(|| initializer(cx, value))
-            .transpose()?;
+        let pure = (!is_token).then(|| initializer(cx, value)).transpose()?;
         fields.push((label, annotation, value, pure));
     }
 
@@ -128,7 +328,7 @@ pub(super) fn construct(
     );
     let result = (|| {
         let record = name(binding);
-        let mut logical = BTreeMap::new();
+        let mut logical = Vec::with_capacity(fields.len());
         let mut types = vec![];
         let mut stores = vec![];
         let mut equalities = vec![];
@@ -159,7 +359,7 @@ pub(super) fn construct(
                 )));
                 Field::Token(expected)
             };
-            logical.insert(label, field);
+            logical.push((label, field));
         }
         let mut code = vec![operation(TokenRecordStep::Declare(record.clone(), types))];
         code.extend(stores);
@@ -192,7 +392,11 @@ pub(super) fn destruct(
         let Some(label) = field.child(K::Ident) else {
             continue;
         };
-        let Some(value) = local.fields.get(label.text(cx.text)) else {
+        let Some((_, value)) = local
+            .fields
+            .iter()
+            .find(|(name, _)| name == label.text(cx.text))
+        else {
             continue;
         };
         let dest = field_pattern_name(cx.resolved, cx.file, field)?.index();

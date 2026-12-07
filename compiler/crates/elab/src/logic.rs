@@ -1741,7 +1741,12 @@ pub(super) fn consumes_guarantee(decl: Node<'_>) -> bool {
 
 /// Logical calls, explicit proof code and model-typed capture equalities select
 /// the typed path for the complete guarantee. Failure never falls back to search.
-pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
+pub(crate) fn typed_postcondition(
+    resolved: &Resolved,
+    checked: &Checked,
+    names: &Names,
+    id: FnId,
+) -> bool {
     use proverb_types::ty::Store;
     let f = &checked.sigs.fns[id.0 as usize];
     if f.logic {
@@ -1763,7 +1768,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     // Mixed token calls check these proof parameters in the token telescope.
     if crate::has_proof_inputs(f)
         && decl.child(K::Block).is_some()
-        && !resource::has_token_signature(resolved, checked, f)
+        && !resource::has_token_signature(resolved, checked, names, f)
     {
         return true;
     }
@@ -2070,10 +2075,10 @@ pub(crate) fn elaborate(
         if f.logic || !names.fns.contains_key(&id) {
             continue;
         }
-        if typed_contracts[i].unwrap_or_else(|| typed_postcondition(resolved, checked, id))
+        if typed_contracts[i].unwrap_or_else(|| typed_postcondition(resolved, checked, names, id))
             || runtime::declared_member(checked, id).is_some_and(|declared| {
                 typed_contracts[declared.0 as usize]
-                    .unwrap_or_else(|| typed_postcondition(resolved, checked, declared))
+                    .unwrap_or_else(|| typed_postcondition(resolved, checked, names, declared))
             })
         {
             // Most runtime functions do not carry typed proof code. Avoid a

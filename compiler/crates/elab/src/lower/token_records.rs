@@ -1,10 +1,88 @@
 //! A local token record has ordinary data places and erased token fields.
 use super::{
-    CTy, Def, K, Kind, Lw, Node, Operand, Place, R, RVal, RuntimeTokenSite, Stmt, first_expr, ny,
+    CTy, Def, K, Kind, Lw, Node, Operand, Place, R, RVal, RuntimeTokenSite, Stmt, Ty, first_expr,
+    ny, resource,
 };
 use proverb_resolve::ItemId;
 
 impl<'a> Lw<'a> {
+    pub(super) fn tail_token_record_call(&mut self, value: Node<'a>) -> R<Option<Operand>> {
+        if self.tys.names.token_records.is_empty() {
+            return Ok(None);
+        }
+        let call = match value.kind() {
+            K::CallExpr => value,
+            K::WithPerms => match value.child(K::CallExpr) {
+                Some(call) => call,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(target) = self.body.calls.get(&call.index()) else {
+            return Ok(None);
+        };
+        if !self.tys.names.token_steps.contains(&target.function.0) {
+            return Ok(None);
+        }
+        let callee = &self.checked.sigs.fns[target.function.0 as usize];
+        if callee.resource_step {
+            return Ok(None);
+        }
+        let record_port = |ty| resource::record_item(self.checked, self.tys.names, ty).is_some();
+        if !record_port(callee.ret) && !callee.params.iter().any(|p| record_port(p.ty)) {
+            return Ok(None);
+        }
+        let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
+        let Some((_, ty)) = shape.data.filter(|_| shape.count == 1) else {
+            return Ok(None);
+        };
+        let mut snapshots = Vec::new();
+        self.resource_snapshots(call, &mut snapshots)?;
+        if !snapshots.is_empty() {
+            return Err(ny(
+                value.span(),
+                "this token call",
+                "an inline snapshot in a runtime token call",
+            ));
+        }
+        let arguments = self.runtime_token_arguments(call, callee)?;
+        let place = Place::Loc(self.temp(self.runtime_token_ty(ty, value.span())?));
+        let marker = self.resource_site(
+            value,
+            snapshots,
+            None,
+            Some(RuntimeTokenSite::Call(place.clone(), arguments)),
+        );
+        self.emit(Stmt::Var(marker, CTy::Unit));
+        Ok(Some(if self.tys.copy(ty) {
+            Operand::Copy(place)
+        } else {
+            Operand::Move(place)
+        }))
+    }
+
+    pub(super) fn runtime_token_ty(&self, ty: Ty, at: super::Span) -> R<CTy> {
+        if let Kind::Adt(item, _) = self.tys.kind(ty)
+            && self.tys.names.token_records.contains(&item)
+        {
+            return Ok(CTy::Named(self.tys.names.items[&item].clone()));
+        }
+        self.core_ty(ty, at)
+    }
+
+    pub(super) fn token_record_operand(&self, value: Node<'a>) -> R<Operand> {
+        let binding = self.local_of(value).ok_or_else(|| {
+            ny(
+                value.span(),
+                "this struct",
+                "a token record argument or result without a local binding",
+            )
+        })?;
+        Ok(Operand::Move(Place::Loc(
+            self.name_of(binding, value.span())?,
+        )))
+    }
+
     pub(super) fn token_record_type(&self, expression: Node<'a>) -> Option<ItemId> {
         let ty = self.body.exprs.get(&expression.index()).copied()?;
         if let Kind::Adt(item, _) = self.tys.kind(ty)
@@ -26,6 +104,10 @@ impl<'a> Lw<'a> {
         let Some(item) = self.token_record_type(init) else {
             return Ok(false);
         };
+        if matches!(init.kind(), K::CallExpr | K::WithPerms) {
+            // The typed runtime call creates the destination record.
+            return Ok(false);
+        }
         let operation = if let Some(pattern) = statement.child(K::IdentPat) {
             let binding = crate::pattern_binding(self.resolved, self.file, pattern)
                 .ok_or_else(|| ny(pattern.span(), "this binding", "this token record pattern"))?;

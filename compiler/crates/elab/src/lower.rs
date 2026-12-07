@@ -974,7 +974,11 @@ pub(crate) fn function(
         {
             continue;
         }
-        let ty = lw.core_ty(p.ty, p.span)?;
+        let ty = if runtime_token_result.is_some() {
+            lw.runtime_token_ty(p.ty, p.span)?
+        } else {
+            lw.core_ty(p.ty, p.span)?
+        };
         if matches!(ty, CTy::Perm(..)) {
             lw.names.insert(p.decl, p.name.clone());
             continue;
@@ -994,7 +998,7 @@ pub(crate) fn function(
     let ret_span = f.ret_span.unwrap_or(f.name_span);
     let ret = if let Some(shape) = runtime_token_result {
         match shape.data {
-            Some((_, ty)) => lw.core_ty(ty, ret_span)?,
+            Some((_, ty)) => lw.runtime_token_ty(ty, ret_span)?,
             None => CTy::Unit,
         }
     } else if ordinary_permissions.output {
@@ -3947,6 +3951,15 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(value)?;
                 if matches!(self.tys.kind(ty), Kind::Never) {
                     self.effect(value)
+                } else if let Some(operand) = self.tail_token_record_call(value)? {
+                    self.ret(operand, ty, value.span())?;
+                    if self
+                        .runtime_token_result
+                        .is_some_and(|shape| shape.count > 0)
+                    {
+                        self.mark_token_return(value);
+                    }
+                    Ok(())
                 } else if let Some(shape) =
                     self.runtime_token_result.filter(|shape| shape.count > 0)
                 {
@@ -3987,18 +4000,28 @@ impl<'a> Lw<'a> {
             ));
         }
         let (operand, ty) = if let Some((position, ty)) = shape.data {
-            (self.operand(parts[position])?, ty)
+            let value = parts[position];
+            let operand = if self.token_record_type(value).is_some() {
+                self.token_record_operand(value)?
+            } else {
+                self.operand(value)?
+            };
+            (operand, ty)
         } else {
             (Operand::Unit, self.ty_of(value)?)
         };
         self.ret(operand, ty, value.span())?;
+        self.mark_token_return(value);
+        Ok(())
+    }
+
+    fn mark_token_return(&mut self, value: Node<'a>) {
         let marker = self.resource_site(value, Vec::new(), None, Some(RuntimeTokenSite::Return));
         let Some(Stmt::Ret(_, names)) = self.blocks.last_mut().and_then(|code| code.last_mut())
         else {
             unreachable!("a runtime token return emitted a return statement");
         };
         names.push(marker);
-        Ok(())
     }
 
     /// A value block computes its tail directly into the destination. This
@@ -4279,14 +4302,7 @@ impl<'a> Lw<'a> {
         Ok(true)
     }
 
-    fn runtime_token_call(
-        &mut self,
-        statement: Node<'a>,
-        call: Node<'a>,
-        callee: &FnSig,
-    ) -> R<(Place, Vec<Arg>)> {
-        let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
-        let mut arguments = Vec::new();
+    fn runtime_token_arguments(&mut self, call: Node<'a>, callee: &FnSig) -> R<Vec<Arg>> {
         let written = call.child(K::Args).map(exprs).unwrap_or_default();
         if written.len() != callee.params.len() || callee.receiver.is_some() {
             return Err(ny(
@@ -4295,11 +4311,27 @@ impl<'a> Lw<'a> {
                 "this runtime token argument list",
             ));
         }
+        let mut arguments = Vec::new();
         for (argument, parameter) in written.into_iter().zip(&callee.params) {
             if resource::runtime_parameter(self.resolved, self.checked, callee, parameter.ty) {
-                arguments.push(self.arg(argument, parameter.mode)?);
+                if self.token_record_type(argument).is_some() && parameter.mode == Mode::Val {
+                    arguments.push(Arg::Val(self.token_record_operand(argument)?));
+                } else {
+                    arguments.push(self.arg(argument, parameter.mode)?);
+                }
             }
         }
+        Ok(arguments)
+    }
+
+    fn runtime_token_call(
+        &mut self,
+        statement: Node<'a>,
+        call: Node<'a>,
+        callee: &FnSig,
+    ) -> R<(Place, Vec<Arg>)> {
+        let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
+        let arguments = self.runtime_token_arguments(call, callee)?;
         let place = if let Some((index, _)) = shape.data {
             let patterns = if let Some(tuple) = statement.child(K::TuplePat) {
                 tuple
@@ -4338,7 +4370,7 @@ impl<'a> Lw<'a> {
                     )
                 })?
                 .ty;
-            let core = self.core_ty(ty, name.span())?;
+            let core = self.runtime_token_ty(ty, name.span())?;
             let binding = self.declare(name.index(), name.text(self.text));
             self.emit(Stmt::Var(binding.clone(), core));
             self.scopes.last_mut().unwrap().push(binding.clone());
