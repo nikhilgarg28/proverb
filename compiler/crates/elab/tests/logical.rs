@@ -1135,6 +1135,38 @@ fn resource_proofs_follow_branch_local_bindings_and_joined_captures() {
 }
 
 #[test]
+fn runtime_token_calls_replay_their_data_effects_in_certified_bodies() {
+    let fixture = include_str!("token-call-proof-replay.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    assert!(specialized.retains_resource_proofs());
+
+    let stale = source.replace(
+        "snap!(current) === snap!(current)",
+        "snap!(current) === before",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("snap!(current) === before"),
+        "{diagnostics}"
+    );
+
+    let straight_line = source
+        .replace("    let mut repeat = true;\n    loop {\n", "")
+        .replace(
+            "        if repeat { repeat = false; continue; }\n        break;\n    }\n",
+            "",
+        )
+        .replace("        prove(R::valid(R::empty())) by valid;\n", "");
+    let (core, diagnostics) = elaborate(&straight_line);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn a_certified_loop_uses_the_proof_for_each_token_operation() {
     let fixture = include_str!("token-loop-proof-runtime.prvb");
     let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);

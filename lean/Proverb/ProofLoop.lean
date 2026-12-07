@@ -159,7 +159,12 @@ private def valueEffects : RVal → Except String (List String)
 
 mutual
 private def effects : Stmt → Except String Effects
-  | .skip | .tokenStep _ | .var _ _ => pure [(.normal,[])]
+  | .tokenStep action =>
+    match (Stmt.tokenStep action).runtimeTokenAssignment? with
+    | some (.assign (.loc name) value) => do return [(.normal,name :: (← valueEffects value))]
+    | some _ => throw "proof loop: projected call destinations are not represented"
+    | none => pure [(.normal,[])]
+  | .skip | .var _ _ => pure [(.normal,[])]
   | .assign (.loc name) value => return [(.normal,name :: (← valueEffects value))]
   | .drop (.loc name) | .end_ name | .release name => pure [(.normal,[name])]
   | .eliminateFalse | .ret _ _ => pure [(.returned,[])]
@@ -435,6 +440,8 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
   | [] => throw "proof loop: a path does not return or jump"
   | .seq a b :: rest => body program context state inputs post frames (a::b::rest)
   | .tokenStep action :: rest => do
+    if let some runtime := (Stmt.tokenStep action).runtimeTokenAssignment? then
+      return ← body program context state inputs post frames (runtime :: rest)
     let transition ← state.tokenTransition context action
     let count := if transition.binder.isSome then 1 else 0
     let continuation ← body program context transition.state (inputs.map (shift count)) (shift count post)

@@ -4215,11 +4215,11 @@ impl<'a> Lw<'a> {
         let runtime = if callee.resource_step {
             None
         } else {
-            if self.typed_proofs || !snapshots.is_empty() {
+            if !snapshots.is_empty() {
                 return Err(ny(
                     statement.span(),
                     "this token call",
-                    "a runtime token call with proof replay or an inline snapshot",
+                    "an inline snapshot in a runtime token call",
                 ));
             }
             let (destination, arguments) = self.runtime_token_call(statement, call, callee)?;

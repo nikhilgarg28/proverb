@@ -900,3 +900,25 @@ these call edges when detecting type growth.
 
 Mixed calls in typed proof replay, general permission and field
 transfer, and the lifetime migration remain open.
+
+### 2026-12-07, typed proof replay at runtime token calls
+
+Typed caller certificates replay the ordinary runtime effects of calls
+carrying owned tokens. This includes the assignment, by-value moves and
+new values of mutable arguments. A certified loop accounts for these
+effects at its backedge. The ledger checks the logical operands and token
+transfer independently against the callee's checked Resource witness.
+
+The source regression transfers a token through a generic call inside a
+certified loop, validates the returned token and returns 42 after taking
+a backedge. C, Cranelift and LLVM agree in development and release. Lean
+independently checks and executes the emitted Core. A stale snapshot
+proof is rejected. The independent Core case checks the actual final
+Boolean value. Removing that argument's update in Lean makes the stale
+certificate case accept.
+
+This covers typed proof replay in the caller. Typed runtime contracts
+on mixed callees, arbitrary logical values shared with the resource
+ledger, general permission fields and the lifetime migration remain
+open. Unsigned snapshots of unconstrained call outputs still require
+range evidence in the typed proof checker.

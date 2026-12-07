@@ -1163,7 +1163,7 @@ pub(crate) fn check_selected(
             templates: &templates,
             contract,
             resource_step: decl.resource_step,
-            runtime_calls: !decl.resource_step && decl.typed_postcondition.is_none(),
+            runtime_calls: !decl.resource_step,
             certified: contract.is_none()
                 && decl.typed_postcondition.is_some()
                 && decl.trusted.is_none()

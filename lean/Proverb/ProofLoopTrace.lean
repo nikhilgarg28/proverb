@@ -117,7 +117,7 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         (nextPost : Term) (nextFrames : List Frame) : Except String Report := do
       return (← analyze requested program context next binders nextInputs nextPost nextFrames rest).point requested
         {path,phase := .after} next binders
-    let result ← match code with
+    let result ← match code.runtimeTokenAssignment?.getD code with
       | .tokenStep action => do
         let transition ← state.tokenTransition context action
         let count := if transition.binder.isSome then 1 else 0

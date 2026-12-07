@@ -1133,6 +1133,37 @@ private def runtimeTokenInstanceCases : List Test :=
     run := if test == .correct then some (.returned "42") else none
   }
 
+private def runtimeTokenCertificateCases : List Test := Id.run do
+  let base := runtimeTokenProgram .correct
+  let [main,forward] := base.fns | panic! "expected a concrete runtime token call"
+  let some (.seq create _) := main.body | panic! "expected an initial token"
+  let .tokenStep (.create _ _ _ _ token) := create | panic! "expected the original token"
+  let flag := Place.loc "flag"
+  let answer := Place.loc "answer"
+  let forward := {forward with
+    params := [{name := "flag", mode := .mut, ty := .bool}]
+    body := some (blk [.drop flag, .assign flag (.use (.bool false)), .ret (.nat 42) ["owned"]])}
+
+  let body := blk [create,.var "flag" .bool,.assign flag (.use (.bool true)),.var "answer" u32,
+    .tokenStep (.runtimeCall answer forward.name [.mut flag] [.bound 0] [.own token] ["forwarded"]),
+    .ret (.copy flag) []]
+  let bool := ProofKernel.Term.constant "Bool" []
+  let nat := ProofKernel.Term.constant "Nat" []
+  let initial := ProofKernel.Term.constant "Bool.true" []
+  let test (name : String) (accept : Bool) : Test :=
+    let claimed := if accept then .bound 0 else initial
+    let witness := if accept then .bound 1 else initial
+    let refl := [.constant "Bool" [],witness].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+    {name, rule := "core.check.call", accept,
+      prog := {base with fns := [{main with ret := .bool, body := some body, typedPostcondition := some {
+        condition := .lam bool (boolEqual (.bound 0) claimed),
+        proof := .lam bool (.lam nat refl) }},forward]},
+      run := if accept then some (.returned "false") else none}
+  return [
+    test "typed runtime token calls replay the final mutable argument" true,
+    test "a certificate cannot reuse the old value across a runtime token call" false
+  ]
+
 private def resourceField (family witness : LT) (index : Nat) : Except String LT := do
   let .app (.app (.constant "PSigma" levels) domain) (.lam binder body) := family
     | throw "malformed Resource test family"
@@ -1713,7 +1744,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
