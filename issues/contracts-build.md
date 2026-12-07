@@ -195,3 +195,29 @@ instruction count against `0fa384e6`. The new source uses 202 million
 instructions. The base reports two diagnostics for it. This enables
 pure snapshot comparisons and leaves checked `Fungible` evidence and
 resource-step dispatch open.
+
+### 2026-12-07, direct indices from written token arguments
+
+Written primitive token arguments now supply missing logical generics
+when a declared location or contribution is that argument directly.
+This works for ordinary token arguments and for positional or sparse
+named contract arguments. When written tokens supply conflicting
+indices, the call fails. Omitted contract entries are looked up only
+after the logical arguments are fixed. The compiler rejects an
+undetermined index even if one matching token is in scope. Composite
+patterns and general permission declarations still need their own
+type-determination support.
+
+The source regression infers a location for a sparse call, then infers
+a location and a contribution for an erased helper. It rejects a
+missing argument and two distinct locations passed to one index.
+An independent Lean reference checks the inference inputs and rejects a
+mutation that accepts conflicting evidence. Lean independently checks
+the actual emitted Core and evaluates it to 42 at both widths. All six
+native backend and profile configurations return 42 on the 64-bit host.
+
+The Core comparison found zero disagreements on 1,276 fixed programs
+and all generated families. The focused Rust tests and Clippy passed.
+Six matched elaboration workloads were within 0.016% in instruction
+count against `586a440f`. The new source uses 1.07 billion instructions.
+The base reports a missing logical argument diagnostic.

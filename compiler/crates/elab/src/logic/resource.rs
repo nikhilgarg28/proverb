@@ -1144,6 +1144,52 @@ fn contract_labels<'a>(
     Ok(slots)
 }
 
+fn infer_direct_token_indices<'s>(
+    cx: &mut Context<'_>,
+    signature: &TokenContract,
+    written: impl IntoIterator<Item = (usize, Node<'s>, Mode)>,
+    bound: &Bindings,
+    values: &mut [Option<Term>],
+) -> Result<()> {
+    for (slot, at, mode) in written {
+        let formal = &signature.needs[slot].ty;
+        let token = argument(cx, at, mode, bound)?;
+        if token.ty.is_none() {
+            continue;
+        }
+        let actual = token.type_at(cx.parameters.len());
+        for (pattern, evidence) in [
+            (&formal.location, actual.location),
+            (&formal.contribution, actual.contribution),
+        ] {
+            let Term::Bound { index } = pattern else {
+                continue;
+            };
+            // Logical generics are the first formals in the domain
+            // telescope, even when model and witness binders precede it.
+            let Some(position) = signature.domains.len().checked_sub(*index as usize + 1) else {
+                continue;
+            };
+            let Some(value) = values.get_mut(position) else {
+                continue;
+            };
+            if let Some(previous) = value {
+                if !exact_index(cx, at, previous, &evidence) {
+                    return Err(Box::new(Diagnostic::new(
+                        codes::PERMISSION_NOT_IN_SCOPE,
+                        "the written token arguments disagree on a logical parameter",
+                        at.span(),
+                        "this token supplies a different index",
+                    )));
+                }
+            } else {
+                *value = Some(evidence);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn call(
     calls: &Calls<'_>,
     cx: &mut Context<'_>,
@@ -1259,6 +1305,10 @@ fn call(
     } else {
         vec![]
     };
+    let arguments = call.child(K::Args).map(children).unwrap_or_default();
+    if arguments.len() != callee.params.len() {
+        return Err(cx.mismatch(call));
+    }
     let mut transfer = record::Transfer::default();
     let mut logical = vec![];
     if callee
@@ -1272,16 +1322,67 @@ fn call(
             .and_then(|segment| segment.child(K::GenericArgs))
             .map(children)
             .unwrap_or_default();
-        if written.len() != callee.generics.len() {
-            return Err(unsupported(
-                call,
-                "inferred logical arguments of a token helper",
-            ));
-        }
-        for (value, parameter) in written.into_iter().zip(&callee.generics) {
-            if parameter.kind == GenericKind::Logical {
-                logical.push(cx.expr(value)?);
+        if written.len() == callee.generics.len() {
+            for (value, parameter) in written.into_iter().zip(&callee.generics) {
+                if parameter.kind == GenericKind::Logical {
+                    logical.push(cx.expr(value)?);
+                }
             }
+        } else {
+            let parameters: Vec<_> = callee
+                .generics
+                .iter()
+                .enumerate()
+                .filter(|(_, parameter)| parameter.kind == GenericKind::Logical)
+                .collect();
+            let mut values = parameters
+                .iter()
+                .map(|(position, _)| {
+                    written
+                        .get(*position)
+                        .map(|value| cx.expr(*value))
+                        .transpose()
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if values.iter().any(Option::is_none) {
+                let mut fixed_by_tokens: Vec<_> = arguments
+                    .iter()
+                    .copied()
+                    .zip(&callee.params)
+                    .filter(|(_, parameter)| token(cx.checked, parameter.ty))
+                    .enumerate()
+                    .map(|(slot, (value, parameter))| (slot, value, mode(parameter.mode)))
+                    .collect();
+                let first_need = fixed_by_tokens.len();
+                fixed_by_tokens.extend(explicit.iter().zip(declared_needs).enumerate().filter_map(
+                    |(slot, (value, parameter))| {
+                        value.map(|value| (first_need + slot, value, parameter.mode))
+                    },
+                ));
+                infer_direct_token_indices(cx, signature, fixed_by_tokens, bound, &mut values)?;
+            }
+            logical = parameters
+                .into_iter()
+                .zip(values)
+                .map(|((_, parameter), value)| {
+                    value.ok_or_else(|| {
+                        Box::new(
+                            Diagnostic::new(
+                                codes::PERMISSION_NOT_IN_SCOPE,
+                                format!(
+                                    "the call does not determine logical parameter `{}`",
+                                    parameter.name
+                                ),
+                                call.span(),
+                                "a logical argument is missing",
+                            )
+                            .help(
+                                "write the generic argument or pass a token whose type supplies it",
+                            ),
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
         }
     }
     let mut tokens = vec![];
@@ -1293,10 +1394,6 @@ fn call(
             LArg::Own(name)
         })
     };
-    let arguments = call.child(K::Args).map(children).unwrap_or_default();
-    if arguments.len() != callee.params.len() {
-        return Err(cx.mismatch(call));
-    }
     for (value, p) in arguments.iter().copied().zip(&callee.params) {
         if token(cx.checked, p.ty) {
             tokens.push(supply(cx, value, mode(p.mode))?);
