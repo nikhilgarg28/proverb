@@ -25,6 +25,13 @@ one contribution or the join of two distinct contributions. The checker
 tracks the current contribution across calls, and checks the ledger before
 erasing these operations.
 
+Free runtime functions can bind and pass these results at the top level
+of their bodies. Resource calls are checked at their position among the
+runtime statements and erased. The logical inputs must be available in
+the resource telescope. Runtime snapshots, typed runtime proof
+certificates, nested resource calls and token ports on runtime signatures
+remain outside this fragment.
+
 ## Input and output
 
 The input is what name resolution made and what type checking kept with

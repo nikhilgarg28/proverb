@@ -2006,6 +2006,12 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     })
 }
 
+pub(crate) struct BodyInputs<'a> {
+    pub proofs: &'a crate::HashMap<FnId, crate::lower::ProofSites>,
+    pub typed_contracts: &'a [Option<bool>],
+    pub resource_sites: &'a [(FnId, Vec<(String, u32)>)],
+}
+
 /// Returns exactly the function declarations handled here, including failures
 /// already diagnosed. Unsupported generic/resource forms retain the existing
 /// explicit gap diagnostic; they are never erased as though checked.
@@ -2013,15 +2019,16 @@ pub(crate) fn elaborate(
     resolved: &Resolved,
     checked: &Checked,
     names: &Names,
-    sites_and_contracts: (
-        &crate::HashMap<FnId, crate::lower::ProofSites>,
-        &[Option<bool>],
-    ),
+    inputs: BodyInputs<'_>,
     program: &mut proverb_core::Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
     mut cache: Option<&mut crate::replay::ProofCache<'_>>,
 ) -> BTreeSet<u32> {
-    let (proof_sites, typed_contracts) = sites_and_contracts;
+    let BodyInputs {
+        proofs: proof_sites,
+        typed_contracts,
+        resource_sites,
+    } = inputs;
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
     let mut traits = Traits::new(resolved, checked, names, program, diags);
@@ -2427,6 +2434,7 @@ pub(crate) fn elaborate(
             names,
             &traits,
             environment,
+            resource_sites,
             program,
             diags,
         );

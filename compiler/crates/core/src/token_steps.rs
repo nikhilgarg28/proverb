@@ -971,11 +971,11 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> 
     check_selected(env, program, false)
 }
 
-pub(crate) fn check_helpers(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
-    check_selected(env, program, true)
-}
-
-fn check_selected(env: &mut CheckedLogicEnv, program: &Program, helpers_only: bool) -> Result<()> {
+pub(crate) fn check_selected(
+    env: &mut CheckedLogicEnv,
+    program: &Program,
+    helpers_only: bool,
+) -> Result<()> {
     let contracts: FxMap<_, _> = program
         .fns
         .iter()

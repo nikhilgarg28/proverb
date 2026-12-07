@@ -505,18 +505,11 @@ struct Header {
     witness_depth: usize,
 }
 
-fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
-    if f.owner.is_some()
-        || f.trait_owner.is_some()
-        || mode(f.ret_mode) != Mode::Val
-        || decl.child(K::Extern).is_some()
-        || decl.child(K::Gives).is_some()
-        || decl.child(K::WhereClause).is_some()
-        || decl.child(K::TrustedNote).is_some()
-        || f.generics.iter().any(|p| p.kind != GenericKind::Type)
-    {
-        return Err(unsupported(decl, "this signature of a token helper"));
-    }
+fn bind_signature_witnesses(
+    cx: &mut Context<'_>,
+    f: &FnSig,
+    decl: Node<'_>,
+) -> Result<Vec<proverb_core::TraitApplication>> {
     let types = crate::lower::Types {
         sigs: &cx.checked.sigs,
         names: cx.names,
@@ -543,6 +536,22 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
         }
         bounds.push(core);
     }
+    Ok(bounds)
+}
+
+fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
+    if f.owner.is_some()
+        || f.trait_owner.is_some()
+        || mode(f.ret_mode) != Mode::Val
+        || decl.child(K::Extern).is_some()
+        || decl.child(K::Gives).is_some()
+        || decl.child(K::WhereClause).is_some()
+        || decl.child(K::TrustedNote).is_some()
+        || f.generics.iter().any(|p| p.kind != GenericKind::Type)
+    {
+        return Err(unsupported(decl, "this signature of a token helper"));
+    }
+    let bounds = bind_signature_witnesses(cx, f, decl)?;
     let entry = cx.parameters.len();
     let mut pending = vec![];
     let mut bound = Bindings::new();
@@ -700,6 +709,26 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     })
 }
 
+fn statement(
+    cx: &mut Context<'_>,
+    calls: &Calls<'_>,
+    tokens: &mut Bindings,
+    node: Node<'_>,
+) -> Result<Stmt> {
+    let (expr, destination) = match node.kind() {
+        K::ExprStmt => (one(node)?, Destination::Discard),
+        K::LetStmt => {
+            let parts = children(node);
+            let [pattern, initializer] = parts.as_slice() else {
+                return Err(unsupported(node, "a token binding with a type annotation"));
+            };
+            (*initializer, Destination::Bind(*pattern))
+        }
+        _ => return Err(unsupported(node, "this statement in a token helper")),
+    };
+    Ok(call(calls, cx, expr, tokens, destination)?.statement)
+}
+
 fn body(
     cx: &mut Context<'_>,
     decl: Node<'_>,
@@ -729,39 +758,8 @@ fn body(
         _ => (pieces.as_slice(), None),
     };
     let mut steps = vec![];
-    for statement in statements {
-        if statement.kind() == K::ExprStmt {
-            steps.push(
-                call(
-                    calls,
-                    cx,
-                    one(*statement)?,
-                    &mut bound,
-                    Destination::Discard,
-                )?
-                .statement,
-            );
-        } else if statement.kind() == K::LetStmt {
-            let parts = children(*statement);
-            let [pattern, initializer] = parts.as_slice() else {
-                return Err(unsupported(
-                    *statement,
-                    "a token binding with a type annotation",
-                ));
-            };
-            steps.push(
-                call(
-                    calls,
-                    cx,
-                    *initializer,
-                    &mut bound,
-                    Destination::Bind(*pattern),
-                )?
-                .statement,
-            );
-        } else {
-            return Err(unsupported(*statement, "this statement in a token helper"));
-        }
+    for node in statements {
+        steps.push(statement(cx, calls, &mut bound, *node)?);
     }
     if header.outputs.is_empty() {
         if let Some(value) = tail
@@ -850,12 +848,14 @@ fn body(
     Ok(Stmt::Block(steps))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn elaborate(
     resolved: &Resolved,
     checked: &Checked,
     names: &Names,
     traits: &Traits,
     mut environment: CheckedLogicEnv,
+    runtime_sites: &[(FnId, Vec<(String, u32)>)],
     program: &mut Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) {
@@ -933,6 +933,70 @@ pub(super) fn elaborate(
     if diags.len() != start {
         return;
     }
+    for (id, sites) in runtime_sites {
+        let f = &checked.sigs.fns[id.0 as usize];
+        let tree = &resolved.world.file(f.file).parsed.tree;
+        let decl = tree.node(f.node);
+        let Some(target) = runtime::Target::find(checked, names, program, *id) else {
+            diags.push((
+                f.file,
+                codes::core_rejected(decl.span(), "token call lost its function"),
+            ));
+            continue;
+        };
+        let mut cx = Context::new(resolved, checked, names, traits, *id, None, environment);
+        let lowered = (|| {
+            let bounds = bind_signature_witnesses(&mut cx, f, decl)?;
+            let calls = Calls {
+                program,
+                headers: &headers,
+                scope: Scope {
+                    parameters: crate::generic_parameters(&f.generics),
+                    bounds,
+                    ..Scope::default()
+                },
+                witness_depth: cx.parameters.len(),
+                track_token_types: true,
+            };
+            let mut tokens = Bindings::new();
+            sites
+                .iter()
+                .map(|(_, node)| statement(&mut cx, &calls, &mut tokens, tree.node(*node)))
+                .collect::<Result<Vec<_>>>()
+        })();
+        environment = cx.environment;
+        let operations = match lowered {
+            Ok(operations) => operations,
+            Err(error) => {
+                diags.push((f.file, *error));
+                vec![Stmt::Skip; sites.len()]
+            }
+        };
+        let definition = target.definition_mut(program);
+        let Some(Stmt::Block(body)) = definition.body.as_mut() else {
+            diags.push((
+                f.file,
+                codes::core_rejected(decl.span(), "token call lost its block"),
+            ));
+            continue;
+        };
+        let mut replacements = sites.iter().zip(operations).peekable();
+        for stmt in body {
+            if let Stmt::Var(name, Ty::Unit) = stmt
+                && replacements
+                    .peek()
+                    .is_some_and(|((marker, _), _)| name == marker)
+            {
+                *stmt = replacements.next().unwrap().1;
+            }
+        }
+        if replacements.next().is_some() {
+            diags.push((
+                f.file,
+                codes::core_rejected(decl.span(), "token call lost its source position"),
+            ));
+        }
+    }
     for (id, body) in bodies {
         let mut f = headers.remove(&id).unwrap().declaration;
         f.definition.body = Some(body);
@@ -943,13 +1007,18 @@ pub(super) fn elaborate(
         }
     }
     if diags.len() == start
-        && let Err(error) = proverb_core::check_token_helpers(&mut environment, program)
+        && let Err(error) = proverb_core::check_source_token_steps(
+            &mut environment,
+            program,
+            !runtime_sites.is_empty(),
+        )
     {
         let id = names
             .token_steps
             .iter()
             .copied()
             .map(FnId)
+            .chain(runtime_sites.iter().map(|(id, _)| *id))
             .find(|id| {
                 error
                     .split_once(": ")
@@ -957,7 +1026,18 @@ pub(super) fn elaborate(
             })
             .unwrap_or_else(|| FnId(*names.token_steps.first().unwrap()));
         let f = &checked.sigs.fns[id.0 as usize];
-        let (headline, hint) = if error.contains("cyclic erased resource steps") {
+        let moved = error.contains("live token") || error.contains("live resource token");
+        let (headline, hint) = if !f.resource_step && moved {
+            (
+                "this function uses a token after transferring it",
+                "borrow the token if the later use still needs it",
+            )
+        } else if !f.resource_step {
+            (
+                "this function cannot satisfy a token call",
+                "check the argument types, token locations and contribution indices",
+            )
+        } else if error.contains("cyclic erased resource steps") {
             (
                 "a token helper cannot call itself recursively",
                 "remove the cycle between the resource helpers",
@@ -967,7 +1047,7 @@ pub(super) fn elaborate(
                 "this helper consumes a token it only borrowed",
                 "borrow the token at the call or require an owned input",
             )
-        } else if error.contains("live token") {
+        } else if moved {
             (
                 "this helper uses a token after transferring it",
                 "borrow the token if the later use still needs it",
@@ -984,7 +1064,11 @@ pub(super) fn elaborate(
                 proverb_types::codes::MISMATCH,
                 headline,
                 f.name_span,
-                "in this resource helper",
+                if f.resource_step {
+                    "in this resource helper"
+                } else {
+                    "in this runtime function"
+                },
             )
             .help(hint),
         ));

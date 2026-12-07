@@ -984,6 +984,7 @@ fn run(
         HashMap::default();
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
+    let mut resource_sites = Vec::new();
     let mut reuse = Reuse::default();
     let mut uses_guard_storage = false;
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
@@ -1001,6 +1002,9 @@ fn run(
                 program.statics.extend(lowered.literals);
                 if let Some(markers) = lowered.source_scopes {
                     source_scopes.push((FnId(i as u32), markers));
+                }
+                if !lowered.resource_sites.is_empty() {
+                    resource_sites.push((FnId(i as u32), lowered.resource_sites));
                 }
                 if !lowered.proofs.events.is_empty() {
                     proof_sites.insert(FnId(i as u32), lowered.proofs);
@@ -1422,7 +1426,11 @@ fn run(
         resolved,
         checked,
         &names,
-        (&proof_sites, &typed_contracts),
+        logic::BodyInputs {
+            proofs: &proof_sites,
+            typed_contracts: &typed_contracts,
+            resource_sites: &resource_sites,
+        },
         &mut program,
         &mut diags,
         proof_cache.as_mut(),

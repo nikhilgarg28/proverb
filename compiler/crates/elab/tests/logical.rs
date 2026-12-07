@@ -632,6 +632,56 @@ fn source_token_primitives_track_the_selected_contribution() {
 }
 
 #[test]
+fn runtime_source_checks_resource_calls_before_erasure() {
+    use proverb_core::{Stmt, TokenStep};
+
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let invoke = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "invoke")
+        .expect("source runtime function");
+    let Some(Stmt::Block(body)) = &invoke.definition.body else {
+        panic!("missing runtime function body");
+    };
+    assert!(matches!(
+        body.as_slice(),
+        [Stmt::TokenStep(create), Stmt::Var(..), Stmt::Assign(..), Stmt::TokenStep(validate), ..]
+            if matches!(create.as_ref(), TokenStep::Create(..))
+                && matches!(validate.as_ref(), TokenStep::Validate(..))
+    ));
+
+    for (wrong, message) in [
+        (
+            source.replace("validate(&carried)", "validate(&original)"),
+            "uses a token after transferring it",
+        ),
+        (
+            source.replace("observe<R>(carried_at,", "observe<R>(place,"),
+            "cannot satisfy a token call",
+        ),
+        (
+            source.replace(
+                "Permission<R>::create(R::empty(), inspected)",
+                "Permission<R>::create(R::empty(), carried_at)",
+            ),
+            "P0200",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains(message), "{diagnostics}");
+    }
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
