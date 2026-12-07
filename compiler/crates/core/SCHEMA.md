@@ -41,9 +41,12 @@ their inputs and keep the location. `Update` requires evidence of validity
 preservation under every frame of the carrier. `Validate` borrows one token
 and binds a proof of its contribution's validity. `ValidateTwo` borrows two
 tokens at one location and checks that their exact contributions differ
-before binding a proof of validity of their join. Location and token names
-are local to these statements in the current straight-line fragment.
-An erased step needs no runtime dictionary entry.
+before binding a proof of validity of their join. Continuing case arms and
+loop exits agree on which incoming tokens remain live. Every backedge
+preserves the live tokens on loop entry. Proof, location, and token names
+created inside an arm or iteration belong to that region. Locations and
+tokens in this fragment cannot pass through ordinary Core signatures or
+places. An erased step needs no runtime dictionary entry.
 
 A trait declaration may set `resource` to mark the program's `Resource`
 interface. The checker requires the single carrier model binder `Self`
