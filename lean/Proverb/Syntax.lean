@@ -796,6 +796,15 @@ inductive Arms where
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)
 end
 
+/-- The ordinary runtime effect of a token call. The token ledger checks its
+logical operands and resource transfer separately. -/
+def Stmt.runtimeTokenAssignment? : Stmt → Option Stmt
+  | .tokenStep (.runtimeCall destination name args ..) =>
+    some (.assign destination (.call name args [] []))
+  | .tokenStep (.runtimeCallInstance destination target args ..) =>
+    some (.assign destination (.instance target args [] []))
+  | _ => none
+
 instance : Inhabited Stmt := ⟨.skip⟩
 
 /-- A block: statements in sequence. -/

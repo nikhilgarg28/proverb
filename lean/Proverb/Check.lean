@@ -1196,13 +1196,13 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       checkReturn env s .unit []
       pure (none, a)
   | .tokenStep (.runtimeCall p name args _ _ _), s, a => do
-      if env.fn.resourceStep || env.fn.typedPostcondition.isSome then
+      if env.fn.resourceStep then
         err "this body needs an ordinary token-call context"
       checkAssign env s p fun _ => do
         let (value,ty,next,a,_) ← checkCall env s a name args [] [] .typedRuntime
         return (value,ty,next,a)
   | .tokenStep (.runtimeCallInstance p target args _ _ _), s, a => do
-      if env.fn.resourceStep || env.fn.typedPostcondition.isSome then
+      if env.fn.resourceStep then
         err "this body needs an ordinary token-call context"
       checkAssign env s p fun _ => do
         let call ← Generics.resolveCall env.prog env.genericScope target

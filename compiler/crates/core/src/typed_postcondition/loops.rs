@@ -67,6 +67,8 @@ fn consumed(operand: &Operand, writes: &mut BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 fn effects(code: &Stmt) -> Result<Effects> {
+    let runtime_call = runtime_token_assignment(code);
+    let code = runtime_call.as_ref().unwrap_or(code);
     let mut writes = BTreeSet::new();
     match code {
         Stmt::Skip | Stmt::TokenStep(_) | Stmt::Var(..) => {}
@@ -410,6 +412,40 @@ pub(super) fn body(
         &[code],
     )
 }
+fn walk_call<'a>(
+    d: &Derivation<'_>,
+    result_ty: &Ty,
+    mut state: State,
+    inputs: Vec<Term>,
+    frames: &[Frame<'a>],
+    rest: &[&'a Stmt],
+    (name, call): (&str, &crate::RVal),
+) -> Result<Term> {
+    let transition = state.call(d, name, call)?;
+    let count = transition.binders.len();
+    let inputs = inputs
+        .iter()
+        .map(|term| shifts(term, count))
+        .collect::<Result<Vec<_>>>()?;
+    let tail = walk(
+        &shift_derivation(d, count)?,
+        result_ty,
+        state,
+        inputs,
+        &shifted_frames(frames, count)?,
+        rest,
+    )?;
+    let goal = transition
+        .binders
+        .into_iter()
+        .rev()
+        .fold(tail, |g, (_, domain)| pi(domain, g));
+    Ok(match transition.requirement {
+        Some(premise) => conjunction(premise, goal),
+        None => goal,
+    })
+}
+
 fn walk<'a>(
     d: &Derivation<'_>,
     result_ty: &Ty,
@@ -444,6 +480,14 @@ fn walk<'a>(
             }
             Stmt::Skip => {}
             Stmt::TokenStep(step) => {
+                if let Some(runtime_call) = runtime_token_assignment(statement) {
+                    let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
+                        return Err(
+                            "typed loop: projected call destinations are not represented".into(),
+                        );
+                    };
+                    return walk_call(d, result_ty, state, inputs, frames, rest, (&name, &call));
+                }
                 let transition = d.token_transition(&state.locals, step)?;
                 if transition.unchanged() {
                     continue;
@@ -543,25 +587,7 @@ fn walk<'a>(
                 return Ok(pi(c("Bool"), pi(fact, goal)));
             }
             Stmt::Assign(Place::Loc(name), call) => {
-                let transition = state.call(d, name, call)?;
-                let count = transition.binders.len();
-                let tail = walk(
-                    &shift_derivation(d, count)?,
-                    result_ty,
-                    state,
-                    shift_inputs(count)?,
-                    &shifted_frames(frames, count)?,
-                    rest,
-                )?;
-                let goal = transition
-                    .binders
-                    .into_iter()
-                    .rev()
-                    .fold(tail, |g, (_, domain)| pi(domain, g));
-                return Ok(match transition.requirement {
-                    Some(premise) => conjunction(premise, goal),
-                    None => goal,
-                });
+                return walk_call(d, result_ty, state, inputs, frames, rest, (name, call));
             }
             Stmt::Drop(Place::Loc(name)) => {
                 state

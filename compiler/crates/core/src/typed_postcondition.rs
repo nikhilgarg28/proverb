@@ -363,6 +363,27 @@ struct Derivation<'a> {
     declarations: Declarations<'a>,
 }
 
+/// Replay the ordinary call and assignment while the resource ledger
+/// independently checks the logical operands and token transfer.
+fn runtime_token_assignment(statement: &Stmt) -> Option<Stmt> {
+    use crate::RVal;
+    let Stmt::TokenStep(step) = statement else {
+        return None;
+    };
+    let (place, call) = match step.as_ref() {
+        TokenStep::RuntimeCall(place, name, args, ..) => (
+            place,
+            RVal::Call(name.clone(), args.clone(), vec![], vec![]),
+        ),
+        TokenStep::RuntimeCallInstance(place, target, args, ..) => (
+            place,
+            RVal::Instance(target.clone(), args.clone(), vec![], vec![]),
+        ),
+        _ => return None,
+    };
+    Some(Stmt::Assign(place.clone(), call))
+}
+
 struct TokenTransition<'a, 'site> {
     next: Option<Derivation<'a>>,
     binder: Option<(control::Origin, Term)>,
@@ -762,11 +783,13 @@ impl<'a> Derivation<'a> {
                 return Err("typed postcondition: the body does not return a value".into());
             };
             position += 1;
-            edit = edit.filter(|record| record.continues(statement));
+            let runtime_call = runtime_token_assignment(statement);
+            let effect = runtime_call.as_ref().unwrap_or(statement);
+            edit = edit.filter(|record| record.continues(effect));
             if TRACE {
                 trace.as_mut().expect("trace enabled").point(
                     locals,
-                    statement,
+                    effect,
                     &self.models,
                     &self.evidence,
                     inputs,
@@ -821,7 +844,7 @@ impl<'a> Derivation<'a> {
             ) && !boolean_case
             {
                 if let Some(record) = edit.take() {
-                    edit = record.step(self, locals, statement)?;
+                    edit = record.step(self, locals, effect)?;
                     continue;
                 }
                 if let Stmt::Unpack(name) | Stmt::Destruct(name) = statement {
@@ -834,6 +857,15 @@ impl<'a> Derivation<'a> {
                     edit = Some(record);
                     continue;
                 }
+            }
+            if let Some(runtime_call) = runtime_call {
+                let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
+                    return Err(
+                        "typed postcondition: projected call destinations are not represented"
+                            .into(),
+                    );
+                };
+                return self.check_call::<TRACE>(locals, inputs, &name, &call, rest, trace);
             }
             match statement {
                 // The ledger checks the resource action separately.

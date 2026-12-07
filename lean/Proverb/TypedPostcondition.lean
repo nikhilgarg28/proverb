@@ -411,6 +411,9 @@ private def HoldModels.lift (h : HoldModels) (n : Nat) : HoldModels :=
 statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (holds : HoldModels) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
+  let code := match code with
+    | statement :: rest => statement.runtimeTokenAssignment?.getD statement :: rest
+    | [] => []
   let edit := code.head?.bind (RecordEdit.extractionState edit)
   if let .tokenStep action :: rest := code then
     if let .captureSnapshot place ty name := action then
@@ -873,6 +876,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       ((path ++ [.seqLeft],some a)::(path ++ [.seqRight],some b)::tail) edit
     return if control then .point {path,phase := .before} s next else next
   | (path,some code) :: rest => do
+    let code := code.runtimeTokenAssignment?.getD code
     let edit := RecordEdit.extractionState edit code
     let before := Plan.point {path,phase := .before} s
     let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do

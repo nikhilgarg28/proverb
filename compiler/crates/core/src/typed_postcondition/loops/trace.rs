@@ -281,6 +281,36 @@ impl Engine<'_> {
                 },
                 before.clone(),
             ));
+            let replay_call =
+                |mut state: State, name: &str, call: &crate::RVal| -> Result<Report> {
+                    let transition = state.call(d, name, call)?;
+                    let count = transition.binders.len();
+                    let mut bs = binders.to_vec();
+                    bs.extend(
+                        transition
+                            .binders
+                            .into_iter()
+                            .map(|(origin, domain)| Binder {
+                                path: path.clone(),
+                                origin,
+                                domain,
+                            }),
+                    );
+                    let continuation = self
+                        .analyze(
+                            &shift_derivation(d, count)?,
+                            state,
+                            shifted_inputs(count)?,
+                            &shift_frames(frames, count)?,
+                            &bs,
+                            &after,
+                        )?
+                        .introduce(&bs[binders.len()..]);
+                    Ok(match transition.requirement {
+                        Some(premise) => Report::together(Report::terminal(premise), continuation),
+                        None => continuation,
+                    })
+                };
             let result = match code {
                 Stmt::Block(code) => {
                     pending = continuation(
@@ -297,6 +327,15 @@ impl Engine<'_> {
                     continue;
                 }
                 Stmt::TokenStep(step) => {
+                    if let Some(runtime_call) = runtime_token_assignment(code) {
+                        let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
+                            return Err(
+                                "proof loop trace: projected call destinations are not represented"
+                                    .into(),
+                            );
+                        };
+                        break replay_call(state, &name, &call)?;
+                    }
                     let transition = d.token_transition(&state.locals, step)?;
                     if transition.unchanged() {
                         pending = after.into();
@@ -428,35 +467,7 @@ impl Engine<'_> {
                     )?
                     .introduce(&bs[binders.len()..])
                 }
-                Stmt::Assign(Place::Loc(name), call) => {
-                    let transition = state.call(d, name, call)?;
-                    let count = transition.binders.len();
-                    let mut bs = binders.to_vec();
-                    bs.extend(
-                        transition
-                            .binders
-                            .into_iter()
-                            .map(|(origin, domain)| Binder {
-                                path: path.clone(),
-                                origin,
-                                domain,
-                            }),
-                    );
-                    let continuation = self
-                        .analyze(
-                            &shift_derivation(d, count)?,
-                            state,
-                            shifted_inputs(count)?,
-                            &shift_frames(frames, count)?,
-                            &bs,
-                            &after,
-                        )?
-                        .introduce(&bs[binders.len()..]);
-                    match transition.requirement {
-                        Some(premise) => Report::together(Report::terminal(premise), continuation),
-                        None => continuation,
-                    }
-                }
+                Stmt::Assign(Place::Loc(name), call) => replay_call(state, name, call)?,
                 Stmt::Drop(Place::Loc(name)) => {
                     state
                         .locals

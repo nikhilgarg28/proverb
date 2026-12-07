@@ -2332,7 +2332,9 @@ pub(crate) fn elaborate(
                         let sites = &resource_sites[i].1;
                         let requested =
                             resource::requested_proofs(&cx, sites, proof_sites.get(&fid));
-                        if requested.is_empty() {
+                        // Even without exported resource facts, certificate
+                        // replay needs the runtime effects of mixed calls.
+                        if requested.is_empty() && sites.iter().all(|site| site.runtime.is_none()) {
                             resource::mask_resource_markers(body, sites);
                         } else {
                             exports = true;
