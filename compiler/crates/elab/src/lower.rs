@@ -4083,11 +4083,11 @@ impl<'a> Lw<'a> {
         {
             return Ok(false);
         }
-        if self.blocks.len() != 1 || self.proof_scopes.len() != 1 || self.typed_proofs {
+        if self.typed_proofs {
             return Err(ny(
                 statement.span(),
                 "this resource call",
-                "a typed token call inside nested control flow or a runtime proof certificate",
+                "a typed token call alongside a runtime proof certificate",
             ));
         }
         let signature = &self.checked.sigs.fns[self.current.0 as usize];

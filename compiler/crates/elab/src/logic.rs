@@ -2010,6 +2010,7 @@ pub(crate) struct BodyInputs<'a> {
     pub proofs: &'a crate::HashMap<FnId, crate::lower::ProofSites>,
     pub typed_contracts: &'a [Option<bool>],
     pub resource_sites: &'a [(FnId, Vec<(String, u32)>)],
+    pub source_scopes: &'a [(FnId, crate::lower::SourceMarkers)],
 }
 
 /// Returns exactly the function declarations handled here, including failures
@@ -2028,6 +2029,7 @@ pub(crate) fn elaborate(
         proofs: proof_sites,
         typed_contracts,
         resource_sites,
+        source_scopes,
     } = inputs;
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
@@ -2435,6 +2437,7 @@ pub(crate) fn elaborate(
             &traits,
             environment,
             resource_sites,
+            source_scopes,
             program,
             diags,
         );

@@ -25,12 +25,12 @@ one contribution or the join of two distinct contributions. The checker
 tracks the current contribution across calls, and checks the ledger before
 erasing these operations.
 
-Free runtime functions can bind and pass these results at the top level
-of their bodies. Resource calls are checked at their position among the
-runtime statements and erased. The logical inputs must be available in
-the resource telescope. Runtime snapshots, typed runtime proof
-certificates, nested resource calls and token ports on runtime signatures
-remain outside this fragment.
+Free runtime functions can call these operations in statements and
+bindings inside blocks, branches, matches and loops. The logical inputs
+must be available at the call. Implicit proof search uses facts from the
+current source scope, and continuing paths must agree on live tokens.
+Runtime snapshots, typed runtime proof certificates and token ports on
+runtime signatures remain outside this fragment.
 
 ## Input and output
 

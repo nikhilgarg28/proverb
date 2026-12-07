@@ -6,6 +6,20 @@ use proverb_core::logical_witness::{
 };
 use proverb_types::{Body, BodyCall};
 
+fn proof_operand(cx: &mut Context<'_>, source: Node<'_>, required: &Term) -> Result<Term> {
+    // A primitive's witness already determines the required proposition.
+    // Reuse the preceding proof when its type matches without reduction.
+    let latest = Term::Bound { index: 0 };
+    if source.kind() == K::Hole
+        && let Some((_, domain)) = cx.parameters.last()
+        && cx.visible_proof_parameters().contains(&latest)
+        && traits::shifted(domain, 1, 0) == *required
+    {
+        return Ok(latest);
+    }
+    cx.logical_value(source, required, source)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Primitive {
     Create,
@@ -132,7 +146,7 @@ impl Primitive {
                 let (_, required, domain) =
                     create_result_types(program, scope, &locals, &carrier, &value)
                         .map_err(|_| cx.mismatch(call))?;
-                let validity = cx.logical_value(*proof, &required, *proof)?;
+                let validity = proof_operand(cx, *proof, &required)?;
                 result_types.logical.push(domain);
                 result_types.tokens.push(TokenType {
                     carrier: carrier.clone(),
@@ -205,7 +219,7 @@ impl Primitive {
                     &value,
                 )
                 .map_err(|_| cx.mismatch(call))?;
-                let frame = cx.logical_value(*frame, &required, *frame)?;
+                let frame = proof_operand(cx, *frame, &required)?;
                 result_types.tokens.push(TokenType {
                     contribution: value.clone(),
                     ..ty
@@ -228,7 +242,7 @@ impl Primitive {
                     second.type_at(depth).contribution,
                 )
                 .map_err(|_| cx.mismatch(call))?;
-                let distinct = cx.logical_value(*distinct, &required, *distinct)?;
+                let distinct = proof_operand(cx, *distinct, &required)?;
                 result_types.logical.push(proof);
                 (
                     &[Output::Logical],

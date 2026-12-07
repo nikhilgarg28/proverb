@@ -2,6 +2,7 @@
 
 use super::*;
 mod primitives;
+mod runtime_body;
 use primitives::Primitive;
 use proverb_core::generics::{calls::member_scope, environment::Scope};
 use proverb_core::{
@@ -190,7 +191,28 @@ impl BoundToken {
     }
 }
 
-type Bindings = BTreeMap<u32, BoundToken>;
+#[derive(Default)]
+struct Bindings {
+    tokens: BTreeMap<u32, BoundToken>,
+    branch: Option<Vec<(u32, Option<BoundToken>)>>,
+}
+
+impl Bindings {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn get(&self, binding: &u32) -> Option<&BoundToken> {
+        self.tokens.get(binding)
+    }
+
+    fn insert(&mut self, binding: u32, token: BoundToken) {
+        let previous = self.tokens.insert(binding, token);
+        if let Some(changes) = &mut self.branch {
+            changes.push((binding, previous));
+        }
+    }
+}
 
 fn argument<'a>(
     cx: &Context<'_>,
@@ -856,6 +878,7 @@ pub(super) fn elaborate(
     traits: &Traits,
     mut environment: CheckedLogicEnv,
     runtime_sites: &[(FnId, Vec<(String, u32)>)],
+    source_scopes: &[(FnId, crate::lower::SourceMarkers)],
     program: &mut Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) {
@@ -944,6 +967,13 @@ pub(super) fn elaborate(
             ));
             continue;
         };
+        let Some(mut core_body) = target.definition_mut(program).body.take() else {
+            diags.push((
+                f.file,
+                codes::core_rejected(decl.span(), "token call lost its function body"),
+            ));
+            continue;
+        };
         let mut cx = Context::new(resolved, checked, names, traits, *id, None, environment);
         let lowered = (|| {
             let bounds = bind_signature_witnesses(&mut cx, f, decl)?;
@@ -958,43 +988,24 @@ pub(super) fn elaborate(
                 witness_depth: cx.parameters.len(),
                 track_token_types: true,
             };
-            let mut tokens = Bindings::new();
-            sites
-                .iter()
-                .map(|(_, node)| statement(&mut cx, &calls, &mut tokens, tree.node(*node)))
-                .collect::<Result<Vec<_>>>()
+            let scopes = source_scopes
+                .binary_search_by_key(&id.0, |(id, _)| id.0)
+                .ok()
+                .map(|i| &source_scopes[i].1)
+                .ok_or_else(|| {
+                    Box::new(codes::core_rejected(
+                        decl.span(),
+                        "token call lost its source scopes",
+                    ))
+                })?;
+            runtime_body::lower(&mut cx, &calls, tree, scopes, sites, &mut core_body)
         })();
         environment = cx.environment;
-        let operations = match lowered {
-            Ok(operations) => operations,
+        match lowered {
+            Ok(()) => target.definition_mut(program).body = Some(core_body),
             Err(error) => {
                 diags.push((f.file, *error));
-                vec![Stmt::Skip; sites.len()]
             }
-        };
-        let definition = target.definition_mut(program);
-        let Some(Stmt::Block(body)) = definition.body.as_mut() else {
-            diags.push((
-                f.file,
-                codes::core_rejected(decl.span(), "token call lost its block"),
-            ));
-            continue;
-        };
-        let mut replacements = sites.iter().zip(operations).peekable();
-        for stmt in body {
-            if let Stmt::Var(name, Ty::Unit) = stmt
-                && replacements
-                    .peek()
-                    .is_some_and(|((marker, _), _)| name == marker)
-            {
-                *stmt = replacements.next().unwrap().1;
-            }
-        }
-        if replacements.next().is_some() {
-            diags.push((
-                f.file,
-                codes::core_rejected(decl.span(), "token call lost its source position"),
-            ));
         }
     }
     for (id, body) in bodies {
@@ -1031,6 +1042,17 @@ pub(super) fn elaborate(
             (
                 "this function uses a token after transferring it",
                 "borrow the token if the later use still needs it",
+            )
+        } else if !f.resource_step && error.contains("paths disagree on live primitive tokens") {
+            (
+                "paths that merge must agree on which resource tokens are still held",
+                "borrow the token, or transfer it on every path that reaches the join",
+            )
+        } else if !f.resource_step && error.contains("loop backedge changes live primitive tokens")
+        {
+            (
+                "a path to the next loop iteration transfers an incoming resource token",
+                "borrow the token if the next iteration still needs it",
             )
         } else if !f.resource_step {
             (

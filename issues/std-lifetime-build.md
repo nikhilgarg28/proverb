@@ -638,3 +638,17 @@ The runtime proof and resource telescopes still need a shared path for
 runtime snapshots and typed runtime certificates. Token calls inside
 nested control flow, typed token ports on runtime signatures and
 general permission storage remain open.
+
+### 2026-12-07, resource calls in nested runtime control flow
+
+Free runtime functions can call resource helpers and primitive Token
+operations in nested statement and binding positions. Elaboration keeps
+each call at its position in the lowered body. It restores branch-local
+result binders at joins and keeps proofs from closed source blocks out
+of implicit proof search. The ledger still checks ownership across
+continuing paths and at loop backedges.
+
+A primitive can use the most recent visible proof directly when its
+type matches the required proposition. The emitted Core still checks
+that proof against the resource witness. The source regression checks
+that this lookup cannot use a proof from a closed block.
