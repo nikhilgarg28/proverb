@@ -73,7 +73,7 @@ proposes, and how should the choices it leaves open be settled?
    - (3d) The closure form `Dyn<|S: Show| Box<S>>`. The argument is a function from types to types. The binder may also bind opaque logical parameters (`|a: AllocId|`) and possibly several names. It mirrors the closure form of unpacking (decision 3f).
    - (3e) A declared type with a hidden parameter, `dyn struct AnyShow<dyn S: Show> { .. }`. Under 3d this is not needed: `struct AnyShow(Dyn<|S: Show| Box<S>>)` is a nominal newtype, and `type` gives an alias.
    - (3f) Unpacking as a closure generic in a type, `d.unpack(|T, b: &Box<T>| ..)`, against the `using` form. The closure form needs closures generic in a type, which extends the existing closures generic in a logical value. The `using` form keeps `return`, `break` and `?`, and lets facts survive. To be explored by the owner.
-   - (3g) The name of the type former: `Dyn`, or `Any` paired with a static form (decision 9).
+   - (3g) The name of the type former. The owner prefers `Any` for this one and `Some` for the static form (decision 9), over `Dyn` and `Impl`: the names should say what the type means. Hiding static or dynamic dispatch is acceptable, as many types hide whether they live on the stack or the heap. Whether `Some` can be told apart from `Option::Some` cleanly, or which other pair to use, is open.
 
    The RFC text still uses `dyn<S: B> F` until this is decided. Blocks: the parser.
 
@@ -97,13 +97,25 @@ proposes, and how should the choices it leaves open be settled?
    for each extra trait. It means an upcast never builds a dictionary.
    Recommendation: per trait. Blocks the erasure work.
 
-8. **Downcasting.** Opt-in through the bound, with a compiler-derived trait `Typed` (a derived trait with one blanket implementation). A test of the hidden type against a given type returns a proof of type equality, which the program then uses to rewrite. It needs:
-   - a unique identity per type instance at run time, either the address of one symbol per instance deduplicated by the linker, or a structural descriptor. A hash is not enough, because a collision would yield a false proof;
-   - canonical identities for instances built at run time, tied to decision 2;
-   - a proposition for equality of runtime types, and transport of places along it;
-   - a trusted comparison primitive, recorded in the trust model.
+8. **Downcasting.** Proof-returning downcasting, in two parts, each its own RFC after this one.
+   - (8a) **Type-equality propositions:** `@(T == U)` over runtime types, and a zero-cost cast of a place, value, permission or proof along one. This is independent of trait values. Proof fields in enums then give GADTs (`enum Expr<T> { Int(i64, @(T == i64)), .. }`).
+   - (8b) **`Typed` and `same`.** `Typed` is a compiler-derived trait with one blanket implementation. `T::same::<U>() -> Option<@(T == U)>` compares runtime type identities and is the one trusted primitive. It is opt-in through the bound, which keeps generic code that does not ask for it parametric.
 
-   A narrower form is a built-in `downcast` on trait values that returns the concrete holder or gives back the trait value. Recommendation: a separate RFC after this one.
+   What the proofs give over a narrow `downcast`:
+   - conversion of everything that mentions `T`, such as a whole `Vec<T>` column, permissions and proofs;
+   - sound explicit specialization, folded away in release builds;
+   - facts kept across the test;
+   - a check made once and its proof reused;
+   - type maps without trusted code.
+
+   It needs at run time:
+   - one identity word per dictionary, never per value;
+   - identities that are truly unique: the address of a symbol deduplicated by the linker (one per type instance), or a structural descriptor. A hash is not enough, because a collision would give a false proof;
+   - canonical identities for instances built at run time, tied to decision 2.
+
+   Logical parameters are erased, so `same::<U>` first accepts only types `U` without logical parameters. A later form may bind the erased parameters existentially: `Option<Any<|k: Lifetime| @(T == Ref<k, u32>)>>`.
+
+   The owner chose proofs over a narrow downcast. Blocks nothing in RFC 0012.
 
 9. **A static counterpart.** A hidden type known to the compiler, one per declaration, with no dictionary. It covers results such as `fn counter(n: u32) -> Some<|S: Iterator<Item = u32>| S>` and makes it possible to return `move` closures (a deferred item). It uses the same binder notation and needs no `Indirect`. Its name pairs with 3g: `Any`/`Some` as in Swift (but `Some` is also `Option`'s constructor), or `Dyn` with `Impl` or `Opaque`. Recommendation: a separate RFC; choose 3d and 3g with it in mind.
 
@@ -158,3 +170,8 @@ Decisions 6 and 7 were added.
 - He asked for the body requirement to be made precise and open to user-defined holders (decision 10).
 - A comparison with Scala showed that `gen.dyn.pack.keys`, as revised after the review, tracked keys on values rather than in types. A key could then leave its block through a function signature. The owner approved the fix: a key or unpacked type the hidden type mentions must be mentioned by the trait value type.
 - He approved recording a static counterpart (decision 9) and proof-returning downcasting (decision 8) as later work. He asked whether `Any` should be the name.
+
+### 2026-12-06, later
+- The owner chose proof-returning downcasting (decision 8, now in two parts).
+- He prefers `Any` and `Some` as names (3g).
+- He asked whether the binder notation extends to other quantifiers, such as for-all and exists.
