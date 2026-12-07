@@ -730,6 +730,50 @@ fn runtime_snapshots_coexist_with_checked_resource_actions() {
 }
 
 #[test]
+fn token_operands_can_read_scalar_snapshots_at_the_call() {
+    use proverb_core::{Stmt, TokenStep};
+
+    let source = format!(
+        "use std::perm::Resource;\n{}",
+        include_str!("token-runtime.prvb")
+            .replace("invoke<Piece>(42)", "42")
+            .replace(
+                "fn invoke<R: ?Discard + Resource>(value: u32) -> u32 {",
+                "logic fn valid_at<R: ?Discard + Resource>(a: Snap<u32>, b: Snap<u32>, same: @(a === b)) -> @(R::valid(R::empty())) { R::valid_empty() }\n\
+                fn invoke<R: ?Discard + Resource>(value: u32, other: u32) -> u32 {",
+            )
+            .replace(
+                "Permission<R>::create(R::empty(), R::valid_empty())",
+                "Permission<R>::create(R::empty(), valid_at<R>(snap!(value), snap!((value)), _))",
+            ),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let invoke = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "invoke")
+        .expect("source runtime function");
+    let Some(Stmt::Block(body)) = &invoke.definition.body else {
+        panic!("missing runtime function body");
+    };
+    let [Stmt::TokenStep(snapshot), Stmt::TokenStep(create), ..] = body.as_slice() else {
+        panic!("missing resource call with its snapshot: {body:?}");
+    };
+    assert!(
+        matches!(snapshot.as_ref(), TokenStep::Snapshot(name, proverb_core::Ty::Int(32)) if name == "value")
+    );
+    assert!(matches!(create.as_ref(), TokenStep::Create(..)));
+
+    let different = source.replace("snap!((value))", "snap!(other)");
+    let (_, diagnostics) = elaborate(&different);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
     let free = include_str!("token-runtime.prvb");
     let (helpers, rest) = free

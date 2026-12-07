@@ -1128,6 +1128,28 @@ private def tokenPairCases : List Test := [
     accept := false, prog := tokenPairProgram .wrongConclusion }
 ]
 
+private def tokenSnapshotCases : List Test := Id.run do
+  let resource := tokenPairProgram .update
+  let flag := Place.loc "flag"
+  let observe := Stmt.tokenStep (.snapshot "flag" .bool)
+  let create value proof location token := Stmt.tokenStep (.create .bool value proof location token)
+  let first := create (.bound 0) (boolRefl (.bound 0)) "old location" "old"
+  let current := blk [.drop flag, .assign flag (.use (.bool true))]
+  let proof := Stmt.tokenStep (.validate "old" "old validity")
+  let test (name rule : String) (accept : Bool) (code : List Stmt) : Test :=
+    let body := blk ([.var "flag" .bool, .assign flag (.use (.bool false))] ++ code ++ [.ret (.nat 42) []])
+    {name, rule, accept, prog := { resource with fns := [{ name := "main", ret := u32, body := some body }] },
+      run := if accept then some (.returned "42") else none}
+  return [
+    test "a resource contribution can use a checked scalar snapshot" "perm.rules" true [observe, first],
+    test "an old snapshot still names its original contribution" "perm.rules" true
+      [observe, first, proof, current, observe, create (.bound 3) (.bound 1) "other location" "other"],
+    test "a proof for an old snapshot cannot prove a new read" "perm.rules" false
+      [observe, first, proof, current, observe, create (.bound 0) (.bound 1) "other location" "other"],
+    test "a resource snapshot cannot read a dropped local" "core.check.copy" false [.drop flag, observe, first],
+    test "a resource snapshot cannot change the type of its place" "core.check.step" false
+      [.tokenStep (.snapshot "flag" u32)]]
+
 def tokenFlowCases : List Test := Id.run do
   let resource := tokenStepProgram .accept
   let validity := proofApps "Eq.refl" [1] [resourceUnit,unitPiece]
@@ -1414,7 +1436,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

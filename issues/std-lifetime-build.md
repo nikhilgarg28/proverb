@@ -676,3 +676,18 @@ with `&self` checks in either form. A later use of its transferred token
 rejects at the method declaration. Rust and Lean check the emitted Core,
 and C, Cranelift and LLVM produce identical backend output with the ghost
 actions removed in development and release builds.
+
+### 2026-12-07, scalar snapshot operands at resource calls
+
+The compiler can use `snap!(x)` for a scalar local in a resource call's
+logical arguments, including inside a pure helper that constructs its
+proof argument. The resource ledger checks the action for an arbitrary
+snapshot of the local's exact type. The ordinary place checker verifies
+that the read is permitted at that point. Two uses of the same local
+inside one call share an observation. A later call gets its own
+observation, so evidence that depends on an earlier read cannot be
+silently retargeted to the later one.
+
+Reusing a named snapshot from an earlier statement, importing ordinary
+proof facts into the ledger, and exporting resource-produced proofs to
+the runtime proof checker remain open.

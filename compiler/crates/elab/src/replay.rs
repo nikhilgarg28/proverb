@@ -91,11 +91,15 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
         markers.relocate_locations(node, decl.index(), decl.end_index())?;
     }
     for site in &mut function.resource_sites {
-        let relative = site.source.checked_sub(node)?;
-        site.source = decl
-            .index()
-            .checked_add(relative)
-            .filter(|i| *i < decl.end_index())?;
+        for source in std::iter::once(&mut site.source)
+            .chain(site.snapshots.iter_mut().map(|capture| &mut capture.source))
+        {
+            let relative = source.checked_sub(node)?;
+            *source = decl
+                .index()
+                .checked_add(relative)
+                .filter(|i| *i < decl.end_index())?;
+        }
     }
     Some((typed, function))
 }

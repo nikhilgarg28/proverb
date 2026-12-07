@@ -688,6 +688,12 @@ impl<'a> State<'a> {
         let program = cx.program;
         let scope = cx.scope;
         match step {
+            TokenStep::Snapshot(_, ty) => {
+                // The ownership checker validates the read. Here, the
+                // continuation must hold for any snapshot of the exact type.
+                self.domains
+                    .push(crate::runtime_model::scalar_snapshot(ty)?);
+            }
             TokenStep::Create(carrier, value, validity, location, token) => {
                 self.declare(location)?;
                 self.declare(token)?;

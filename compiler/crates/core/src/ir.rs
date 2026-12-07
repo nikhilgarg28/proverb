@@ -220,6 +220,7 @@ pub enum ICaseInput {
 pub enum IStmt {
     UnpreparedInstance,
     Skip,
+    TokenSnapshot(Name, TyId),
     /// Optional frontend policy wrapper. Never produced from serialized core.
     SourceScope(u32, StmtId),
     SourceLocation(u32, StmtId),
@@ -622,10 +623,15 @@ impl<'p> Lower<'_, 'p> {
             }
             Stmt::TokenStep(step) => {
                 self.unchecked_token_steps |= !self.checked_token_steps;
-                if matches!(step.as_ref(), crate::TokenStep::Return(..)) {
-                    IStmt::Ret(IOperand::Unit, self.names(&[]))
-                } else {
-                    IStmt::Skip
+                match step.as_ref() {
+                    crate::TokenStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),
+                    crate::TokenStep::Snapshot(name, ty) => {
+                        let name = self.name(name);
+                        let (names, scope) = (self.names, &mut *self.scope);
+                        let ty = self.store.lower_ty(ty, &mut |s| scope.resolve(names, s));
+                        IStmt::TokenSnapshot(name, ty)
+                    }
+                    _ => IStmt::Skip,
                 }
             }
             Stmt::Take(k, p) => IStmt::Take(self.name(k), self.place(p)),

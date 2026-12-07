@@ -704,6 +704,7 @@ inductive RVal where
   deriving Repr, Inhabited
 
 inductive TokenStep where
+  | snapshot (name : String) (ty : Ty)
   | create (carrier : Ty) (value validity : ProofKernel.Term) (location token : String)
   | split (token : String) (left right : ProofKernel.Term) (first second : String)
   | join (first second token : String)
