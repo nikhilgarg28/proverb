@@ -2,7 +2,7 @@
 
 use proverb_syntax::Code;
 
-/// A macro that needs a part of RFC 0006 this compiler does not have yet.
+/// A macro that needs a part of RFC 0016 this compiler does not have yet.
 pub const NOT_YET: Code = Code(400);
 pub const NO_SUCH_MACRO: Code = Code(401);
 pub const BAD_ARGUMENTS: Code = Code(402);
@@ -34,6 +34,8 @@ pub const LITERAL: Code = Code(418);
 /// Macro code that does with a macro value what its rules forbid, found
 /// where the macro is declared.
 pub const MACRO_CODE: Code = Code(419);
+/// A macro named as one of the compiler's bang forms.
+pub const BANG_FORM_NAME: Code = Code(420);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -56,6 +58,7 @@ pub const ALL: &[Code] = &[
     ATTR,
     LITERAL,
     MACRO_CODE,
+    BANG_FORM_NAME,
     // INELIGIBLE needs a static or a `trusted` function in the macro's
     // code, which elaboration does not translate yet: no case reaches it
 ];

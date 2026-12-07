@@ -327,7 +327,7 @@ fn update_lock(args: &[String]) -> ExitCode {
 enum SourceStage {
     Resolve,
     /// Print each file whose text the uses of macros changed, as it reads
-    /// once they are expanded (RFC 0006).
+    /// once they are expanded (RFC 0016).
     Expand,
     Typecheck,
     Elaborate,

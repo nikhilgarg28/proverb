@@ -577,7 +577,7 @@ pub fn load(
         })
         .collect();
     // a frontend whose files macros expanded is not kept: its locations are
-    // in the expanded text, which a reuse would not have (RFC 0006)
+    // in the expanded text, which a reuse would not have (RFC 0016)
     let expanded = resolved.world.files.iter().any(|f| f.shown.is_some());
     if let (Some(key), Some(cache), false) = (frontend_key, &cache, expanded) {
         timings.measure("source-artifacts-write", || {

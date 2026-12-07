@@ -2,12 +2,12 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** the rules and examples of RFC 0006, and any build of macros
+- **Blocks:** the rules and examples of RFC 0016, and any build of macros
 - **Rules:** `gen.derive`, `gen.derive.shape`, `gen.derive.checked`, `logic.forms`, `overview.non-goals`
 
 ## Question
 
-[RFC 0006](../design/rfcs/0006-macros.md) proposes macros as functions the
+[RFC 0016](../design/rfcs/0016-macros.md) proposes macros as functions the
 compiler runs, with templates checked once. These are the choices it
 leaves to the owner. Each has a recommendation; none is decided.
 
@@ -190,7 +190,7 @@ the compiler would know an attribute, not a name in the list. It needs: a
 `&mut` subject that may add attributes, which the RFC does not allow yet;
 `require` on a class as well as a trait; and a decision on `!Discard`,
 which is written with `!` and is the absence of a class. No
-recommendation yet. Blocks nothing in RFC 0006; it would change
+recommendation yet. Blocks nothing in RFC 0016; it would change
 `types.class.derive`.
 
 ### M17. Macros and the package signature
@@ -383,7 +383,7 @@ dictionaries and a release build specializing cannot differ.
 
 ## Where
 
-[design/rfcs/0006-macros.md](../design/rfcs/0006-macros.md)
+[design/rfcs/0016-macros.md](../design/rfcs/0016-macros.md)
 
 ## Log
 
@@ -731,7 +731,7 @@ trait derivable. Against: it changes an accepted rule, and a generated
 implementation is checked per type where a `derive impl` is checked once
 (the body is one call, so the difference is small, but the proof that
 the type's contract follows from the shape's would have to be shown to
-carry over). Not decided; nothing in RFC 0006 depends on it.
+carry over). Not decided; nothing in RFC 0016 depends on it.
 
 ### 2026-12-03, owner's decisions on the derive link, `derive impl` and templates
 
@@ -752,7 +752,7 @@ carry over). Not decided; nothing in RFC 0006 depends on it.
 
 ### 2026-12-03, owner: retiring `derive impl` is build work for this RFC
 
-The owner said the build for RFC 0006 should clean up `derive impl` in
+The owner said the build for RFC 0016 should clean up `derive impl` in
 code and in examples and documents. The implementation guide now has
 that as part of step 2, with the places to change: the parser accepts
 the form in two places and treats it as a plain `impl`, nothing later in

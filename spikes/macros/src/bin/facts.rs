@@ -1,4 +1,4 @@
-//! Spike for RFC 0006, decision M19: do facts and path conditions crossing
+//! Spike for RFC 0016, decision M19: do facts and path conditions crossing
 //! between a template and its arguments leave anything for a definition
 //! check to reuse?
 //!

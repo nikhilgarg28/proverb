@@ -1,4 +1,4 @@
-# 28 fails, 21 not yet, 72 passes, 7 unparsed
+# 27 fails, 21 not yet, 73 passes, 7 unparsed
 passes    argument-names-template-local.reject
 passes    argument-returns.accept
 passes    argument-type.reject
@@ -42,7 +42,7 @@ not yet   exposed-var.accept
 unparsed  expr-source.accept
 passes    expr-structure.reject
 not yet   failed-use-adds-nothing.reject
-fails     field-of-other-type.reject
+passes    field-of-other-type.reject
 fails     forget-index.accept
 unparsed  forward-signature.accept
 fails     fragment-from-helper.accept

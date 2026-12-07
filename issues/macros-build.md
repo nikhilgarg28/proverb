@@ -6,7 +6,7 @@
 
 ## Goal
 
-Build [RFC 0006](../design/rfcs/0006-macros.md) in the order of its implementation guide. The owner authorized building it before the RFC is accepted; it is accepted, or changed, once the build shows how it works.
+Build [RFC 0016](../design/rfcs/0016-macros.md) in the order of its implementation guide. The owner authorized building it before the RFC is accepted; it is accepted, or changed, once the build shows how it works.
 
 ## Required behavior
 
@@ -306,3 +306,20 @@ Package cases: 72 pass, 21 not yet, 28 fail, 7 await syntax.
 - Newly passing: `argument-returns` and `pattern-argument`.
 - `derive-list` is now "not yet": `PartialEq`/`Eq` reach main's `std/cmp`, whose logical `gives` elaboration does not translate.
 - `field-of-other-type` is now "fails": it no longer stops at a "not yet". The program is accepted, because a placed `Field` is placed by its name and not as that member of its own type (`macro.value.identity`).
+
+### 2026-12-06, owner decisions: bang names, RFC number, member identity
+
+- **Bang names.** The owner: `name!` is for the compiler's bang forms or for macros.
+  - A use with a bang form's name (`proverb_syntax::BANG_FORMS`) is never read as a macro. The ones not built yet (`assert!`, `debug!` ..) stay unparsed, as on main.
+  - A `macro fn` with such a name is P0420.
+  - Any other `name!( .. )` is a macro use. With no such macro it is P0401, which now notes that the name is not a bang form either.
+  - `code-organization/bang-namespace.reject` now parses and expects P0401's message. Chapter 20's `builtin.syntax` still says no macro facility exists; the spec PR is to make the exception.
+- **RFC number.** The macros RFC is now 0016. Main has 0006 (code organization), and open PRs claim 0012–0015. References on this branch's lines and the `rfc` of each macro case follow; code organization's own references stay 0006. PR #61 still has the file as 0006.
+- **Member identity (`macro.value.identity`).**
+  - A struct's `Field` carries its struct (`ꞏowner`: package, file, name). Placed after `.`, it is a member by identity.
+  - `flatten` marks it, the template reads it as `Seg::Member`, and expansion records where each lands in the expanded text (`FileOut::members`, forwarded through rounds). Resolution turns the file into its id (`File::members`).
+  - The type checker checks a field access at such a place against the struct: P0240, "`x` is a field of `P`, not of `PView`".
+  - Not yet: a field placed in a struct literal (`S { $f: e }`) or a pattern, and a `Variant` placed as a constructor.
+- **Evaluator.** Main's newest cases bind a payload by reference in a place case. The evaluator runs a moved payload, and reports a payload by reference and a function that returns a place as outside its model.
+
+Package cases: 73 pass, 21 not yet, 27 fail, 7 await syntax (`field-of-other-type` now passes).

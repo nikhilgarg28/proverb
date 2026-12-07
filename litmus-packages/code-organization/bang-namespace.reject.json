@@ -11,9 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "unknown built-in form custom!"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+    "contains": "no macro named custom is declared in this package"
   }
 }

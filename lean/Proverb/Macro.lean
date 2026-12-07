@@ -1,5 +1,5 @@
 /-
-Macros (RFC 0006, `macro.use.expansion`): the meaning of a use, and the
+Macros (RFC 0016, `macro.use.expansion`): the meaning of a use, and the
 cheaper check the compiler makes in its place.
 
 A use of a macro means its expansion: the template's code with each

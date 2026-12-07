@@ -1,0 +1,18 @@
+== expanded app/main.prvb
+
+
+
+
+
+fn main() -> u32 { (traceꞏdef()) }
+
+fn traceꞏdef() -> u32 { (2u32) }
+== reported
+error[P0420]: `debug!` is a form of the compiler, not a macro
+ --> app/main.prvb:3:10
+  |
+3 | macro fn debug() -> Expr<u32> { `1u32` }
+  |          ^^^^^ a macro cannot take this name
+  |
+  = the bang forms of `builtin.syntax` are fixed syntax
+

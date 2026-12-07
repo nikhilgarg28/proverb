@@ -117,6 +117,23 @@ impl Parsed {
 /// The type of an expression, as a macro places it: `ꞏtypeof(e)`, a path
 /// type whose name only generated code can write, with the expression as
 /// its value argument. `e` is typed where it is placed and not evaluated.
+/// The names of the compiler's bang forms (`builtin.syntax`): fixed
+/// syntax, which neither a use nor a definition of a macro may take.
+pub const BANG_FORMS: &[&str] = &[
+    "snap",
+    "model",
+    "final",
+    "held",
+    "prove",
+    "unfold",
+    "cfg",
+    "debug",
+    "abort",
+    "assert",
+    "assert_eq",
+    "assume",
+];
+
 pub const TYPEOF: &str = "\u{A78F}typeof";
 
 /// The expression of a `ꞏtypeof(e)` type, if `n` is one.

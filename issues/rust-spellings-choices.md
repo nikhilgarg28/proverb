@@ -77,4 +77,4 @@ are in a chapter of their own until the rewrite.
 
 ### 2026-12-04, `derive impl` retired
 
-RFC 0006 retires the `derive impl` form this issue mentions: a derive macro, made a trait's by `derive X using m;`, does what it did. The parser now reports `derive impl` (P0017) with the derive macro to write; the macro build (`issues/macros-build.md`) has the details. The text above is history and is not rewritten.
+RFC 0016 retires the `derive impl` form this issue mentions: a derive macro, made a trait's by `derive X using m;`, does what it did. The parser now reports `derive impl` (P0017) with the derive macro to write; the macro build (`issues/macros-build.md`) has the details. The text above is history and is not rewritten.

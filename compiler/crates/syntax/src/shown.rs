@@ -1,5 +1,5 @@
 //! How code that macros generated is shown: in the words of the source the
-//! programmer wrote (RFC 0006, `design/diagnostics.md`).
+//! programmer wrote (RFC 0016, `design/diagnostics.md`).
 //!
 //! The compiler checks a file after its macro uses are expanded. Spans in
 //! its diagnostics are positions in the expanded text. A [`Shown`] carries

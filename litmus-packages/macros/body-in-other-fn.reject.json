@@ -4,7 +4,7 @@
     "macro.value.sig",
     "macro.template.scope"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn copied(f: Fn) -> Fn {\n    let s = f.sig.named(\"copy_\" + f.name);\n    `fn $s { $(f.body) }`\n}\n\n#[copied]\nfn twice(n: u32) -> u32 { n + n }\n"

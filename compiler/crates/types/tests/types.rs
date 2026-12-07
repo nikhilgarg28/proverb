@@ -81,8 +81,9 @@ fn packages_check_as_recorded() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     for code in codes::ALL {
         // only a macro run in the compile-time evaluator places the type of
-        // an expression; `proverb-macros`' `tests/ui` has its case
-        if *code == codes::TYPEOF_OUTSIDE {
+        // an expression or a field by identity; `proverb-macros`' `tests/ui`
+        // has their cases
+        if *code == codes::TYPEOF_OUTSIDE || *code == codes::OTHER_MEMBER {
             continue;
         }
         assert!(seen.contains(code), "no case in tests/ui produces {code}");

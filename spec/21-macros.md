@@ -1,6 +1,6 @@
 # 19. Macros (proposed)
 
-These rules are proposed by [RFC 0006](../design/rfcs/0006-macros.md). They are
+These rules are proposed by [RFC 0016](../design/rfcs/0016-macros.md). They are
 not accepted or implemented. The design, its evidence and an order of work are
 in that RFC.
 

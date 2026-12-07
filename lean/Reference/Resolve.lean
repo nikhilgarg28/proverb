@@ -107,7 +107,7 @@ structure World where
   items : Array Item
   std : Option Nat
   planned : Array (String × String)
-  /-- the names of the macros of the packages (RFC 0006): such a name used
+  /-- the names of the macros of the packages (RFC 0016): such a name used
   as a value is `P0403`, not `P0100` -/
   macros : Array String := #[]
   deriving Inhabited
@@ -250,7 +250,7 @@ def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   -- a macro's definition check is reached by the macro's uses anywhere in
   -- its package, whatever its visibility: what its template names is judged
-  -- where the macro is declared (RFC 0006)
+  -- where the macro is declared (RFC 0016)
   if it.name.endsWith "\uA78Fdef" then w.modules[it.module]!.pkg == w.modules[fm]!.pkg else
   match it.vis with
   | .file => it.file == file

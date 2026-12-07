@@ -1,0 +1,43 @@
+== expanded app/main.prvb
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct P { x: u32 }
+struct Other { x: u32 }impl Other { fn read(o: &Other) -> &u32 { &o.x } }
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct Q { x: u32 }
+struct Mine { y: u32 }impl Mine { fn read(p: &Qꞏd849243) -> &u32 { &p.x } }
+
+use app::Q as Qꞏd849243;
+== reported
+error[P0240]: `x` is a field of `P`, not of `Other`
+  --> app/main.prvb:13:1
+   |
+13 | #[reads]
+   | ^^^^^^^^ a field of `P`
+   |
+   = this is in the code that `reads!` generates for this use
+   = a field a macro places as a member is that member of its own struct, not a name looked up again
+

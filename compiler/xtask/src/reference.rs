@@ -739,7 +739,7 @@ fn compare_target(
         .map(|c| proverb_comptime::resolve(c.packages.clone()))
         .collect();
     // the reference reads what the compiler's resolution read: each file
-    // after the uses of macros in it are expanded (RFC 0006), and the names
+    // after the uses of macros in it are expanded (RFC 0016), and the names
     // of the macros
     let macros: Vec<Vec<String>> = cases.iter().map(macro_names).collect();
     let cases: Vec<Case> = cases

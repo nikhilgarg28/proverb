@@ -5,7 +5,7 @@
     "macro.template.fragment",
     "macro.derive"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\ntrait Same { fn same(&self, other: &Self) -> bool; }\nimpl Same for u32 { fn same(&self, other: &Self) -> bool { *self == *other } }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let mut body: Stmts = ``;\n    for f in s.fields {\n        f.ty.require(Same);\n        body += `if !$me.$f.same(&$other.$f) { return false; }`;\n    }\n    `impl Same for S { fn same(&$me, $other: &Self) -> bool { $body true } }`\n}\n\nderive Same using same;\n\n#[derive(Same)]\nstruct P { x: u32, y: u32 }\n\nfn f(a: &P, b: &P) -> bool { a.same(b) }\n"

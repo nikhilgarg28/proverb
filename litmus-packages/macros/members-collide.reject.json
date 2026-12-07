@@ -3,7 +3,7 @@
   "spec": [
     "macro.collision"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn accessors<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields { gs += `fn $(\"with_\" + f.name)(&self) {}`; }\n    for f in s.fields { gs += `fn $(\"with_a_\" + f.name)(&self) {}`; }\n    `impl S { $gs }`\n}\n\n#[accessors]\nstruct P { a_b: u32, b: u32 }\n"

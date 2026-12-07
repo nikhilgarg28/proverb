@@ -31,7 +31,7 @@ Each need is met separately:
 | Generic code | Traits |
 
 Generating code from computation, and checking a format string against its
-arguments, are the subject of [RFC 0006](rfcs/0006-macros.md), a draft.
+arguments, are the subject of [RFC 0016](rfcs/0016-macros.md), a draft.
 
 ## Constants
 

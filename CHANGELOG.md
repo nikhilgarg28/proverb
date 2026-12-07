@@ -30,7 +30,7 @@ only the current rules; the history lives here.
 - The owner accepted the RFC on PR #57 for implementation on PR #72.
   Portable package and build-task protocols remain separate decisions.
 
-### Macros are no longer ruled out ([RFC 0006](design/rfcs/0006-macros.md), a draft)
+### Macros are no longer ruled out ([RFC 0016](design/rfcs/0016-macros.md), a draft)
 
 The owner asked for the statements that the language has no macros to be
 removed while a design for them is tested. Proposed rules for macros

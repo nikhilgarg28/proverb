@@ -51,6 +51,9 @@ pub enum Hole {
     /// a name: an identifier where a name is expected, and a string
     /// literal where an expression is (`macro.template.splice`)
     Name(String),
+    /// a field placed as a member, `e.$f`: that field of its own struct,
+    /// named by its package, file and name (`macro.value.identity`)
+    Member(String, String),
 }
 
 /// An argument of a use, as the macro's function receives it.
@@ -1144,7 +1147,7 @@ fn prelude(most: usize) -> String {
          #[derive(Copy)]\npub(mod) struct Attrs {{ {GENERATED}h: u64 }}\n"
     ));
     s.push_str(
-        "#[derive(Copy)] pub(mod) struct Field<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
+        "#[derive(Copy)] pub(mod) struct Field<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs, pub(mod) \u{A78F}owner: str }\n\
          #[derive(Copy)] pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}of: str }\n\
          #[derive(Copy)] pub(mod) struct Binding { pub(mod) pat: Pat<\u{A78F}Any>, pub(mod) fields: ConstArray<Expr<\u{A78F}Any>> }\n\
          impl<S> Variant<S> { pub(mod) fn bind(&self) -> Binding { loop {} } }\n\
@@ -1201,7 +1204,7 @@ pub fn flatten(
     params: &[String],
     package: &CodePackage,
     category: Category,
-) -> Result<(String, Vec<(String, String)>), String> {
+) -> Result<Flat, String> {
     // each variable is placed where a template declaring it reaches
     let mut declared = std::collections::HashSet::new();
     binders(code, package, &mut declared);
@@ -1209,10 +1212,48 @@ pub fn flatten(
     let mut text = String::new();
     let mut vars: Vec<(String, String)> = Vec::new();
     let mut names = Vec::new();
+    let mut members = Vec::new();
     write(
-        code, params, package, &mut text, &mut vars, &mut names, true,
+        code,
+        params,
+        package,
+        &mut text,
+        &mut vars,
+        &mut names,
+        &mut members,
+        true,
     )?;
-    Ok((place_names(&text, &names, category), vars))
+    Ok(Flat {
+        text: place_names(&text, &names, category),
+        vars,
+        members,
+    })
+}
+
+/// What `flatten` gives.
+pub struct Flat {
+    /// the template's text, with `$p` for the argument of parameter `p`,
+    /// `$ꞏv<k>` for a variable and `member_mark` for each member placed
+    pub text: String,
+    /// the variables, each with the name it was made with
+    pub vars: Vec<(String, String)>,
+    /// each member placed: its name and its struct
+    pub members: Vec<(String, String)>,
+}
+
+/// How a member placed by identity is written in a flattened template:
+/// an identifier, its name and the member's index.
+pub fn member_mark(name: &str, k: usize) -> String {
+    format!("{name}{GENERATED}m{k}")
+}
+
+/// The text with each member's mark replaced by its name.
+pub fn unmark(text: &str, members: &[(String, String)]) -> String {
+    let mut t = text.to_string();
+    for (k, (n, _)) in members.iter().enumerate().rev() {
+        t = t.replace(&member_mark(n, k), n);
+    }
+    t
 }
 
 /// The variables a template declares: those placed where a variable is
@@ -1365,6 +1406,7 @@ fn place_names(text: &str, names: &[String], category: Category) -> String {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write(
     code: &Code,
     m: &[String],
@@ -1372,6 +1414,7 @@ fn write(
     text: &mut String,
     vars: &mut Vec<(String, String)>,
     names: &mut Vec<String>,
+    members: &mut Vec<(String, String)>,
     outer: bool,
 ) -> Result<(), String> {
     match code {
@@ -1382,7 +1425,7 @@ fn write(
         }
         Code::Seq(parts) => {
             for c in parts {
-                write(c, m, package, text, vars, names, outer)?;
+                write(c, m, package, text, vars, names, members, outer)?;
             }
         }
         Code::Named(name) => text.push_str(name),
@@ -1425,11 +1468,15 @@ fn write(
             for (k, piece) in t.pieces.iter().enumerate() {
                 text.push_str(piece);
                 match holes.get(k) {
-                    Some(Hole::Code(c)) => write(c, m, package, text, vars, names, false)?,
+                    Some(Hole::Code(c)) => write(c, m, package, text, vars, names, members, false)?,
                     Some(Hole::Lit(l)) => text.push_str(l),
                     Some(Hole::Name(n)) => {
                         text.push_str(&format!("{GENERATED}n{}{GENERATED}", names.len()));
                         names.push(n.clone());
+                    }
+                    Some(Hole::Member(n, owner)) => {
+                        text.push_str(&member_mark(n, members.len()));
+                        members.push((n.clone(), owner.clone()));
                     }
                     None => {}
                 }

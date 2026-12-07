@@ -4,7 +4,7 @@
     "macro.use.subject-mut",
     "macro.use.expansion"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn zero(f: &mut Fn) { f.body = `false`; }\n\n#[zero]\nfn one() -> u32 { 1u32 }\n"

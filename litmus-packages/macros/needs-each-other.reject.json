@@ -3,7 +3,7 @@
   "spec": [
     "macro.ready"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn first<S>(s: Struct<S>) -> Struct {\n    let probe: BSecond = BSecond {};\n    `struct $(s.name + \"First\") {}`\n}\n\nmacro fn second<S>(s: Struct<S>) -> Struct {\n    let probe: AFirst = AFirst {};\n    `struct $(s.name + \"Second\") {}`\n}\n\n#[first]\nstruct A {}\n\n#[second]\nstruct B {}\n"

@@ -3,7 +3,7 @@
   "spec": [
     "macro.use.expansion"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\n#[derive(!Discard)]\nstruct Token { id: u32 }\n\nfn spend(t: Token) -> u32 { let Token { id } = t; id }\n\nmacro fn hold(first: Expr<Token>, second: Expr<()>) -> Expr<u32> {\n    let saved: Var<Token> = Var::new(\"saved\");\n    `{ let $saved = $first; $second; spend($saved) }`\n}\n\nfn f(t: Token) -> u32 { hold!(t, { spend(t); }) }\n"

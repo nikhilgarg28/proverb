@@ -1,7 +1,7 @@
 {
   "question": "Does `#[derive(..)]` on a struct ask for implementations of the traits it names?",
   "spec": ["gen.derive"],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "#[derive(Model, PartialEq, Eq, Clone)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Point { x: u32, y: u32 }\n"

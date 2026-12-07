@@ -1,6 +1,6 @@
 //! What a `macro fn` declares, read and checked once where it is declared.
 //!
-//! This step of RFC 0006 runs a macro whose body is `let`s of variables
+//! This step of RFC 0016 runs a macro whose body is `let`s of variables
 //! (`Var::new`, `Var::exposed`, `Var::receiver`) and of templates, ending in
 //! a template or the name of one, and whose parameters are code
 //! (`Expr<T>`, `Pat<T>`, `Type<T>`, `Prop`) or literals (`str`, `bool`, an
@@ -75,6 +75,9 @@ pub enum Seg {
     /// a declaration named where the macro is declared, by its full path;
     /// a use imports it into its file under a name of its own
     Item(String),
+    /// a field placed as a member: its name, and its struct by package,
+    /// file and name (`macro.value.identity`)
+    Member(String, String),
 }
 
 #[derive(Clone, Debug)]
@@ -295,7 +298,7 @@ fn not_yet(span: Span, name: &str, what: &str) -> Diagnostic {
         span,
         "not yet built",
     )
-    .note("RFC 0006 is being built in steps; see `proverb explain P0400` for the macros this compiler runs")
+    .note("RFC 0016 is being built in steps; see `proverb explain P0400` for the macros this compiler runs")
 }
 
 /// The first child that is a node, after the `:` of a parameter or a `let`.
@@ -1144,6 +1147,7 @@ pub fn code_template(
     params: &[Param],
     text: &str,
     vars: &[(String, String)],
+    members: &[(String, String)],
     span: Span,
 ) -> Result<Macro, Vec<Diagnostic>> {
     let mut r = Reader {
@@ -1169,7 +1173,9 @@ pub fn code_template(
     for (v, _) in vars {
         known.insert(v.clone(), None);
     }
-    let t = r.template_text(text, span.start, span, m.result, &known);
+    let t = r
+        .template_text(text, span.start, span, m.result, &known)
+        .map(|t| with_members(t, members));
     match t {
         Some(t) if r.diags.is_empty() => Ok(Macro {
             name: m.name.clone(),
@@ -1189,6 +1195,53 @@ pub fn code_template(
         }),
         _ => Err(r.diags),
     }
+}
+
+/// A template with each member's mark (`code::member_mark`) read as that
+/// member.
+fn with_members(t: Template, members: &[(String, String)]) -> Template {
+    if members.is_empty() {
+        return t;
+    }
+    let mut segs = Vec::new();
+    for seg in t.segs {
+        let Seg::Text(mut s) = seg else {
+            segs.push(seg);
+            continue;
+        };
+        loop {
+            let found = members.iter().enumerate().find_map(|(k, (n, o))| {
+                let mark = crate::code::member_mark(n, k);
+                let mut from = 0;
+                // the mark is a whole identifier
+                while let Some(at) = s[from..].find(&mark).map(|a| a + from) {
+                    let end = at + mark.len();
+                    let ident = |c: char| c.is_alphanumeric() || c == '_';
+                    let whole = !s[..at].chars().next_back().is_some_and(ident)
+                        && !s[end..].chars().next().is_some_and(ident);
+                    if whole {
+                        return Some((at, end, n.clone(), o.clone()));
+                    }
+                    from = end;
+                }
+                None
+            });
+            let Some((at, end, n, o)) = found else {
+                break;
+            };
+            let rest = s.split_off(end);
+            s.truncate(at);
+            if !s.is_empty() {
+                segs.push(Seg::Text(std::mem::take(&mut s)));
+            }
+            segs.push(Seg::Member(n, o));
+            s = rest;
+        }
+        if !s.is_empty() {
+            segs.push(Seg::Text(s));
+        }
+    }
+    Template { segs, span: t.span }
 }
 
 /// The splices of a template's text: where each starts and ends, and what

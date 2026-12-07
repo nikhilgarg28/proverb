@@ -1,4 +1,4 @@
-//! Spike for RFC 0006, decision M17: can macros be used in the crate that
+//! Spike for RFC 0016, decision M17: can macros be used in the crate that
 //! defines them, with names computed before types, without fixing an order
 //! of items, and with edits rechecking only what they affect?
 //!

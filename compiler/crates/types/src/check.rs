@@ -3848,6 +3848,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Whether a declaration with this visibility, in this file, can be
     /// used here.
+    /// Whether a field a macro placed here as a member, by identity, is a
+    /// member of the struct `id` (`macro.value.identity`); if not, says so.
+    /// A name placed or written in any other way is looked up as written.
+    fn own_member(&mut self, name: Node<'r>, id: ItemId, shown: &str) -> bool {
+        let w = &self.cx.reader.resolved.world;
+        let Some((_, owner)) = w
+            .file(self.file)
+            .members
+            .iter()
+            .find(|(s, _)| *s == name.span())
+        else {
+            return true;
+        };
+        let adt = &self.cx.sigs.adts[&id];
+        if *owner == format!("{}::{}", adt.file.0, adt.name) {
+            return true;
+        }
+        let of = owner.rsplit("::").next().unwrap_or(owner);
+        let field = name.text(self.text);
+        self.report(
+            Diagnostic::new(
+                codes::OTHER_MEMBER,
+                format!("`{field}` is a field of `{of}`, not of `{shown}`"),
+                name.span(),
+                format!("a field of `{of}`"),
+            )
+            .note("a field a macro places as a member is that member of its own struct, not a name looked up again"),
+        );
+        false
+    }
+
     fn visible(&self, vis: Vis, file: FileId) -> bool {
         let w = &self.cx.reader.resolved.world;
         w.visibility_permits(vis, file, self.file)
@@ -3905,6 +3936,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let shown = self.show(bty);
         match self.kind(bty) {
             Kind::Adt(id, l) => {
+                if !self.own_member(name_tok, id, &shown) {
+                    return self.error_ty();
+                }
                 let adt = &self.cx.sigs.adts[&id];
                 if adt.kind != AdtKind::Struct {
                     self.report(

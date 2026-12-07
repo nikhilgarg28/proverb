@@ -37,7 +37,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   ends on the line it starts on. Characters: `'x'`, `b'x'`.
 - A template is one token: from a backtick to the backtick that closes it.
   Inside `$( .. )` the text is ordinary code again, where strings,
-  comments and templates of its own may stand. Templates are RFC 0006's;
+  comments and templates of its own may stand. Templates are RFC 0016's;
   what is inside one is read when its macro is.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an

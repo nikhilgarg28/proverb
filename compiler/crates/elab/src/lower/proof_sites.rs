@@ -149,7 +149,7 @@ impl Markers {
     }
 
     /// Take the markers out of code moved away from the body, as the
-    /// arguments of a macro use are (RFC 0006): the code is placed again
+    /// arguments of a macro use are (RFC 0016): the code is placed again
     /// later, and its scopes, if any, are those of its new place.
     pub fn forget(&mut self, stmt: &mut Stmt) {
         match stmt {

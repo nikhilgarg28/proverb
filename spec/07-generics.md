@@ -1,7 +1,7 @@
 # 7. Generics and traits
 
 The Deriving section contains two proposed revisions from
-[RFC 0006](../design/rfcs/0006-macros.md), which retires `derive impl`.
+[RFC 0016](../design/rfcs/0016-macros.md), which retires `derive impl`.
 Their accepted predecessors remain on the base branch until owner
 acceptance.
 

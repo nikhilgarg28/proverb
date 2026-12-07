@@ -166,7 +166,12 @@ pub fn resolve_parsed_with(
     let started = std::time::Instant::now();
     let expanded = expand(&mut sources, &mut parsed, runner);
     let expansion_time = started.elapsed();
-    resolve_world(World::new(sources, parsed), threads, expanded, expansion_time)
+    resolve_world(
+        World::new(sources, parsed),
+        threads,
+        expanded,
+        expansion_time,
+    )
 }
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
@@ -228,6 +233,7 @@ fn resolve_world(
         match e {
             Some((out, names)) => {
                 file.shown = Some(out.shown);
+                file.members = out.members;
                 failed.push(out.failed);
                 expansion_diags.push(out.diags);
                 macros.push(names);
@@ -297,7 +303,7 @@ fn resolve_world(
 }
 
 /// Expand the uses of macros in every package but the standard library's
-/// (RFC 0006). The sources and parses of the files whose text changed are
+/// (RFC 0016). The sources and parses of the files whose text changed are
 /// replaced by the expanded ones; for each file, what expansion gave and the
 /// names of its package's macros.
 fn expand(
@@ -321,9 +327,24 @@ fn expand(
             .map(|((path, text), parsed)| proverb_macros::FileIn { path, text, parsed })
             .collect();
         let expanded = proverb_macros::expand_package_with(&p.name, &files, runner);
+        // a member's struct, named by its package and file, by the file's
+        // id instead (`File::members`)
+        let ids: std::collections::HashMap<String, usize> = p
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, (path, _))| (format!("{}/{path}", p.name), at + i))
+            .collect();
         for (i, f) in expanded.files.into_iter().enumerate() {
             match f {
                 Some(mut f) => {
+                    for (_, owner) in &mut f.members {
+                        if let Some((file, name)) = owner.rsplit_once("::")
+                            && let Some(id) = ids.get(file)
+                        {
+                            *owner = format!("{id}::{name}");
+                        }
+                    }
                     p.files[i].1 = std::mem::take(&mut f.text);
                     parsed[at + i] = std::mem::replace(&mut f.parsed, proverb_syntax::parse(""));
                     out.push(Some((f, expanded.macros.clone())));

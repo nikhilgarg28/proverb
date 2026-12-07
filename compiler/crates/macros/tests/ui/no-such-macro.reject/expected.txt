@@ -7,5 +7,6 @@ error[P0401]: no macro named `missing` is declared in this package
 1 | fn f() -> u32 { missing!(1u32) }
   |                 ^^^^^^^^^^^^^^ not a macro
   |
+  = `missing!` is not one of the compiler's bang forms either
   = a macro is used in the package that declares it; uses from other packages are not built yet
 

@@ -588,9 +588,14 @@ impl P<'_> {
         Some(self.close(m, kind))
     }
 
-    /// Whether `name!(` starts here: a use of a macro (RFC 0006).
+    /// Whether `name!(` starts here: a use of a macro (RFC 0016). The names of
+    /// the compiler's bang forms are not macros.
     pub(crate) fn at_macro_call(&self) -> bool {
-        self.at(Ident) && self.nth(1) == Bang && self.nth(2) == LParen && self.joint(0)
+        self.at(Ident)
+            && self.nth(1) == Bang
+            && self.nth(2) == LParen
+            && self.joint(0)
+            && !crate::BANG_FORMS.contains(&self.text_of(0))
     }
 
     /// `name!( args )`, inside the node the caller opened. The arguments are

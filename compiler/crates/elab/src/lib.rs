@@ -940,7 +940,7 @@ fn run(
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
     // the definition checks of macros, as core, and each function's uses
-    // (RFC 0006): placed by `inline` below
+    // (RFC 0016): placed by `inline` below
     let mut defs: HashMap<String, (proverb_core::FnDecl, Vec<inline::Use>)> = HashMap::default();
     let mut def_at: HashMap<String, (FileId, proverb_syntax::Span)> = HashMap::default();
     let mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)> = HashMap::default();
@@ -1533,7 +1533,7 @@ fn run(
         }
     }
     // the uses of macros, placed in the functions as their source fact
-    // scopes left them (RFC 0006)
+    // scopes left them (RFC 0016)
     place_macro_uses(&mut program, defs, def_at, def_failed, fn_uses, &mut diags);
     diags.sort_by_key(|(f, d)| (f.0, d.primary.span.start));
     let sources = names

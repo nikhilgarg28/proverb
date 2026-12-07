@@ -1,6 +1,6 @@
 # Macros: can a template be checked once?
 
-A spike for [RFC 0006](../../design/rfcs/0006-macros.md). Run it with
+A spike for [RFC 0016](../../design/rfcs/0016-macros.md). Run it with
 `cargo test --release` and `cargo run --release` in this directory;
 `cargo run --release -- sweep` runs the larger search.
 

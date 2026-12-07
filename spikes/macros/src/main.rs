@@ -1,4 +1,4 @@
-//! Spike for RFC 0006 (macros). See README.md for the questions and answers.
+//! Spike for RFC 0016 (macros). See README.md for the questions and answers.
 //! A toy object language, macro templates over it, a definition-time check
 //! on one representative, and tests that compare that check with checking
 //! every expansion directly.

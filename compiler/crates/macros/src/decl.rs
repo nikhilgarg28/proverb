@@ -22,6 +22,9 @@ pub struct Decl {
     pub sig: Option<Sig>,
     /// its type parameters, each name and where it is written
     pub generics: Vec<(String, Span)>,
+    /// who it is, for a member placed by identity (`macro.value.identity`):
+    /// its package, file and name, or empty where that is not known
+    pub owner: String,
 }
 
 /// A function's signature (`macro.value.sig`), as written.
@@ -114,6 +117,7 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
         span: item.span(),
         sig: None,
         generics: generics(item, text),
+        owner: String::new(),
     })
 }
 
@@ -192,6 +196,7 @@ fn function(item: Node, text: &str) -> Option<Decl> {
             args: args.join(", "),
             body: body.map(|b| b.span()),
         }),
+        owner: String::new(),
     })
 }
 

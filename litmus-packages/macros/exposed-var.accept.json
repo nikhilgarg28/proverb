@@ -3,7 +3,7 @@
   "spec": [
     "macro.value.var"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn each<T>(x: str, xs: Expr<Vec<T>>, body: Expr<()>) -> Expr<()> {\n    let item: Var<T> = Var::exposed(x);\n    `for $item in $xs { $body }`\n}\n\nfn f(nums: Vec<u32>) -> u32 {\n    let mut total = 0u32;\n    each!(\"n\", nums, { total = total + n; });\n    total\n}\n"

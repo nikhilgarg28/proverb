@@ -3,7 +3,7 @@ name = "proverb-macros"
 version = "0.0.0"
 edition.workspace = true
 publish.workspace = true
-description = "The expansion of macro uses (RFC 0006), before names are resolved"
+description = "The expansion of macro uses (RFC 0016), before names are resolved"
 
 [dependencies]
 proverb-syntax = { path = "../syntax" }

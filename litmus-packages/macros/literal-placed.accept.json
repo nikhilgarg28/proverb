@@ -5,7 +5,7 @@
     "macro.template.splice",
     "macro.use.options"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\n#[derive(Copy, Literal)]\nstruct Limits { lo: u32, hi: u32 }\n\nmacro fn limits<S>(s: Struct<S>, l: Limits) -> Impl<S> { `impl S { fn limits() -> Limits { $l } }` }\n\n#[limits(lo = 1u32, hi = 9u32)]\nstruct P { x: u32 }\n\nfn f() -> Limits { P::limits() }\n"

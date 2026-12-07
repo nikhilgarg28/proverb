@@ -1,0 +1,28 @@
+use macros::{Struct, Items};
+
+macro fn reads<S>(s: Struct<S>) -> Struct {
+    let mut b: Struct = `struct Other { x: u32 }`;
+    let mut items: Items = ``;
+    for f in s.fields {
+        items += `fn read(o: &Other) -> &u32 { &o.$f }`;
+    }
+    b.add_impl(`impl Other { $items }`);
+    b
+}
+
+#[reads]
+struct P { x: u32 }
+
+
+macro fn reads_own<S>(s: Struct<S>) -> Struct {
+    let mut b: Struct = `struct Mine { y: u32 }`;
+    let mut items: Items = ``;
+    for f in s.fields {
+        items += `fn read(p: &$(s.ty)) -> &u32 { &p.$f }`;
+    }
+    b.add_impl(`impl Mine { $items }`);
+    b
+}
+
+#[reads_own]
+struct Q { x: u32 }

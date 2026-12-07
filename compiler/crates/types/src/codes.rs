@@ -37,6 +37,9 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// The type of an expression (`ꞏtypeof(e)`) placed outside the function
 /// whose expression it is.
 pub const TYPEOF_OUTSIDE: Code = Code(239);
+/// A field a macro placed as a member of a value of another type
+/// (`macro.value.identity`).
+pub const OTHER_MEMBER: Code = Code(240);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -69,4 +72,5 @@ pub const ALL: &[Code] = &[
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
     TYPEOF_OUTSIDE,
+    OTHER_MEMBER,
 ];

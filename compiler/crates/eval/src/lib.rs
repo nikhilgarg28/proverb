@@ -958,15 +958,30 @@ impl<'p, 'h> Machine<'p, 'h> {
                 Val::Bool(false) => self.exec(b),
                 _ => stuck("branch on a value that is not a bool"),
             },
-            Stmt::CasePlace(_, p, arms) => {
+            Stmt::CasePlace(access, p, arms) => {
                 let v = self.read(p)?;
-                self.case(v, arms)
+                let binds = match &v {
+                    Val::Enum(tag, _) => arms
+                        .iter()
+                        .find(|a| a.variant == *tag)
+                        .is_some_and(|a| !a.binds.is_empty()),
+                    _ => false,
+                };
+                match access {
+                    _ if !binds => self.case(v, arms),
+                    // the payload moves out; the place is left empty
+                    proverb_core::CaseAccess::MoveBound => {
+                        self.write(p, Val::Empty)?;
+                        self.case(v, arms)
+                    }
+                    _ => stuck("outside this model: a payload bound by reference"),
+                }
             }
             Stmt::CaseE(o, arms) => {
                 let v = self.operand(o)?;
                 self.case(v, arms)
             }
-            Stmt::ReturnPlace(p, _) => Ok(Sig::Ret(self.read(p)?)),
+            Stmt::ReturnPlace(..) => stuck("outside this model: a function that returns a place"),
             Stmt::EliminateFalse => stuck("a branch the proofs say is not reached"),
             Stmt::HoldCallInstance(..) | Stmt::EnterInstance(..) => {
                 stuck("outside this model: a generic accessor or scope")

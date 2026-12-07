@@ -39,7 +39,7 @@ predate numbered RFCs without changing their status.
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
-| [21-macros](21-macros.md) | Proposed macros: functions the compiler runs, and templates (RFC 0006) |
+| [21-macros](21-macros.md) | Proposed macros: functions the compiler runs, and templates (RFC 0016) |
 
 ## Conventions
 

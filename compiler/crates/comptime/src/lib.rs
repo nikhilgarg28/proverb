@@ -390,6 +390,9 @@ const MISUSE: &str = "\u{A78F}misuse ";
 const ANY: &str = "\u{A78F}Any";
 const STR: &str = "\u{A78F}Str";
 const OF: &str = "\u{A78F}of";
+/// A field's struct (`macro.value.identity`): its package, file and name,
+/// or empty
+const OWNER: &str = "\u{A78F}owner";
 
 impl Values {
     fn push(&mut self, e: Entry) -> Val {
@@ -462,7 +465,7 @@ impl Values {
             .parts
             .iter()
             .map(|p| {
-                let v = self.part(p, d.kind == "Enum");
+                let v = self.part(p, d.kind == "Enum", Some(&d.owner));
                 // a variant knows its enum, to be bound (`Variant::bind`)
                 match v {
                     Val::Struct(mut fs) if d.kind == "Enum" => {
@@ -505,7 +508,8 @@ impl Values {
     fn generated(&mut self, code: Code) -> Result<Val, String> {
         let package = self.package.clone().ok_or("no code package")?;
         let params: Vec<String> = (0..64).map(|i| format!("{GENERATED}a{i}")).collect();
-        let (text, _) = proverb_macros::code::flatten(&code, &params, &package, Category::Item)?;
+        let flat = proverb_macros::code::flatten(&code, &params, &package, Category::Item)?;
+        let text = proverb_macros::code::unmark(&flat.text, &flat.members);
         let parsed = proverb_syntax::parse(&text);
         let d = parsed
             .tree
@@ -538,7 +542,7 @@ impl Values {
     fn function(&mut self, d: &Decl, sig: &proverb_macros::decl::Sig) -> Val {
         let name = self.push(Entry::Name(d.name.clone()));
         let attrs = self.attrs(&d.attrs);
-        let params: Vec<Val> = d.parts.iter().map(|p| self.part(p, false)).collect();
+        let params: Vec<Val> = d.parts.iter().map(|p| self.part(p, false, None)).collect();
         let params = self.push(Entry::Array(params));
         let s = self.push(Entry::Sig(
             d.name.clone(),
@@ -558,11 +562,18 @@ impl Values {
         ])
     }
 
-    fn part(&mut self, p: &Part, variant: bool) -> Val {
+    /// A field, variant or parameter. A field has an `owner`: its struct, or
+    /// empty for a variant's.
+    fn part(&mut self, p: &Part, variant: bool, owner: Option<&str>) -> Val {
         let name = self.push(Entry::Name(p.name.clone()));
         let attrs = self.attrs(&p.attrs);
         if variant {
-            let fields: Vec<Val> = p.parts.iter().map(|f| self.part(f, false)).collect();
+            // a variant's fields are no struct's
+            let fields: Vec<Val> = p
+                .parts
+                .iter()
+                .map(|f| self.part(f, false, Some("")))
+                .collect();
             let fields = self.push(Entry::Array(fields));
             Val::Struct(vec![
                 ("name".into(), name),
@@ -571,17 +582,45 @@ impl Values {
             ])
         } else {
             let ty = self.push(Entry::Type(p.ty.clone(), Some(p.ty_span)));
-            Val::Struct(vec![
+            let mut fs = vec![
                 ("name".into(), name),
                 ("ty".into(), ty),
                 ("attrs".into(), attrs),
-            ])
+            ];
+            if let Some(owner) = owner {
+                fs.push((OWNER.into(), self.push(Entry::Text(owner.to_string()))));
+            }
+            Val::Struct(fs)
         }
     }
 
     fn attrs(&mut self, a: &[proverb_macros::decl::Attr]) -> Val {
         let list = a.iter().map(|a| (a.ty.clone(), a.value.clone())).collect();
         self.push(Entry::Attrs(list))
+    }
+
+    /// A field of a struct placed as a member, `e.$f` (`macro.value.identity`):
+    /// its name and its struct.
+    fn member(&self, v: &Val, template: usize, k: usize) -> Option<(String, String)> {
+        let Val::Struct(fs) = v else {
+            return None;
+        };
+        let owner = fs
+            .iter()
+            .find(|(f, _)| f == OWNER)
+            .and_then(|(_, o)| self.text(o))?;
+        let before = self
+            .package
+            .as_ref()?
+            .templates
+            .get(template)?
+            .pieces
+            .get(k)?;
+        let before = before.trim_end();
+        if owner.is_empty() || !before.ends_with('.') || before.ends_with("..") {
+            return None;
+        }
+        Some((self.text(v)?, owner))
     }
 
     /// The text a value is placed as, when it is not code: a name or a
@@ -663,7 +702,7 @@ impl Values {
         for (k, p) in pieces.iter().enumerate() {
             if k > 0 {
                 match holes.get(k - 1)? {
-                    Hole::Lit(t) | Hole::Name(t) => head.push_str(t),
+                    Hole::Lit(t) | Hole::Name(t) | Hole::Member(t, _) => head.push_str(t),
                     _ => return None,
                 }
             }
@@ -930,6 +969,8 @@ impl Host for Values {
                 Hole::Code(c)
             } else if let Some(Entry::Name(n)) = self.entry(v) {
                 Hole::Name(n.clone())
+            } else if let Some((n, owner)) = self.member(v, id, k) {
+                Hole::Member(n, owner)
             } else if let Some(t) = self.text(v) {
                 Hole::Lit(t)
             } else if category_of_value(ty) {

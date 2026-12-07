@@ -1,4 +1,4 @@
-//! The code of a macro use, placed in the core (RFC 0006,
+//! The code of a macro use, placed in the core (RFC 0016,
 //! `macro.use.expansion`).
 //!
 //! A use the macro's summary speaks for is checked by the front end as a
@@ -174,13 +174,9 @@ impl Ren<'_> {
                 l.iter().map(|a| self.larg(a)).collect(),
                 self.names(b),
             ),
-            Stmt::EnterInstance(v, f, g, x, b) => Stmt::EnterInstance(
-                self.n(v),
-                f.clone(),
-                g.clone(),
-                self.n(x),
-                self.names(b),
-            ),
+            Stmt::EnterInstance(v, f, g, x, b) => {
+                Stmt::EnterInstance(self.n(v), f.clone(), g.clone(), self.n(x), self.names(b))
+            }
             Stmt::Loop(l, b) => Stmt::Loop(self.n(l), Box::new(self.stmt(b))),
             Stmt::Brk(l) => Stmt::Brk(self.n(l)),
             Stmt::Cont(l) => Stmt::Cont(self.n(l)),
@@ -279,9 +275,7 @@ fn reads_here(s: &Stmt, x: &str) -> bool {
         Stmt::Ite(o, _, _) | Stmt::CaseE(o, _) | Stmt::Assert(o) | Stmt::Ret(o, _) => op(o),
         Stmt::Store(_, o, _) => op(o),
         Stmt::Hold(_, _, p) | Stmt::Drop(p) | Stmt::Take(_, p) | Stmt::Put(p, _) => place(p),
-        Stmt::HoldCall(_, _, a, _, _) | Stmt::HoldCallInstance(_, _, a, _, _) => {
-            a.iter().any(arg)
-        }
+        Stmt::HoldCall(_, _, a, _, _) | Stmt::HoldCallInstance(_, _, a, _, _) => a.iter().any(arg),
         Stmt::CasePlace(_, p, _) | Stmt::ReturnPlace(p, _) => place(p),
         Stmt::Enter(_, _, y, _) | Stmt::EnterInstance(_, _, _, y, _) => y == x,
         _ => false,

@@ -3,7 +3,7 @@
   "spec": [
     "macro.template.fragment"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn odd(e: Expr<u32>) -> Expr<u32> {\n    let mut arms: Arms = ``;\n    arms += `let y = 1u32;`;\n    `match $e { $arms _ => 0u32 }`\n}\n"

@@ -1,4 +1,4 @@
-# RFC 0006: Macros
+# RFC 0016: Macros
 
 - **Status:** draft
 - **Issue:** issues/macro-choices.md

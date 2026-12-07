@@ -241,7 +241,7 @@ impl P<'_> {
             Const | Static => self.constant(),
             Prop => self.proposition(),
             Ident if self.at_word(0, "derive") && self.nth(1) == Impl => {
-                // retired by RFC 0006: a derive macro replaces it
+                // retired by RFC 0016: a derive macro replaces it
                 let tr = self.derived_trait();
                 self.report(|p| {
                     let span = p.tok(0).span();

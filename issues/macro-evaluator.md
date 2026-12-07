@@ -2,12 +2,12 @@
 
 - **Kind:** design
 - **Status:** open
-- **Blocks:** building macros (RFC 0006); functions callable in a constant
+- **Blocks:** building macros (RFC 0016); functions callable in a constant
 
 ## Scope
 
 Macros run ordinary Proverb when a program is compiled
-([RFC 0006](../design/rfcs/0006-macros.md)). Functions callable in a
+([RFC 0016](../design/rfcs/0016-macros.md)). Functions callable in a
 constant need the same thing and are undecided
 ([constant-functions](constant-functions.md),
 [design/compile-time.md](../design/compile-time.md)). The owner's direction
@@ -69,13 +69,13 @@ compiler version and the target, and is cached under those.
 ## Where
 
 [design/compile-time.md](../design/compile-time.md);
-[design/rfcs/0006-macros.md](../design/rfcs/0006-macros.md), decision M3.
+[design/rfcs/0016-macros.md](../design/rfcs/0016-macros.md), decision M3.
 
 ## Log
 
 ### 2026-12-03, owner's direction
 
-Raised with RFC 0006. The owner agreed that macro code is a marked subset
+Raised with RFC 0016. The owner agreed that macro code is a marked subset
 of ordinary functions, and said to assume the evaluator is shared with
 constant functions: mark it in an issue, build an evaluator for the macro
 use now, and generalize later.

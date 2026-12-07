@@ -112,7 +112,7 @@ pub(crate) struct LoweredFunction {
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
     /// the arguments of each macro use in the function, as lowered, for
-    /// `inline` to place (RFC 0006)
+    /// `inline` to place (RFC 0016)
     /// not cached: a function with uses is lowered afresh each time
     #[serde(skip)]
     pub uses: Vec<crate::inline::Use>,
@@ -458,7 +458,7 @@ struct Lw<'a> {
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
     /// the arguments of each macro use in the function, as lowered, for
-    /// `inline` to place (RFC 0006)
+    /// `inline` to place (RFC 0016)
     uses: Vec<crate::inline::Use>,
     /// whether this is a macro's definition check, whose placements of
     /// arguments are each a read of a parameter, even of `()`

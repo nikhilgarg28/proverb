@@ -194,8 +194,11 @@ pub struct File {
     /// the text, after the uses of macros in it are expanded
     pub text: String,
     pub parsed: Parsed,
-    /// the text as written, when expansion changed it (RFC 0006)
+    /// the text as written, when expansion changed it (RFC 0016)
     pub shown: Option<proverb_syntax::Shown>,
+    /// where a macro placed a field as a member by identity, and the
+    /// field's struct: the id of its file and its name (`macro.value.identity`)
+    pub members: Vec<(proverb_syntax::Span, String)>,
 }
 
 impl File {
@@ -568,6 +571,7 @@ impl World {
                     text,
                     parsed: parsed.pop().expect("one parse per file"),
                     shown: None,
+                    members: Vec::new(),
                 });
                 world.declare(id);
             }
@@ -866,7 +870,7 @@ impl World {
 
     pub fn visible(&self, item: &Item, from: FileId) -> bool {
         // the definition check of a macro is reached by the macro's uses,
-        // and what it names is judged where the macro is declared (RFC 0006)
+        // and what it names is judged where the macro is declared (RFC 0016)
         if proverb_macros::is_definition(&item.name) {
             let here = self.file(from).module;
             return self.module(item.module).package == self.module(here).package;

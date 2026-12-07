@@ -1,4 +1,4 @@
-//! Spike for RFC 0006, decision M19: when a macro places argument
+//! Spike for RFC 0016, decision M19: when a macro places argument
 //! expressions into a template, which part of ownership checking can be
 //! done once for the template, and what must each use still check?
 //!

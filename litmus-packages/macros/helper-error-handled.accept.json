@@ -3,7 +3,7 @@
   "spec": [
     "macro.error"
   ],
-  "rfc": "0006",
+  "rfc": "0016",
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nfn parse_width(s: str) -> Result<u32, str> { if s == \"wide\" { Ok(64u32) } else { Err(\"unknown width\") } }\n\nmacro fn width(name: str) -> Expr<u32> {\n    let w = match parse_width(name) { Ok(w) => w, Err(_) => 32u32 };\n    `$w`\n}\n\nfn f() -> u32 { width!(\"narrow\") }\n"

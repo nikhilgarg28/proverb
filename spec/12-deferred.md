@@ -18,7 +18,7 @@ The second column says what a design for it would need.
 | Seeing plain data as bytes in place; packed layouts and bit-fields; integers of other widths | A class of types with no padding and no invalid values, and rules for alignment |
 | A proof procedure for equalities of fixed-width bit operations | The procedure itself; proofs about masks and shifts are by lemma until then |
 | Green threads | Threads |
-| Macros | A design ([RFC 0006](../design/rfcs/0006-macros.md), a draft) and an evaluator for compile-time code |
+| Macros | A design ([RFC 0016](../design/rfcs/0016-macros.md), a draft) and an evaluator for compile-time code |
 | Code run when the program is compiled (`comptime`, const functions) | Not planned in the form of `comptime`. Functions callable in a constant are open |
 | `async` | Not planned |
 | Unwinding | Not planned. A failure aborts |

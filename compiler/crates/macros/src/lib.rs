@@ -1,4 +1,4 @@
-//! The expansion of macro uses (RFC 0006), before names are resolved.
+//! The expansion of macro uses (RFC 0016), before names are resolved.
 //!
 //! A use of a macro means the code it generates, placed where the use is
 //! (`macro.use.expansion`). This crate reads the `macro fn`s of a package,
@@ -85,6 +85,10 @@ pub struct FileOut {
     /// where uses that failed stood, in the expanded text: what is reported
     /// inside one follows from the error that made it fail
     pub failed: Vec<Span>,
+    /// where a field is placed as a member by identity, in the expanded
+    /// text, and its struct by package, file and name
+    /// (`macro.value.identity`)
+    pub members: Vec<(Span, String)>,
 }
 
 pub struct PackageOut {
@@ -186,6 +190,18 @@ pub fn expand_package_with(
             }
             let read = def::read(item, f.text, &names);
             diags[i].extend(read.diags);
+            if proverb_syntax::BANG_FORMS.contains(&read.name.as_str()) {
+                diags[i].push(
+                    Diagnostic::new(
+                        codes::BANG_FORM_NAME,
+                        format!("`{}!` is a form of the compiler, not a macro", read.name),
+                        read.name_span,
+                        "a macro cannot take this name",
+                    )
+                    .note("the bang forms of `builtin.syntax` are fixed syntax"),
+                );
+                continue;
+            }
             if let Some((_, file, first)) = macros.get(&read.name) {
                 let d = Diagnostic::new(
                     codes::DECLARED_TWICE,
@@ -620,6 +636,7 @@ pub fn expand_package_with(
                         blocked: None,
                     };
                     let out = expand_file(
+                        package,
                         f,
                         &trial,
                         &defs,
@@ -773,6 +790,7 @@ pub fn expand_package_with(
             blocked: blocked.clone(),
         });
         out.push(Some(expand_file(
+            package,
             f,
             &macros,
             &defs,
@@ -839,6 +857,8 @@ struct Edit {
     /// for a use checked as a call: the function, and the arguments in the
     /// order of its parameters, by their nodes, each an expression
     call: Option<(String, Vec<u32>)>,
+    /// members placed by identity: (start, end in `text`, their struct)
+    members: Vec<(usize, usize, String)>,
 }
 
 /// What runs the macros with ordinary code, for one file.
@@ -881,9 +901,13 @@ struct State<'a> {
     summaries: HashMap<String, Option<Vec<(String, bool)>>>,
     /// the package's `Literal` types
     literals: &'a literal::Literals,
+    /// the package and path of the file, which name its declarations
+    file: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn expand_file<'a>(
+    package: &str,
     f: &FileIn,
     macros: &'a HashMap<String, (Def, usize, Span)>,
     defs: &[&Macro],
@@ -908,11 +932,14 @@ fn expand_file<'a>(
         uses: 0,
         summaries: HashMap::new(),
         literals,
+        file: format!("{package}/{}", f.path),
     };
     let mut text = f.text.to_string();
     let mut parsed = f.parsed.clone();
     let mut rounds: Vec<Round> = Vec::new();
     let mut failed: Vec<Span> = Vec::new();
+    // members placed by identity, in the text so far
+    let mut members: Vec<(Span, String)> = Vec::new();
     let mut imported: std::collections::HashSet<String> = Default::default();
     for round_no in 0..=ROUNDS {
         let mut import_from: Vec<Span> = Vec::new();
@@ -934,6 +961,7 @@ fn expand_file<'a>(
                     failed: false,
                     blanked: true,
                     items: Vec::new(),
+                    members: Vec::new(),
                     marks: Vec::new(),
                     notes: Vec::new(),
                     call: None,
@@ -952,6 +980,7 @@ fn expand_file<'a>(
                     failed: false,
                     blanked: false,
                     items: Vec::new(),
+                    members: Vec::new(),
                     marks,
                     notes: Vec::new(),
                     call: None,
@@ -1036,6 +1065,7 @@ fn expand_file<'a>(
                     failed: false,
                     blanked: true,
                     items: Vec::new(),
+                    members: Vec::new(),
                     marks: Vec::new(),
                     notes: Vec::new(),
                     call: None,
@@ -1068,6 +1098,7 @@ fn expand_file<'a>(
                         failed: false,
                         blanked: true,
                         items: Vec::new(),
+                        members: Vec::new(),
                         marks: Vec::new(),
                         notes: Vec::new(),
                         call: None,
@@ -1093,6 +1124,7 @@ fn expand_file<'a>(
                     failed: true,
                     blanked: false,
                     items: Vec::new(),
+                    members: Vec::new(),
                     marks: Vec::new(),
                     notes: Vec::new(),
                     call: None,
@@ -1160,6 +1192,7 @@ fn expand_file<'a>(
                 failed: false,
                 blanked: false,
                 items: Vec::new(),
+                members: Vec::new(),
                 marks: Vec::new(),
                 notes: Vec::new(),
                 call: None,
@@ -1171,6 +1204,7 @@ fn expand_file<'a>(
         // the round's text and its pieces
         let mut out = String::with_capacity(text.len() * 2);
         let mut pieces = Vec::new();
+        let mut fresh: Vec<(Span, String)> = Vec::new();
         let mut at = 0usize;
         let copy = |out: &mut String, pieces: &mut Vec<Piece>, from: usize, to: usize| {
             if to > from {
@@ -1258,6 +1292,12 @@ fn expand_file<'a>(
             if e.failed {
                 failed.push(here);
             }
+            fresh.extend(e.members.iter().map(|(a, z, owner)| {
+                (
+                    Span::new((start + a) as u32, (start + z) as u32),
+                    owner.clone(),
+                )
+            }));
             at = e.span.end as usize;
         }
         copy(&mut out, &mut pieces, at, text.len());
@@ -1265,6 +1305,10 @@ fn expand_file<'a>(
         for d in &mut diags {
             forward(&round, d);
         }
+        for (s, _) in &mut members {
+            *s = round.forward(*s);
+        }
+        members.append(&mut fresh);
         for s in &mut failed {
             if !edits
                 .iter()
@@ -1302,6 +1346,7 @@ fn expand_file<'a>(
         },
         diags,
         failed,
+        members,
     }
 }
 
@@ -1565,6 +1610,8 @@ struct Built {
     copies: Vec<(usize, Span)>,
     /// the declarations it names by their paths, to be imported
     items: Vec<String>,
+    /// members placed by identity: (start, end in `text`, their struct)
+    members: Vec<(usize, usize, String)>,
 }
 
 impl Built {
@@ -1579,6 +1626,11 @@ impl Built {
         let base = self.text.len();
         self.copies
             .extend(b.copies.iter().map(|(o, s)| (base + o, *s)));
+        self.members.extend(
+            b.members
+                .iter()
+                .map(|(a, z, o)| (base + a, base + z, o.clone())),
+        );
         self.text.push_str(&b.text);
         self.items.extend(b.items.iter().cloned());
     }
@@ -1603,6 +1655,7 @@ impl State<'_> {
                     name_tok.span(),
                     "not a macro",
                 )
+                .note(format!("`{name}!` is not one of the compiler's bang forms either"))
                 .note("a macro is used in the package that declares it; uses from other packages are not built yet"),
             ));
         };
@@ -1769,6 +1822,7 @@ impl State<'_> {
                     failed: false,
                     blanked: false,
                     items: Vec::new(),
+                    members: Vec::new(),
                     marks: Vec::new(),
                     notes: Vec::new(),
                     call,
@@ -1921,6 +1975,7 @@ impl State<'_> {
             failed: false,
             blanked: false,
             items: b.items,
+            members: b.members,
             marks: Vec::new(),
             notes,
             call: None,
@@ -1943,7 +1998,7 @@ impl State<'_> {
             return Err(None);
         };
         let subject = m.subject.as_ref().expect("a macro used on an item");
-        let Some(d) = decl::of_item(item, text) else {
+        let Some(mut d) = decl::of_item(item, text) else {
             return Err(Some(
                 Diagnostic::new(
                     codes::WRONG_POSITION,
@@ -1954,6 +2009,7 @@ impl State<'_> {
                 .note("this step reads structs and enums"),
             ));
         };
+        d.owner = format!("{}::{}", self.file, d.name);
         if subject.kind != d.kind
             && subject.kind != "Decl"
             && let Some(tr) = derived
@@ -2195,6 +2251,7 @@ impl State<'_> {
             failed: false,
             blanked: false,
             items: b.items,
+            members: b.members,
             marks: Vec::new(),
             call: None,
             notes,
@@ -2359,7 +2416,7 @@ impl State<'_> {
         // what a macro gives for a function it takes by `&mut` is the
         // function's body
         let category = if mutable { Category::Expr } else { m.result };
-        let (body, vars) = code::flatten(&made, &names, code.package, category).map_err(|why| {
+        let flat = code::flatten(&made, &names, code.package, category).map_err(|why| {
             // a variable placed where it is not declared is the macro's
             // fault; anything else, this compiler's
             let message = if why.contains(" is placed ") {
@@ -2372,6 +2429,11 @@ impl State<'_> {
             };
             Some(Diagnostic::new(codes::EVALUATION, message, span, "here"))
         })?;
+        let code::Flat {
+            text: body,
+            vars,
+            members,
+        } = flat;
         let at = match &made {
             &code::Code::Template { id, .. } => code.package.templates[id].span,
             _ => m.name_span,
@@ -2392,7 +2454,10 @@ impl State<'_> {
             ));
         }
         self.requires = requires;
-        let key = (m.name.clone(), body);
+        // uses whose code is the same text with members of other structs
+        // differ
+        let owners: Vec<&str> = members.iter().map(|(_, o)| o.as_str()).collect();
+        let key = (m.name.clone(), format!("{body}\n{}", owners.join("\n")));
         if let Some(t) = self.made.get(&key) {
             return Ok(t.clone());
         }
@@ -2407,7 +2472,7 @@ impl State<'_> {
         } else {
             m
         };
-        let t = def::code_template(m, &params, &key.1, &vars, at).map_err(|mut ds| {
+        let t = def::code_template(m, &params, &body, &vars, &members, at).map_err(|mut ds| {
             let mut d = ds.remove(0);
             d = d.also(span, "the use evaluated");
             Some(d)
@@ -2542,6 +2607,11 @@ fn instantiate(t: &Template, env: &HashMap<String, Value>, n: usize) -> Built {
             Seg::Text(s) => b.push(s),
             Seg::Binder(x) => b.push(&format!("{x}{GENERATED}{n}")),
             Seg::Item(path) => item(&mut b, path),
+            Seg::Member(name, owner) => {
+                let start = b.text.len();
+                b.push(name);
+                b.members.push((start, b.text.len(), owner.clone()));
+            }
             Seg::Splice(x) => {
                 if let Some(v) = env.get(x) {
                     place(&mut b, v, n, k);
@@ -2611,6 +2681,7 @@ impl Definition<'_> {
                 Seg::Text(s) => self.out.push_str(s),
                 Seg::Binder(x) => self.out.push_str(x),
                 Seg::Item(path) => self.out.push_str(path.rsplit("::").next().unwrap_or(path)),
+                Seg::Member(name, _) => self.out.push_str(name),
                 Seg::Splice(x) => self.splice(x),
             }
         }
