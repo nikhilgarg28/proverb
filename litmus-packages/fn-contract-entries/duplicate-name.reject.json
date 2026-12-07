@@ -12,8 +12,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "duplicate contract argument"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "Sparse named contract arguments after # await parser support"
   }
 }

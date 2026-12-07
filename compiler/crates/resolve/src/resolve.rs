@@ -2702,7 +2702,21 @@ impl<'w> R<'w> {
                     if is_pattern(c.kind()) {
                         self.pattern(c, group);
                     } else if c.kind() == Kind::PermBinds {
-                        for name in c.children().filter(|t| t.kind() == Kind::Ident) {
+                        let named = c
+                            .child(Kind::NamedPerms)
+                            .into_iter()
+                            .flat_map(|list| {
+                                list.children()
+                                    .filter(|entry| entry.kind() == Kind::PermEntry)
+                            })
+                            .filter_map(|entry| {
+                                entry.children().filter(|t| t.kind() == Kind::Ident).nth(1)
+                            });
+                        for name in c
+                            .children()
+                            .filter(|t| t.kind() == Kind::Ident)
+                            .chain(named)
+                        {
                             self.bind_group(group, name, LocalKind::Held);
                         }
                     }

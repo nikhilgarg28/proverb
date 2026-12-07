@@ -829,7 +829,7 @@ impl Bindings {
         logical: &[Term],
         names: &mut Vec<String>,
     ) -> Result<()> {
-        if entry.contract_gives == 0 {
+        if entry.contract_gives.is_empty() {
             return Ok(());
         }
         let contract = entry
@@ -845,7 +845,7 @@ impl Bindings {
             })
             .chain(logical.iter().cloned())
             .collect::<Vec<_>>();
-        for expected in &contract.gives[contract.gives.len() - entry.contract_gives..] {
+        for expected in &contract.gives[contract.gives.len() - entry.contract_gives.len()..] {
             let expected = record::instantiate_token_type(cx, at, expected, &images)?;
             let found = self.select(cx, at, &expected, |binding, name| {
                 binding.mode == Mode::Val && names.iter().all(|taken| taken != name)
@@ -1063,26 +1063,34 @@ fn implicit_token_call(cx: &Context<'_>, calls: &Calls<'_>, node: Node<'_>) -> b
         return false;
     };
     let call = match node.kind() {
-        K::CallExpr => Some(node),
-        K::ExprStmt | K::LetStmt => node.child(K::CallExpr),
+        K::CallExpr | K::WithPerms => Some(node),
+        K::ExprStmt | K::LetStmt => node.child(K::CallExpr).or_else(|| node.child(K::WithPerms)),
         _ => None,
     };
-    call.and_then(|call| body.calls.get(&call.index()))
-        .and_then(|target| calls.headers.get(&target.function.0))
-        .is_some_and(|header| !header.explicit_needs.is_empty())
+    call.and_then(|call| {
+        if call.kind() == K::WithPerms {
+            call.child(K::NamedPerms)?;
+            call.child(K::CallExpr)
+        } else {
+            Some(call)
+        }
+    })
+    .and_then(|call| body.calls.get(&call.index()))
+    .and_then(|target| calls.headers.get(&target.function.0))
+    .is_some_and(|header| !header.explicit_needs.is_empty())
 }
 
-fn select_token_input(
+fn select_token_input<'a>(
     cx: &mut Context<'_>,
     call: Node<'_>,
     bound: &Bindings,
-    supplied: &[LArg],
+    supplied: impl Iterator<Item = &'a LArg> + Clone,
     expected: &TokenType,
     mode: Mode,
 ) -> Result<LArg> {
     let selected = bound.select(cx, call, expected, |binding, token| {
         (mode != Mode::Val || binding.mode == Mode::Val)
-            && !supplied.iter().any(|argument| match argument {
+            && !supplied.clone().any(|argument| match argument {
                 LArg::Own(name) | LArg::Mut(name) => name == token,
                 LArg::Shr(name) => mode == Mode::Val && name == token,
             })
@@ -1102,6 +1110,40 @@ fn select_token_input(
     })
 }
 
+fn contract_labels<'a>(
+    cx: &Context<'_>,
+    list: Node<'a>,
+    declared: &[Option<&str>],
+) -> Result<Vec<Option<Node<'a>>>> {
+    let mut slots = vec![None; declared.len()];
+    for entry in list.children().filter(|entry| entry.kind() == K::PermEntry) {
+        let label = entry.child(K::Ident).ok_or_else(|| cx.mismatch(entry))?;
+        let name = label.text(cx.text);
+        let (message, note) =
+            if let Some(index) = declared.iter().position(|slot| *slot == Some(name)) {
+                if slots[index].replace(entry).is_none() {
+                    continue;
+                }
+                (
+                    "the same contract entry is supplied twice",
+                    "remove one use of this entry name",
+                )
+            } else {
+                (
+                    "the called function has no contract entry of this name",
+                    "use a name from the matching contract clause",
+                )
+            };
+        return Err(Box::new(Diagnostic::new(
+            codes::PERMISSION_NOT_IN_SCOPE,
+            message,
+            label.span(),
+            note,
+        )));
+    }
+    Ok(slots)
+}
+
 fn call(
     calls: &Calls<'_>,
     cx: &mut Context<'_>,
@@ -1111,7 +1153,8 @@ fn call(
     contract_binds: Option<Node<'_>>,
     inputs: Option<&ProofInputs<'_>>,
 ) -> Result<ResourceCall> {
-    let (call, explicit) = if expression.kind() == K::WithPerms {
+    let named = expression.child(K::NamedPerms);
+    let (call, positional) = if expression.kind() == K::WithPerms {
         let call = children(expression)
             .into_iter()
             .find(|n| n.kind() == K::CallExpr)
@@ -1132,7 +1175,7 @@ fn call(
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
     let callee = &cx.checked.sigs.fns[target.function.0 as usize];
     if let Some(primitive) = Primitive::of(cx.resolved, cx.checked, callee) {
-        if !explicit.is_empty() {
+        if !positional.is_empty() || named.is_some() {
             return Err(cx.mismatch(expression));
         }
         return primitive.lower(calls, cx, call, body, target, bound, destination, inputs);
@@ -1164,8 +1207,10 @@ fn call(
         ));
     }
     let declared_needs = &header.explicit_needs;
-    let implicit = expression.kind() != K::WithPerms && !declared_needs.is_empty();
-    if !implicit && explicit.len() != declared_needs.len() {
+    if named.is_none()
+        && expression.kind() == K::WithPerms
+        && positional.len() != declared_needs.len()
+    {
         return Err(Box::new(
             Diagnostic::new(
                 codes::PERMISSION_NOT_IN_SCOPE,
@@ -1176,6 +1221,20 @@ fn call(
             .help("pass the tokens after the call with a permission argument list"),
         ));
     }
+    let explicit = if let Some(named) = named {
+        let labels = declared_needs
+            .iter()
+            .map(|param| param.label.as_deref())
+            .collect::<Vec<_>>();
+        contract_labels(cx, named, &labels)?
+            .into_iter()
+            .map(|entry| entry.map(one).transpose())
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        let mut slots: Vec<_> = positional.into_iter().map(Some).collect();
+        slots.resize(declared_needs.len(), None);
+        slots
+    };
     let name = declaration.definition.name.clone();
     let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
     let ordinary = if generic {
@@ -1285,9 +1344,11 @@ fn call(
         }
     }
     let contract_start = tokens.len();
-    for (value, &mode) in explicit.into_iter().zip(declared_needs) {
-        tokens.push(supply(cx, value, mode)?);
-    }
+    let mut explicit = explicit
+        .into_iter()
+        .zip(declared_needs)
+        .map(|(value, param)| value.map(|value| supply(cx, value, param.mode)).transpose())
+        .collect::<Result<Vec<_>>>()?;
     if let Destination::Runtime { records, loans, .. } = &mut destination {
         for parameter in &header.record_parameters {
             let value = arguments[parameter.position];
@@ -1330,7 +1391,7 @@ fn call(
             }
         }
     }
-    if implicit {
+    if explicit.iter().any(Option::is_none) {
         let expected = proverb_core::token_call_needs(
             calls.program,
             &calls.scope,
@@ -1341,12 +1402,32 @@ fn call(
             contract_start..contract_start + declared_needs.len(),
         )
         .map_err(|_| cx.mismatch(call))?;
-        for (offset, (ty, &mode)) in expected.iter().zip(declared_needs).enumerate() {
-            let token = select_token_input(cx, call, bound, &tokens, ty, mode)?;
-            tokens.insert(contract_start + offset, token);
+        let mut selected = Vec::with_capacity(declared_needs.len());
+        for (offset, (param, ty)) in declared_needs.iter().zip(&expected).enumerate() {
+            let token = match explicit[offset].take() {
+                Some(token) => token,
+                None => select_token_input(
+                    cx,
+                    call,
+                    bound,
+                    tokens
+                        .iter()
+                        .chain(explicit.iter().flatten())
+                        .chain(&selected),
+                    ty,
+                    param.mode,
+                )?,
+            };
+            selected.push(token);
         }
+        tokens.splice(contract_start..contract_start, selected);
+    } else {
+        tokens.splice(
+            contract_start..contract_start,
+            explicit.into_iter().flatten(),
+        );
     }
-    let bind_tokens = header.contract_gives != 0
+    let bind_tokens = !header.contract_gives.is_empty()
         || calls.track_token_types
             && matches!(
                 destination,
@@ -1378,7 +1459,7 @@ fn call(
     let mut result_record = None;
     let contract_results = result_types
         .tokens
-        .split_off(result_types.tokens.len() - header.contract_gives);
+        .split_off(result_types.tokens.len() - header.contract_gives.len());
     let BoundOutputs {
         names: mut results,
         logical: logical_results,
@@ -1453,16 +1534,38 @@ fn call(
             0,
         )?
     };
-    let bindings: Vec<_> = contract_binds
-        .into_iter()
-        .flat_map(|binds| binds.children())
-        .filter(|binding| matches!(binding.kind(), K::Ident | K::Underscore))
-        .collect();
-    if bindings.len() > contract_results.len() {
-        return Err(unsupported(call, "this token contract result binding list"));
-    }
+    let bindings = if let Some(named) = contract_binds.and_then(|binds| binds.child(K::NamedPerms))
+    {
+        let labels = header
+            .contract_gives
+            .iter()
+            .map(Option::as_deref)
+            .collect::<Vec<_>>();
+        contract_labels(cx, named, &labels)?
+            .into_iter()
+            .map(|entry| {
+                entry.and_then(|entry| {
+                    entry
+                        .children()
+                        .filter(|part| part.kind() == K::Ident)
+                        .nth(1)
+                })
+            })
+            .collect()
+    } else {
+        let bindings: Vec<_> = contract_binds
+            .into_iter()
+            .flat_map(|binds| binds.children())
+            .filter(|binding| matches!(binding.kind(), K::Ident | K::Underscore))
+            .map(|binding| (binding.kind() == K::Ident).then_some(binding))
+            .collect();
+        if contract_binds.is_some() && bindings.len() != contract_results.len() {
+            return Err(unsupported(call, "this token contract result binding list"));
+        }
+        bindings
+    };
     for (i, ty) in contract_results.into_iter().enumerate() {
-        let binding = bindings.get(i).filter(|binding| binding.kind() == K::Ident);
+        let binding = bindings.get(i).copied().flatten();
         let name = binding.map_or_else(
             || format!("$unnamed resource contract result {} {i}", call.index()),
             |binding| format!("$resource contract result {}", binding.index()),
@@ -1525,8 +1628,8 @@ fn call(
 
 struct Header {
     declaration: GenericFnDecl,
-    explicit_needs: Vec<Mode>,
-    contract_gives: usize,
+    explicit_needs: Vec<ContractNeed>,
+    contract_gives: Vec<Option<String>>,
     outputs: Vec<Output>,
     tokens: Bindings,
     parameters: Vec<(u32, Term)>,
@@ -1536,6 +1639,11 @@ struct Header {
     witness_depth: usize,
     record_parameters: Vec<record::Parameter>,
     record_result: Option<RecordResult>,
+}
+
+struct ContractNeed {
+    label: Option<String>,
+    mode: Mode,
 }
 
 struct RecordResult {
@@ -1713,7 +1821,10 @@ fn header(
             |binding| binding.text(cx.text).to_string(),
         );
         let mode = need_mode(item);
-        explicit_needs.push(mode);
+        explicit_needs.push(ContractNeed {
+            label: binding.map(|_| name.clone()),
+            mode,
+        });
         pending.push((name, binding.map(|b| b.index()), mode, path));
     }
     let mut record_parameters = Vec::new();
@@ -1857,16 +1968,19 @@ fn header(
             });
         }
     }
-    let ordinary_gives = gives.len();
+    let mut contract_gives = Vec::new();
     for item in decl.child(K::Gives).into_iter().flat_map(children) {
         if let Some(ty) = path(item).filter(|ty| token_path(cx.resolved, cx.file, *ty)) {
             if item.child(K::If).is_some() || need_mode(item) != Mode::Val {
                 return Err(unsupported(item, "this token result contract"));
             }
             gives.push(token_type(cx, ty)?);
+            contract_gives.push(
+                item.child(K::Ident)
+                    .map(|label| label.text(cx.text).to_owned()),
+            );
         }
     }
-    let contract_gives = gives.len() - ordinary_gives;
     cx.parameters.truncate(result_base);
     let declaration = GenericFnDecl {
         parameters: crate::generic_parameters(&f.generics),
@@ -2173,7 +2287,7 @@ fn body(
     while let Some(value) = tail.filter(|value| value.kind() == K::ParenExpr) {
         tail = Some(one(value)?);
     }
-    if header.contract_gives != 0
+    if !header.contract_gives.is_empty()
         || statements
             .iter()
             .copied()

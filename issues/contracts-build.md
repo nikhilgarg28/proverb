@@ -118,3 +118,33 @@ the Lean reference and repository checks passed. Seven matched
 elaboration workloads changed by at most 0.018% in instructions
 against `9e188754`. The new passing fixture uses 1.08 billion
 instructions. The baseline reports two diagnostics for that source.
+
+### 2026-12-07, sparse named primitive contracts
+
+The parser now accepts both brace forms, and Rust and Lean resolve an
+output's local binder independently of its public contract label.
+Primitive Token calls reserve all written named arguments before
+selecting the omitted entries. An output bound by label retains its
+declared slot. Other outputs enter scope unnamed. The compiler rejects
+an unknown or duplicate label. A written positional list still uses the
+full declaration order.
+
+The source regression passes a later named argument so the earlier
+shared slot finds a still-eligible permission. It binds only the second
+of two outputs and shows that the first remains available unnamed.
+Four RFC package sources lost their pending-parser markers. Their
+proposed source and expected verdicts are preserved. General `Alive`,
+mutable tuple and proof entries still need the wider contract machinery.
+
+Both widths check from source and independently admit and execute the
+emitted Core in Lean. C, Cranelift and LLVM return 42 in both profiles on
+the 64-bit host. The focused parser and Rust source suites and Clippy
+passed. The independent frontend agrees on 314 resolved names and 34
+types per width. It skips two functions' generic call requirements.
+The Lean reference detects a mutation that removes duplicate-label
+rejection.
+
+Matched instruction counts changed by +0.105% in parsing and -0.019%
+in resolution. Eight matched elaboration workloads were within 0.012%
+of the base. The new sparse-name fixture uses 1.07 billion elaboration
+instructions. The previous compiler reports diagnostics for that source.

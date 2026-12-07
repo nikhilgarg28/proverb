@@ -152,6 +152,13 @@ impl Loans {
                     .filter(|_| expression.kind() == K::WithPerms),
             )
             .flat_map(children)
+            .chain(
+                expression
+                    .child(K::NamedPerms)
+                    .into_iter()
+                    .flat_map(children)
+                    .filter_map(|entry| entry.children().find(|part| !part.is_token())),
+            )
         {
             if arg.kind() != K::RefExpr || arg.child(K::Mut).is_some() {
                 continue;

@@ -121,7 +121,7 @@ pub(super) fn lower(
         }
     }
     let mut tokens = entry.map(|entry| entry.tokens.clone()).unwrap_or_default();
-    if entry.is_some_and(|entry| entry.contract_gives != 0)
+    if entry.is_some_and(|entry| !entry.contract_gives.is_empty())
         || sites
             .iter()
             .any(|site| implicit_token_call(cx, calls, tree.node(site.source)))
@@ -532,7 +532,10 @@ impl Body<'_, '_> {
                             tokens,
                         )));
                     }
-                } else if self.entry.is_some_and(|entry| entry.contract_gives != 0) {
+                } else if self
+                    .entry
+                    .is_some_and(|entry| !entry.contract_gives.is_empty())
+                {
                     let signature = &self.cx.checked.sigs.fns[self.cx.function_id().0 as usize];
                     self.append_contract_outputs(self.tree.node(signature.node), &[], names)?;
                 }

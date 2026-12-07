@@ -279,6 +279,13 @@ impl<'a> Lw<'a> {
         ordinary_result: Option<String>,
     ) -> R<RVal> {
         let (call, arguments) = if expression.kind() == K::WithPerms {
+            if let Some(named) = expression.child(K::NamedPerms) {
+                return Err(ny(
+                    named.span(),
+                    "named arguments here",
+                    "named entries on this kind of contract",
+                ));
+            }
             (
                 first_expr(expression).ok_or_else(|| {
                     ny(
@@ -360,6 +367,13 @@ impl<'a> Lw<'a> {
         ordinary_result: Option<String>,
         evaluated: Option<Vec<LArg>>,
     ) -> R<(Vec<LArg>, Vec<String>)> {
+        if let Some(named) = binds.and_then(|binds| binds.child(K::NamedPerms)) {
+            return Err(ny(
+                named.span(),
+                "named bindings here",
+                "named results on this kind of contract",
+            ));
+        }
         let names = self.tys.names;
         if names.lifetime_needs.is_empty()
             && names.lifetime_gives.is_empty()
