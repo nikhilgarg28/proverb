@@ -1206,7 +1206,95 @@ private def tokenLocationCases : List Test := Id.run do
       [first,second,create "third" (.letE
         (proofApps "Eq" [1] [loc tokenBool,.bound 1,.bound 0]) reflexivity (boolRefl tokenTrue))]]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ ([32,64].flatMap fun width => [
+inductive TokenCallCase where
+  | forward | borrow | borrowedAlias | wrongLocation | wrongContribution | wrongArgument
+  | useAfterMove | duplicateInput | duplicateReturn | borrowedReturn | borrowedSplit
+  | bypass | cycle | bodyless | address | wrongReturn | dependent | wrongProof | sharedThenOwned
+  deriving Inhabited, BEq
+
+def tokenCallProgram (which : TokenCallCase) : Program := Id.run do
+  let base := tokenPairProgram .pair
+  let locTy := ProofKernel.Term.app (.constant locationModel.name []) tokenBool
+  let proofArg := which == .dependent || which == .wrongProof
+  let proofDomain := boolEqual (.bound 0) tokenTrue
+  let domains := [locTy,tokenBool] ++ if proofArg then [proofDomain] else []
+  let ty : TokenType := {
+    carrier := .bool
+    location := .bound (if proofArg then 2 else 1)
+    contribution := .bound (if proofArg then 1 else 0) }
+  let borrowed := [.borrow, .borrowedAlias, .borrowedReturn, .borrowedSplit].contains which || which == .sharedThenOwned
+  let input : TokenParam := {name := "input", mode := if borrowed then .shr else .val, ty}
+  let twice := [TokenCallCase.borrowedAlias,.duplicateInput,.sharedThenOwned].contains which
+  let needs := input :: if twice then [{input with
+    name := "other"
+    mode := if which == .sharedThenOwned then .val else input.mode}] else []
+  let gives := if borrowed && which != .borrowedReturn && which != .sharedThenOwned then []
+    else if which == .duplicateReturn then [ty,ty]
+    else if which == .wrongReturn then [{ty with contribution := tokenFalse}] else [ty]
+  let ret names := Stmt.ret .unit names
+  let action operation := Stmt.tokenStep operation
+  let workerBody := match which with
+    | .forward | .cycle => blk [action (.call (if which == .cycle then "worker" else "relay")
+        [.bound 1,.bound 0] [.own "input"] ["output"]), ret ["output"]]
+    | .borrow | .borrowedAlias => blk [action (.validate "input" "valid"),ret []]
+    | .borrowedSplit => blk [action (.split "input" tokenFalse tokenTrue "left" "right"),ret []]
+    | .duplicateReturn => ret ["input","input"]
+    | .sharedThenOwned => ret ["other"]
+    | _ => ret ["input"]
+  let worker : FnDecl := {
+    name := "worker"
+    resourceStep := true
+    tokenContract := some {domains, needs, gives}
+    body := if which == .bodyless then none else some workerBody }
+  let relay : FnDecl := {worker with name := "relay", body := some (ret ["input"])}
+  let create loc token := action (.create .bool tokenTrue (boolRefl tokenTrue) loc token)
+  let returned := if gives.length == 2 then ["out","other out"] else if gives.isEmpty then [] else ["out"]
+  let operand := if borrowed then LArg.shr "whole" else .own "whole"
+  let contribution := if which == .wrongContribution then tokenFalse
+    else ProofKernel.Term.letE tokenBool tokenTrue (.bound 0)
+  let args := [if which == .wrongArgument then tokenTrue else .bound 0,contribution] ++
+    if which == .dependent then [boolRefl tokenTrue]
+    else if which == .wrongProof then [.constant "True.intro" []] else []
+  let invoke := if which == .bypass then Stmt.step "worker" [] []
+    else if which == .address then letv "address" (.fnPtr [] .unit) (.use (.fnAddr "worker"))
+    else action (.call "worker" args
+      (operand :: if which == .sharedThenOwned then [.own "whole"] else if twice then [operand] else []) returned)
+  let validate := if borrowed || which == .useAfterMove then "whole" else "out"
+  let mainBody := blk ([create "location" (if which == .forward then "all" else "whole")] ++
+    (if which == .wrongLocation then [create "second location" "wrong"]
+      else if which == .forward then [action (.split "all" tokenFalse tokenTrue "kept" "whole")] else []) ++
+    [invoke] ++
+    (if which == .forward then [action (.join "kept" "out" "joined"), action (.validate "joined" "result validity")]
+      else if which == .bypass || which == .address then [] else [action (.validate validate "result validity")]) ++
+    [.ret (.nat 42) []])
+  return {base with fns := [{name := "main", ret := u32, body := some mainBody},worker] ++
+    if which == .forward then [relay] else []}
+
+private def tokenCallCases : List Test :=
+  let test which name accept : Test := {
+    name, rule := "core.check.step", prog := tokenCallProgram which, accept
+    run := if accept then some (.returned "42") else none }
+  [test .forward "owned token passes through two typed resource calls" true,
+    test .borrow "typed resource helper validates a borrowed token without consuming it" true,
+    test .borrowedAlias "typed resource helper permits two shared aliases of one token" true,
+    test .wrongLocation "typed resource call rejects a token at a different location" false,
+    test .wrongContribution "typed resource call rejects a different contribution" false,
+    test .wrongArgument "typed resource call checks the type of its logical arguments" false,
+    test .useAfterMove "typed resource call consumes the original token binding" false,
+    test .duplicateInput "typed resource call cannot transfer one owned token twice" false,
+    test .duplicateReturn "typed resource helper cannot return one token twice" false,
+    test .borrowedReturn "typed resource helper cannot return a borrowed token by value" false,
+    test .borrowedSplit "typed resource helper cannot split a borrowed token" false,
+    test .bypass "untyped resource call cannot bypass the typed token signature" false,
+    test .cycle "typed resource calls participate in the erased call cycle check" false,
+    test .bodyless "typed token signature requires a checked resource body" false,
+    test .address "typed resource helper has no callable runtime address" false,
+    test .wrongReturn "typed resource return checks the exact promised contribution" false,
+    test .dependent "typed resource call supplies a proof about its preceding argument" true,
+    test .wrongProof "typed resource call rejects a proof unrelated to its preceding argument" false,
+    test .sharedThenOwned "typed resource call cannot consume an argument it also borrows" false]
+
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

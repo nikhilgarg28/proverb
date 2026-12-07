@@ -444,7 +444,8 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       -- core.check.fn-address
       let some d := env.prog.fn? f | err s!"unknown function {f}"
       if !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
-          && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
+          && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone
+          && !d.resourceStep) then
         err s!"the address of {f}: a function pointer is taken only of a function with no contract and no logical parameter" else
       if env.prog.isEnter f || env.prog.isExit f then err s!"the address of {f}, a function of Scope" else
       let ty := if d.linkage == .internal
@@ -454,7 +455,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
   | .fnInstance target => do
       let call ← Generics.resolveCall env.prog env.genericScope target
       let d := call.signature
-      if call.logical || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
+      if call.logical || d.resourceStep || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
           && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
         err "a generic function pointer requires an ordinary function with no contract"
       if env.prog.isEnter call.implementation || env.prog.isExit call.implementation then
@@ -614,6 +615,7 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     err "call requires a checked typed requirement certificate"
   if d.resourceStep != (kind == .resourceStep) then
     err "an erased resource step must call a resource-step declaration"
+  if d.tokenContract.isSome then err "a typed token signature needs typed call arguments"
   let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
   let d := Generics.substFn [] ((scopedLogical s).filter fun (name,_) => !bound.contains name) d
   if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
@@ -1317,7 +1319,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       if (heads.lookup l).isNone then err s!"continue {l}: no such loop"
       else pure (none, { a with conts := (l, s) :: a.conts })
   | .ret o gives, s, a => do
-      checkReturn env s o gives
+      checkReturn env s o (if env.fn.tokenContract.isSome then [] else gives)
       pure (none, a)
   | .returnPlace p gives, s, a => do
       checkReturnedPlace env s p gives
@@ -1507,7 +1509,7 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
   match f.body with
   | none => pure ()
   | some body => do
-      TokenSteps.check kernelEnvironment prog genericScope body
+      TokenSteps.check kernelEnvironment prog genericScope f.tokenContract body
       let direct := match f.retMode, f.params with
         | .mut, params => match params.filter (·.mode != .val) with
           | [param] => param.mode == .mut && exclusiveProjection param.name body &&
@@ -1664,6 +1666,7 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
 
 /-- Runtime operations cannot be hidden in a body erased at its call. -/
 private def resourceCallees : Stmt → Option (List String)
+  | .tokenStep (.call name ..) => some [name]
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]
@@ -1671,12 +1674,26 @@ private def resourceCallees : Stmt → Option (List String)
   | _ => none
 
 private def checkResourceSteps (prog : Program) : Chk Unit := do
+  for f in prog.fns do
+    if let some signature := f.tokenContract then
+      unless (prog.fns.filter (·.name == f.name)).length == 1 &&
+          !(prog.genericFns.any (·.definition.name == f.name)) do
+        err "typed resource call needs a unique free function"
+      unless f.resourceStep && f.body.isSome && f.trusted.isNone &&
+          f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
+          f.lparams.isEmpty && f.lresults.isEmpty &&
+          signature.needs.all (·.mode != .mut) &&
+          !(signature.needs.isEmpty && signature.gives.isEmpty) do
+        err s!"{f.name}: invalid typed token signature"
+  if (prog.genericFns ++ prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
+      (·.definition.tokenContract.isSome) then
+    err "typed token signatures currently require free monomorphic resource steps"
   let fns := prog.fns ++ prog.genericFns.map (·.definition)
   let steps := fns.filter (·.resourceStep)
   let edges ← steps.mapM fun f => do
     if !f.params.isEmpty || f.ret != .unit || f.retMode != .val || f.linkage != .internal ||
         f.intrinsic.isSome || f.typedPostcondition.isSome ||
-        (f.needs.isEmpty && f.gives.isEmpty) || prog.isEnter f.name || prog.isExit f.name then
+        (f.tokenContract.isNone && f.needs.isEmpty && f.gives.isEmpty) || prog.isEnter f.name || prog.isExit f.name then
       err s!"{f.name}: invalid erased resource-step signature"
     let some edges := f.body.elim (some []) resourceCallees
       | err s!"{f.name}: runtime operation in an erased resource step"
