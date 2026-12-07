@@ -1195,6 +1195,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
         err "a logical token return belongs to an erased resource step"
       checkReturn env s .unit []
       pure (none, a)
+  | .tokenStep (.runtimeReturn value ..), s, a => do
+      if env.fn.resourceStep || env.fn.tokenContract.isNone then
+        err "a runtime token return needs an ordinary typed token signature"
+      checkReturn env s value []
+      pure (none, a)
   | .tokenStep (.runtimeCall p name args _ _ _), s, a => do
       if env.fn.resourceStep then
         err "this body needs an ordinary token-call context"
@@ -1700,7 +1705,8 @@ private def resourceCallees : Stmt → Option (List String)
   | .tokenStep (.callInstance (.function name _ []) ..) => some [name]
   | .tokenStep (.callInstance ..) => none
   | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..)
-  | .tokenStep (.runtimeCall ..) | .tokenStep (.runtimeCallInstance ..) => none
+  | .tokenStep (.runtimeCall ..) | .tokenStep (.runtimeCallInstance ..)
+  | .tokenStep (.runtimeReturn ..) => none
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]
@@ -1721,7 +1727,7 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
         err s!"{f.name}: invalid typed token signature"
       unless f.resourceStep || (f.name != "main" &&
           f.linkage == .internal && f.retMode == .val &&
-          f.intrinsic.isNone && f.typedPostcondition.isNone && signature.results.isEmpty &&
+          f.intrinsic.isNone && f.typedPostcondition.isNone &&
           !prog.isEnter f.name && !prog.isExit f.name) do
         err s!"{f.name}: unsupported runtime token signature"
   if (prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any

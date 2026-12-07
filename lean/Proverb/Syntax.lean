@@ -734,6 +734,7 @@ inductive TokenStep where
     (logicalArguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | runtimeCallInstance (destination : Place) (target : CallTarget) (arguments : List Arg)
     (logicalArguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
+  | runtimeReturn (value : Operand) (logicalResults : List ProofKernel.Term) (tokens : List String)
   deriving Repr, BEq, Inhabited
 
 def TokenStep.requiredProof : TokenStep → Option (String × TokenProof)

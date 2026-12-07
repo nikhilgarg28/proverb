@@ -642,6 +642,9 @@ impl<'p> Lower<'_, 'p> {
                 };
                 match step.as_ref() {
                     crate::TokenStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),
+                    crate::TokenStep::RuntimeReturn(value, ..) => {
+                        IStmt::Ret(self.operand(value), self.names(&[]))
+                    }
                     crate::TokenStep::RuntimeCall(destination, name, args, ..) => IStmt::Assign(
                         self.place(destination),
                         IRVal::Call {

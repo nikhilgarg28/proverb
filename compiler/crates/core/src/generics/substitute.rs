@@ -165,6 +165,9 @@ impl Substitution {
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o), k.clone()),
             Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeReturn(value, logical, tokens) => Stmt::TokenStep(Box::new(
+                    TokenStep::RuntimeReturn(self.operand(value), logical.clone(), tokens.clone()),
+                )),
                 TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
                     Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
                         destination.clone(),

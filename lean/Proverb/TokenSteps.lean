@@ -256,7 +256,7 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
   | .callInstance target args tokens results => callInstance env p scope s false target args tokens results
   | .runtimeCallInstance _ target _ args tokens results =>
     callInstance env p scope s true target args tokens results
-  | .return_ .. => throw "typed token returns must end a resource step"
+  | .return_ .. | .runtimeReturn .. => throw "typed token returns must end the body"
 
 private def returnTokens (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
     (contract : TokenContract) (s : State) (values : List ProofKernel.Term)
@@ -308,7 +308,7 @@ private structure Flow where
 mutual
   private def visit (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
       (contract : Option TokenContract) (s : State) : Stmt → Except String Flow
-    | .tokenStep (.return_ values names) => do
+    | .tokenStep (.return_ values names) | .tokenStep (.runtimeReturn _ values names) => do
       let some signature := contract | throw "typed token return needs a typed token signature"
       returnTokens env p scope signature s values names
       return {}

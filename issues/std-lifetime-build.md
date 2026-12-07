@@ -922,3 +922,26 @@ on mixed callees, arbitrary logical values shared with the resource
 ledger, general permission fields and the lifetime migration remain
 open. Unsigned snapshots of unconstrained call outputs still require
 range evidence in the typed proof checker.
+
+### 2026-12-07, dependent logical results from runtime token calls
+
+A checked internal runtime function can return typed logical values and
+proofs together with ordinary data and owned tokens. The ledger checks
+each logical result using the actual earlier results, then verifies that
+the returned tokens have the promised carrier, location and contribution.
+The ordinary checker still checks the runtime return operand and cleanup.
+Erasure emits the data return, with each proof and token removed.
+
+The generic source example moves its data result out, discards an unused
+generic argument and returns a proof used to create another token. The
+same source runs on C, Cranelift and LLVM in development and release.
+Lean independently accepts and runs its emitted Core. An unrelated proof,
+an omitted proof and an incorrectly typed runtime result reject in the
+independent Core cases. The unrelated-proof case accepts if the proof
+check is removed. The small Core case erases to identical runtime IR
+with its logical arguments, results and token operations removed.
+
+The returned proof can be used for further checked ledger steps.
+Sharing arbitrary returned logical values or dependent proofs with the
+ordinary proof context and adding typed contracts to mixed callees
+remain open, as do general permission fields and the lifetime migration.

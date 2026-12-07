@@ -382,6 +382,45 @@ impl Cleanup<'_> {
             }
         }
     }
+    fn returned(&mut self, statement: &c::Stmt, value: &c::Operand, ty: &c::Ty) -> c::Stmt {
+        self.operand(value);
+        let mut drops = vec![];
+        for i in (0..self.slots.len()).rev() {
+            drops.extend(self.drops(i, &self.values[i].clone(), false));
+        }
+        if drops.is_empty() {
+            return statement.clone();
+        }
+        let name = loop {
+            let n = format!("$return {}", self.serial);
+            self.serial += 1;
+            if !self.ids.contains_key(&n) {
+                break n;
+            }
+        };
+        let place = c::Place::Loc(name.clone());
+        let mut out = vec![
+            c::Stmt::Var(name, ty.clone()),
+            c::Stmt::Assign(place.clone(), c::RVal::Use(value.clone())),
+        ];
+        out.extend(drops);
+        let value = c::Operand::Move(place);
+        out.push(match statement {
+            c::Stmt::Ret(_, names) => c::Stmt::Ret(value, names.clone()),
+            c::Stmt::TokenStep(step)
+                if let c::TokenStep::RuntimeReturn(_, logical, tokens) = step.as_ref() =>
+            {
+                c::Stmt::TokenStep(Box::new(c::TokenStep::RuntimeReturn(
+                    value,
+                    logical.clone(),
+                    tokens.clone(),
+                )))
+            }
+            _ => unreachable!("cleanup needs a value return"),
+        });
+        c::Stmt::Block(out)
+    }
+
     fn statement(&mut self, s: &c::Stmt, ret: &c::Ty) -> (c::Stmt, bool) {
         match s {
             c::Stmt::Block(ss) => {
@@ -414,6 +453,11 @@ impl Cleanup<'_> {
                 self.arguments(args);
                 self.assigned(place);
                 (s.clone(), true)
+            }
+            c::Stmt::TokenStep(step)
+                if let c::TokenStep::RuntimeReturn(value, ..) = step.as_ref() =>
+            {
+                (self.returned(s, value, ret), false)
             }
             c::Stmt::End(n) => {
                 let mut out = vec![];
@@ -450,33 +494,7 @@ impl Cleanup<'_> {
                 }
                 (s.clone(), true)
             }
-            c::Stmt::Ret(o, gs) => {
-                self.operand(o);
-                let mut drops = vec![];
-                for i in (0..self.slots.len()).rev() {
-                    drops.extend(self.drops(i, &self.values[i].clone(), false));
-                }
-                if drops.is_empty() {
-                    return (s.clone(), false);
-                }
-                let name = loop {
-                    let n = format!("$return {}", self.serial);
-                    self.serial += 1;
-                    if !self.ids.contains_key(&n) {
-                        break n;
-                    }
-                };
-                let mut out = vec![
-                    c::Stmt::Var(name.clone(), ret.clone()),
-                    c::Stmt::Assign(c::Place::Loc(name.clone()), c::RVal::Use(o.clone())),
-                ];
-                out.extend(drops);
-                out.push(c::Stmt::Ret(
-                    c::Operand::Move(c::Place::Loc(name)),
-                    gs.clone(),
-                ));
-                (c::Stmt::Block(out), false)
-            }
+            c::Stmt::Ret(value, _) => (self.returned(s, value, ret), false),
             c::Stmt::Ite(o, a, b) => {
                 self.operand(o);
                 let mark = self.journal.len();

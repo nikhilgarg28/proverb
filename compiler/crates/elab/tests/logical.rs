@@ -1135,6 +1135,26 @@ fn resource_proofs_follow_branch_local_bindings_and_joined_captures() {
 }
 
 #[test]
+fn runtime_token_calls_return_checked_dependent_logical_results() {
+    let fixture = include_str!("token-call-logical-results.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let wrong = source.replace(
+        "(value, valid, owned, number)",
+        "(R::empty(), valid, owned, number)",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`valid`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_token_calls_replay_their_data_effects_in_certified_bodies() {
     let fixture = include_str!("token-call-proof-replay.prvb");
     let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);

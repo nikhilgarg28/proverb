@@ -994,8 +994,8 @@ impl<'a> State<'a> {
                 }
                 self.call_instance(cx, target, runtime, arguments, tokens, results)?;
             }
-            TokenStep::Return(..) => {
-                return Err("typed token returns must end a resource step".into());
+            TokenStep::Return(..) | TokenStep::RuntimeReturn(..) => {
+                return Err("typed token returns must end the body".into());
             }
         }
         Ok(())
@@ -1028,10 +1028,13 @@ impl<'a> State<'a> {
     ) -> Result<bool> {
         match statement {
             Stmt::TokenStep(step) => {
-                if let TokenStep::Return(values, names) = step.as_ref() {
-                    if !cx.resource_step {
+                if let TokenStep::Return(values, names)
+                | TokenStep::RuntimeReturn(_, values, names) = step.as_ref()
+                {
+                    let erased = matches!(step.as_ref(), TokenStep::Return(..));
+                    if erased != cx.resource_step {
                         return Err(
-                            "a logical token return belongs to an erased resource step".into()
+                            "a typed token return must match the body's execution kind".into()
                         );
                     }
                     let signature = cx

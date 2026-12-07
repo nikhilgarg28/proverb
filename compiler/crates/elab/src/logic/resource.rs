@@ -326,10 +326,10 @@ pub(crate) fn runtime_result(
             if path(*entry).is_some_and(|ty| token_path(resolved, f.file, ty)) {
                 continue;
             }
-            if !runtime_parameter(resolved, checked, f, ty) || data.replace((index, ty)).is_some() {
+            if runtime_parameter(resolved, checked, f, ty) && data.replace((index, ty)).is_some() {
                 return Err(unsupported(
                     *entry,
-                    "an additional data or logical result of a runtime token call",
+                    "an additional data result of a runtime token call",
                 ));
             }
         }
@@ -344,16 +344,7 @@ pub(crate) fn runtime_result(
             data: None,
         });
     }
-    let data = if token(checked, f.ret) {
-        None
-    } else if runtime_parameter(resolved, checked, f, f.ret) {
-        Some((0, f.ret))
-    } else {
-        return Err(unsupported(
-            decl,
-            "a logical result of a runtime token call",
-        ));
-    };
+    let data = runtime_parameter(resolved, checked, f, f.ret).then_some((0, f.ret));
     Ok(RuntimeResult { count: 1, data })
 }
 
@@ -966,12 +957,6 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     let runtime = if f.resource_step {
         None
     } else {
-        if !f.logical_results.is_empty() {
-            return Err(unsupported(
-                decl,
-                "a logical result of a runtime token signature",
-            ));
-        }
         Some(runtime_result(cx.resolved, cx.checked, f)?)
     };
     let bounds = bind_signature_witnesses(cx, f, decl)?;
@@ -1175,26 +1160,54 @@ fn statement(
     Ok(call(calls, cx, expr, tokens, destination, inputs)?.statement)
 }
 
-fn returned_tokens(
-    cx: &Context<'_>,
+fn returned_values(
+    cx: &mut Context<'_>,
     header: &Header,
     bound: &Bindings,
     value: Node<'_>,
-) -> Result<Vec<String>> {
+    entry: usize,
+) -> Result<(Vec<Term>, Vec<String>)> {
     let values = if header.outputs.len() == 1 {
         vec![value]
-    } else {
+    } else if value.kind() == K::TupleExpr {
         children(value)
+    } else {
+        return Err(unsupported(value, "this resource result expression"));
     };
     if values.len() != header.outputs.len() {
         return Err(cx.mismatch(value));
     }
-    values
-        .into_iter()
-        .zip(&header.outputs)
-        .filter(|(_, output)| **output == Output::Token)
-        .map(|(value, _)| Ok(argument(cx, value, Mode::Val, bound)?.name.clone()))
-        .collect()
+    let signature = header
+        .declaration
+        .definition
+        .token_contract
+        .as_ref()
+        .unwrap();
+    let mut logical = Vec::with_capacity(signature.results.len());
+    let mut tokens = Vec::with_capacity(signature.gives.len());
+    let mut images = Vec::new();
+    if !signature.results.is_empty() {
+        images.extend((0..entry).rev().map(|index| Term::Bound {
+            index: (index + cx.parameters.len() - entry) as u32,
+        }));
+    }
+    for (value, kind) in values.into_iter().zip(&header.outputs) {
+        match kind {
+            Output::Logical => {
+                let domain = proverb_core::typed_postcondition::join::substitute(
+                    &images,
+                    &signature.results[logical.len()],
+                )
+                .map_err(|_| cx.mismatch(value))?;
+                let term = cx.logical_value(value, &domain, value)?;
+                images.push(term.clone());
+                logical.push(term);
+            }
+            Output::Token => tokens.push(argument(cx, value, Mode::Val, bound)?.name.clone()),
+            Output::Runtime => {}
+        }
+    }
+    Ok((logical, tokens))
 }
 
 fn body(
@@ -1205,12 +1218,6 @@ fn body(
     mut bound: Bindings,
 ) -> Result<Stmt> {
     let entry = cx.parameters.len();
-    let TokenContract { results, gives, .. } = header
-        .declaration
-        .definition
-        .token_contract
-        .as_ref()
-        .unwrap();
     let body = decl
         .child(K::Block)
         .ok_or_else(|| unsupported(decl, "a token helper without a checked body"))?;
@@ -1277,42 +1284,7 @@ fn body(
         steps.push(output.statement);
         (output.logical, output.tokens)
     } else {
-        let values = if header.outputs.len() == 1 {
-            vec![value]
-        } else if value.kind() == K::TupleExpr {
-            children(value)
-        } else {
-            return Err(unsupported(value, "this resource result expression"));
-        };
-        if values.len() != header.outputs.len() {
-            return Err(cx.mismatch(value));
-        }
-        let mut images = (0..entry)
-            .rev()
-            .map(|index| Term::Bound {
-                index: (index + cx.parameters.len() - entry) as u32,
-            })
-            .collect::<Vec<_>>();
-        let mut logical = Vec::with_capacity(results.len());
-        let mut tokens = Vec::with_capacity(gives.len());
-        for (value, kind) in values.into_iter().zip(&header.outputs) {
-            match kind {
-                Output::Logical => {
-                    let result = &results[logical.len()];
-                    let domain =
-                        proverb_core::typed_postcondition::join::substitute(&images, result)
-                            .map_err(|_| cx.mismatch(value))?;
-                    let term = cx.logical_value(value, &domain, value)?;
-                    images.push(term.clone());
-                    logical.push(term);
-                }
-                Output::Token => tokens.push(argument(cx, value, Mode::Val, &bound)?.name.clone()),
-                Output::Runtime => {
-                    return Err(unsupported(value, "a runtime value in an erased result"));
-                }
-            }
-        }
-        (logical, tokens)
+        returned_values(cx, header, &bound, value, entry)?
     };
     steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
         logical, tokens,

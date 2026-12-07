@@ -34,6 +34,8 @@ def main : IO UInt32 := do
   IO.println s!"generated enum match certificates: 1000; expectations agree: {enumMatches}"
   let enumLoops := EnumLoopLitmus.generatedChecks env 1000
   IO.println s!"generated enum loop certificates: 1000; expectations agree: {enumLoops}"
+  let tokenReturns := GenericLitmus.generatedRuntimeTokenResultChecks env 64
+  IO.println s!"generated runtime token returns: 64; expectations agree: {tokenReturns}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && tokenReturns && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)

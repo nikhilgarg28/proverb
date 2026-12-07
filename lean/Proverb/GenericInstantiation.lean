@@ -61,7 +61,7 @@ private def stmtQueries : Stmt → List Query
   | .caseE o arms => operandQueries o ++ armQueries arms
   | .casePlace _ _ arms => armQueries arms
   | .loop _ b => stmtQueries b
-  | .ret o _ => operandQueries o
+  | .ret o _ | .tokenStep (.runtimeReturn o ..) => operandQueries o
   | .holdCall _ n args _ _ => ⟨.function n,[]⟩ :: args.flatMap argQueries
   | .holdCallInstance _ target args _ _ => targetQuery target :: args.flatMap argQueries
   | .enterInstance _ enter exit _ _ =>

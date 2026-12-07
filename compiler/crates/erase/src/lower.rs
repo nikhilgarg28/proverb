@@ -595,6 +595,9 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
             }
             c::Stmt::TokenStep(step) => match step.as_ref() {
+                c::TokenStep::RuntimeReturn(value, ..) => {
+                    (Stmt::Return(self.operand(value)?), false)
+                }
                 c::TokenStep::RuntimeCall(destination, name, args, ..) => {
                     let (value, ty) =
                         self.value(&c::RVal::Call(name.clone(), args.clone(), vec![], vec![]))?;

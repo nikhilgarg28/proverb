@@ -344,6 +344,8 @@ pub enum TokenStep {
         Vec<LArg>,
         Vec<String>,
     ),
+    /// Return ordinary data and checked logical results and tokens together.
+    RuntimeReturn(Operand, Vec<crate::proof_kernel::Term>, Vec<String>),
 }
 
 impl TokenStep {

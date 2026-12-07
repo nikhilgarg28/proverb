@@ -195,6 +195,9 @@ partial def stmt : Stmt → String
         jarr (logical.map fun value => (Lean.toJson value).compress), jarr (tokens.map larg), strs results]]
   | .tokenStep (.return_ values tokens) =>
       con "TokenStep" [con "Return" [jarr (values.map fun value => (Lean.toJson value).compress), strs tokens]]
+  | .tokenStep (.runtimeReturn value logical tokens) =>
+      con "TokenStep" [con "RuntimeReturn" [operand value,
+        jarr (logical.map fun result => (Lean.toJson result).compress), strs tokens]]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]

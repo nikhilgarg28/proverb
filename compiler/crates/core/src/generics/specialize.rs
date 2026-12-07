@@ -642,6 +642,7 @@ impl<'p> Builder<'p> {
                 s.clone()
             }
             Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeReturn(value, ..) => Stmt::Ret(self.operand(value)?, vec![]),
                 TokenStep::RuntimeCall(destination, name, args, ..) => Stmt::Assign(
                     destination.clone(),
                     RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
