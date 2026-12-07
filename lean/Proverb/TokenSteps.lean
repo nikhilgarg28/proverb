@@ -203,9 +203,8 @@ private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.
     let s := bindToken s destination (typeIn s held) true
     return {s with loans := (destination, {record := name, region := s.region}) :: s.loans}
   | .release name => do
-    let some loan := s.loans.lookup name | throw "release needs a live token record loan"
+    unless (s.loans.lookup name).isSome do throw "release needs a live token record loan"
     unless (s.tokens.lookup name).isSome do throw "release needs a live token record loan"
-    unless loan.region == s.region do throw "release must end the loan in its own control-flow region"
     return {s with loans := s.loans.filter (·.1 != name), tokens := s.tokens.filter (·.1 != name)}
 
 private def validateTwo (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
@@ -400,7 +399,9 @@ affine tokens. An inherited token is immutable while live, and declaring a
 new token cannot reuse its name even after consuming it. Project onto the
 entry state to keep exactly those inherited tokens that survive the edge. -/
 private def surviving (entry exit : State) : State :=
-  {entry with tokens := entry.tokens.filter fun (name, _) => (exit.tokens.lookup name).isSome}
+  {entry with
+    tokens := entry.tokens.filter fun (name, _) => (exit.tokens.lookup name).isSome
+    loans := entry.loans.filter fun (name, _) => (exit.loans.lookup name).isSome}
 
 private def sameTokens (left right : State) : Bool :=
   (left.tokens.map Prod.fst) == (right.tokens.map Prod.fst)

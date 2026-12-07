@@ -630,6 +630,7 @@ impl<'a> Lw<'a> {
                                 name,
                                 at,
                                 lifetime: None,
+                                token_field: None,
                                 borrowed_permission: None,
                                 temporary: false,
                                 guard_binding: true,

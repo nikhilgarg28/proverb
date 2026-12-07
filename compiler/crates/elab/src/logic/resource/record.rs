@@ -154,25 +154,7 @@ impl Loans {
             let Some(field) = arg.children().find(|n| n.kind() == K::FieldExpr) else {
                 continue;
             };
-            let Some(base) = field.children().find(|n| n.kind() == K::PathExpr) else {
-                continue;
-            };
-            let Ok(binding) = local_binding(cx, base) else {
-                continue;
-            };
-            let Some((binding, record)) = records.read(binding) else {
-                continue;
-            };
-            let Some(label) = field
-                .children()
-                .skip_while(|n| n.kind() != K::Dot)
-                .find(|n| n.kind() == K::Ident)
-            else {
-                continue;
-            };
-            let label = label.text(cx.text);
-            let Some((_, Field::Token(ty))) = record.fields.iter().find(|(name, _)| name == label)
-            else {
+            let Some((binding, record, label, ty)) = projected_field(cx, field, records) else {
                 continue;
             };
             let name = self.token(binding, label, record.mode, expression.index());
@@ -186,6 +168,67 @@ impl Loans {
             );
         }
     }
+}
+
+fn projected_field<'r>(
+    cx: &Context<'_>,
+    field: Node<'_>,
+    records: &'r Records,
+) -> Option<(u32, &'r LocalRecord, &'r str, &'r TokenType)> {
+    if field.kind() != K::FieldExpr {
+        return None;
+    }
+    let base = field.children().find(|n| n.kind() == K::PathExpr)?;
+    let binding = local_binding(cx, base).ok()?;
+    let (binding, record) = records.read(binding)?;
+    let label = field
+        .children()
+        .skip_while(|n| n.kind() != K::Dot)
+        .find(|n| n.kind() == K::Ident)?
+        .text(cx.text);
+    let (label, Field::Token(ty)) = record.fields.iter().find(|(name, _)| name == label)? else {
+        return None;
+    };
+    Some((binding, record, label, ty))
+}
+
+pub(super) fn field_alias(
+    cx: &Context<'_>,
+    records: &Records,
+    tokens: &Bindings,
+    source: Node<'_>,
+    destination: u32,
+) -> Result<(BoundToken, Option<Stmt>)> {
+    if let Some((root, record, label, ty)) = projected_field(cx, source, records) {
+        let (token, start) = if record.mode == Mode::Shr {
+            (token_name(root, label), None)
+        } else {
+            let token = format!("$token field alias {destination}");
+            let start = operation(TokenRecordStep::Borrow(
+                name(root),
+                label.to_owned(),
+                token.clone(),
+            ));
+            (token, Some(start))
+        };
+        return Ok((
+            BoundToken {
+                name: token,
+                ty: Some(ty.clone()),
+                depth: record.depth,
+            },
+            start,
+        ));
+    }
+    let binding = local_binding(cx, source)?;
+    let token = tokens
+        .get(&binding)
+        .ok_or_else(|| unsupported(source, "this borrowed token binding"))?;
+    Ok((token.clone(), None))
+}
+
+pub(super) fn release_field_alias(token: String) -> Stmt {
+    operation(TokenRecordStep::Release(token))
 }
 
 fn name(binding: u32) -> String {

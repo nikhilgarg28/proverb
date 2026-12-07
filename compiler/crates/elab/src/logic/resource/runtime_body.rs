@@ -131,6 +131,7 @@ pub(super) fn lower(
         lexical: vec![],
         tokens: entry.map(|entry| entry.tokens.clone()).unwrap_or_default(),
         records,
+        field_loans: BTreeMap::new(),
         entry,
         bridges,
         captures: BTreeMap::new(),
@@ -158,6 +159,7 @@ struct Body<'a, 'source> {
     lexical: Vec<(u32, usize, usize)>,
     tokens: Bindings,
     records: record::Records,
+    field_loans: BTreeMap<u32, String>,
     entry: Option<&'a Header>,
     bridges: &'a ProofBridges,
     captures: BTreeMap<usize, String>,
@@ -419,6 +421,29 @@ impl Body<'_, '_> {
                             self.records
                                 .alias(source, destination, self.tree.node(site.source))?;
                             *stmt = Stmt::Skip;
+                            return Ok(());
+                        }
+                        Some(RuntimeTokenSite::TokenFieldAlias(binding)) => {
+                            let (token, start) = record::field_alias(
+                                self.cx,
+                                &self.records,
+                                &self.tokens,
+                                self.tree.node(site.source),
+                                binding,
+                            )?;
+                            if start.is_some() {
+                                self.field_loans.insert(binding, token.name.clone());
+                            }
+                            self.tokens.insert(binding, token);
+                            *stmt = start.unwrap_or(Stmt::Skip);
+                            return Ok(());
+                        }
+                        Some(RuntimeTokenSite::ReleaseTokenFieldAlias(binding)) => {
+                            *stmt = self
+                                .field_loans
+                                .get(&binding)
+                                .cloned()
+                                .map_or(Stmt::Skip, record::release_field_alias);
                             return Ok(());
                         }
                         _ => {}

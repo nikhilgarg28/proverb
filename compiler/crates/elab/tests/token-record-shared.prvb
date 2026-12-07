@@ -21,7 +21,8 @@ fn unpack<R: ?Discard + Resource>(record: Wrapped<R>) -> u32 {
 }
 
 fn inspect<R: ?Discard + Resource>(record: &Wrapped<R>) -> u32 {
-    let good = Token<R>::validate(&record.owned);
+    let held = &record.owned;
+    let good = Token<R>::validate(&held);
     record.value
 }
 
@@ -38,7 +39,8 @@ fn inspect_across_regions<R: ?Discard + Resource>(record: Wrapped<R>, repeat: bo
     } else {}
     let mut again = repeat;
     loop {
-        let valid = Token<R>::validate(&record.owned);
+        let held = &record.owned;
+        let valid = Token<R>::validate(&held);
         if again { again = false; continue; }
         break;
     }
@@ -50,7 +52,9 @@ fn main() -> u32 {
     let observed = {
         let view = &wrapped;
         let other = &view;
-        let directly = Token<Piece>::validate(&other.owned);
+        let held_token = &other.owned;
+        let reborrowed = &held_token;
+        let directly = Token<Piece>::validate(&reborrowed);
         let via_aliases = inspect_twice<Piece>(&view, &other);
         if via_aliases == view.value { via_aliases } else { 0 }
     };

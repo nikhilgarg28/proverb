@@ -396,7 +396,7 @@ pub enum TokenRecordStep {
     Move(String, String),
     /// Borrow a packed field without moving its token out of the record.
     Borrow(String, String, String),
-    /// End a borrowed field binding in the region that created it.
+    /// End a borrowed field binding before leaving its lexical scope.
     Release(String),
 }
 

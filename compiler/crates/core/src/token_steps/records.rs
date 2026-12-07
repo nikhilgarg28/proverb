@@ -18,7 +18,7 @@ pub(super) struct Record<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Loan<'a> {
     record: &'a str,
-    region: usize,
+    pub(super) region: usize,
 }
 
 impl<'a> Record<'a> {
@@ -46,8 +46,8 @@ impl<'a> Record<'a> {
 }
 
 impl<'a> State<'a> {
-    // Loans end in the region that created them. Its edges are checked before
-    // the token rollback, so the record counters never need undo entries.
+    // Region-local loans must have ended on every edge leaving the region.
+    // Rollback restores only releases of inherited loans.
     pub(super) fn require_released(&self, region: usize) -> Result<()> {
         if self.record_loans.values().any(|loan| loan.region >= region) {
             return Err(
@@ -55,6 +55,23 @@ impl<'a> State<'a> {
             );
         }
         Ok(())
+    }
+
+    pub(super) fn restore_record_loan(&mut self, name: &'a str, loan: Loan<'a>) {
+        self.records
+            .get_mut(loan.record)
+            .expect("a loan's record is live")
+            .loans += 1;
+        self.record_loans.insert(name, loan);
+    }
+
+    pub(super) fn remove_record_loan(&mut self, name: &str) -> Option<Loan<'a>> {
+        let loan = self.record_loans.remove(name)?;
+        self.records
+            .get_mut(loan.record)
+            .expect("a loan's record is live")
+            .loans -= 1;
+        Some(loan)
     }
 
     fn record(&self, name: &str) -> Result<&Record<'a>> {
@@ -265,32 +282,26 @@ impl<'a> State<'a> {
                 let ty = self.type_in(held)?;
                 self.declare(destination)?;
                 self.bind(destination, ty, true);
-                self.record_loans.insert(
+                self.restore_record_loan(
                     destination,
                     Loan {
                         record: name,
                         region: self.region,
                     },
                 );
-                self.records.get_mut(name.as_str()).unwrap().loans += 1;
             }
             TokenRecordStep::Release(name) => {
                 let loan = *self
                     .record_loans
                     .get(name.as_str())
                     .ok_or("release needs a live token record loan")?;
-                if loan.region != self.region {
-                    return Err("release must end the loan in its own control-flow region".into());
-                }
                 if !self.tokens.contains_key(name.as_str()) {
                     return Err("release needs a live token record loan".into());
                 }
-                self.records
-                    .get_mut(loan.record)
-                    .ok_or("release needs the loan's token record")?
-                    .loans -= 1;
+                if !self.records.contains_key(loan.record) {
+                    return Err("release needs the loan's token record".into());
+                }
                 self.consume(name);
-                self.record_loans.remove(name.as_str());
             }
         }
         Ok(())
