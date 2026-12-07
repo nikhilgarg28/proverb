@@ -9,6 +9,7 @@
 
 use crate::Names;
 use crate::codes::not_yet;
+use crate::logic::resource::{self, RuntimeResult};
 use proverb_core::{
     Arg, Arm, FnDecl, Ix, Operand, Param, Place, RVal, Root, Stmt, Term, Ty as CTy,
 };
@@ -115,6 +116,14 @@ pub(crate) struct ResourceSite {
     pub snapshots: Vec<ResourceSnapshot>,
     #[serde(default)]
     pub snapshot_binding: Option<u32>,
+    #[serde(default)]
+    pub runtime: Option<RuntimeTokenSite>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) enum RuntimeTokenSite {
+    Call(Place, Vec<Arg>),
+    Return,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -470,6 +479,7 @@ struct Lw<'a> {
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     resource_sites: Option<Vec<ResourceSite>>,
+    runtime_token_result: Option<RuntimeResult>,
     resource_snapshot_uses: FastSet<u32>,
     discard_evidence: HashMap<Ty, bool>,
     /// The logical context for source permission transfers.
@@ -780,7 +790,25 @@ pub(crate) fn function(
             ));
         }
     }
-    let mut has_resource_sites = false;
+    let runtime_token_result = if names.token_steps.contains(&id.0) && !f.resource_step {
+        if typed_contract
+            || f.owner.is_some()
+            || f.trait_owner.is_some()
+            || !f.generics.is_empty()
+            || decl.child(K::Extern).is_some()
+            || f.ret_mode != Mode::Val
+        {
+            return Err(ny(
+                f.name_span,
+                "this signature",
+                "a runtime token function of this form",
+            ));
+        }
+        Some(resource::runtime_result(resolved, checked, f)?)
+    } else {
+        None
+    };
+    let mut has_resource_sites = runtime_token_result.is_some();
     // Only bindings referenced by a resource call need a ledger entry.
     let mut resource_snapshot_uses = FastSet::default();
     if !names.token_steps.is_empty() {
@@ -872,6 +900,7 @@ pub(crate) fn function(
         pending_call_proofs: None,
         proof_origins: Vec::new(),
         resource_sites: has_resource_sites.then(Vec::new),
+        runtime_token_result,
         resource_snapshot_uses,
         discard_evidence: HashMap::default(),
         resource_permissions: if tracks_permissions {
@@ -927,7 +956,9 @@ pub(crate) fn function(
     let erase_proofs =
         typed_contract && crate::has_proof_inputs(f) && decl.child(K::Block).is_some();
     for p in &f.params {
-        if erase_proofs && p.proof_type.is_some() {
+        if erase_proofs && p.proof_type.is_some()
+            || runtime_token_result.is_some() && !resource::runtime_parameter(checked, p.ty)
+        {
             continue;
         }
         let ty = lw.core_ty(p.ty, p.span)?;
@@ -948,7 +979,12 @@ pub(crate) fn function(
         });
     }
     let ret_span = f.ret_span.unwrap_or(f.name_span);
-    let ret = if ordinary_permissions.output {
+    let ret = if let Some(shape) = runtime_token_result {
+        match shape.data {
+            Some((_, ty)) => lw.core_ty(ty, ret_span)?,
+            None => CTy::Unit,
+        }
+    } else if ordinary_permissions.output {
         CTy::Unit
     } else {
         lw.core_ty(f.ret, ret_span)?
@@ -980,6 +1016,7 @@ pub(crate) fn function(
     let mut gives_p = Vec::new();
     if let Some(n) = decl.child(K::Needs)
         && !typed_contract
+        && runtime_token_result.is_none()
     {
         lw.contract(n, &mut needs_p)?;
     }
@@ -3873,6 +3910,10 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(value)?;
                 if matches!(self.tys.kind(ty), Kind::Never) {
                     self.effect(value)
+                } else if let Some(shape) =
+                    self.runtime_token_result.filter(|shape| shape.count > 0)
+                {
+                    self.return_runtime_token(value, shape)
                 } else if self
                     .tys
                     .names
@@ -3887,6 +3928,40 @@ impl<'a> Lw<'a> {
                 }
             }
         }
+    }
+
+    fn return_runtime_token(&mut self, value: Node<'a>, shape: RuntimeResult) -> R<()> {
+        let parts = if shape.count == 1 {
+            vec![value]
+        } else if value.kind() == K::TupleExpr {
+            exprs(value)
+        } else {
+            return Err(ny(
+                value.span(),
+                "this return",
+                "a mixed token return without a tuple expression",
+            ));
+        };
+        if parts.len() != shape.count {
+            return Err(ny(
+                value.span(),
+                "this return",
+                "this runtime token result tuple",
+            ));
+        }
+        let (operand, ty) = if let Some((position, ty)) = shape.data {
+            (self.operand(parts[position])?, ty)
+        } else {
+            (Operand::Unit, self.ty_of(value)?)
+        };
+        self.ret(operand, ty, value.span())?;
+        let marker = self.resource_site(value, Vec::new(), None, Some(RuntimeTokenSite::Return));
+        let Some(Stmt::Ret(_, names)) = self.blocks.last_mut().and_then(|code| code.last_mut())
+        else {
+            unreachable!("a runtime token return emitted a return statement");
+        };
+        names.push(marker);
+        Ok(())
     }
 
     /// A value block computes its tail directly into the destination. This
@@ -4112,14 +4187,13 @@ impl<'a> Lw<'a> {
         {
             call = inner;
         }
-        if !self
-            .body
-            .calls
-            .get(&call.index())
-            .is_some_and(|applied| self.tys.names.token_steps.contains(&applied.function.0))
-        {
+        let Some(selected) = self.body.calls.get(&call.index()) else {
+            return Ok(false);
+        };
+        if !self.tys.names.token_steps.contains(&selected.function.0) {
             return Ok(false);
         }
+        let callee = &self.checked.sigs.fns[selected.function.0 as usize];
         let signature = &self.checked.sigs.fns[self.current.0 as usize];
         if signature.trait_owner.is_some()
             || signature
@@ -4135,16 +4209,89 @@ impl<'a> Lw<'a> {
         }
         let mut snapshots = Vec::new();
         self.resource_snapshots(call, &mut snapshots)?;
-        self.emit_resource_site(statement, snapshots, None);
+        let runtime = if callee.resource_step {
+            None
+        } else {
+            if self.typed_proofs || !snapshots.is_empty() {
+                return Err(ny(
+                    statement.span(),
+                    "this token call",
+                    "a runtime token call with proof replay or an inline snapshot",
+                ));
+            }
+            let (destination, arguments) = self.runtime_token_call(statement, call, callee)?;
+            Some(RuntimeTokenSite::Call(destination, arguments))
+        };
+        let marker = self.resource_site(statement, snapshots, None, runtime);
+        self.emit(Stmt::Var(marker, CTy::Unit));
         Ok(true)
     }
 
-    fn emit_resource_site(
+    fn runtime_token_call(
+        &mut self,
+        statement: Node<'a>,
+        call: Node<'a>,
+        callee: &FnSig,
+    ) -> R<(Place, Vec<Arg>)> {
+        let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
+        let mut arguments = Vec::new();
+        let written = call.child(K::Args).map(exprs).unwrap_or_default();
+        if written.len() != callee.params.len() || callee.receiver.is_some() {
+            return Err(ny(
+                call.span(),
+                "this token call",
+                "this runtime token argument list",
+            ));
+        }
+        for (argument, parameter) in written.into_iter().zip(&callee.params) {
+            if resource::runtime_parameter(self.checked, parameter.ty) {
+                arguments.push(self.arg(argument, parameter.mode)?);
+            }
+        }
+        let place = if let Some((index, ty)) = shape.data {
+            let patterns = if let Some(tuple) = statement.child(K::TuplePat) {
+                tuple
+                    .children()
+                    .filter(|child| !child.is_token())
+                    .collect::<Vec<_>>()
+            } else {
+                statement.child(K::IdentPat).into_iter().collect()
+            };
+            let Some(name) = patterns
+                .get(index)
+                .and_then(|pattern| pattern.child(K::Ident))
+            else {
+                return Err(ny(
+                    statement.span(),
+                    "this binding",
+                    "a runtime token result without a data binding",
+                ));
+            };
+            if patterns.len() != shape.count {
+                return Err(ny(
+                    statement.span(),
+                    "this binding",
+                    "this runtime token result pattern",
+                ));
+            }
+            let core = self.core_ty(ty, name.span())?;
+            let binding = self.declare(name.index(), name.text(self.text));
+            self.emit(Stmt::Var(binding.clone(), core));
+            self.scopes.last_mut().unwrap().push(binding.clone());
+            binding
+        } else {
+            self.temp(CTy::Unit)
+        };
+        Ok((Place::Loc(place), arguments))
+    }
+
+    fn resource_site(
         &mut self,
         statement: Node<'a>,
         snapshots: Vec<ResourceSnapshot>,
         snapshot_binding: Option<u32>,
-    ) {
+        runtime: Option<RuntimeTokenSite>,
+    ) -> String {
         let sites = self.resource_sites.as_mut().expect("resource caller");
         let name = format!("$token call {}", sites.len());
         assert!(self.taken.insert(name.clone()));
@@ -4154,8 +4301,9 @@ impl<'a> Lw<'a> {
             scopes: self.proof_scopes[1..].to_vec(),
             snapshots,
             snapshot_binding,
+            runtime,
         });
-        self.emit(Stmt::Var(name, CTy::Unit));
+        name
     }
 
     fn record_resource_snapshot_binding(&mut self, statement: Node<'a>) -> R<()> {
@@ -4188,7 +4336,8 @@ impl<'a> Lw<'a> {
             let mut snapshots = Vec::new();
             self.resource_snapshots(initializer, &mut snapshots)?;
             if !snapshots.is_empty() {
-                self.emit_resource_site(statement, snapshots, Some(binding.index()));
+                let marker = self.resource_site(statement, snapshots, Some(binding.index()), None);
+                self.emit(Stmt::Var(marker, CTy::Unit));
             }
         }
         Ok(())
@@ -4414,6 +4563,13 @@ impl<'a> Lw<'a> {
                 self.return_expr(first_expr(e).unwrap())
             }
             K::ReturnExpr => {
+                if self
+                    .runtime_token_result
+                    .is_some_and(|shape| shape.count > 0)
+                    && let Some(value) = first_expr(e)
+                {
+                    return self.return_expr(value);
+                }
                 if self
                     .tys
                     .names

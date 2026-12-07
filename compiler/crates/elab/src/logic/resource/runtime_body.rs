@@ -101,7 +101,14 @@ pub(super) fn lower(
     sites: &[ResourceSite],
     body: &mut Stmt,
     bridges: &ProofBridges,
+    entry: Option<&Header>,
 ) -> Result<()> {
+    if let Some(entry) = entry {
+        cx.parameters.clone_from(&entry.parameters);
+        cx.witness_parameters.clone_from(&entry.witness_parameters);
+        cx.runtime_models.clone_from(&entry.runtime_models);
+        cx.model_values.clone_from(&entry.model_values);
+    }
     let mut lowering = Body {
         cx,
         calls,
@@ -111,7 +118,8 @@ pub(super) fn lower(
             .map(|site| (site.marker.as_str(), site))
             .collect(),
         lexical: vec![],
-        tokens: Bindings::new(),
+        tokens: entry.map(|entry| entry.tokens.clone()).unwrap_or_default(),
+        entry,
         bridges,
         captures: BTreeMap::new(),
         used_captures: BTreeSet::new(),
@@ -133,6 +141,7 @@ struct Body<'a, 'source> {
     sites: BTreeMap<&'a str, &'a ResourceSite>,
     lexical: Vec<(u32, usize)>,
     tokens: Bindings,
+    entry: Option<&'a Header>,
     bridges: &'a ProofBridges,
     captures: BTreeMap<usize, String>,
     used_captures: BTreeSet<String>,
@@ -293,6 +302,19 @@ impl Body<'_, '_> {
                 }
             }
             Stmt::Loop(_, body) => self.branch(body)?,
+            Stmt::Ret(_, names) => {
+                if let [marker] = names.as_slice()
+                    && let Some(site) = self.sites.remove(marker.as_str())
+                {
+                    let (Some(RuntimeTokenSite::Return), Some(entry)) = (&site.runtime, self.entry)
+                    else {
+                        return Err(self.lost_position());
+                    };
+                    self.lexical_at(&site.scopes);
+                    *names =
+                        returned_tokens(self.cx, entry, &self.tokens, self.tree.node(site.source))?;
+                }
+            }
             Stmt::Var(name, Ty::Unit) => {
                 if let Some(site) = self.sites.remove(name.as_str()) {
                     self.lexical_at(&site.scopes);
@@ -325,6 +347,7 @@ impl Body<'_, '_> {
                             requested: &self.bridges.inputs,
                             captures: &self.captures,
                         }),
+                        site.runtime.as_ref(),
                     );
                     self.cx.resource_snapshots.clear();
                     let mut action = action?;

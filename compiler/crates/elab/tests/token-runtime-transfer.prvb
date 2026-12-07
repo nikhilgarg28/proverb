@@ -1,0 +1,14 @@
+use std::perm::{Loc, Token as Permission};
+
+fn relay_token(
+    number: u32, place: Loc<Piece>, contribution: Piece, share: Permission<Piece>(place, contribution)
+) -> (returned: Permission<Piece>(place, contribution), answer: u32) {
+    (share, number)
+}
+
+fn main() -> u32 {
+    let (place, original) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (carried, answer) = relay_token(42, place, Piece::empty(), original);
+    let valid = Permission<Piece>::validate(&carried);
+    answer
+}

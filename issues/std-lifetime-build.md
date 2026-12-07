@@ -858,3 +858,24 @@ This slice covers value-returning internal free functions with concrete
 Core signatures. Source translation, generic runtime targets, logical
 results and composition with typed runtime certificates remain open,
 along with general permission fields and the lifetime migration.
+
+### 2026-12-07, source calls carrying data and an owned token
+
+An internal free function with a concrete signature can take a runtime
+argument and an owned primitive token and return both. Its named
+result tuple has at most one runtime component. The runtime argument
+and data binding are lowered as ordinary places, and the token indices
+and transfer go through the checked Resource telescope. Generic
+callers use the same concrete callee in both compilation profiles.
+The cleanup pass follows the data assignment and any by-value
+runtime operands.
+
+The source regression uses `Token` through an import alias and returns
+the token before its numeric result. Both target widths check. Rust
+rejects a different location and reuse after moving the token. Lean
+accepts the emitted Core and rejects a mutation that reuses the
+transferred token.
+
+Generic runtime callees, logical locals shared with ordinary proofs,
+and mixed calls in typed proof replay remain open. General permission
+transfer through fields and the lifetime migration also remain open.

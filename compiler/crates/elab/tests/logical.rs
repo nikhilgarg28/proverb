@@ -632,6 +632,57 @@ fn source_token_primitives_track_the_selected_contribution() {
 }
 
 #[test]
+fn runtime_source_passes_a_token_alongside_data() {
+    use proverb_core::{Stmt, TokenStep, Ty};
+
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime-transfer.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let relay = core.program.fn_("relay_token").unwrap();
+    assert_eq!(relay.params.len(), 1);
+    assert_eq!(relay.params[0].ty, Ty::Int(32));
+    assert_eq!(relay.ret, Ty::Int(32));
+    let contract = relay.token_contract.as_ref().unwrap();
+    assert_eq!(contract.domains.len(), 2);
+    assert_eq!(contract.needs[0].ty, contract.gives[0]);
+
+    let Some(Stmt::Block(body)) = &core.program.fn_("main").unwrap().body else {
+        panic!("missing runtime caller body");
+    };
+    assert!(body.iter().any(|statement| matches!(
+        statement,
+        Stmt::TokenStep(step) if matches!(step.as_ref(), TokenStep::RuntimeCall(..))
+    )));
+
+    let generic_caller = source.replace("fn main() -> u32 {", "fn worker<T>() -> u32 {")
+        + "\nfn main() -> u32 { worker<u32>() }\n";
+    let (core, diagnostics) = elaborate(&generic_caller);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (invalid, message) in [
+        (
+            source.replace("validate(&carried)", "validate(&original)"),
+            "uses a token after transferring it",
+        ),
+        (
+            source.replace(
+                "    let (carried, answer) = relay_token(42, place,",
+                "    let (other, second) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (carried, answer) = relay_token(42, other,",
+            ),
+            "cannot satisfy a token call",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains(message), "{diagnostics}");
+    }
+}
+
+#[test]
 fn runtime_source_checks_resource_calls_before_erasure() {
     use proverb_core::{Stmt, TokenStep};
 
