@@ -2,6 +2,7 @@
 use super::*;
 use crate::lower::token_records::field_pattern_name;
 use proverb_core::TokenRecordStep;
+use proverb_core::generics::substitute::Substitution;
 use proverb_core::typed_postcondition::join::substitute;
 use proverb_resolve::ItemId;
 use std::cell::RefCell;
@@ -24,6 +25,9 @@ pub(super) type Records = BTreeMap<u32, Rc<LocalRecord>>;
 struct Schema {
     fields: Vec<(String, Field)>,
     domains: Vec<Term>,
+    outer_depth: usize,
+    models: Vec<usize>,
+    witnesses: Vec<(usize, ItemId)>,
 }
 
 #[derive(Default)]
@@ -100,11 +104,41 @@ fn fields<'a>(
     Ok(result)
 }
 
-/// Check the erased fields in the declaration's file and telescope.
-/// Their types are closed over the logical siblings, independent of
-/// any runtime payload type parameters or caller-local proof assumptions.
+/// Check the erased fields over the declaration's resource bounds and logical siblings.
 fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
     let fields = fields(cx, at, item)?;
+    let record = &cx.checked.sigs.adts[&item];
+    let mut witnesses = Vec::new();
+    for bound in &record.bounds {
+        let Kind::Param(index) = cx.checked.sigs.interner.global_kind(bound.receiver) else {
+            return Err(unsupported(
+                at,
+                "a resource bound on a composite record type parameter",
+            ));
+        };
+        if !bound.arguments.is_empty()
+            || !cx
+                .resolved
+                .world
+                .is_std_item(bound.interface, "perm", "Resource")
+        {
+            return Err(unsupported(at, "this token record bound"));
+        }
+        let bound = (index as usize, bound.interface);
+        if !witnesses.contains(&bound) {
+            witnesses.push(bound);
+        }
+    }
+    let mut models = witnesses.iter().map(|(i, _)| *i).collect::<Vec<_>>();
+    models.sort_unstable();
+    models.dedup();
+    for &index in &models {
+        cx.bind_model(Receiver::Local(record.generics[index].decl));
+    }
+    for &(index, interface) in &witnesses {
+        cx.bind_witness(Receiver::Local(record.generics[index].decl), interface, at)?;
+    }
+    let prefix = cx.parameters.len();
     for &(label, annotation, is_token) in &fields {
         if !is_token {
             let domain = cx.ty(annotation)?;
@@ -122,15 +156,98 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
         } else {
             value_index += 1;
             Field::Value(Term::Bound {
-                index: (depth - value_index) as u32,
+                index: (depth - prefix - value_index) as u32,
             })
         };
         layout.push((label.text(cx.text).to_owned(), field));
     }
     Ok(Schema {
         fields: layout,
-        domains: cx.parameters.drain(..).map(|(_, ty)| ty).collect(),
+        domains: cx.parameters.drain(prefix..).map(|(_, ty)| ty).collect(),
+        outer_depth: 0,
+        models,
+        witnesses,
     })
+}
+
+impl Schema {
+    /// Replace only the type models and evidence. The logical siblings remain
+    /// binders for later record initialization or transfer.
+    fn instantiate(
+        &self,
+        cx: &Context<'_>,
+        at: Node<'_>,
+        item: ItemId,
+        view: proverb_types::View<'_>,
+        arguments: proverb_types::List,
+    ) -> Result<Self> {
+        let record = &cx.checked.sigs.adts[&item];
+        let arguments = view.list(arguments);
+        let (parameters, _) = cx.generic_signature();
+        let mut receivers = Vec::with_capacity(self.models.len());
+        let mut substitution = Substitution::default();
+        let mut images = Vec::with_capacity(self.models.len() + self.witnesses.len());
+        for &index in &self.models {
+            let argument = *arguments.get(index).ok_or_else(|| cx.mismatch(at))?;
+            let receiver = Receiver::from_view(view, argument, parameters)
+                .ok_or_else(|| unsupported(at, "this token record's resource argument"))?;
+            let carrier = carrier(cx, &receiver)
+                .ok_or_else(|| unsupported(at, "this token record's ordinary carrier"))?;
+            substitution
+                .types
+                .insert(record.generics[index].name.clone(), carrier);
+            images.push(
+                cx.model(&receiver)
+                    .ok_or_else(|| unsupported(at, "this token record carrier's model"))?,
+            );
+            receivers.push(receiver);
+        }
+        for &(index, interface) in &self.witnesses {
+            let position = self
+                .models
+                .binary_search(&index)
+                .expect("a bound has a model binder");
+            images.push(cx.traits.witness(cx, &receivers[position], interface, at)?);
+        }
+        let prefix = |siblings: usize| -> Vec<Term> {
+            let depth = siblings as u32;
+            images
+                .iter()
+                .map(|term| traits::shifted(term, depth, 0))
+                .chain((0..depth).rev().map(|index| Term::Bound { index }))
+                .collect()
+        };
+        let domains = self
+            .domains
+            .iter()
+            .enumerate()
+            .map(|(index, domain)| substitute(&prefix(index), domain).map_err(|_| cx.mismatch(at)))
+            .collect::<Result<Vec<_>>>()?;
+        let images = prefix(domains.len());
+        let fields = self
+            .fields
+            .iter()
+            .map(|(label, field)| {
+                let instantiated = match field {
+                    Field::Value(value) => Field::Value(value.clone()),
+                    Field::Token(ty) => Field::Token(TokenType {
+                        carrier: substitution.ty(&ty.carrier),
+                        location: substitute(&images, &ty.location).map_err(|_| cx.mismatch(at))?,
+                        contribution: substitute(&images, &ty.contribution)
+                            .map_err(|_| cx.mismatch(at))?,
+                    }),
+                };
+                Ok((label.clone(), instantiated))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            fields,
+            domains,
+            outer_depth: cx.parameters.len(),
+            models: vec![],
+            witnesses: vec![],
+        })
+    }
 }
 
 impl Schemas {
@@ -158,6 +275,7 @@ impl Schemas {
             declaration.file,
             environment,
         );
+        defining.record = Some(item);
         let result = schema(&mut defining, at_declaration, item);
         cx.environment = defining.environment;
         let checked = Rc::new(result.map_err(|error| {
@@ -181,9 +299,9 @@ impl Schemas {
         &self,
         cx: &mut Context<'_>,
         at: Node<'_>,
-        item: ItemId,
+        ty: proverb_types::Ty,
     ) -> Result<LocalRecord> {
-        let schema = self.get(cx, at, item)?;
+        let schema = self.for_type(cx, at, ty, false)?;
         cx.parameters.extend(
             schema
                 .domains
@@ -195,6 +313,35 @@ impl Schemas {
             fields: schema.fields.clone(),
             depth: cx.parameters.len(),
         })
+    }
+
+    fn for_type(
+        &self,
+        cx: &mut Context<'_>,
+        at: Node<'_>,
+        ty: proverb_types::Ty,
+        in_body: bool,
+    ) -> Result<Rc<Schema>> {
+        let global = &cx.checked.sigs.interner;
+        let local = if in_body {
+            &cx.checked.bodies[cx.function_id().0 as usize]
+                .as_ref()
+                .expect("checked record body")
+                .local
+        } else {
+            global
+        };
+        let view = proverb_types::View { global, local };
+        let Kind::Adt(item, arguments) = view.kind(ty) else {
+            return Err(cx.mismatch(at));
+        };
+        let template = self.get(cx, at, item)?;
+        if template.witnesses.is_empty() {
+            return Ok(template);
+        }
+        Ok(Rc::new(
+            template.instantiate(cx, at, item, view, arguments)?,
+        ))
     }
 }
 
@@ -360,15 +507,25 @@ pub(super) fn construct(
     schemas: &Schemas,
     tokens: &Bindings,
     statement: Node<'_>,
-    item: ItemId,
     binding: u32,
 ) -> Result<(Stmt, LocalRecord)> {
     let init = statement
         .child(K::StructExpr)
         .ok_or_else(|| unsupported(statement, "this token record initializer"))?;
-    let schema = schemas.get(cx, statement, item)?;
+    let ty = cx.checked.bodies[cx.function_id().0 as usize]
+        .as_ref()
+        .and_then(|body| body.exprs.get(&init.index()))
+        .copied()
+        .ok_or_else(|| cx.mismatch(init))?;
+    let schema = schemas.for_type(cx, init, ty, true)?;
     let mut fields = Vec::with_capacity(schema.fields.len());
-    let mut arguments = Vec::with_capacity(schema.domains.len());
+    // Preserve the caller's models and evidence while replacing the sibling binders.
+    let mut arguments = Vec::with_capacity(schema.outer_depth + schema.domains.len());
+    arguments.extend(
+        (0..schema.outer_depth as u32)
+            .rev()
+            .map(|index| Term::Bound { index }),
+    );
     for (label, field) in &schema.fields {
         let value = init
             .children()
@@ -383,8 +540,11 @@ pub(super) fn construct(
             .next()
             .unwrap_or_else(|| value.child(K::Ident).unwrap());
         let pure = if matches!(field, Field::Value(_)) {
-            let domain = substitute(&arguments, &schema.domains[arguments.len()])
-                .map_err(|_| cx.mismatch(value))?;
+            let domain = substitute(
+                &arguments,
+                &schema.domains[arguments.len() - schema.outer_depth],
+            )
+            .map_err(|_| cx.mismatch(value))?;
             let pure = initializer(cx, value)?;
             if !cx.check(pure.clone(), domain) {
                 return Err(cx.mismatch(value));

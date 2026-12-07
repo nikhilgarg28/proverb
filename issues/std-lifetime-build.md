@@ -1103,3 +1103,31 @@ A record whose token carrier depends on a generic resource parameter still
 needs source lowering for the shape's bounds and its logical witness.
 Borrowed record arguments and mixed results containing a record also remain
 open.
+
+### 2026-12-07, token records with generic resource carriers
+
+An owned record can declare `R: Resource` and carry a `Loc<R>` field and a
+`Token<R>` field indexed by that location. The record's runtime shape has
+the ordinary Resource bound. Elaboration checks the erased field schema
+in the declaration's module, then substitutes the actual carrier, its
+logical model and its selected Resource witness. It keeps the logical
+sibling binders until construction or transfer supplies their values.
+
+The source fixture constructs, relays and unpacks the same record with two
+distinct Resource implementations. Both target widths check. C, Cranelift
+and LLVM return 42 in development and release. Lean independently checks
+and executes the emitted Core. Source rejects substituting a different
+location for the stored token. The independent Core cases reject a missing
+Resource witness and packing a token at a different location. Removing the
+shape bound admits the first negative case in both checkers. Removing the
+Lean packing equality check admits the second. The accepting Core case
+erases to the same runtime IR as the constrained data-only call.
+
+Matched elaboration and Core instructions changed by −0.025% to +0.007%
+against `b108a59d` across four controls. The new two-carrier source uses
+2.30 billion elaboration instructions. The base reports four diagnostics
+for it. Wall times varied under concurrent validation.
+
+Generic logical fields whose type is the carrier itself, borrowed record
+arguments, field assignment, mixed results containing a record and general
+permission wrappers remain open.

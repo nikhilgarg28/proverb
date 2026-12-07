@@ -125,7 +125,7 @@ pub(crate) struct ResourceSite {
 pub(crate) enum RuntimeTokenSite {
     Call(Place, Vec<Arg>),
     Return,
-    RecordConstruct(proverb_resolve::ItemId, u32),
+    RecordConstruct(u32),
     RecordDestruct(u32),
     RecordMove { source: u32, destination: u32 },
 }

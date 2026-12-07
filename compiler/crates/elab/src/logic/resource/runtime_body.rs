@@ -376,13 +376,12 @@ impl Body<'_, '_> {
                 if let Some(site) = self.sites.remove(name.as_str()) {
                     self.lexical_at(&site.scopes);
                     match site.runtime {
-                        Some(RuntimeTokenSite::RecordConstruct(item, binding)) => {
+                        Some(RuntimeTokenSite::RecordConstruct(binding)) => {
                             let (code, record) = record::construct(
                                 self.cx,
                                 self.calls.schemas,
                                 &self.tokens,
                                 self.tree.node(site.source),
-                                item,
                                 binding,
                             )?;
                             self.records.insert(binding, Rc::new(record));
