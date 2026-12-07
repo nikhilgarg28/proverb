@@ -904,10 +904,7 @@ impl<'a> State<'a> {
                 (contract, witnesses, substitution)
             }
             CallTarget::Member(..) => {
-                if runtime {
-                    return Err("typed token members are erased steps".into());
-                }
-                members::resolve_call(cx.program, cx.scope, target, self.domains.len())?
+                members::resolve_call(cx.program, cx.scope, target, self.domains.len(), runtime)?
             }
         };
         self.call(

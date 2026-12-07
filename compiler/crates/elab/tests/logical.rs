@@ -3177,6 +3177,48 @@ fn erased_resource_calls_compose_through_checked_members() {
 }
 
 #[test]
+fn runtime_trait_members_transfer_checked_token_proofs() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime-member.prvb"),
+    );
+    let generic = source
+        .replace(
+            "fn main() -> u32 {",
+            "fn observe<S: ObserveRuntime>() -> u32 {",
+        )
+        .replace("<bool as ObserveRuntime>", "<S as ObserveRuntime>")
+        + "\nfn main() -> u32 { observe<bool>() }";
+    let fallback = source.replace("<bool as ObserveRuntime>", "<u32 as ObserveRuntime>");
+    for source in [&source, &generic, &fallback] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    }
+
+    let wrong = source
+        .replace(
+            "    let (answer, proof)",
+            "    let (unrelated, another) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (answer, proof)",
+        )
+        .replace("read<Piece, key>", "read<Piece, unrelated>");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("token locations"), "{diagnostics}");
+
+    let requirement = source.replace(
+        ") -> (output: u32, proof: @(R::valid(R::empty()))) {",
+        ") -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(model!(input) === 42)) {",
+    );
+    let (core, diagnostics) = elaborate(&requirement);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let wrong_data = requirement.replace("key>(42, &token)", "key>(41, &token)");
+    let (_, diagnostics) = elaborate(&wrong_data);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

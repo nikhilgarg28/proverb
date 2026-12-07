@@ -1800,11 +1800,14 @@ private def checkResourceMember (prog : Program) (member : GenericFnDecl)
     (parentIndices : List String) (declared : Bool) : Chk Unit := do
   let f := member.definition
   let some signature := f.tokenContract | return
-  unless member.logical && f.resourceStep && f.linkage == .internal &&
-      f.params.isEmpty && f.ret == .unit && f.retMode == .val && f.trusted.isNone &&
+  let executionKind := if f.resourceStep then
+      member.logical && f.params.isEmpty && f.ret == .unit && f.typedPostcondition.isNone
+    else !member.logical
+  unless executionKind && f.linkage == .internal &&
+      f.retMode == .val && f.trusted.isNone &&
       f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
       f.intrinsic.isNone && f.lparams.isEmpty && f.lresults.isEmpty &&
-      f.typedPostcondition.isNone && parentIndices.isEmpty &&
+      parentIndices.isEmpty &&
       !(signature.needs.isEmpty && signature.gives.isEmpty && signature.results.isEmpty) &&
       prog.traits.any (·.resource) && (declared || f.body.isSome) do
     err s!"{f.name}: invalid typed resource member"

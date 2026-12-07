@@ -835,6 +835,14 @@ impl Bindings {
                 _,
                 arguments,
                 results,
+            )
+            | TokenStep::RuntimeCallInstance(
+                _,
+                CallTarget::Member(application, member, ..),
+                _,
+                _,
+                arguments,
+                results,
             ) => (
                 std::borrow::Cow::Owned(format!("{}::{member}", application.name)),
                 arguments,
@@ -1815,26 +1823,7 @@ fn call(
         let after_fields = signature.results.len() - proof_gives;
         results.splice(after_fields..after_fields, proof_names);
     }
-    let operation = if let Destination::Runtime {
-        place, arguments, ..
-    } = destination
-    {
-        if callee.resource_step {
-            return Err(unsupported(call, "this runtime token call target"));
-        }
-        if generic {
-            TokenStep::RuntimeCallInstance(
-                place,
-                CallTarget::Function(name, ordinary, vec![]),
-                arguments,
-                logical,
-                tokens,
-                results,
-            )
-        } else {
-            TokenStep::RuntimeCall(place, name, arguments, logical, tokens, results)
-        }
-    } else if let Some(interface) = callee.trait_owner {
+    let instance = if let Some(interface) = callee.trait_owner {
         let owner = &cx.checked.sigs.traits[&interface];
         let outer = 1 + owner.generics.len();
         if ordinary.len() < outer || owner.generics.iter().any(|g| g.kind != GenericKind::Type) {
@@ -1843,7 +1832,7 @@ fn call(
                 "these indexed trait arguments on a resource call",
             ));
         }
-        let target = CallTarget::Member(
+        Some(CallTarget::Member(
             Box::new(proverb_core::TraitApplication {
                 name: cx.names.items[&interface].clone(),
                 receiver: ordinary[0].clone(),
@@ -1853,15 +1842,25 @@ fn call(
             callee.name.clone(),
             ordinary[outer..].to_vec(),
             vec![],
-        );
+        ))
+    } else {
+        generic.then(|| CallTarget::Function(name.clone(), ordinary, vec![]))
+    };
+    let operation = if let Destination::Runtime {
+        place, arguments, ..
+    } = destination
+    {
+        if callee.resource_step {
+            return Err(unsupported(call, "this runtime token call target"));
+        }
+        match instance {
+            Some(target) => {
+                TokenStep::RuntimeCallInstance(place, target, arguments, logical, tokens, results)
+            }
+            None => TokenStep::RuntimeCall(place, name, arguments, logical, tokens, results),
+        }
+    } else if let Some(target) = instance {
         TokenStep::CallInstance(target, logical, tokens, results)
-    } else if generic {
-        TokenStep::CallInstance(
-            CallTarget::Function(name, ordinary, vec![]),
-            logical,
-            tokens,
-            results,
-        )
     } else {
         TokenStep::Call(name, logical, tokens, results)
     };
@@ -2057,12 +2056,12 @@ fn header(
 ) -> Result<Header> {
     let supported_owner = f.owner.is_none_or(|id| {
         let owner = &cx.checked.sigs.impls[id.0 as usize];
-        f.resource_step
+        (f.resource_step || owner.interface.is_some())
             && f.receiver.is_none()
             && owner.generics.iter().all(|p| p.kind == GenericKind::Type)
     });
     if !supported_owner
-        || (f.trait_owner.is_some() && (!f.resource_step || f.receiver.is_some()))
+        || (f.trait_owner.is_some() && f.receiver.is_some())
         || mode(f.ret_mode) != Mode::Val
         || decl.child(K::Extern).is_some()
         || decl.child(K::Gives).is_some_and(|gives| {
@@ -3143,7 +3142,9 @@ pub(super) fn elaborate(
             target.definition_mut(program).token_contract =
                 entry.declaration.definition.token_contract.clone();
         }
-        if prepared_exports.contains(&id.0) {
+        if prepared_exports.contains(&id.0)
+            || (f.trait_owner.is_some() && decl.child(K::Block).is_none())
+        {
             continue;
         }
         let Some(mut core_body) = target.definition_mut(program).body.take() else {

@@ -357,10 +357,9 @@ private def callInstance (env : Lean.Environment) (p : Program) (scope : Generic
       discard <| Generics.instantiate p scope callee types []
       pure (contract, Generics.memberScope {} callee, types)
     | .member application name types _ => do
-      if runtime then throw "typed token members are erased steps"
       let resolved ← Generics.resolveCall p scope target
-      unless resolved.logical && resolved.signature.resourceStep do
-        throw "typed token member needs the erased resource signature"
+      unless resolved.logical == !runtime && resolved.signature.resourceStep == !runtime do
+        throw "a typed call must match the callee's execution kind"
       let some interface := p.traits.find? (·.name == application.name) | throw "unknown trait"
       let some member := interface.members.find? (·.definition.name == name) | throw "unknown member"
       let some contract := member.definition.tokenContract | throw "typed token member needs a contract"
@@ -635,14 +634,17 @@ def checkMembers (env : Option Lean.Environment) (p : Program) : Except String U
         let some checked := env | throw "typed token members require the proof kernel environment"
         discard <| seed checked p (Generics.memberScope parent member) contract false
   for implementation in p.impls do
+    let some interface := p.traits.find? (·.name == implementation.application.name)
+      | throw "typed token member needs a declared trait"
     for member in implementation.members do
-      if let some actual := member.definition.tokenContract then
-        let some interface := p.traits.find? (·.name == implementation.application.name)
-          | throw "typed token member needs a declared trait"
-        let some declared := interface.members.find? (·.definition.name == member.definition.name)
-          | throw "typed token member needs a declared signature"
-        let some expected := declared.definition.tokenContract
-          | throw "typed token member cannot change the declared contract"
+      let some declared := interface.members.find? (·.definition.name == member.definition.name)
+        | throw "typed token member needs a declared signature"
+      let expected := declared.definition.tokenContract
+      let actual := member.definition.tokenContract
+      unless expected.isSome == actual.isSome do
+        throw "a typed token member must preserve the declared contract"
+      if let some expected := expected then
+        let some actual := actual | throw "typed token member cannot omit its contract"
         let declaredScope := Generics.memberScope (Generics.traitScope interface) declared
         let actualScope := Generics.memberScope (Generics.implScope implementation) member
         let application := implementation.application

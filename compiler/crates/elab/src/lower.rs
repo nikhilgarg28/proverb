@@ -828,8 +828,8 @@ pub(crate) fn function(
         }
     }
     let runtime_token_result = if runtime_token_fn {
-        if f.owner.is_some()
-            || f.trait_owner.is_some()
+        if f.receiver.is_some()
+            || (f.owner.is_some() && !member)
             || f.generics
                 .iter()
                 .any(|p| p.kind != GenericKind::Type && !resource::ledger_generic(p))
@@ -4580,7 +4580,7 @@ impl<'a> Lw<'a> {
         let callee = &self.checked.sigs.fns[selected.function.0 as usize];
         let signature = &self.checked.sigs.fns[self.current.0 as usize];
         let caller_uses_token_contract = self.tys.names.token_steps.contains(&self.current.0);
-        if signature.trait_owner.is_some()
+        if (signature.trait_owner.is_some() && !caller_uses_token_contract)
             || signature.generics.iter().any(|p| {
                 p.kind != GenericKind::Type
                     && !(caller_uses_token_contract && resource::ledger_generic(p))

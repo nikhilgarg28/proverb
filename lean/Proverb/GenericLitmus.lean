@@ -2374,6 +2374,73 @@ private def resourceCallChainCases : List Test :=
    test .defaultCycle "a resource default cannot derive evidence through a mutual cycle" false,
    test .unusedDefaultCycle "an unused resource default cannot call itself" false]
 
+private inductive RuntimeTypedMemberCase where
+  | correct | wrongProof | wrongLocation | wrongRuntimeType | erasedCall | omittedContract
+  deriving BEq
+
+private def runtimeTypedMemberProgram (which : RuntimeTypedMemberCase) : Except String Program := do
+  let program ← typedTokenMemberProgram .checked
+  let [caller] := program.fns | throw "expected main"
+  let some (.seq create (.seq (.tokenStep (.callInstance target values tokens results)) (.seq useProof _))) := caller.body
+    | throw "expected main's token creation and call"
+  let implementation :: otherImpls := program.impls | throw "expected the override"
+  let [actual] := implementation.members | throw "expected one override"
+  let interface :: otherTraits := program.traits | throw "expected the trait"
+  let [declared] := interface.members | throw "expected one declared member"
+  let some contract := actual.definition.tokenContract | throw "expected a typed contract"
+  let [loan] := contract.needs | throw "expected a shared token port"
+  let payload := Place.loc "payload"
+  let runtime (member : GenericFnDecl) : GenericFnDecl := {
+    member with
+    logical := false
+    definition := {member.definition with
+      resourceStep := false, params := [{name := "payload", ty := u32, mode := .val}], ret := u32} }
+  let proof := if which == RuntimeTypedMemberCase.wrongProof then
+    ProofKernel.Term.constant "True.intro" [] else .bound 0
+  let body := some (blk [.tokenStep (.validate loan.name "valid"),
+    .tokenStep (.runtimeReturn (.copy payload) [proof] [])])
+  let actual := runtime actual
+  let actual := if which == RuntimeTypedMemberCase.omittedContract then
+    {actual with definition := {actual.definition with
+      tokenContract := none, body := some (.ret (.copy payload) [])}}
+    else {actual with definition := {actual.definition with body}}
+  let declared := runtime declared
+  let output := Place.loc "answer"
+  let argument := if which == RuntimeTypedMemberCase.wrongRuntimeType then
+    Operand.bool true else .nat 42
+  let other := if which == RuntimeTypedMemberCase.wrongLocation then
+    match create with
+    | .tokenStep (.create carrier value validity ..) =>
+      [Stmt.tokenStep (.create carrier value validity "other location" "other token")]
+    | _ => []
+    else []
+  let values := if which == RuntimeTypedMemberCase.wrongLocation then
+    [.bound 0, .bound 1] ++ values.drop 2 else values
+  let operation := if which == RuntimeTypedMemberCase.erasedCall then
+    TokenStep.callInstance target values tokens results
+    else TokenStep.runtimeCallInstance output target [.val argument] values tokens results
+  let caller := {caller with body := some (blk (
+    [create] ++ other ++ [.var "answer" u32, .tokenStep operation, useProof,
+      .ret (if which == RuntimeTypedMemberCase.erasedCall then .nat 42 else .copy output) []]))}
+  return {program with
+    fns := [caller],
+    traits := {interface with members := [declared]} :: otherTraits,
+    impls := {implementation with members := [actual]} :: otherImpls}
+
+private def runtimeTypedMemberCases : List Test :=
+  let test which name accept : Test := {
+    name, rule := "core.check.generic-logic", accept,
+    prog := match runtimeTypedMemberProgram which with
+      | .ok prog => prog
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none }
+  [test .correct "a typed runtime member returns data and a checked proof" true,
+   test .wrongProof "a typed runtime member rejects an unrelated proof result" false,
+   test .wrongLocation "a typed runtime member checks the exact token location" false,
+   test .wrongRuntimeType "a typed runtime member checks the ordinary argument type" false,
+   test .erasedCall "an erased call cannot hide a typed runtime member" false,
+   test .omittedContract "a runtime override cannot omit its typed token contract" false]
+
 private def exclusiveTokenPrograms : List (String × Bool × Program) := Id.run do
   let base := tokenCallProgram .borrow
   let [client, worker] := base.fns | panic! "expected a caller and borrower"
@@ -3349,7 +3416,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ resourceCallChainCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
