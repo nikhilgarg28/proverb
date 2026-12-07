@@ -7,7 +7,7 @@ the [TODO table](#todo-by-owner) sorts them by who does it.
 With Lean 4.36 (the repo's toolchain):
 
 ```
-lean Bridge.lean                     # definitions, 33 theorems, 130 example assertions (~40 s)
+lean Bridge.lean                     # definitions, 33 theorems, 132 example assertions (~40 s)
 
 # coverage of six real crates, classified by the model itself
 python3 survey.py SurveyData.lean <rustdoc json>...   # SurveyData.lean is checked in
@@ -209,17 +209,21 @@ An `unsafe fn` counts as refused unless stated otherwise.
 | | Free fns | Inherent | Trait impl | All |
 |---|---|---|---|---|
 | Baseline | 42% | 60% | 57% | 15,300 / 26,995 (57%) |
-| All assumptions | 62% | 98% | 99.4% | 25,835 / 26,995 (95.7%) |
-| All, without the OS-binding crates (libc, linux-raw-sys, windows-sys, rustix) | 98.6% | 98.4% | 99.4% | 23,341 / 23,555 (99.1%) |
+| All assumptions | 62% | 98% | 99.4% | 25,836 / 26,995 (95.7%) |
+| All, without the OS-binding crates (libc, linux-raw-sys, windows-sys, rustix) | 98.6% | 98.4% | 99.4% | 23,342 / 23,555 (99.1%) |
 
 Removing one assumption from "all": L −7,966, G −3,801, N7 −534, W −168,
 N9 −194, W and N9 together −386, S −169, D −1 (D matters for traits, below).
 
-Of the 1,160 refusals, 1,146 are `unsafe fn`s without a contract (946 in the
-OS-binding crates). The other 14: iterators whose `Item` borrows (5, a survey
+Of the 1,159 refusals, 1,146 are `unsafe fn`s without a contract (946 in the
+OS-binding crates). The other 13: iterators whose `Item` borrows (5, a survey
 gap), `impl Trait` nested inside an argument (3), traits missing from the
-survey's tables (3), a callback trait method that is not object safe (2), one
-other.
+survey's tables (3), `DynDigest::box_clone` and a rustls callback method that
+are not object safe (2).
+
+A Rust-made `impl Tr` result is a concrete value behind a linear handle, so a
+method taking `self` by value is a call that consumes the handle (syn's
+`meta::parser`, whose `Parser` methods all take `self`).
 
 Traits a Proverb type could implement: 425 of the 435 that are not sealed (57
 are sealed: no crate outside their own can implement them). 336 behind a
@@ -239,15 +243,14 @@ crates, 9 export only macros (proc-macro crates such as `serde_derive`).
 | | Every function crosses | And every trait | Of those, exporting no macros |
 |---|---|---|---|
 | Baseline rules | 3 | 2 | 1 |
-| All rules, without trait values (D) | 48 | 42 | 31 |
-| All rules | 48 | 47 | 33 |
-| All rules, a contract for every `unsafe fn` | 76 | 73 | 52 |
+| All rules, without trait values (D) | 49 | 43 | 31 |
+| All rules | 49 | 48 | 33 |
+| All rules, a contract for every `unsafe fn` | 77 | 74 | 52 |
 
-What stops the 11 crates in the last row: survey gaps (iterator item
+What stops the 10 crates in the last row: survey gaps (iterator item
 lifetimes in `cc`, `clap_lex`; `serde_json`'s `Expected` trait), nested
 `impl Trait` arguments (`time`, `tokio`, `rustls`), the 10 traits above
-(`digest`, `block_buffer`, `rustix`, `futures_task`, `rustls`) and
-`syn::parse::Parser`. Exported macros (31 crates) need their own path:
+(`digest`, `block_buffer`, `rustix`, `futures_task`, `rustls`). Exported macros (31 crates) need their own path:
 derives through Rust twins, expression macros rewritten as Proverb macros.
 
 ## Rust's type grammar, case by case

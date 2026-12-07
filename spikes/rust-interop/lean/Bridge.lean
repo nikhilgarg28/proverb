@@ -1084,10 +1084,14 @@ def mapImpl (E : Env) : Nat → Pos → Nat → Res PW
         | .error r => instOr E tr r
         | .ok sigs => .ok (.implOwned nm (splitSigs sigs).1 false, .vtable .excl (splitSigs sigs).2 true)
     | .result .toProverb K =>                        -- `-> impl Tr` captures every input lifetime
+      -- A Rust-made `impl Tr` is a value of a concrete type the shim names, held
+      -- by a linear handle Proverb owns: a by-value method (`fn parse2(self, ..)`)
+      -- is a call that consumes the handle, so it is not refused as it is
+      -- behind a borrowed vtable.
       match traitFor E n tr with
       | .error r => .error r
       | .ok (nm, ms) =>
-        match mapMethods E n .toRust false nm ms with
+        match mapMethods E n .toRust true nm ms with
         | .error r => .error r
         | .ok _ => opaqueOf E p ("impl " ++ nm) (some (K.map .key))
     | .param .toProverb _ =>                         -- a callback given `impl Tr`: a Rust value (D)
@@ -2393,6 +2397,12 @@ def Ef : Env := { Eall with traits := Eall.traits ++ [(32, { name := "Fn(&str) -
 def Ez : Env := { E with traits := E.traits ++ [(33, { name := "Ext", methods := [
   { name := "boxed", recv := .value, params := [], ret := .boxed (.param 99 []), provided := true, sizedOnly := true }] })] }
 #guard match traitFor Ez 30 33 with | .ok (_, []) => true | _ => false
+-- a Rust-made `impl Tr` whose methods consume `self` (syn's `meta::parser`): the handle is
+-- consumed by the call. Behind a borrowed `&dyn Tr` the same trait is still refused
+def Ep : Env := { E with traits := E.traits ++ [(34, { name := "Parser", methods := [
+  { name := "parse_str", recv := .value, params := [.ref .shr (nm "_e1") .str], ret := .string }] })] }
+#guard ok (mapFn Ep 30 false false {} [] (.implTrait 34))
+#guard !ok (mapFn Ep 30 false false {} [.ref .shr (nm "_e1") (.dyn 34 false (nm "_e1"))] .unit)
 
 end Examples
 

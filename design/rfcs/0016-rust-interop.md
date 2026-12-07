@@ -148,13 +148,13 @@ API (26,995 public functions, 492 public traits), with every assumption
 below taken and `unsafe fn`s refused:
 
 - 95.7% of functions cross, and 99.1% outside the four crates that bind the
-  operating system (libc, linux-raw-sys, windows-sys, rustix). Of 1,160
+  operating system (libc, linux-raw-sys, windows-sys, rustix). Of 1,159
   refusals, 1,146 are `unsafe fn`s.
 - Proverb types can implement 425 of the 435 traits that outside crates may
   implement.
-- 47 crates are portable in full: every function crosses and every trait is
+- 48 crates are portable in full: every function crosses and every trait is
   implementable. 33 of them export no macros. With a contract for every
-  `unsafe fn`, 73 crates, 52 without macros. The model's baseline rules
+  `unsafe fn`, 74 crates, 52 without macros. The model's baseline rules
   (every switch off) manage 2.
 
 The spike's `README` and the model's `README` give the tables, the
