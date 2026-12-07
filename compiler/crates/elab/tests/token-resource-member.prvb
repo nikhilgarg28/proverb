@@ -1,0 +1,22 @@
+use std::perm::{Loc, Token};
+
+trait CertifyToken {
+    logic fn observe<R: ?Discard + Resource, key: Loc<R>>(
+        token: &Token<R>(key, R::empty())
+    ) -> @(R::valid(R::empty()));
+}
+
+impl CertifyToken for bool {
+    logic fn observe<R: ?Discard + Resource, key: Loc<R>>(
+        token: &Token<R>(key, R::empty())
+    ) -> @(R::valid(R::empty())) {
+        Token<R>::validate(&token)
+    }
+}
+
+fn main() -> u32 {
+    let (key, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let proof = <bool as CertifyToken>::observe<Piece, key>(&token);
+    let (other, checked) = Token<Piece>::create(Piece::empty(), proof);
+    42
+}

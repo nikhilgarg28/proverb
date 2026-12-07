@@ -1722,6 +1722,24 @@ private def resourceCallees : Stmt → Option (List String)
   | .seq left right => (· ++ ·) <$> resourceCallees left <*> resourceCallees right
   | _ => none
 
+private def checkResourceMember (prog : Program) (steps : List FnDecl) (member : GenericFnDecl)
+    (parentIndices : List String) (declared : Bool) : Chk Unit := do
+  let f := member.definition
+  let some signature := f.tokenContract | return
+  unless member.logical && f.resourceStep && f.linkage == .internal &&
+      f.params.isEmpty && f.ret == .unit && f.retMode == .val && f.trusted.isNone &&
+      f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
+      f.intrinsic.isNone && f.lparams.isEmpty && f.lresults.isEmpty &&
+      f.typedPostcondition.isNone && parentIndices.isEmpty &&
+      !(signature.needs.isEmpty && signature.gives.isEmpty && signature.results.isEmpty) &&
+      prog.traits.any (·.resource) && (declared || f.body.isSome) do
+    err s!"{f.name}: invalid typed resource member"
+  if let some body := f.body then
+    let some callees := resourceCallees body
+      | err s!"{f.name}: unsupported operation in a typed resource member"
+    for name in callees do
+      unless steps.any (·.name == name) do err s!"{name}: no resource-step declaration"
+
 private def checkResourceSteps (prog : Program) : Chk Unit := do
   let fns := prog.fns ++ prog.genericFns.map (·.definition)
   for f in fns do
@@ -1737,10 +1755,13 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
           f.linkage == .internal && f.retMode == .val &&
           f.intrinsic.isNone && !prog.isEnter f.name && !prog.isExit f.name) do
         err s!"{f.name}: unsupported runtime token signature"
-  if (prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
-      (·.definition.tokenContract.isSome) then
-    err "typed token signatures currently require free functions"
   let steps := fns.filter (·.resourceStep)
+  for interface in prog.traits do
+    for member in interface.members do
+      checkResourceMember prog steps member interface.indices true
+  for implementation in prog.impls do
+    for member in implementation.members do
+      checkResourceMember prog steps member implementation.indices false
   let edges ← steps.mapM fun f => do
     if !f.params.isEmpty || f.ret != .unit || f.retMode != .val || f.linkage != .internal ||
         f.intrinsic.isSome || f.typedPostcondition.isSome ||
@@ -1823,17 +1844,20 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   for d in prog.impls do
     for f in d.members do
       checkTrust f.definition
-      if f.definition.intrinsic.isSome || f.definition.resourceStep then
+      if f.definition.intrinsic.isSome ||
+          (f.definition.resourceStep && f.definition.tokenContract.isNone) then
         err "an intrinsic or erased resource-step binding requires a free declaration"
   for t in prog.traits do
     for f in t.members do
-      if f.definition.trusted.isSome || f.definition.intrinsic.isSome || f.definition.resourceStep then
+      if f.definition.trusted.isSome || f.definition.intrinsic.isSome ||
+          (f.definition.resourceStep && f.definition.tokenContract.isNone) then
         err s!"{f.definition.name}: a trait member cannot declare a trusted body"
 
   Generics.coherent prog.impls
   Generics.checkResolutionTermination prog
   Generics.Instantiation.check prog
   Generics.checkDeclarations prog
+  TokenSteps.checkMembers kernelEnvironment prog
   checkStatics prog
   for f in prog.fns do
     match checkFn prog f {} kernelEnvironment with

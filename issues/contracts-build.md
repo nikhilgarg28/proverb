@@ -810,3 +810,47 @@ instructions on ordinary source, +2.177% on the qualified type
 control and +0.039% on the qualified logical workload. The latter
 uses same-spelled value and type bindings, so the preceding resolver
 accepted the source but picked the wrong binding.
+
+### 2026-12-07, typed erased resource members
+
+A runtime function can call a static resource member by its qualified
+trait name. The selected implementation or default must preserve the
+declared dependent token signature after substituting the receiver, type
+arguments and checked Resource evidence. Method-owned logical values are
+arguments in the token telescope. A returned validity proof can be used
+in a later token creation. The same source path works through an abstract
+trait bound.
+
+Lean and Rust check the declaration's telescope and the selected body's
+ownership and proof results independently. A malformed unused member
+declaration, a different location or borrow mode, a changed proof
+result, missing trait evidence and an invalid body each reject. Removing
+Lean's signature comparison made the mode, location and result checks
+fail their expected verdicts. All 1,340 fixed Core programs pass the
+Lean model and agree with Rust. The generated model and differential
+suites also pass. The selected source implementation and three Core
+cases return 42 in C, Cranelift and LLVM in both profiles. The erased
+program has no runtime entry for the logical member.
+
+Source currently admits explicit static qualification and members whose
+parent trait or implementation has only ordinary type parameters.
+Calls between erased members, runtime members with typed token
+contracts, indexed parents and permission-backed `Fungible::same`
+remain build work. The differential tests check Core acceptance.
+Source-to-Core preservation is a separate proof obligation.
+
+The three source variants check as part of all 416 elaboration tests.
+The source using an unrelated key rejects at the typed Core call.
+Independently checking the emitted Core at 32 and 64 bits returns 42.
+The free-helper and qualified-member source examples emit identical
+object instructions on each of the six backend/profile combinations.
+Clippy and the repository checks pass. A workspace-wide debug test
+build hit a linker bus error as the workspace ran out of disk space.
+
+On the same host against `3d25f1ed`, the 5,000-call Core control
+used 100.925M to 100.943M instructions (+0.018%), and the matched
+free resource Core control used 48.003M to 48.060M (+0.119%).
+Ordinary elaboration used 518.930M to 518.005M instructions (-0.178%).
+The equivalent free-to-qualified source pair used 1,308.026M to
+1,340.649M elaboration instructions (+2.494%) and 245.070 to 266.421 ms
+median across three interleaved readings.

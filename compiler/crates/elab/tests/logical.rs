@@ -3102,6 +3102,59 @@ fn runtime_resource_results_stay_in_their_source_scope() {
 }
 
 #[test]
+fn qualified_resource_members_return_checked_proofs() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-resource-member.prvb"),
+    );
+    let generic = source
+        .replace(
+            "fn main() -> u32 {",
+            "fn certify<S: CertifyToken>() -> u32 {",
+        )
+        .replace("<bool as CertifyToken>", "<S as CertifyToken>")
+        + "\nfn main() -> u32 { certify<bool>() }";
+    let default = source
+        .replace(
+            ") -> @(R::valid(R::empty()));",
+            ") -> @(R::valid(R::empty())) { Token<R>::validate(&token) }",
+        )
+        .replace(
+            r#"impl CertifyToken for bool {
+    logic fn observe<R: ?Discard + Resource, key: Loc<R>>(
+        token: &Token<R>(key, R::empty())
+    ) -> @(R::valid(R::empty())) {
+        Token<R>::validate(&token)
+    }
+}"#,
+            "impl CertifyToken for bool {}",
+        );
+    for text in [&source, &default, &generic] {
+        let (core, diagnostics) = elaborate(text);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    let other_location = source.replace(
+        "    let proof =",
+        "    let (unrelated, another) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
+    ).replace("::observe<Piece, key>", "::observe<Piece, unrelated>");
+    let resolved = resolve(PackageSource::from_example(&other_location));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = if checked.errors() == 0 {
+        proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
+    } else {
+        checked.render(&resolved)
+    };
+    assert!(
+        diagnostics.contains("this function cannot satisfy a token call")
+            && diagnostics.contains("token locations"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

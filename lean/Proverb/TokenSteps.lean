@@ -1,5 +1,5 @@
 import Proverb.LogicalWitness
-import Proverb.GenericCalls
+import Proverb.GenericDeclarations
 
 /-! Typed primitive token steps. For this fragment the bindings stay local to
 the typed resource context. Passing a token moves or borrows the existing
@@ -312,23 +312,64 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     out := bindToken out name (← instantiate images ty)
   return out
 
+private def witnessImages (p : Program) (callerScope calleeScope : Generics.Scope)
+    (types : Generics.Types) : Except String (List ProofKernel.Term) := do
+  let caller ← LogicalWitness.scope p callerScope.parameters callerScope.bounds
+  let callee ← LogicalWitness.scope p calleeScope.parameters calleeScope.bounds
+  let models ← calleeScope.parameters.mapM fun parameter => do
+    let some ty := types.lookup parameter.name | throw "missing type argument for resource signature"
+    LogicalWitness.modelUsing caller.models (← Generics.normalize p callerScope ty) p
+  let witnesses ← callee.evidence.mapM fun (bound,_) =>
+    LogicalWitness.selected p callerScope caller.models caller.evidence
+      (Generics.substApplication types [] bound)
+  return models ++ witnesses
+
+private def memberContractShape (p : Program) (scope : Generics.Scope) (types : Generics.Types)
+    (witnesses : List ProofKernel.Term) (contract : TokenContract) : Except String TokenContract := do
+  let term locals := RuntimeModel.substitute (resultImages witnesses locals)
+  let token locals (ty : TokenType) : Except String TokenType := do
+    return {
+      carrier := ← Generics.normalize p scope (Generics.subst types [] ty.carrier)
+      location := ← term locals ty.location
+      contribution := ← term locals ty.contribution }
+  let inputs := contract.domains.length
+  let domains ← contract.domains.zipIdx.mapM fun (ty, index) => term index ty
+  let needs ← contract.needs.mapM fun param => do
+    return {param with ty := ← token inputs param.ty}
+  let results ← contract.results.zipIdx.mapM fun (ty, index) => term (inputs + index) ty
+  let gives ← contract.gives.mapM (token (inputs + results.length))
+  return {domains, needs, results, gives}
+
+private def tokenInputShape (input : TokenParam) : Mode × TokenType :=
+  (input.mode, input.ty)
+
 private def callInstance (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (runtime : Bool) (target : CallTarget) (args : List ProofKernel.Term) (tokens : List LArg)
     (results : List String) : Except String State := do
-  let .function name types [] := target | throw "typed resource instance needs a free function and ordinary type arguments"
-  let [callee] := p.genericFns.filter (·.definition.name == name) | throw "typed resource call needs a unique free function"
-  if callee.definition.resourceStep == runtime then
-    throw "a typed call must match the callee's execution kind"
-  let some contract := callee.definition.tokenContract | throw "typed resource call needs a typed token signature"
-  discard <| Generics.instantiate p scope callee types []
-  let types := (callee.parameters.map (·.name)).zip types
-  let caller ← LogicalWitness.scope p scope.parameters scope.bounds
-  let calleeScope ← LogicalWitness.scope p callee.parameters callee.bounds
-  let models ← types.mapM fun (_,ty) => do
-    LogicalWitness.modelUsing caller.models (← Generics.normalize p scope ty) p
-  let witnesses ← calleeScope.evidence.mapM fun (bound,_) =>
-    LogicalWitness.selected p scope caller.models caller.evidence (Generics.substApplication types [] bound)
-  let witnessArguments := (models ++ witnesses).map (LogicalWitness.liftTerm s.domains.length)
+  let (contract, calleeScope, typeArguments) ← match target with
+    | .function name types [] => do
+      let [callee] := p.genericFns.filter (·.definition.name == name)
+        | throw "typed resource call needs a unique free function"
+      if callee.definition.resourceStep == runtime then
+        throw "a typed call must match the callee's execution kind"
+      let some contract := callee.definition.tokenContract
+        | throw "typed resource call needs a typed token signature"
+      discard <| Generics.instantiate p scope callee types []
+      pure (contract, Generics.memberScope {} callee, types)
+    | .member application name types _ => do
+      if runtime then throw "typed token members are erased steps"
+      let resolved ← Generics.resolveCall p scope target
+      unless resolved.logical && resolved.signature.resourceStep do
+        throw "typed token member needs the erased resource signature"
+      let some interface := p.traits.find? (·.name == application.name) | throw "unknown trait"
+      let some member := interface.members.find? (·.definition.name == name) | throw "unknown member"
+      let some contract := member.definition.tokenContract | throw "typed token member needs a contract"
+      let calleeScope := Generics.memberScope (Generics.traitScope interface) member
+      pure (contract, calleeScope, application.receiver :: application.types ++ types)
+    | _ => throw "typed resource instance needs ordinary type arguments"
+  let types := (calleeScope.parameters.map (·.name)).zip typeArguments
+  let witnesses ← witnessImages p scope calleeScope types
+  let witnessArguments := witnesses.map (LogicalWitness.liftTerm s.domains.length)
   call env p scope s contract types witnessArguments args tokens results
 
 private def step (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
@@ -563,29 +604,70 @@ mutual
     | .cons _ _ body rest => containsStep body || armsContainStep rest
 end
 
+private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (signature : TokenContract) (certified : Bool) : Except String State := do
+  let mut entry : State := {certified}
+  let witness ← LogicalWitness.scope p scope.parameters scope.bounds
+  for type in signature.domains do
+    prove env p (witness.domains ++ entry.domains) (.lam type (.constant "True.intro" []))
+      (.pi type (.constant "True" []))
+    entry := {entry with domains := entry.domains ++ [type]}
+  for param in signature.needs do
+    checkType env p scope entry param.ty
+    entry ← declare entry [param.name]
+    entry := bindToken entry param.name param.ty param.mode
+  let mut output := entry
+  for type in signature.results do
+    prove env p (witness.domains ++ output.domains) (.lam type (.constant "True.intro" []))
+      (.pi type (.constant "True" []))
+    output := {output with domains := output.domains ++ [type]}
+  for ty in signature.gives do
+    checkType env p scope output ty
+  return entry
+
+/-- An implementation sees the declared contract in its own witness telescope.
+The logical type binders described by each token must still match. -/
+def checkMembers (env : Option Lean.Environment) (p : Program) : Except String Unit := do
+  for interface in p.traits do
+    let parent := Generics.traitScope interface
+    for member in interface.members do
+      if let some contract := member.definition.tokenContract then
+        let some checked := env | throw "typed token members require the proof kernel environment"
+        discard <| seed checked p (Generics.memberScope parent member) contract false
+  for implementation in p.impls do
+    for member in implementation.members do
+      if let some actual := member.definition.tokenContract then
+        let some interface := p.traits.find? (·.name == implementation.application.name)
+          | throw "typed token member needs a declared trait"
+        let some declared := interface.members.find? (·.definition.name == member.definition.name)
+          | throw "typed token member needs a declared signature"
+        let some expected := declared.definition.tokenContract
+          | throw "typed token member cannot change the declared contract"
+        let declaredScope := Generics.memberScope (Generics.traitScope interface) declared
+        let actualScope := Generics.memberScope (Generics.implScope implementation) member
+        let application := implementation.application
+        let parameters := declared.parameters.map (·.name)
+        let types := ("Self", application.receiver) ::
+          (interface.parameters.map (·.name)).zip application.types ++
+          parameters.zip (member.parameters.map (fun param => Ty.param param.name))
+        let witnesses ← witnessImages p actualScope declaredScope types
+        let expected ← memberContractShape p actualScope types witnesses expected
+        let identity := actualScope.parameters.map fun parameter => (parameter.name, Ty.param parameter.name)
+        let actualWitnesses ← witnessImages p actualScope actualScope identity
+        let actual ← memberContractShape p actualScope identity actualWitnesses actual
+        unless expected.domains == actual.domains && expected.results == actual.results &&
+            expected.gives == actual.gives &&
+            expected.needs.map tokenInputShape == actual.needs.map tokenInputShape do
+          throw "typed token member must preserve the declared contract after substitution"
+
 def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
     (contract : Option TokenContract) (certified : Bool) (body : Stmt) : Except String Unit := do
   unless contract.isSome || containsStep body do return
   let some checked := env | throw "token steps require the checked Resource interface and body"
   unless p.traits.any (·.resource) do throw "token steps require the checked Resource interface and body"
-  let mut entry : State := {certified}
-  if let some signature := contract then
-    let witness ← LogicalWitness.scope p scope.parameters scope.bounds
-    for type in signature.domains do
-      prove checked p (witness.domains ++ entry.domains) (.lam type (.constant "True.intro" []))
-        (.pi type (.constant "True" []))
-      entry := {entry with domains := entry.domains ++ [type]}
-    for param in signature.needs do
-      checkType checked p scope entry param.ty
-      entry ← declare entry [param.name]
-      entry := bindToken entry param.name param.ty param.mode
-    let mut output := entry
-    for type in signature.results do
-      prove checked p (witness.domains ++ output.domains) (.lam type (.constant "True.intro" []))
-        (.pi type (.constant "True" []))
-      output := {output with domains := output.domains ++ [type]}
-    for ty in signature.gives do
-      checkType checked p scope output ty
+  let entry ← match contract with
+    | some signature => seed checked p scope signature certified
+    | none => pure ({certified} : State)
   let result ← visit env p scope contract entry body
   if let some next := result.next then requireConsumed next 0
   if contract.isSome && result.next.isSome then throw "typed resource step reaches the end without a return"
