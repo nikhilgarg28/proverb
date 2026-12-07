@@ -34,6 +34,8 @@ fn typed_resource_members_erase_in_both_profiles() {
         "a typed resource member supplies checked evidence at a selected call",
         "a typed resource member can use its checked default",
         "a typed resource member supplies evidence through an abstract bound",
+        "an erased helper dispatches to a typed resource override",
+        "an erased helper dispatches to a typed resource default",
     ]
     .into_iter()
     .map(|name| {
@@ -48,14 +50,22 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-resource-member.prvb"),
     );
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let source = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(source.diags.is_empty(), "{}", source.render(&resolved));
+    let relay = text.replace(
+        "<bool as CertifyToken>::observe<Piece, key>(&token)",
+        "certify<bool, Piece, key>(&token)",
+    ) + include_str!("../../elab/tests/token-resource-relay.prvb");
+    let sources = [text, relay].map(|text| {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let source = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(source.diags.is_empty(), "{}", source.render(&resolved));
+        source.program
+    });
 
-    for original in programs.chain([&source.program]) {
+    for original in programs.chain(&sources) {
         let profiles = ExecutionProfiles::new(original);
         for (program, release) in profiles.cases() {
             let checked = proverb_erase::Checked::new(program).unwrap();

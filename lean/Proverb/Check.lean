@@ -1707,22 +1707,96 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
         (f.givesP.isEmpty || f.givesP == [deadLifetime key]))
   if !valid then err invalid
 
+namespace ResourceCallGraph
+
+
+inductive Body where
+  | function (name : String)
+  | defaultBody (traitName name : String)
+  | implementation (owner name : String)
+  deriving Inhabited, BEq, Repr
+
+def memberDefault (program : Program) (traitName name : String) : Option Body :=
+  if program.traits.any (fun trait =>
+      trait.name == traitName && trait.members.any (fun member =>
+        member.definition.name == name && member.definition.body.isSome)) then
+    some (.defaultBody traitName name)
+  else none
+
+def memberOverride (name : String) (implementation : ImplDecl) : Option Body :=
+  if implementation.members.any (fun member => member.definition.name == name) then
+    some (.implementation implementation.name name)
+  else none
+
+def targets (program : Program) (scope : Generics.Scope) :
+    CallTarget → Except String (List Body)
+  | .function name _ _ => pure [.function name]
+  | target@(.member application name _ _) => do
+    let resolved ← Generics.resolveCall program scope target
+    unless resolved.logical && resolved.signature.resourceStep do
+      throw "a resource step must call another resource step"
+    match ← Generics.evidence program scope application with
+    | .implementation selection =>
+      let some body := (memberOverride name selection.implementation).orElse
+          (fun _ => memberDefault program application.name name)
+        | throw "missing resource body"
+      pure [body]
+    | .bound =>
+      -- Check the declared default even if no current implementation inherits it.
+      let overrides := program.impls.filterMap fun implementation =>
+        if implementation.application.name == application.name then
+          memberOverride name implementation
+        else none
+      return (memberDefault program application.name name).toList ++ overrides
+
+abbrev Graph := List (Body × List Body)
+
+def visit (graph : Graph) (body : Body) (path checked : List Body) :
+    Nat → Except String (List Body)
+  | 0 => throw "cyclic erased resource steps"
+  | depth + 1 => do
+    if checked.contains body then return checked
+    if path.contains body then throw "cyclic erased resource steps"
+    let some calls := graph.lookup body | throw "missing resource body"
+    let checked ← calls.foldlM (fun known callee => visit graph callee (body :: path) known depth) checked
+    return body :: checked
+
+def check (graph : Graph) : Except String Unit := do
+  discard <| graph.foldlM (fun checked (body, _) => visit graph body [] checked (graph.length + 1)) []
+
+end ResourceCallGraph
+
+private inductive ResourceRequest where
+  | named (name : String)
+  | instance_ (target : CallTarget)
+  deriving Inhabited
+
 /-- Runtime operations cannot be hidden in a body erased at its call. -/
-private def resourceCallees : Stmt → Option (List String)
-  | .tokenStep (.call name ..) => some [name]
-  | .tokenStep (.callInstance (.function name _ []) ..) => some [name]
+private def resourceCallees : Stmt → Option (List ResourceRequest)
+  | .tokenStep (.call name ..) => some [.named name]
+  | .tokenStep (.callInstance (.function name _ []) ..) => some [.named name]
+  | .tokenStep (.callInstance target@(.member ..) ..) => some [.instance_ target]
   | .tokenStep (.callInstance ..) => none
   | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..)
   | .tokenStep (.runtimeCall ..) | .tokenStep (.runtimeCallInstance ..)
   | .tokenStep (.runtimeReturn ..) => none
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
-  | .step name _ _ => some [name]
-  | .stepInstance (.function name _ _) _ _ => some [name]
+  | .step name _ _ => some [.named name]
+  | .stepInstance (.function name _ _) _ _ => some [.named name]
   | .logicalIf _ yes no => (· ++ ·) <$> resourceCallees yes <*> resourceCallees no
   | .seq left right => (· ++ ·) <$> resourceCallees left <*> resourceCallees right
   | _ => none
 
-private def checkResourceMember (prog : Program) (steps : List FnDecl) (member : GenericFnDecl)
+private def resourceEdges (prog : Program) (scope : Generics.Scope)
+    (body : Option Stmt) (name : String) : Chk (List ResourceCallGraph.Body) := do
+  let some requests := body.elim (some []) resourceCallees
+    | err s!"{name}: unsupported operation in an erased resource step"
+  let edges ← requests.mapM fun request => match request with
+    | .named name => pure [ResourceCallGraph.Body.function name]
+    | .instance_ target => ResourceCallGraph.targets prog scope target
+  return edges.flatten
+
+private def checkResourceMember (prog : Program) (member : GenericFnDecl)
     (parentIndices : List String) (declared : Bool) : Chk Unit := do
   let f := member.definition
   let some signature := f.tokenContract | return
@@ -1734,11 +1808,6 @@ private def checkResourceMember (prog : Program) (steps : List FnDecl) (member :
       !(signature.needs.isEmpty && signature.gives.isEmpty && signature.results.isEmpty) &&
       prog.traits.any (·.resource) && (declared || f.body.isSome) do
     err s!"{f.name}: invalid typed resource member"
-  if let some body := f.body then
-    let some callees := resourceCallees body
-      | err s!"{f.name}: unsupported operation in a typed resource member"
-    for name in callees do
-      unless steps.any (·.name == name) do err s!"{name}: no resource-step declaration"
 
 private def checkResourceSteps (prog : Program) : Chk Unit := do
   let fns := prog.fns ++ prog.genericFns.map (·.definition)
@@ -1758,25 +1827,39 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
   let steps := fns.filter (·.resourceStep)
   for interface in prog.traits do
     for member in interface.members do
-      checkResourceMember prog steps member interface.indices true
+      checkResourceMember prog member interface.indices true
   for implementation in prog.impls do
     for member in implementation.members do
-      checkResourceMember prog steps member implementation.indices false
-  let edges ← steps.mapM fun f => do
+      checkResourceMember prog member implementation.indices false
+  for f in steps do
     if !f.params.isEmpty || f.ret != .unit || f.retMode != .val || f.linkage != .internal ||
         f.intrinsic.isSome || f.typedPostcondition.isSome ||
         (f.tokenContract.isNone && f.needs.isEmpty && f.gives.isEmpty) || prog.isEnter f.name || prog.isExit f.name then
       err s!"{f.name}: invalid erased resource-step signature"
-    let some edges := f.body.elim (some []) resourceCallees
-      | err s!"{f.name}: runtime operation in an erased resource step"
-    pure (f.name, edges)
-  let rec visit (n : String) (active : List String) : Nat → Chk Unit
-    | 0 => err "cyclic erased resource steps"
-    | fuel + 1 => do
-      if active.contains n then err "cyclic erased resource steps"
-      let some callees := edges.lookup n | err s!"{n}: no resource-step declaration"
-      callees.forM fun callee => visit callee (n :: active) fuel
-  edges.forM fun (n, _) => visit n [] (edges.length + 1)
+
+private def checkResourceGraph (prog : Program) : Chk Unit := do
+  let mut graph : ResourceCallGraph.Graph := []
+  for f in prog.fns do
+    if f.resourceStep then
+      graph := (.function f.name, ← resourceEdges prog {} f.body f.name) :: graph
+  for member in prog.genericFns do
+    let f := member.definition
+    if f.resourceStep then
+      let scope := Generics.memberScope {} member
+      graph := (.function f.name, ← resourceEdges prog scope f.body f.name) :: graph
+  for trait in prog.traits do
+    for member in trait.members do
+      let f := member.definition
+      if f.resourceStep && f.body.isSome then
+        let scope := Generics.memberScope (Generics.traitScope trait) member
+        graph := (.defaultBody trait.name f.name, ← resourceEdges prog scope f.body f.name) :: graph
+  for implementation in prog.impls do
+    for member in implementation.members do
+      let f := member.definition
+      if f.resourceStep && f.body.isSome then
+        let scope := Generics.memberScope (Generics.implScope implementation) member
+        graph := (.implementation implementation.name f.name, ← resourceEdges prog scope f.body f.name) :: graph
+  ResourceCallGraph.check graph
 
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
   checkResourceSteps prog
@@ -1857,6 +1940,7 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   Generics.checkResolutionTermination prog
   Generics.Instantiation.check prog
   Generics.checkDeclarations prog
+  checkResourceGraph prog
   TokenSteps.checkMembers kernelEnvironment prog
   checkStatics prog
   for f in prog.fns do

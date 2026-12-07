@@ -3155,6 +3155,28 @@ fn qualified_resource_members_return_checked_proofs() {
 }
 
 #[test]
+fn erased_resource_calls_compose_through_checked_members() {
+    let composed = include_str!("token-resource-member.prvb").replace(
+        "<bool as CertifyToken>::observe<Piece, key>(&token)",
+        "certify<bool, Piece, key>(&token)",
+    ) + include_str!("token-resource-relay.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &composed);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let cycle = source.replace(
+        "Token<R>::validate(&token)",
+        "certify<bool, R, key>(&token)",
+    );
+    let (_, diagnostics) = elaborate(&cycle);
+    assert!(
+        diagnostics.contains("these erased resource calls form a cycle"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

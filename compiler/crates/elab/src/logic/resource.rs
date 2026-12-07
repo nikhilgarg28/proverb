@@ -1293,14 +1293,6 @@ fn call(
             "a runtime call inside an erased resource step",
         ));
     }
-    if callee.trait_owner.is_some()
-        && cx.checked.sigs.fns[cx.function_id().0 as usize].resource_step
-    {
-        return Err(unsupported(
-            call,
-            "a resource member call inside an erased resource step",
-        ));
-    }
     if callee.owner.is_some() && member_owner(cx.checked, callee).is_some() {
         return Err(unsupported(call, "an unqualified resource trait call"));
     }
@@ -3281,7 +3273,7 @@ pub(super) fn elaborate(
             )
         } else if error.contains("cyclic erased resource steps") {
             (
-                "a token helper cannot call itself recursively",
+                "these erased resource calls form a cycle",
                 "remove the cycle between the resource helpers",
             )
         } else if error.contains("a borrowed token") {

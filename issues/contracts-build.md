@@ -854,3 +854,37 @@ Ordinary elaboration used 518.930M to 518.005M instructions (-0.178%).
 The equivalent free-to-qualified source pair used 1,308.026M to
 1,340.649M elaboration instructions (+2.494%) and 245.070 to 266.421 ms
 median across three interleaved readings.
+
+### 2026-12-07, composed erased resource calls
+
+An erased helper can invoke a checked resource member and return the
+resulting proof. The source test uses a generic helper whose trait bound
+selects the operation and then uses its proof to create a token. Turning
+the selected implementation into a call back to the helper is rejected.
+
+The two Core checkers include selected implementations and defaults in
+the erased call graph. A call with abstract evidence includes the
+declared default and all overrides of that member. This conservative
+check also rejects an unused recursive default. Recursion whose
+termination requires tracking concrete instantiations through abstract
+calls remains outside the implemented fragment.
+
+The independent model admits a concrete override and a default, and
+rejects cycles through each and through an unused default. Removing
+the member edge made the override cycle pass the full Lean checker.
+All 1,345 fixed Core cases and generated model suites pass. The
+differential Core suite agrees on the fixed and sampled generated
+cases. Rust's 54 Core unit tests, eight fixture tests, focused source
+test and Clippy passed. Lean checks and runs the emitted Core at 32
+and 64 bits. The direct and relayed source examples return 42 on
+C, Cranelift and LLVM in both profiles and emit identical object
+instructions in every combination.
+
+On the same host against `21adff26`, the unchanged 5,000-call Core
+control used +0.024% instructions (100.917M to 100.942M) and
+13.624 to 15.012 ms median. The direct resource call used -0.042%
+Core and +0.004% elaboration instructions on identical inputs.
+Adding the checked generic relay used 72.616M to 81.633M Core
+instructions (+12.417%) and 1,340.493M to 1,379.731M elaboration
+instructions (+2.927%) against the direct call. Three wall-time samples
+per case and instruction counts are in the performance log.
