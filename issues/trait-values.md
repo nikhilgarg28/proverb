@@ -77,6 +77,25 @@ proposes, and how should the choices it leaves open be settled?
 
    **Chosen by the owner, 2026-12-06:** the type is written `Any<|S: B| Body>` (3d with the name from 3g). The static form is `Some<|S: B| Body>`, and `One` is the fallback if the overlap with `Option::Some` proves confusing in practice. `Any` and `Some` are reserved in the type namespace, which keeps them apart from the `Some` variant. Diagnostics say "the `Some` type" or "the `Some` variant". The spelling of unpacking (3f) and the rest of the surface syntax are still open. The RFC text still uses `dyn<S: B> F` and will be rewritten once the remaining syntax is settled.
 
+3h. **Unpacking and constructing (the owner's direction).** An `Any` is conceptually a tuple struct with one field, `Any<|S: B| Body>(Body)`, so it has no `pack` or `unpack` operation in source. Tuple structs are to be added ([tuple-structs](tuple-structs.md)).
+   - **Construction** uses the type as constructor: `AnyShow(Box::new(p))`, or bare `Any(..)` with an expected type. An alias of an `Any` type may be used as its constructor and pattern.
+   - **Unpacking** uses the pattern, in `let` or `match`. The mode is marked on the scrutinee:
+     - `let AnyShow(b) = &d;`
+     - `let Any::<T>(b) = &mut d;` (named)
+     - `let AnyShow(x) = d;` (by value)
+
+     `T` is optional and always newly bound. A name already in scope as a type is an error. Under `&` or `&mut`, the pattern binds aliases with the existing alias rules. Exits and facts work as in any block; facts that mention `T` end with its scope.
+   - **There is exactly one constructor**, so the pattern is irrefutable and `let` works. Sums with existential cases are enums with `Any` payloads, and patterns nest.
+   - **Testing the hidden type** uses `T::same::<U>()`, which returns `(r: bool)` with `gives(@(r <==> T == U))`. The fact reaches the branch by `logic.facts.flow`. `rewrite T => U;` then applies it, and `let h: @(T == U) = _;` names it. Structural and existential questions (whether it is a `Vec` of something, or a `Ref` with some lifetime) return an `Any` over proofs, which is taken apart by the same pattern.
+   - **Match guards** (`Any::<T>(b) if T::same::<Point>() => ..`) are a separate general feature.
+   - **Alternatives considered:**
+     - the closure form `unpack!(mode d, |T, b| ..)`, with literal closures treated as inline;
+     - `using` scopes;
+     - type-test patterns such as `is Point` and `T == Point`, which the owner disliked;
+     - `pack` as an associated function;
+     - `pack!` and `unpack!` as built-in forms or keywords.
+   - **Still open:** the method shorthand `d.m(..)`, which the owner frames as a question of `Deref`. An implementation of `Deref` cannot express it, because its `Target` would be the hidden type.
+
 4. **Inline storage.** Whether `F` may also be an inline buffer,
    `Inline<N, S>`, with a proof at `pack!` that the hidden type fits on the
    target. It saves an allocation per element. Recommendation: later, in
@@ -183,3 +202,4 @@ Decisions 6 and 7 were added.
 - He decided against an `unpack!` over several trait values at once.
 - The method shorthand `d.m()` is still being considered, framed as a question of `Deref`.
 - He asked whether `pack` and `unpack` could be methods on `Any` and `Some` instead of built-in forms.
+- After exploring several forms, the owner settled on unpacking by pattern, as a tuple struct, with no `pack` operation (3h). Tuple structs are to be added generally ([tuple-structs](tuple-structs.md)). Type tests go through `same` and facts, not through type-test patterns.
