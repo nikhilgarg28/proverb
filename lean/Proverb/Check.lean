@@ -1824,10 +1824,11 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   for d in prog.impls do
     for f in d.members do
       checkTrust f.definition
-      if f.definition.intrinsic.isSome then err "an intrinsic binding requires a free declaration"
+      if f.definition.intrinsic.isSome || f.definition.resourceStep then
+        err "an intrinsic or erased resource-step binding requires a free declaration"
   for t in prog.traits do
     for f in t.members do
-      if f.definition.trusted.isSome then
+      if f.definition.trusted.isSome || f.definition.intrinsic.isSome || f.definition.resourceStep then
         err s!"{f.definition.name}: a trait member cannot declare a trusted body"
 
   Generics.coherent prog.impls

@@ -647,3 +647,27 @@ instructions and the unchanged reflexive resource fixture used 0.023%
 more. The fixture with two dependent rewrites used 1.411 billion
 instructions and a median 253.695 ms, compared with 1.368 billion and
 246.294 ms for the reflexive version on the preceding compiler.
+
+### 2026-12-07, exact execution modes of trait members
+
+Exact member-signature comparison checks the resource-step flag as
+well as types and argument modes. Both directions of an execution-mode
+change reject in the comparator. The Rust admission pass already
+required these resource bindings to be free declarations. Lean now
+enforces the same admission restriction, including the matching-mode
+case. Resource-backed trait members still need a checked declaration
+and dispatch representation.
+
+Independent Lean and Rust tests exercise the signature comparator
+directly, where the admission restriction cannot mask a missing
+comparison. Removing the new Rust comparison made that test accept
+the altered signature. The ordinary member dispatch example and all
+1,314 model fixtures pass with the expected outcomes.
+
+The generic dispatch fixture returned 42 through C, Cranelift and LLVM
+in development and release, and the emitted Core passed Lean at both
+pointer widths. All 1,314 fixed differential cases and the sampled
+generated cases agreed. A matched Core workload of 5,000 member calls
+used 100.919 million instructions, compared with 100.934 million before
+this change (−0.015%). Median checking time was 15.017 ms versus
+14.332 ms across three interleaved runs.

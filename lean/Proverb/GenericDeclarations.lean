@@ -52,6 +52,8 @@ renaming are performed. The body is checked separately. -/
 def exactSignature (p : Program) (parent : Scope) (expected actual : GenericFnDecl) : Except String Unit := do
   let e := expected.definition
   let a := actual.definition
+  if e.resourceStep != a.resourceStep then
+    throw "member implementation changes the trait member's execution mode"
   if expected.logical != actual.logical ||
       expected.parameters.length != actual.parameters.length ||
       (expected.parameters.map fun x => (x.copy,x.discard)) !=

@@ -3066,6 +3066,30 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
+private def memberExecutionMode (declared provided : Bool) : Program :=
+  let member : FnDecl := {name := "finish", resourceStep := declared, ret := .unit}
+  let application : TraitApplication := {name := "Finish", receiver := .unit}
+  let implementation := {member with resourceStep := provided, body := some retU}
+  let main := if !declared && !provided then
+    mainReturning .unit (.instance (.member application "finish" [] []) [] [] [])
+  else mainFn .unit [retU]
+  {
+    traits := [{name := "Finish", members := [{definition := member}]}],
+    impls := [{name := "finish_unit", application, members := [{definition := implementation}]}],
+    fns := [main] }
+
+private def memberSignaturesAgree (declared provided : Bool) : Bool :=
+  let p := memberExecutionMode declared provided
+  match p.traits, p.impls with
+  | [traitDecl], [implementation] =>
+    match traitDecl.members, implementation.members with
+    | [expected], [actual] => (Generics.exactSignature p {} expected actual).isOk
+    | _, _ => false
+  | _, _ => false
+
+example : memberSignaturesAgree false true = false := by decide
+example : memberSignaturesAgree true false = false := by decide
+
 def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -3289,6 +3313,14 @@ def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeToke
     accept := false,prog := indexedPermission false},
   {name := "generic trait call dispatches through declared evidence",rule := "core.check.trait",accept := true,
     prog := dispatchProgram,run := some (.returned "65")},
+  {name := "runtime member retains its execution mode",rule := "gen.trait.contract",accept := true,
+    prog := memberExecutionMode false false,run := some (.returned "()")},
+  {name := "runtime member cannot become an erased resource step",rule := "gen.trait.contract",accept := false,
+    prog := memberExecutionMode false true},
+  {name := "erased resource member cannot become a runtime call",rule := "gen.trait.contract",accept := false,
+    prog := memberExecutionMode true false},
+  {name := "erased resource members require a supported declaration path",rule := "core.check.impl",accept := false,
+    prog := memberExecutionMode true true},
   {name := "unused implementation has the exact trait contract",rule := "gen.trait.contract",accept := false,
     prog := {dispatchProgram with impls := [{getImpl with members := [{definition := {
       name := "get",params := [{name := "value",mode := .shr,ty := u32}],ret := u32,
