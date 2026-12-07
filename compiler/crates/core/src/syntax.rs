@@ -264,6 +264,15 @@ pub enum TokenStep {
     Join(String, String, String),
     /// Shared borrow of a live token and the result proof's name.
     Validate(String, String),
+    /// Consume an old token, checking the replacement against every frame.
+    Update(
+        String,
+        crate::proof_kernel::Term,
+        crate::proof_kernel::Term,
+        String,
+    ),
+    /// Borrow two tokens at one location, with proof of distinct contributions.
+    ValidateTwo(String, String, crate::proof_kernel::Term, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

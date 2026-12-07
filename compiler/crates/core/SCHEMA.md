@@ -31,13 +31,18 @@ resource-step cycle check. Preparation rewrites it to a checked `Step`.
 `[carrier, value, validity, location_name, token_name]`. `Split` is
 `[token, left, right, first_name, second_name]`. `Join` is
 `[first, second, token_name]`, and `Validate` is `[token, proof_name]`.
-Values and validity proofs are typed kernel terms. Their binders are the
-function's type models and logical witnesses, followed by the proof results
-of preceding `Validate` steps in order. `Create` issues an opaque location
-and an owned token. `Split` and `Join` consume their inputs and keep the
-location unchanged. `Validate` borrows the token and binds the proof type
-derived from its carrier and contribution. Location and token names are
-local to these statements in the current straight-line fragment.
+`Update` is `[token, replacement, frame_proof, token_name]`.
+`ValidateTwo` is `[first, second, disequality_proof, proof_name]`.
+Values and proofs are typed kernel terms. Their binders are the function's
+type models and logical witnesses, followed by the proof results of
+preceding `Validate` and `ValidateTwo` steps in order. `Create` issues an
+opaque location and an owned token. `Split`, `Join` and `Update` consume
+their inputs and keep the location. `Update` requires evidence of validity
+preservation under every frame of the carrier. `Validate` borrows one token
+and binds a proof of its contribution's validity. `ValidateTwo` borrows two
+tokens at one location and checks that their exact contributions differ
+before binding a proof of validity of their join. Location and token names
+are local to these statements in the current straight-line fragment.
 An erased step needs no runtime dictionary entry.
 
 A trait declaration may set `resource` to mark the program's `Resource`

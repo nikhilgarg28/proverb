@@ -426,6 +426,94 @@ pub(crate) fn joined_contribution(
     Ok((domains, model, joined))
 }
 
+fn with_resource_witness(model: Term, witness: Term, body: Term) -> Term {
+    Term::LetE {
+        r#type: Box::new(app(crate::proof_kernel::resource_interface(), model)),
+        value: Box::new(witness),
+        body: Box::new(body),
+    }
+}
+
+pub(crate) fn update_requirement(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    old: &Term,
+    new: &Term,
+) -> Result<(Vec<Term>, Term)> {
+    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    // In the frame body, index 1 is the let-bound witness and index 0
+    // is the arbitrary frame. Both sides use this same witness binding.
+    let framed_model = shifted_by(&model, 2)?;
+    let framed_witness = Term::Bound { index: 1 };
+    let join = app(
+        app(crate::proof_kernel::resource_join(), framed_model.clone()),
+        framed_witness.clone(),
+    );
+    let valid = app(
+        app(crate::proof_kernel::resource_validity(), framed_model),
+        framed_witness,
+    );
+    let framed = |value: &Term| -> Result<Term> {
+        let sum = app(
+            app(join.clone(), shifted_by(value, 2)?),
+            Term::Bound { index: 0 },
+        );
+        Ok(app(valid.clone(), sum))
+    };
+    let required = pi(
+        shifted_by(&model, 1)?,
+        pi(framed(old)?, shifted_by(&framed(new)?, 1)?),
+    );
+    Ok((domains, with_resource_witness(model, witness, required)))
+}
+
+pub(crate) fn borrowed_validation(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    left: Term,
+    right: Term,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    let equality = [model.clone(), left.clone(), right.clone()]
+        .into_iter()
+        .fold(
+            Term::Constant {
+                name: "Eq".into(),
+                levels: vec![1],
+            },
+            app,
+        );
+    let distinct = pi(
+        equality,
+        Term::Constant {
+            name: "False".into(),
+            levels: vec![],
+        },
+    );
+    let bound_model = shifted_by(&model, 1)?;
+    let bound_witness = Term::Bound { index: 0 };
+    let joined = [
+        bound_model.clone(),
+        bound_witness.clone(),
+        shifted_by(&left, 1)?,
+        shifted_by(&right, 1)?,
+    ]
+    .into_iter()
+    .fold(crate::proof_kernel::resource_join(), app);
+    let conclusion = [bound_model, bound_witness, joined]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    Ok((
+        domains,
+        distinct,
+        with_resource_witness(model, witness, conclusion),
+    ))
+}
+
 /// Check only Create's logical operands. Freshness and ownership are
 /// obligations of the step that uses this judgement.
 pub fn check_create_inputs(

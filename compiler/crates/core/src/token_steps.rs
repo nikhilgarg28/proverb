@@ -8,7 +8,8 @@ use crate::generics::{
 };
 use crate::intern::FxMap;
 use crate::logical_witness::{
-    check_create_inputs, create_requirement, joined_contribution, shifted_by,
+    borrowed_validation, check_create_inputs, create_requirement, joined_contribution, shifted_by,
+    update_requirement,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::{FnDecl, Program, Stmt, TokenStep, Ty};
@@ -141,6 +142,44 @@ impl<'a> State<'a> {
                 let (_, required) =
                     create_requirement(program, scope, &self.proofs, carrier, &value)?;
                 self.proofs.push(required);
+            }
+            TokenStep::Update(token, value, frame, result) => {
+                let owned = self
+                    .tokens
+                    .get(token.as_str())
+                    .ok_or("Update needs a live resource token")?;
+                let location = owned.location;
+                let (domains, required) = update_requirement(
+                    program,
+                    scope,
+                    &self.proofs,
+                    self.locations[location],
+                    &self.value(owned)?,
+                    value,
+                )?;
+                env.check_in_context(&domains, frame, &required)?;
+                self.declare(result)?;
+                self.tokens.remove(token.as_str());
+                self.bind(result, location, value.clone());
+            }
+            TokenStep::ValidateTwo(first, second, distinct, proof) => {
+                let missing = "Validate-two needs two live resource tokens";
+                let a = self.tokens.get(first.as_str()).ok_or(missing)?;
+                let b = self.tokens.get(second.as_str()).ok_or(missing)?;
+                if a.location != b.location {
+                    return Err("Validate-two needs tokens of the same location".into());
+                }
+                let (domains, required, conclusion) = borrowed_validation(
+                    program,
+                    scope,
+                    &self.proofs,
+                    self.locations[a.location],
+                    self.value(a)?,
+                    self.value(b)?,
+                )?;
+                env.check_in_context(&domains, distinct, &required)?;
+                self.declare(proof)?;
+                self.proofs.push(conclusion);
             }
         }
         Ok(())

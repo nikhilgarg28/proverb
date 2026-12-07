@@ -430,3 +430,16 @@ derives validity after dropping an owned contribution from `valid_part`.
 Control-flow joins, Update, Validate-two, first-class location use and
 permission transfer at ordinary signatures and places remain open. Source
 elaboration still needs to emit the primitive operations.
+
+### 2026-12-07, frame updates and two-token validation
+
+The straight-line Core fragment now checks all six primitive token steps.
+Update checks the frame implication against the selected Resource witness.
+Its proof quantifies the carrier and relates the old and replacement
+contributions under the same frame. It consumes the old token and binds the
+replacement at the original location. Validate-two checks the shared
+location and the disequality of the actual contributions. It preserves both
+tokens and adds a proof of validity of their join to the typed context.
+
+Control-flow joins, first-class location values, permission transfer
+through ordinary signatures and places, and source elaboration remain open.
