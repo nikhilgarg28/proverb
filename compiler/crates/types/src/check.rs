@@ -197,7 +197,8 @@ pub struct Body {
     /// Types a destructure introduced, after the signature's parameters.
     pub hidden: Vec<crate::items::Generic>,
     /// The parameters each destructuring pattern introduced, by its node.
-    pub destructures: FastMap<u32, Vec<u32>>,
+    /// Each trait value pattern: its trait value type and its hidden types.
+    pub destructures: FastMap<u32, (Ty, Vec<u32>)>,
     /// Each construction of a trait value, by its call: the trait value type
     /// and the witnesses.
     pub constructions: FastMap<u32, (Ty, Vec<Ty>)>,
@@ -277,7 +278,7 @@ struct Fcx<'c, 'r> {
     /// in scope for (gen.any.scope).
     hidden_blocks: FastMap<u32, Span>,
     /// The parameters each destructuring pattern introduced, by its node.
-    destructures: FastMap<u32, Vec<u32>>,
+    destructures: FastMap<u32, (Ty, Vec<u32>)>,
     /// Each construction of a trait value: the call, its span, the trait value
     /// type and the witnesses (gen.any.construct).
     constructions: Vec<(u32, Span, Ty, Vec<Ty>)>,
@@ -1171,6 +1172,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let constructions = self.finish_constructions();
+        let destructures: FastMap<u32, (Ty, Vec<u32>)> = std::mem::take(&mut self.destructures)
+            .into_iter()
+            .map(|(n, (t, ps))| (n, (self.final_type(t), ps)))
+            .collect();
         let hidden_generics: Vec<crate::items::Generic> =
             self.f.generics[self.declared_generics..].to_vec();
         // Operator applications were checked above, using the component
@@ -1239,7 +1244,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
                 hidden: hidden_generics,
-                destructures: self.destructures,
+                destructures,
                 constructions,
             }),
         }
@@ -2353,7 +2358,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ));
             }
         }
-        self.destructures.insert(p.index(), params);
+        self.destructures.insert(p.index(), (ty, params));
         true
     }
 
@@ -5733,6 +5738,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .children()
                 .find(|c| is_pattern(c.kind()))
                 .is_some_and(|c| self.irrefutable(c)),
+            // gen.any.destructure: `Any(p)` matches every trait value
+            K::TupleStructPat if self.destructures.contains_key(&p.index()) => p
+                .children()
+                .filter(|c| is_pattern(c.kind()))
+                .all(|c| self.irrefutable(c)),
             _ => false,
         }
     }

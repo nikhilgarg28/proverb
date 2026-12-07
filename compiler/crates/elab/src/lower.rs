@@ -4039,7 +4039,7 @@ impl<'a> Lw<'a> {
     /// `let Any::<T>(x) = d;` (gen.any.destructure): the rest of the block
     /// is the destructure's body, with `T` in scope.
     fn let_exist(&mut self, s: Node<'a>, pat: Node<'a>, init: Option<Node<'a>>) -> R<bool> {
-        let params = &self.body.destructures[&pat.index()];
+        let params = &self.body.destructures[&pat.index()].1;
         let init = init.ok_or_else(|| ny(s.span(), "here", "a trait value pattern with no value"))?;
         let sub = pat
             .children()
@@ -4111,6 +4111,61 @@ impl<'a> Lw<'a> {
             .expect("a scope is open")
             .push(x);
         Ok(true)
+    }
+
+    /// A trait value pattern taking apart `src`, of type `ty`, by value:
+    /// the rest of the block is its body.
+    fn open_value(&mut self, pat: Node<'a>, ty: CTy, src: Operand) -> R<()> {
+        let params = &self.body.destructures[&pat.index()].1;
+        let names = params
+            .iter()
+            .map(|&i| {
+                self.tys
+                    .parameters
+                    .get(i as usize)
+                    .map(|g| g.name.clone())
+                    .ok_or_else(|| ny(pat.span(), "here", "this destructured type"))
+            })
+            .collect::<R<Vec<_>>>()?;
+        let tok = pat
+            .children()
+            .find(|c| matches!(c.kind(), K::IdentPat | K::WildPat | K::TuplePat | K::StructPat | K::TupleStructPat))
+            .filter(|c| c.kind() == K::IdentPat && c.child(K::Mut).is_none())
+            .and_then(|c| c.child(K::Ident))
+            .ok_or_else(|| ny(pat.span(), "here", "a trait value pattern other than a name for its body"))?;
+        let x = self.declare(tok.index(), tok.text(self.text));
+        self.emit(Stmt::ExistOpen(ty, names, x.clone(), src, Box::new(Stmt::Block(Vec::new()))));
+        self.pending_opens.push(x.clone());
+        self.scopes.last_mut().expect("a scope is open").push(x);
+        Ok(())
+    }
+
+    /// `match d { Any::<T>(x) => .. }`: one arm, which matches every value.
+    fn exist_match(&mut self, e: Node<'a>, scrut: Node<'a>, dst: Option<Place>, returning: bool) -> R<()> {
+        let arm = e
+            .children()
+            .find(|a| a.kind() == K::MatchArm)
+            .ok_or_else(|| ny(e.span(), "here", "a `match` on a trait value with no arm"))?;
+        let pat = arm
+            .children()
+            .find(|c| c.kind() == K::TupleStructPat && self.body.destructures.contains_key(&c.index()))
+            .ok_or_else(|| ny(arm.span(), "here", "a `match` on a trait value whose first arm does not take it apart"))?;
+        let body = arm
+            .children()
+            .filter(|c| is_expr_kind(c.kind()))
+            .last()
+            .ok_or_else(|| ny(arm.span(), "here", "this arm"))?;
+        self.open();
+        self.let_exist(arm, pat, Some(scrut))?;
+        let ended = if returning {
+            self.return_expr(body)?;
+            true
+        } else {
+            self.arm_body(body, dst)?
+        };
+        let b = self.close(ended);
+        self.emit(b);
+        Ok(())
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<bool> {
@@ -5171,6 +5226,9 @@ impl<'a> Lw<'a> {
         if matches!(self.tys.kind(sty), Kind::Int(_) | Kind::Char) {
             return self.scalar_match(e, scrut, sty, dst, returning);
         }
+        if matches!(self.tys.kind(sty), Kind::Exist(..)) {
+            return self.exist_match(e, scrut, dst, returning);
+        }
         let Kind::Adt(id, arguments) = self.tys.kind(sty) else {
             return Err(ny(
                 scrut.span(),
@@ -5327,6 +5385,7 @@ impl<'a> Lw<'a> {
             }
             self.open();
             let mut binds = Vec::new();
+            let mut nested: Vec<(Node<'a>, String)> = Vec::new();
             for sub in pat.children().filter(|c| {
                 matches!(
                     c.kind(),
@@ -5359,8 +5418,21 @@ impl<'a> Lw<'a> {
                         self.scopes.last_mut().expect("open").push(x.clone());
                         binds.push(x);
                     }
+                    // a trait value taken apart in the payload: bound to a
+                    // name, then destructured at the start of the arm
+                    K::TupleStructPat if self.body.destructures.contains_key(&sub.index()) => {
+                        let x = self.fresh_name();
+                        self.scopes.last_mut().expect("open").push(x.clone());
+                        binds.push(x.clone());
+                        nested.push((sub, x));
+                    }
                     _ => return Err(ny(sub.span(), "here", "a nested pattern")),
                 }
+            }
+            for (sub, x) in std::mem::take(&mut nested) {
+                let ty = self.body.destructures[&sub.index()].0;
+                let ty = self.core_ty(ty, sub.span())?;
+                self.open_value(sub, ty, Operand::Move(Place::Loc(x)))?;
             }
             let ended = if returning {
                 self.return_expr(body)?;

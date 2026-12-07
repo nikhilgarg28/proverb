@@ -1,0 +1,30 @@
+trait Named { fn id() -> u32; }
+struct A {}
+impl Named for A { fn id() -> u32 { 7 } }
+#[derive(LayoutIndependent(T))]
+struct Tag<T> { n: u32 }
+type AnyNamed = Any<|S: Named| Tag<S>>;
+
+enum Item {
+    Plain(u32),
+    Hidden(AnyNamed),
+}
+
+fn value(i: Item) -> u32 {
+    match i {
+        Item::Plain(n) => n,
+        Item::Hidden(Any::<T>(t)) => t.n + T::id(),
+    }
+}
+
+fn direct(d: AnyNamed) -> u32 {
+    match d {
+        Any::<T>(t) => t.n * T::id(),
+    }
+}
+
+fn main() -> u32 {
+    let t: Tag<A> = Tag { n: 3 };
+    let u: Tag<A> = Tag { n: 2 };
+    value(Item::Hidden(AnyNamed(t))) + value(Item::Plain(1)) + direct(AnyNamed(u))
+}
