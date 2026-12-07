@@ -190,3 +190,44 @@ The body of the prelude's `std::ops::unreachable(p: @False) -> !` now compiles
 with callers. An empty proof match checks its subject and supplies a typed
 Core elimination. An unproved call rejects and the proof parameter erases.
 This completes the library definition in item 6.
+
+### 2026-12-04, Option, Result and the proposed Try protocol
+
+`Option` and `Result` now carry Rust's API, adapted: extraction is proved
+(`unwrap`, `unwrap_err`, `get`, `get_mut`; no `expect`), there is no
+`Option<&T>` because `&` is a call mode, and methods that may drop a payload
+they were given sit in an `impl` whose parameters are `Discard`. Contracts
+state shapes with `match`, since a proposition calls no runtime method.
+`std::ops` declares `Branch`, `TryView` and `Try` as RFC 0002 proposes,
+with `NoneResidual`, `ResultResidual<E>`, both carrier impls and the
+`try_view` lemmas. RFC 0002 stays proposed ([try-blocks](try-blocks.md)).
+
+Found while writing them, each still open:
+
+- Closure types (`|T| -> U`) reach type checking as unknown: a call with
+  the wrong number or types of arguments is accepted.
+- Types inside propositions are not checked (`@(r === 5u32)` for an
+  `Option` result is accepted), and contracts and `Try` laws are not
+  verified: a `from_output` that breaks its law is accepted.
+- Exhaustiveness does not see nested patterns (`Some(Ok(x))`) and does not
+  use a `needs` fact to drop an arm.
+- No `Default`, `From`/`Into` or closure-trait family (see
+  [closure-interface-family](closure-interface-family.md)), so
+  `unwrap_or_default`, `?` with error conversion and storable callbacks
+  have no declaration yet.
+
+### 2026-12-05, Option and Result on the foundations of #86 and #87
+
+Every `std` struct, enum, trait, implementation and inherent method a
+program reaches is now elaborated. With their contracts as written, no
+`Option` or `Result` method compiles: each contract translates and is then
+not established (P0312), or, for `unwrap`, `get` and the other proved
+extractions, the precondition is not translated. With the contracts
+removed, these run: `is_some`, `is_none`, `unwrap_or`, `or`, `and`, `xor`,
+`flatten`, `ok_or`, `Result::is_ok`, `ok`, `unwrap_or` and `and`. Contract
+constructors now carry their type arguments (`Option<U>::None`), since a
+bare constructor whose arguments nothing fixes is not translated. The
+remaining work is tracked in
+[compiler-foundations](compiler-foundations.md): proving variant-shaped
+contracts (item 1), trait members such as `==` (item 3), closures (item 4),
+mutable accessors (item 5), `as_ref` (item 6) and `?` (item 12).
