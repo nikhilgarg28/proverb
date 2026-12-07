@@ -33,9 +33,10 @@ impl<'a> Lw<'a> {
             return Ok(None);
         }
         let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
-        let Some((_, ty)) = shape.data.filter(|_| shape.count == 1) else {
+        if shape.count != 1 || shape.data.is_none() {
             return Ok(None);
-        };
+        }
+        let ty = self.ty_of(value)?;
         let mut snapshots = Vec::new();
         self.resource_snapshots(call, &mut snapshots)?;
         if !snapshots.is_empty() {
@@ -62,10 +63,16 @@ impl<'a> Lw<'a> {
     }
 
     pub(super) fn runtime_token_ty(&self, ty: Ty, at: super::Span) -> R<CTy> {
-        if let Kind::Adt(item, _) = self.tys.kind(ty)
+        if let Kind::Adt(item, arguments) = self.tys.kind(ty)
             && self.tys.names.token_records.contains(&item)
         {
-            return Ok(CTy::Named(self.tys.names.items[&item].clone()));
+            return self.tys.adt_core_ty(item, arguments).ok_or_else(|| {
+                ny(
+                    at,
+                    "this token record",
+                    "the type arguments of this token record",
+                )
+            });
         }
         self.core_ty(ty, at)
     }
@@ -116,7 +123,8 @@ impl<'a> Lw<'a> {
                 RuntimeTokenSite::RecordConstruct(item, binding.index())
             } else if let Some(source) = self.local_of(init) {
                 let source_name = self.name_of(source, init.span())?;
-                let name = self.declare_token_record(item, binding);
+                let core = self.runtime_token_ty(self.ty_of(init)?, init.span())?;
+                let name = self.declare_token_record(core, binding);
                 self.emit(Stmt::Assign(
                     Place::Loc(name),
                     RVal::Use(Operand::Move(Place::Loc(source_name))),
@@ -149,18 +157,16 @@ impl<'a> Lw<'a> {
         Ok(true)
     }
 
-    fn declare_token_record(&mut self, item: ItemId, binding: Node<'a>) -> String {
+    fn declare_token_record(&mut self, ty: CTy, binding: Node<'a>) -> String {
         let name = self.declare(binding.index(), binding.text(self.text));
-        self.emit(Stmt::Var(
-            name.clone(),
-            CTy::Named(self.tys.names.items[&item].clone()),
-        ));
+        self.emit(Stmt::Var(name.clone(), ty));
         self.scopes.last_mut().unwrap().push(name.clone());
         name
     }
 
     fn build_token_record(&mut self, init: Node<'a>, item: ItemId, binding: Node<'a>) -> R<()> {
-        let name = self.declare_token_record(item, binding);
+        let core = self.runtime_token_ty(self.ty_of(init)?, init.span())?;
+        let name = self.declare_token_record(core, binding);
         self.emit(Stmt::Unpack(name.clone()));
         let declaration = &self.checked.sigs.adts[&item];
         for field in init.children().filter(|n| n.kind() == K::FieldInit) {
@@ -182,8 +188,14 @@ impl<'a> Lw<'a> {
                 let Some(Def::Local(local)) = self.def(label) else {
                     return Err(ny(label.span(), "here", "this field initializer"));
                 };
+                let ty = self
+                    .body
+                    .locals
+                    .get(&local.decl)
+                    .ok_or_else(|| ny(label.span(), "here", "the type of this field initializer"))?
+                    .ty;
                 let source = self.name_of(local.decl, label.span())?;
-                self.place_operand(Place::Loc(source), signature.ty, label.span())?
+                self.place_operand(Place::Loc(source), ty, label.span())?
             };
             self.emit(Stmt::Assign(
                 Place::Field(name.clone(), id.to_owned()),
@@ -218,12 +230,18 @@ impl<'a> Lw<'a> {
                 continue;
             }
             let binding = field_pattern_name(self.resolved, self.file, field)?;
-            let ty = self.core_ty(signature.ty, binding.span())?;
+            let field_ty = self
+                .body
+                .locals
+                .get(&binding.index())
+                .ok_or_else(|| ny(binding.span(), "here", "the type of this field binding"))?
+                .ty;
+            let ty = self.core_ty(field_ty, binding.span())?;
             let local = self.declare(binding.index(), binding.text(self.text));
             self.emit(Stmt::Var(local.clone(), ty));
             self.scopes.last_mut().unwrap().push(local.clone());
             let place = Place::Field(name.clone(), id.to_owned());
-            let value = if self.tys.copy(signature.ty) {
+            let value = if self.tys.copy(field_ty) {
                 Operand::Copy(place)
             } else {
                 Operand::Move(place)

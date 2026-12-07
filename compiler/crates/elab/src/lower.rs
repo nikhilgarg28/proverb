@@ -13,7 +13,7 @@ use crate::logic::resource::{self, RuntimeResult};
 use proverb_core::{
     Arg, Arm, FnDecl, Ix, Operand, Param, Place, RVal, Root, Stmt, Term, Ty as CTy,
 };
-use proverb_resolve::{Def, FileId, LocalKind, Resolved};
+use proverb_resolve::{Def, FileId, ItemId, LocalKind, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_types::items::{Generic, GenericKind};
 use proverb_types::ty::{FastHasher, FastMap};
@@ -353,16 +353,20 @@ impl Types<'_> {
                 if self.names.token_records.contains(&id) {
                     return None;
                 }
-                let name = self.names.items.get(&id)?.clone();
-                let parameters = &self.sigs.adts[&id].generics;
-                if parameters.is_empty() {
-                    Some(CTy::Named(name))
-                } else {
-                    let (ordinary, indices) = self.arguments(parameters, &self.list(l))?;
-                    Some(CTy::Apply(name, ordinary, indices))
-                }
+                self.adt_core_ty(id, l)
             }
             _ => None,
+        }
+    }
+
+    fn adt_core_ty(&self, id: ItemId, arguments: proverb_types::ty::List) -> Option<CTy> {
+        let name = self.names.items.get(&id)?.clone();
+        let parameters = &self.sigs.adts[&id].generics;
+        if parameters.is_empty() {
+            Some(CTy::Named(name))
+        } else {
+            let (ordinary, indices) = self.arguments(parameters, &self.list(arguments))?;
+            Some(CTy::Apply(name, ordinary, indices))
         }
     }
 

@@ -1,0 +1,42 @@
+use std::perm::{Loc, Token};
+
+#[derive(!Discard)]
+struct Wrapped<T: ?Discard> {
+    contribution: Piece,
+    location: Loc<Piece>,
+    owned: Token<Piece>(location, contribution),
+    value: T,
+}
+
+#[derive(!Discard)]
+struct Payload { answer: u32 }
+
+fn make_wrapped<T: ?Discard>(value: T) -> Wrapped<T> {
+    let (location, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let wrapped = Wrapped { contribution: Piece::empty(), location, owned, value };
+    wrapped
+}
+
+fn forward<I, T: ?Discard>(record: Wrapped<T>, unused: I) -> Wrapped<T> { relay<T>(record) }
+
+fn relay<T: ?Discard>(record: Wrapped<T>) -> Wrapped<T> { record }
+
+fn get_payload<T: ?Discard>(record: Wrapped<T>) -> T {
+    let Wrapped { contribution, location, owned, value } = record;
+    let restored: Token<Piece>(location, contribution) = owned;
+    let valid = Token<Piece>::validate(&restored);
+    value
+}
+
+fn main() -> u32 {
+    let data = Payload { answer: 42 };
+    let packed = make_wrapped<Payload>(data);
+    let moved = packed;
+    let forwarded = forward<bool, Payload>(moved, false);
+    let recovered = get_payload<Payload>(forwarded);
+    let Payload { answer } = recovered;
+    let wide = make_wrapped<u64>(13u64);
+    let wide = forward<bool, u64>(wide, false);
+    let checked = get_payload<u64>(wide);
+    if checked == 13u64 { answer } else { 0 }
+}

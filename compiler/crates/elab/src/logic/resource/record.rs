@@ -100,8 +100,9 @@ fn fields<'a>(
     Ok(result)
 }
 
-/// Check the monomorphic declaration in its own file and telescope.
-/// Caller-local names and proof assumptions are absent from this context.
+/// Check the erased fields in the declaration's file and telescope.
+/// Their types are closed over the logical siblings, independent of
+/// any runtime payload type parameters or caller-local proof assumptions.
 fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
     let fields = fields(cx, at, item)?;
     for &(label, annotation, is_token) in &fields {
