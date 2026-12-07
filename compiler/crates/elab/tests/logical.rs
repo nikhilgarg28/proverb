@@ -1086,6 +1086,36 @@ fn choose<k: Loc<Piece>>(data: u32) -> u32
 }
 
 #[test]
+fn runtime_token_contracts_preserve_owned_permissions_across_loops() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-contract-loops.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    for (changed, expected) in [
+        (
+            source.replace(
+                "        continue;",
+                "        let carried = held;\n        continue;",
+            ),
+            "a loop iteration must preserve the resource tokens held at its start",
+        ),
+        (
+            source.replace("        return data;", "        break;"),
+            "exits from a loop must agree on which resource tokens are still held",
+        ),
+    ] {
+        assert_ne!(changed, source);
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+    }
+}
+
+#[test]
 fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

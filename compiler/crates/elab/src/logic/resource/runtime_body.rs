@@ -145,6 +145,7 @@ pub(super) fn lower(
                     .map(|p| (p.name.clone(), None))
                     .collect()
             }),
+        loops: Vec::new(),
         records,
         field_loans: BTreeMap::new(),
         entry,
@@ -178,6 +179,7 @@ struct Body<'a, 'source> {
     lexical: Vec<(u32, usize, usize)>,
     tokens: Bindings,
     live_owned: Option<OwnedTokens>,
+    loops: Vec<OwnedLoop>,
     records: record::Records,
     field_loans: BTreeMap<u32, String>,
     entry: Option<&'a Header>,
@@ -188,20 +190,10 @@ struct Body<'a, 'source> {
 
 type OwnedTokens = BTreeMap<String, Option<u32>>;
 
-fn reaches_join(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::Block(statements) => statements.iter().all(reaches_join),
-        Stmt::Ite(_, yes, no) => reaches_join(yes) || reaches_join(no),
-        Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
-            arms.iter().any(|arm| reaches_join(&arm.body))
-        }
-        Stmt::Ret(..) | Stmt::ReturnPlace(..) | Stmt::Abort | Stmt::Brk(_) | Stmt::Cont(_) => false,
-        Stmt::TokenStep(step) => !matches!(
-            step.as_ref(),
-            TokenStep::Return(..) | TokenStep::RuntimeReturn(..)
-        ),
-        _ => true,
-    }
+struct OwnedLoop {
+    label: String,
+    entry: OwnedTokens,
+    exits: Option<OwnedTokens>,
 }
 
 fn exact_index(cx: &mut Context<'_>, at: Node<'_>, actual: &Term, expected: &Term) -> bool {
@@ -582,28 +574,39 @@ impl Body<'_, '_> {
         Ok(exports)
     }
 
-    fn visit(&mut self, stmt: &mut Stmt) -> Result<()> {
+    fn visit(&mut self, stmt: &mut Stmt) -> Result<bool> {
         if self.sites.is_empty() && self.live_owned.is_none() {
-            return Ok(());
+            return Ok(true);
         }
         match stmt {
             Stmt::Block(statements) => {
                 for stmt in statements {
-                    self.visit(stmt)?;
+                    if !self.visit(stmt)? && self.live_owned.is_some() {
+                        return Ok(false);
+                    }
                 }
             }
-            Stmt::Ite(_, yes, no) => self.visit_case([yes.as_mut(), no.as_mut()])?,
+            Stmt::Ite(_, yes, no) => return self.visit_case([yes.as_mut(), no.as_mut()]),
             Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
-                self.visit_case(arms.iter_mut().map(|arm| &mut arm.body))?;
+                return self.visit_case(arms.iter_mut().map(|arm| &mut arm.body));
             }
-            Stmt::Loop(_, body) => {
-                if self.live_owned.is_some() {
-                    return Err(unsupported(
-                        self.function(),
-                        "loops in a token result contract",
-                    ));
-                }
-                self.branch(body)?;
+            Stmt::Loop(label, body) => return self.visit_loop(label, body),
+            Stmt::Brk(label) => {
+                self.loop_edge(label, false)?;
+                return Ok(false);
+            }
+            Stmt::Cont(label) => {
+                self.loop_edge(label, true)?;
+                return Ok(false);
+            }
+            Stmt::ReturnPlace(..) | Stmt::Abort | Stmt::EliminateFalse => return Ok(false),
+            Stmt::TokenStep(step)
+                if matches!(
+                    step.as_ref(),
+                    TokenStep::Return(..) | TokenStep::RuntimeReturn(..)
+                ) =>
+            {
+                return Ok(false);
             }
             Stmt::Ret(operand, names) => {
                 if let [marker] = names.as_slice()
@@ -657,7 +660,7 @@ impl Body<'_, '_> {
                                 transfer.tokens,
                             ))));
                         *stmt = Stmt::Block(transfer.steps);
-                        return Ok(());
+                        return Ok(false);
                     }
                     self.append_contract_outputs(value, &logical, &mut tokens)?;
                     if logical.is_empty() {
@@ -673,6 +676,7 @@ impl Body<'_, '_> {
                     let signature = &self.cx.checked.sigs.fns[self.cx.function_id().0 as usize];
                     self.append_contract_outputs(self.tree.node(signature.node), &[], names)?;
                 }
+                return Ok(false);
             }
             Stmt::Var(name, Ty::Unit) => {
                 if let Some(site) = self.sites.remove(name.as_str()) {
@@ -689,7 +693,7 @@ impl Body<'_, '_> {
                             self.records.insert(binding, Rc::new(record));
                             self.track_live_tokens(&code);
                             *stmt = code;
-                            return Ok(());
+                            return Ok(true);
                         }
                         Some(RuntimeTokenSite::RecordDestruct(binding)) => {
                             let source = self.tree.node(site.source);
@@ -703,7 +707,7 @@ impl Body<'_, '_> {
                             )?;
                             self.track_live_tokens(&code);
                             *stmt = code;
-                            return Ok(());
+                            return Ok(true);
                         }
                         Some(RuntimeTokenSite::RecordMove {
                             source,
@@ -726,11 +730,11 @@ impl Body<'_, '_> {
                                 self.records.insert(destination, Rc::new(ascribed));
                                 self.track_live_tokens(&code);
                                 *stmt = code;
-                                return Ok(());
+                                return Ok(true);
                             }
                             self.records.insert(destination, record);
                             *stmt = record::relocate(source, destination);
-                            return Ok(());
+                            return Ok(true);
                         }
                         Some(RuntimeTokenSite::RecordAlias {
                             source,
@@ -739,7 +743,7 @@ impl Body<'_, '_> {
                             self.records
                                 .alias(source, destination, self.tree.node(site.source))?;
                             *stmt = Stmt::Skip;
-                            return Ok(());
+                            return Ok(true);
                         }
                         Some(RuntimeTokenSite::TokenFieldAlias(binding)) => {
                             let (token, start) = record::field_alias(
@@ -754,7 +758,7 @@ impl Body<'_, '_> {
                             }
                             self.tokens.insert(binding, token);
                             *stmt = start.unwrap_or(Stmt::Skip);
-                            return Ok(());
+                            return Ok(true);
                         }
                         Some(RuntimeTokenSite::ReleaseTokenFieldAlias(binding)) => {
                             *stmt = self
@@ -762,7 +766,7 @@ impl Body<'_, '_> {
                                 .get(&binding)
                                 .cloned()
                                 .map_or(Stmt::Skip, record::release_field_alias);
-                            return Ok(());
+                            return Ok(true);
                         }
                         _ => {}
                     }
@@ -771,7 +775,7 @@ impl Body<'_, '_> {
                             return Err(self.lost_position());
                         };
                         *stmt = self.snapshot(snapshot, binding)?;
-                        return Ok(());
+                        return Ok(true);
                     }
                     let mut steps = Vec::new();
                     let mut places = BTreeMap::new();
@@ -854,7 +858,7 @@ impl Body<'_, '_> {
                             steps.append(&mut exports);
                             *stmt = Stmt::Block(steps);
                             self.track_live_tokens(stmt);
-                            return Ok(());
+                            return Ok(true);
                         }
                     }
                     *stmt = if steps.is_empty() && loans.is_empty() {
@@ -868,10 +872,10 @@ impl Body<'_, '_> {
             }
             _ => {}
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn visit_case<'a>(&mut self, branches: impl IntoIterator<Item = &'a mut Stmt>) -> Result<()> {
+    fn visit_case<'a>(&mut self, branches: impl IntoIterator<Item = &'a mut Stmt>) -> Result<bool> {
         let mut joined = None;
         for branch in branches {
             if let Some(after) = self.branch(branch)? {
@@ -890,8 +894,81 @@ impl Body<'_, '_> {
         }
         if let Some(joined) = joined {
             self.live_owned = Some(joined);
+            Ok(true)
+        } else {
+            Ok(self.live_owned.is_none())
+        }
+    }
+
+    fn visit_loop(&mut self, label: &str, body: &mut Stmt) -> Result<bool> {
+        let Some(entry) = &self.live_owned else {
+            self.branch(body)?;
+            return Ok(true);
+        };
+        self.loops.push(OwnedLoop {
+            label: label.to_owned(),
+            entry: entry.clone(),
+            exits: None,
+        });
+        let backedge = self.branch(body)?;
+        let frame = self.loops.pop().expect("just visited this loop");
+        if backedge.is_some_and(|backedge| backedge != frame.entry) {
+            return Err(self.loop_ownership_error(true));
+        }
+        if let Some(exits) = frame.exits {
+            self.live_owned = Some(exits);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn loop_edge(&mut self, label: &str, backedge: bool) -> Result<()> {
+        let Some(live) = &self.live_owned else {
+            return Ok(());
+        };
+        let frame = self
+            .loops
+            .iter_mut()
+            .rfind(|frame| frame.label == label)
+            .expect("lowered loop transfer has an enclosing loop");
+        // Names introduced during an iteration do not cross its edges.
+        if backedge {
+            if frame.entry.keys().any(|token| !live.contains_key(token)) {
+                return Err(self.loop_ownership_error(true));
+            }
+        } else {
+            let surviving = frame
+                .entry
+                .iter()
+                .filter(|(token, _)| live.contains_key(*token));
+            if let Some(exits) = &frame.exits {
+                if !exits.iter().eq(surviving) {
+                    return Err(self.loop_ownership_error(false));
+                }
+            } else {
+                frame.exits = Some(
+                    surviving
+                        .map(|(name, scope)| (name.clone(), *scope))
+                        .collect(),
+                );
+            }
         }
         Ok(())
+    }
+
+    fn loop_ownership_error(&self, backedge: bool) -> Box<Diagnostic> {
+        let message = if backedge {
+            "a loop iteration must preserve the resource tokens held at its start"
+        } else {
+            "exits from a loop must agree on which resource tokens are still held"
+        };
+        Box::new(Diagnostic::new(
+            proverb_types::codes::MISMATCH,
+            message,
+            self.function().span(),
+            "returning the permission requires consistent ownership across loop paths",
+        ))
     }
 
     fn branch(&mut self, body: &mut Stmt) -> Result<Option<OwnedTokens>> {
@@ -902,7 +979,7 @@ impl Body<'_, '_> {
         let live = self.live_owned.clone();
         let nested = self.tokens.branch.is_some();
         let changes = self.tokens.branch.get_or_insert_with(Vec::new).len();
-        self.visit(body)?;
+        let reaches_join = self.visit(body)?;
         self.lexical = lexical;
         self.cx.parameters.truncate(depth);
         self.cx.local_values.truncate(values);
@@ -920,7 +997,7 @@ impl Body<'_, '_> {
         }
         let after = std::mem::replace(&mut self.live_owned, live);
         match (after, &self.live_owned) {
-            (Some(mut after), Some(before)) if reaches_join(body) => {
+            (Some(mut after), Some(before)) if reaches_join => {
                 after.retain(|token, _| before.contains_key(token));
                 Ok(Some(after))
             }
