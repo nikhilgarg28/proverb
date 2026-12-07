@@ -120,6 +120,8 @@ pub(crate) struct ProofSnapshot {
     pub arity: Option<usize>,
     pub predicate: Option<TypedPostcondition>,
     pub postcondition: Option<TypedPostcondition>,
+    #[serde(default)]
+    pub resource_body: Option<proverb_core::Stmt>,
 }
 
 impl<'a> ProofCache<'a> {

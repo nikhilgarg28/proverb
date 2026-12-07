@@ -552,6 +552,7 @@ struct Context<'a> {
     snapshot_values: BTreeMap<u32, Receiver>,
     snapshot_bindings: std::collections::BTreeSet<u32>,
     resource_snapshots: Vec<(u32, usize)>,
+    resource_proof_sources: BTreeMap<String, u32>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -606,6 +607,7 @@ impl<'a> Context<'a> {
             snapshot_values: BTreeMap::new(),
             snapshot_bindings: std::collections::BTreeSet::new(),
             resource_snapshots: vec![],
+            resource_proof_sources: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,
@@ -2095,6 +2097,7 @@ pub(crate) fn elaborate(
         .map(|target| (*target, target.postcondition(program)))
         .collect();
     use runtime::TaskPart::{Certificate, Definition as Body, Predicate};
+    let mut prepared_exports = BTreeSet::new();
     let task_names = traits
         .tasks
         .iter()
@@ -2274,6 +2277,7 @@ pub(crate) fn elaborate(
                 .read(stage, task.file.0 as usize, id as usize, key)
         });
         let hit = previous.is_some();
+        let mut prepared_body = None;
         let (lowered, mut next, source_arity) = if let Some(previous) = previous {
             if let Some(target) = runtime_targets.get(&id) {
                 if matches!(part, Predicate(_))
@@ -2282,6 +2286,10 @@ pub(crate) fn elaborate(
                     source_predicates.insert(id, predicate);
                 }
                 target.set_postcondition(program, previous.postcondition);
+                if let Some(body) = previous.resource_body {
+                    target.definition_mut(program).body = Some(body);
+                    prepared_exports.insert(id);
+                }
             }
             (
                 Ok((previous.definition, previous.level)),
@@ -2313,15 +2321,44 @@ pub(crate) fn elaborate(
                 function(&mut cx, decl, task.name.clone())
             } else if let Some(target) = runtime_targets.get(&id) {
                 let (mut core, scope) = target.data(program);
+                let mut preparation = Ok(());
+                let mut exports = false;
                 if matches!(part, Certificate(_)) {
                     core.typed_postcondition = source_predicates.get(&id).cloned();
                     if let Ok(i) = resource_sites.binary_search_by_key(&fid.0, |(id, _)| id.0)
                         && let Some(body) = &mut core.body
                     {
-                        resource::mask_resource_markers(body, &resource_sites[i].1);
+                        let sites = &resource_sites[i].1;
+                        let requested =
+                            resource::requested_exports(&cx, sites, proof_sites.get(&fid));
+                        if requested.is_empty() {
+                            resource::mask_resource_markers(body, sites);
+                        } else {
+                            exports = true;
+                            (cx, preparation) = resource::lower_for_certificate(
+                                cx,
+                                program,
+                                scope.clone(),
+                                sites,
+                                body,
+                                &requested,
+                            );
+                            let sources = std::mem::take(&mut cx.resource_proof_sources);
+                            cx = Context::new(
+                                resolved,
+                                checked,
+                                names,
+                                &traits,
+                                fid,
+                                task.default_for,
+                                cx.environment,
+                            );
+                            cx.resource_proof_sources = sources;
+                        }
                     }
                 }
-                let result = runtime::check_source_structure(resolved, checked, fid)
+                let result = preparation
+                    .and_then(|()| runtime::check_source_structure(resolved, checked, fid))
                     .and_then(|()| {
                         postcondition(
                             &mut cx,
@@ -2347,6 +2384,11 @@ pub(crate) fn elaborate(
                     });
                 if result.is_ok() {
                     target.set_postcondition(program, core.typed_postcondition);
+                    if exports {
+                        prepared_body = core.body;
+                        target.definition_mut(program).body = prepared_body.clone();
+                        prepared_exports.insert(id);
+                    }
                 }
                 result
             } else {
@@ -2384,6 +2426,7 @@ pub(crate) fn elaborate(
                             postcondition: runtime_targets
                                 .get(&id)
                                 .and_then(|target| target.postcondition(program)),
+                            resource_body: prepared_body,
                         },
                     )
                 });
@@ -2461,6 +2504,7 @@ pub(crate) fn elaborate(
             &traits,
             environment,
             resource_sites,
+            &prepared_exports,
             program,
             diags,
         );

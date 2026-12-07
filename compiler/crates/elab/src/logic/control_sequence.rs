@@ -3,7 +3,7 @@
 use super::*;
 use crate::lower::{PatternNames, ProofEvent, ProofSites};
 use proverb_core::typed_postcondition::control::{
-    Boundary, EventKind, Fact, FactOrigin, Plan, PointState, SourceContext, SourcePoint,
+    Boundary, EventKind, Fact, FactOrigin, Origin, Plan, PointState, SourceContext, SourcePoint,
 };
 use proverb_core::typed_postcondition::join;
 use std::collections::BTreeMap;
@@ -571,10 +571,13 @@ impl Replay<'_, '_> {
             }
             match step {
                 Step::Intro(binder) => {
-                    cx.parameters.push((
-                        self.arm_proof_names(binder).next().unwrap_or(u32::MAX),
-                        binder.domain.clone(),
-                    ));
+                    let name = if let Origin::ResourceProof(name) = &binder.origin {
+                        cx.resource_proof_sources.get(name).copied()
+                    } else {
+                        self.arm_proof_names(binder).next()
+                    };
+                    cx.parameters
+                        .push((name.unwrap_or(u32::MAX), binder.domain.clone()));
                     view.intro(binder)
                         .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
                     frames.push(Frame::Intro(binder.domain.clone()));

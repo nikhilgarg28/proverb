@@ -42,6 +42,24 @@ private def equality (env : Lean.Environment) (p : Program)
   let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
   prove env p domains refl eq
 
+private def validate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (token proof : String) (exported : Option ProofKernel.Term) : Except String State := do
+  let some owned := s.tokens.lookup token | throw "Validate needs a live resource token"
+  let s ← declare s [proof]
+  let current := typeIn s owned
+  let (domains, required) ← LogicalWitness.createRequirement p scope s.domains current.carrier current.contribution
+  if let some predicate := exported then
+    let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
+    -- The predicate is closed over the declaration's generic witnesses.
+    -- Checking it open here could let a resource local capture a runtime binder.
+    prove env p [] predicate (witnesses.domains.foldr .pi (.sort 0))
+    let indices := (List.range witnesses.domains.length).reverse
+    let args := indices.map fun i => ProofKernel.Term.bound (s.domains.length + i)
+    let exported := args.foldl ProofKernel.Term.app predicate
+    (equality env p domains (.sort 0) required exported).mapError fun _ =>
+      "exported token proof does not match the current contribution"
+  return {s with domains := s.domains ++ [required]}
+
 private def checkType (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (ty : TokenType) : Except String Unit := do
   let (domains,model,loc) ← LogicalWitness.tokenDomains p scope s.domains ty.carrier
@@ -160,12 +178,8 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s ← declare s [token]
     let s := {s with tokens := s.tokens.filter (fun (name,_) => name != first && name != second)}
     return bindToken s token {a with contribution := joined}
-  | .validate token proof =>
-    let some owned := s.tokens.lookup token | throw "Validate needs a live resource token"
-    let s ← declare s [proof]
-    let current := typeIn s owned
-    let (_,required) ← LogicalWitness.createRequirement p scope s.domains current.carrier current.contribution
-    return {s with domains := s.domains ++ [required]}
+  | .validate token proof => validate env p scope s token proof none
+  | .validateProof token proof predicate => validate env p scope s token proof (some predicate)
   | .update token value frame result =>
     let some owned := s.tokens.lookup token | throw "Update needs a live resource token"
     if owned.borrowed then throw "Update cannot consume a borrowed token"

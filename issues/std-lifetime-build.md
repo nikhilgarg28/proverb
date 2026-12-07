@@ -717,3 +717,25 @@ the existing local and primitive candidates first, in the same order,
 and forms law candidates only if those checks fail. The scalar probe
 uses 1.50 billion instructions after the change. The direct and named
 snapshot probes emit identical checked Core before and after it.
+
+### 2026-12-07, validating a token for an ordinary source proof
+
+A runtime function can bind the result of `Token<R>::validate(&token)`
+and use it as ordinary evidence, for example in
+`prove(R::valid(R::empty())) by valid`. The same binding can still be
+passed to a resource helper. The ledger computes the validity proposition
+from the live token and its chosen Resource witness. The ordinary proof
+certificate introduces the premise at that statement. Core accepts the
+certificate only if the ledger confirms the exact proposition.
+
+Release specialization uses the selected concrete model and Resource
+witness to instantiate that premise before rechecking the certificate.
+The specialized artifact keeps its checked source alongside the
+instantiated body. Standalone Core still requires ledger validation.
+
+The exported predicate can mention the declaration's model types and
+checked witnesses. Proofs whose propositions depend on resource-local
+values, proof exports in certified loops, and ordinary use of the result
+of `validate_two` still need coverage across both proof contexts. Runtime
+signature token ports and passing ordinary proof facts into the ledger
+also remain open.

@@ -2107,6 +2107,24 @@ fn warm_source_replay_type_checks_changed_imports_and_function_types() {
 }
 
 #[test]
+fn a_resource_proof_erases_after_specialization() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"resource_proof\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/resource-laws.prvb").replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("../../elab/tests/token-proof-runtime.prvb"),
+        ),
+    );
+    for profile in ["dev", "release"] {
+        let result = w.run(&["run", "--backend", "cranelift", "--profile", profile]);
+        assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+    }
+}
+
+#[test]
 fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

@@ -207,6 +207,9 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("Validate", payload) =>
       let a ← args payload 2
       return .tokenStep (.validate (← a[0]!.getStr?) (← a[1]!.getStr?))
+    | ("ValidateProof", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.validateProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← fromJson? a[2]!))
     | ("Split", payload) =>
       let a ← args payload 5
       return .tokenStep (.split (← a[0]!.getStr?) (← fromJson? a[1]!) (← fromJson? a[2]!)

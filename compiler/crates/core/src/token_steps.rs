@@ -795,7 +795,7 @@ impl<'a> State<'a> {
                     false,
                 );
             }
-            TokenStep::Validate(token, proof) => {
+            TokenStep::Validate(token, proof) | TokenStep::ValidateProof(token, proof, _) => {
                 self.declare(proof)?;
                 let owned = self
                     .tokens
@@ -805,13 +805,38 @@ impl<'a> State<'a> {
                     &owned.ty.contribution,
                     self.domains.len() - owned.binder_depth,
                 )?;
-                let (_, required) = create_requirement(
+                let (domains, required) = create_requirement(
                     program,
                     scope,
                     &self.domains,
                     owned.ty.carrier.as_ref(),
                     &value,
                 )?;
+                if let TokenStep::ValidateProof(_, _, predicate) = step {
+                    let witnesses = cx.witnesses()?;
+                    // The annotation is closed. A free index here could
+                    // select different binders in the two proof contexts.
+                    cx.env.check_in_context(
+                        &[],
+                        predicate,
+                        &witnesses.close(Term::Sort { level: 0 }, false),
+                    )?;
+                    let mut exported = predicate.clone();
+                    for index in (0..witnesses.domains.len()).rev() {
+                        exported = Term::App {
+                            r#fn: Box::new(exported),
+                            arg: Box::new(bound(self.domains.len() + index)?),
+                        };
+                    }
+                    equality(
+                        cx.env,
+                        &domains,
+                        Term::Sort { level: 0 },
+                        required.clone(),
+                        exported,
+                    )
+                    .map_err(|_| "exported token proof does not match the current contribution")?;
+                }
                 self.domains.push(required);
             }
             TokenStep::Update(token, value, frame, result) => {

@@ -828,6 +828,47 @@ fn resource_calls_can_use_a_locally_bound_snapshot_after_assignment() {
 }
 
 #[test]
+fn a_token_validation_result_is_an_ordinary_proof() {
+    use proverb_core::{Stmt, TokenStep};
+
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-proof-runtime.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let worker = &core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "worker")
+        .unwrap()
+        .definition;
+    assert!(worker.typed_postcondition.is_some());
+    let Some(Stmt::Block(body)) = &worker.body else {
+        panic!("missing worker body");
+    };
+    assert!(body.iter().any(|stmt| matches!(stmt, Stmt::TokenStep(step)
+        if matches!(step.as_ref(), TokenStep::ValidateProof(..)))));
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    assert!(specialized.retains_resource_proofs());
+    let error = proverb_core::check_program(specialized.program()).unwrap_err();
+    assert!(
+        error.contains("requires a checked Resource interface"),
+        "{error}"
+    );
+
+    let wrong = source.replace("prove(R::valid(R::empty()))", "prove(0 === 1)");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("the expression is `valid`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
     let free = include_str!("token-runtime.prvb");
     let (helpers, rest) = free

@@ -709,6 +709,7 @@ inductive TokenStep where
   | split (token : String) (left right : ProofKernel.Term) (first second : String)
   | join (first second token : String)
   | validate (token proof : String)
+  | validateProof (token proof : String) (predicate : ProofKernel.Term)
   | update (token : String) (value frame : ProofKernel.Term) (result : String)
   | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
   | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)

@@ -266,6 +266,8 @@ pub enum TokenStep {
     Join(String, String, String),
     /// Shared borrow of a live token and the result proof's name.
     Validate(String, String),
+    /// Validate with a proof type exported over the generic witness telescope.
+    ValidateProof(String, String, crate::proof_kernel::Term),
     /// Consume an old token, checking the replacement against every frame.
     Update(
         String,

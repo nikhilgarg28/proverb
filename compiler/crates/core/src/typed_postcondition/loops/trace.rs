@@ -288,6 +288,13 @@ impl Engine<'_> {
                     .into();
                     continue;
                 }
+                Stmt::TokenStep(step)
+                    if matches!(step.as_ref(), crate::TokenStep::ValidateProof(..)) =>
+                {
+                    return Err(
+                        "exported resource proofs in loop certificates are not represented".into(),
+                    );
+                }
                 Stmt::Skip | Stmt::TokenStep(_) => {
                     pending = after.into();
                     continue;

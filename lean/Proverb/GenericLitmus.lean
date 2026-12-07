@@ -1150,6 +1150,32 @@ private def tokenSnapshotCases : List Test := Id.run do
     test "a resource snapshot cannot change the type of its place" "core.check.step" false
       [.tokenStep (.snapshot "flag" u32)]]
 
+private def tokenProofCases : List Test := Id.run do
+  let resource := tokenPairProgram .update
+  let premise := boolEqual tokenTrue tokenTrue
+  let create := Stmt.tokenStep (.create .bool tokenTrue (boolRefl tokenTrue) "location" "token")
+  let test (name rule : String) (accept : Bool) (validate : Stmt)
+      (claimed : ProofKernel.Term := premise) : Test :=
+    {name, rule, accept, prog := {resource with fns := [{
+      name := "main", ret := u32
+      body := some (blk [create,validate,.ret (.nat 42) []])
+      typedPostcondition := some {
+        condition := .lam (.constant "Nat" []) claimed
+        proof := .lam claimed (.bound 0) }}]},
+      run := if accept then some (.returned "42") else none}
+  return [
+    test "a resource validation can supply an ordinary proof premise" "perm.rules" true
+      (.tokenStep (.validateProof "token" "valid" premise)),
+    test "a resource validation cannot export a forged proof type" "perm.rules" false
+      (.tokenStep (.validateProof "token" "valid" (boolEqual tokenTrue tokenFalse)))
+      (boolEqual tokenTrue tokenFalse),
+    test "an exported resource proof predicate cannot capture an open binder" "perm.rules" false
+      (.tokenStep (.validateProof "token" "valid" (.bound 0))),
+    test "a runtime proof cannot assume an unexported resource premise" "core.check.return" false
+      (.tokenStep (.validate "token" "valid")),
+    test "an exported proof still needs a live resource token" "perm.rules" false
+      (.tokenStep (.validateProof "missing" "valid" premise))]
+
 def tokenFlowCases : List Test := Id.run do
   let resource := tokenStepProgram .accept
   let validity := proofApps "Eq.refl" [1] [resourceUnit,unitPiece]
@@ -1436,7 +1462,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

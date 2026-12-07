@@ -360,6 +360,24 @@ struct Derivation<'a> {
 }
 
 impl Derivation<'_> {
+    fn resource_premise(&self, predicate: &Term) -> Result<Term> {
+        let applied =
+            self.declarations
+                .parameters
+                .iter()
+                .try_fold(predicate.clone(), |term, p| {
+                    let model = self
+                        .models
+                        .get(&p.name)
+                        .ok_or("resource proof is missing a generic model")?;
+                    Ok::<_, String>(app(term, model.clone()))
+                })?;
+        Ok(self
+            .evidence
+            .iter()
+            .fold(applied, |term, (_, witness)| app(term, witness.clone())))
+    }
+
     fn return_goal(&self, locals: &Locals, inputs: &[Term], operand: &Operand) -> Result<Term> {
         let mut predicate = inputs.iter().cloned().fold(self.post.clone(), app);
         for parameter in self.function_params.iter().filter(|p| p.mode == Mode::Mut) {
@@ -660,6 +678,31 @@ impl Derivation<'_> {
                     inputs,
                     edit.as_ref().map(|r| r.parent.as_str()),
                 )?;
+            }
+            if let Stmt::TokenStep(step) = statement
+                && let crate::TokenStep::ValidateProof(_, name, predicate) = step.as_ref()
+            {
+                let premise = self.resource_premise(predicate)?;
+                if TRACE {
+                    trace.as_mut().expect("trace enabled").intro(
+                        premise.clone(),
+                        control::Origin::ResourceProof(name.clone()),
+                    );
+                }
+                let inputs = inputs
+                    .iter()
+                    .map(|term| shift(term, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                let goal = self.shifted()?.body_with_edit::<TRACE>(
+                    &mut shifted(locals)?,
+                    &inputs,
+                    rest,
+                    trace,
+                    edit.as_ref()
+                        .map(|record| record.under_binders(1))
+                        .transpose()?,
+                )?;
+                return Ok(pi(premise, goal));
             }
             let boolean_case = edit.is_some()
                 && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
