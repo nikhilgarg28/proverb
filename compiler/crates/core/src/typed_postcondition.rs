@@ -4,7 +4,10 @@
 //! It complements normal ownership/type checks; unsupported bodies fail closed.
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
-use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
+use crate::syntax::{
+    FnDecl, Mode, Operand, Place, Stmt, TokenProof, TokenStep, Ty, TypeParameter,
+    TypedPostcondition,
+};
 use std::collections::HashMap;
 mod calls;
 pub mod control;
@@ -356,11 +359,13 @@ struct Derivation<'a> {
     post: Term,
     models: Models,
     evidence: Evidence,
+    resource_snapshots: Models,
     declarations: Declarations<'a>,
 }
 
 impl Derivation<'_> {
-    fn resource_premise(&self, predicate: &Term) -> Result<Term> {
+    fn resource_premise(&self, proof: &TokenProof) -> Result<Term> {
+        let (predicate, captures) = proof.parts();
         let applied =
             self.declarations
                 .parameters
@@ -372,10 +377,39 @@ impl Derivation<'_> {
                         .ok_or("resource proof is missing a generic model")?;
                     Ok::<_, String>(app(term, model.clone()))
                 })?;
-        Ok(self
+        let applied = self
             .evidence
             .iter()
-            .fold(applied, |term, (_, witness)| app(term, witness.clone())))
+            .fold(applied, |term, (_, witness)| app(term, witness.clone()));
+        captures.iter().try_fold(applied, |term, name| {
+            let value = self
+                .resource_snapshots
+                .get(name)
+                .ok_or("resource proof snapshot is unavailable")?;
+            Ok(app(term, value.clone()))
+        })
+    }
+
+    /// An integer snapshot carries the range justified by the read's
+    /// checked place type. The proof is local to the capture continuation.
+    fn observe_snapshot(ty: &Ty, value: Term) -> Result<(Option<Term>, Term)> {
+        let (width, signed) = match ty {
+            Ty::Bool | Ty::Unit => return Ok((None, value)),
+            Ty::Int(width) => (*width, false),
+            Ty::SInt(width) => (*width, true),
+            Ty::TargetInt(width @ (32 | 64), signed) => (*width, *signed),
+            _ => return Err("this runtime snapshot type is not represented".into()),
+        };
+        let (domain, range) = crate::runtime_model::integer_snapshot(width, signed)?;
+        let premise = app(range.clone(), value.clone());
+        let constructor = Term::Constant {
+            name: "PSigma.mk".into(),
+            levels: vec![1, 0],
+        };
+        let snapshot = [domain, range, shift(&value, 0)?, Term::Bound { index: 0 }]
+            .into_iter()
+            .fold(constructor, app);
+        Ok((Some(premise), snapshot))
     }
 
     fn return_goal(&self, locals: &Locals, inputs: &[Term], operand: &Operand) -> Result<Term> {
@@ -603,6 +637,7 @@ impl Derivation<'_> {
             post: shift(&self.post, 0)?,
             models: shift_models(&self.models)?,
             evidence: shift_evidence(&self.evidence)?,
+            resource_snapshots: shift_models(&self.resource_snapshots)?,
             declarations: self.declarations,
         })
     }
@@ -680,9 +715,52 @@ impl Derivation<'_> {
                 )?;
             }
             if let Stmt::TokenStep(step) = statement
-                && let Some((name, predicate)) = step.exported_proof()
+                && let TokenStep::CaptureSnapshot(place, ty, capture) = step.as_ref()
             {
-                let premise = self.resource_premise(predicate)?;
+                if self.resource_snapshots.contains_key(capture) {
+                    return Err("resource proof snapshot is already recorded".into());
+                }
+                let operand = Operand::Copy(Place::Loc(place.clone()));
+                if self.operand_type(locals, &operand)? != *ty {
+                    return Err("resource proof snapshot type differs from its place".into());
+                }
+                let (range, snapshot) = Self::observe_snapshot(ty, self.value(locals, &operand)?)?;
+                let Some(range) = range else {
+                    let mut captured = self.clone();
+                    captured
+                        .resource_snapshots
+                        .insert(capture.clone(), snapshot);
+                    return captured.body_with_edit::<TRACE>(locals, inputs, rest, trace, edit);
+                };
+                if TRACE {
+                    trace
+                        .as_mut()
+                        .expect("trace enabled")
+                        .intro(range.clone(), control::Origin::ResourceSnapshotRange);
+                }
+                let mut captured = self.shifted()?;
+                captured
+                    .resource_snapshots
+                    .insert(capture.clone(), snapshot);
+                let inputs = inputs
+                    .iter()
+                    .map(|term| shift(term, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                let goal = captured.body_with_edit::<TRACE>(
+                    &mut shifted(locals)?,
+                    &inputs,
+                    rest,
+                    trace,
+                    edit.as_ref()
+                        .map(|record| record.under_binders(1))
+                        .transpose()?,
+                )?;
+                return Ok(pi(range, goal));
+            }
+            if let Stmt::TokenStep(step) = statement
+                && let Some((name, proof)) = step.exported_proof()
+            {
+                let premise = self.resource_premise(proof)?;
                 if TRACE {
                     trace.as_mut().expect("trace enabled").intro(
                         premise.clone(),
@@ -1611,6 +1689,7 @@ fn obligation_scoped(
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
         models,
         evidence,
+        resource_snapshots: Models::new(),
         declarations,
     };
     let entry_range = entry_range_premise(

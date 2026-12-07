@@ -243,9 +243,39 @@ pub struct Arm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TokenProof {
+    Closed(crate::proof_kernel::Term),
+    Captured {
+        predicate: crate::proof_kernel::Term,
+        captures: Vec<String>,
+    },
+}
+
+impl TokenProof {
+    pub(crate) fn parts(&self) -> (&crate::proof_kernel::Term, &[String]) {
+        match self {
+            Self::Closed(predicate) => (predicate, &[]),
+            Self::Captured {
+                predicate,
+                captures,
+            } => (predicate, captures),
+        }
+    }
+
+    pub(crate) fn predicate_mut(&mut self) -> &mut crate::proof_kernel::Term {
+        match self {
+            Self::Closed(predicate) | Self::Captured { predicate, .. } => predicate,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TokenStep {
     /// Read a scalar local at this point and bind its logical snapshot.
     Snapshot(String, Ty),
+    /// Give an observation an identity for a later exported proof.
+    CaptureSnapshot(String, Ty, String),
     /// Carrier, contribution, validity proof, and fresh result names.
     Create(
         Ty,
@@ -267,7 +297,7 @@ pub enum TokenStep {
     /// Shared borrow of a live token and the result proof's name.
     Validate(String, String),
     /// Validate with a proof type exported over the generic witness telescope.
-    ValidateProof(String, String, crate::proof_kernel::Term),
+    ValidateProof(String, String, TokenProof),
     /// Consume an old token, checking the replacement against every frame.
     Update(
         String,
@@ -283,7 +313,7 @@ pub enum TokenStep {
         String,
         crate::proof_kernel::Term,
         String,
-        crate::proof_kernel::Term,
+        TokenProof,
     ),
     /// Call a checked resource function with logical and permission arguments.
     Call(
@@ -304,7 +334,7 @@ pub enum TokenStep {
 }
 
 impl TokenStep {
-    pub(crate) fn exported_proof(&self) -> Option<(&str, &crate::proof_kernel::Term)> {
+    pub(crate) fn exported_proof(&self) -> Option<(&str, &TokenProof)> {
         match self {
             Self::ValidateProof(_, name, predicate)
             | Self::ValidateTwoProof(_, _, _, name, predicate) => Some((name, predicate)),

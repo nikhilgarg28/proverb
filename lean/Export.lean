@@ -143,6 +143,11 @@ def rval : RVal → String
   | .len p => con "Len" [place p]
   | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
 
+private def tokenProof (proof : TokenProof) : String :=
+  let predicate := (Lean.toJson proof.predicate).compress
+  if proof.captures.isEmpty then predicate
+  else jobj [("predicate",predicate),("captures",strs proof.captures)]
+
 mutual
 partial def stmt : Stmt → String
   | .skip => jstr "Skip"
@@ -152,6 +157,8 @@ partial def stmt : Stmt → String
   | .step g largs binds => con "Step" [jstr g, jarr (largs.map larg), strs binds]
   | .stepInstance f largs binds => con "StepInstance" [target f, jarr (largs.map larg), strs binds]
   | .tokenStep (.snapshot name t) => con "TokenStep" [con "Snapshot" [jstr name, ty t]]
+  | .tokenStep (.captureSnapshot name t capture) =>
+      con "TokenStep" [con "CaptureSnapshot" [jstr name, ty t, jstr capture]]
   | .tokenStep (.create carrier value validity location token) =>
       con "TokenStep" [con "Create" [ty carrier, (Lean.toJson value).compress,
         (Lean.toJson validity).compress, jstr location, jstr token]]
@@ -161,7 +168,7 @@ partial def stmt : Stmt → String
   | .tokenStep (.join first second token) => con "TokenStep" [con "Join" [jstr first, jstr second, jstr token]]
   | .tokenStep (.validate token proof) => con "TokenStep" [con "Validate" [jstr token, jstr proof]]
   | .tokenStep (.validateProof token proof predicate) =>
-      con "TokenStep" [con "ValidateProof" [jstr token, jstr proof, (Lean.toJson predicate).compress]]
+      con "TokenStep" [con "ValidateProof" [jstr token, jstr proof, tokenProof predicate]]
   | .tokenStep (.update token value frame result) =>
       con "TokenStep" [con "Update" [jstr token, (Lean.toJson value).compress,
         (Lean.toJson frame).compress, jstr result]]
@@ -169,7 +176,7 @@ partial def stmt : Stmt → String
       con "TokenStep" [con "ValidateTwo" [jstr first, jstr second, (Lean.toJson distinct).compress, jstr proof]]
   | .tokenStep (.validateTwoProof first second distinct proof predicate) =>
       con "TokenStep" [con "ValidateTwoProof" [jstr first, jstr second, (Lean.toJson distinct).compress,
-        jstr proof, (Lean.toJson predicate).compress]]
+        jstr proof, tokenProof predicate]]
   | .tokenStep (.call name arguments tokens results) =>
       con "TokenStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
         jarr (tokens.map larg), strs results]]

@@ -1182,7 +1182,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let signature := {call.signature with lparams := []}
       let (_, _, s1, a1, _) ← checkCall env s a call.implementation [] largs binds .resourceStep (some signature)
       pure (some s1, a1)
-  | .tokenStep (.snapshot name ty), s, a => do
+  | .tokenStep (.snapshot name ty), s, a | .tokenStep (.captureSnapshot name ty _), s, a => do
       let (_, actual, _) ← evalOp env s (.copy (.loc name))
       unless actual == ty do err "token snapshot type does not match its place"
       pure (some s, a)
@@ -1677,7 +1677,7 @@ private def resourceCallees : Stmt → Option (List String)
   | .tokenStep (.call name ..) => some [name]
   | .tokenStep (.callInstance (.function name _ []) ..) => some [name]
   | .tokenStep (.callInstance ..) => none
-  | .tokenStep (.snapshot ..) => none
+  | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..) => none
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]

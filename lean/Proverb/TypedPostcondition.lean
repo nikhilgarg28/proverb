@@ -79,12 +79,35 @@ private def shift (n : Nat) (t : LTerm) : LTerm :=
 private def shiftModels (n : Nat) (models : Models) : Models :=
   models.map fun (x,t) => (x,shift n t)
 
-def resourcePremise (context : Generics.Scope) (models : Models)
-    (evidence : LogicalWitness.Evidence) (predicate : LTerm) : Except String LTerm := do
+private abbrev Snapshots := List (String × LTerm)
+
+private def resourcePremise (context : Generics.Scope) (models : Models)
+    (evidence : LogicalWitness.Evidence) (snapshots : Snapshots) (proof : TokenProof) : Except String LTerm := do
   let arguments ← context.parameters.mapM fun param => do
     let some model := models.lookup param.name | throw "resource proof is missing a generic model"
     pure model
-  return (arguments ++ evidence.map Prod.snd).foldl ProofKernel.Term.app predicate
+  let captures ← proof.captures.mapM fun name => do
+    let some value := snapshots.lookup name | throw "resource proof snapshot is unavailable"
+    pure value
+  return (arguments ++ evidence.map Prod.snd ++ captures).foldl ProofKernel.Term.app proof.predicate
+
+private def recordSnapshot (snapshots : Snapshots) (name : String) (value : LTerm) :
+    Except String Snapshots := do
+  if (snapshots.lookup name).isSome then throw "resource proof snapshot is already recorded"
+  return (name,value) :: snapshots
+
+private def observedSnapshot (ty : Ty) (value : LTerm) : Except String (Option LTerm × LTerm) := do
+  let (width,signed) ← match ty with
+    | .bool | .unit => return (none,value)
+    | .int width => pure (width,false)
+    | .sint width => pure (width,true)
+    | .targetInt width signed =>
+      if width == 32 || width == 64 then pure (width,signed) else throw "invalid target snapshot width"
+    | _ => throw "this runtime snapshot type is not represented"
+  unless [8,16,32,64,128].contains width do throw "invalid integer snapshot width"
+  let (domain,range) := RuntimeModel.integerSnapshot width signed
+  let capture := [domain,range,shift 1 value,.bound 0].foldl ProofKernel.Term.app (.constant "PSigma.mk" [1,0])
+  return (some (.app range value),capture)
 private def applyModels (p : Program) (models : Models) (arguments : List Ty) (term : LTerm) : Except String LTerm := do
   return (← arguments.mapM (modelType p models)).foldl ProofKernel.Term.app term
 abbrev Evidence := List (TraitApplication × LTerm)
@@ -377,9 +400,12 @@ private structure HoldModels where
   shared : List String := []
   /-- Each exclusive whole-place alias restores its immediate parent. -/
   parents : List (String × String) := []
+  resourceSnapshots : Snapshots := []
 
 private def HoldModels.lift (h : HoldModels) (n : Nat) : HoldModels :=
-  {h with pending := h.pending.map fun (x,r) => (x,r.lift n)}
+  {h with
+    pending := h.pending.map fun (x,r) => (x,r.lift n)
+    resourceSnapshots := h.resourceSnapshots.map fun (x,t) => (x,shift n t)}
 
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
@@ -387,8 +413,23 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   let edit := code.head?.bind (RecordEdit.extractionState edit)
   if let .tokenStep action :: rest := code then
-    if let some (_,predicate) := action.exportedProof then
-      let premise ← resourcePremise context models evidence predicate
+    if let .captureSnapshot place ty name := action then
+      unless types.lookup place == some ty do throw "resource proof snapshot type differs from its place"
+      let current ← value locals (.copy (.loc place)) p models types
+      let (range,captured) ← observedSnapshot ty current
+      if let some range := range then
+        let lifted := holds.lift 1
+        let snapshots ← recordSnapshot lifted.resourceSnapshots name captured
+        let goal ← body {lifted with resourceSnapshots := snapshots} finalNames p context
+          (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals)
+          (inputs.map (shift 1)) (shift 1 post) rest (edit.map (RecordEdit.OpenRecord.underBinders 1))
+        return .pi range goal
+      else
+        let snapshots ← recordSnapshot holds.resourceSnapshots name captured
+        return ← body {holds with resourceSnapshots := snapshots} finalNames p context models evidence
+          types locals inputs post rest edit
+    if let some (_,proof) := action.exportedProof then
+      let premise ← resourcePremise context models evidence holds.resourceSnapshots proof
       let goal ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence)
         types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) rest
         (edit.map (RecordEdit.OpenRecord.underBinders 1))
@@ -708,6 +749,7 @@ inductive BinderOrigin where
   | entryRanges
   | callGuarantee (site : StatementPath)
   | resourceProof (site : StatementPath) (name : String)
+  | resourceSnapshotRange (site : StatementPath)
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
   | branchGuard (site : StatementPath) (value : Bool)
@@ -732,6 +774,7 @@ structure PointState where
   exclusivePayloads : List (String × (String × Ty × String)) := []
   exclusiveParents : List (String × String) := []
   sharedHolds : List String := []
+  resourceSnapshots : Snapshots := []
   telescope : List PlanBinder
   models : Models
   evidence : Evidence
@@ -777,6 +820,7 @@ private def PointState.types (s : PointState) : Types := s.locals.map fun l => (
 def PointState.enter (s : PointState) (binder : PlanBinder) : PointState :=
   {s with
     pending := s.pending.map fun (x,r) => (x,r.lift 1)
+    resourceSnapshots := s.resourceSnapshots.map fun (x,t) => (x,shift 1 t)
     telescope := s.telescope ++ [binder]
     models := shiftModels 1 s.models
     evidence := shiftEvidence 1 s.evidence
@@ -828,8 +872,20 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
     let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
       return .point {path,phase := .after} state (← planBody finalNames control p context state condition rest nextEdit)
     if let .tokenStep action := code then
-      if let some (name,predicate) := action.exportedProof then
-        let premise ← resourcePremise context s.models s.evidence predicate
+      if let .captureSnapshot place ty name := action then
+        unless s.types.lookup place == some ty do throw "resource proof snapshot type differs from its place"
+        let (range,captured) ← observedSnapshot ty (← s.capture place)
+        if let some range := range then
+          let binder : PlanBinder := ⟨.resourceSnapshotRange path, range⟩
+          let next := s.enter binder
+          let snapshots ← recordSnapshot next.resourceSnapshots name captured
+          return before (.intro binder (← after {next with resourceSnapshots := snapshots} (shift 1 post)
+            (edit.map (RecordEdit.OpenRecord.underBinders 1))))
+        else
+          let snapshots ← recordSnapshot s.resourceSnapshots name captured
+          return before (← after {s with resourceSnapshots := snapshots} post edit)
+      if let some (name,proof) := action.exportedProof then
+        let premise ← resourcePremise context s.models s.evidence s.resourceSnapshots proof
         let binder : PlanBinder := ⟨.resourceProof path name, premise⟩
         return before (.intro binder (← after (s.enter binder) (shift 1 post)
           (edit.map (RecordEdit.OpenRecord.underBinders 1))))

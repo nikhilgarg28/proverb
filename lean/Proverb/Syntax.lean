@@ -703,23 +703,29 @@ inductive RVal where
   | callPtr (o : Operand) (args : List Arg)
   deriving Repr, Inhabited
 
+structure TokenProof where
+  predicate : ProofKernel.Term
+  captures : List String := []
+  deriving Repr, BEq, Inhabited
+
 inductive TokenStep where
   | snapshot (name : String) (ty : Ty)
+  | captureSnapshot (name : String) (ty : Ty) (capture : String)
   | create (carrier : Ty) (value validity : ProofKernel.Term) (location token : String)
   | split (token : String) (left right : ProofKernel.Term) (first second : String)
   | join (first second token : String)
   | validate (token proof : String)
-  | validateProof (token proof : String) (predicate : ProofKernel.Term)
+  | validateProof (token proof : String) (predicate : TokenProof)
   | update (token : String) (value frame : ProofKernel.Term) (result : String)
   | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
   | validateTwoProof (first second : String) (distinct : ProofKernel.Term) (proof : String)
-    (predicate : ProofKernel.Term)
+    (predicate : TokenProof)
   | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | callInstance (target : CallTarget) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | return_ (values : List ProofKernel.Term) (tokens : List String)
   deriving Repr, BEq, Inhabited
 
-def TokenStep.exportedProof : TokenStep → Option (String × ProofKernel.Term)
+def TokenStep.exportedProof : TokenStep → Option (String × TokenProof)
   | .validateProof _ proof predicate | .validateTwoProof _ _ _ proof predicate => some (proof,predicate)
   | _ => none
 
