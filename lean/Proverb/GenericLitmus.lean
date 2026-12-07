@@ -2212,6 +2212,100 @@ def tokenCallProgram (which : TokenCallCase) : Program := Id.run do
   return {base with fns := [{name := "main", ret := u32, body := some mainBody},worker] ++
     if which == .forward then [relay] else []}
 
+private inductive TypedTokenMemberCase where
+  | checked | default_ | abstract_ | wrongMode | wrongLocation | wrongResult | missingImplementation
+  | runtimeBody | badProof | wrongCallMode | wrongCallLocation | illFormedDeclaration
+  deriving BEq
+
+private def typedTokenMemberProgram (which : TypedTokenMemberCase) : Except String Program := do
+  let base := tokenCallProgram .borrow
+  let [original, _] := base.fns | throw "expected a caller and resource helper"
+  let some (.seq (.tokenStep (.create carrier contribution proof location token)) _) := original.body
+    | throw "expected token creation"
+  let [resource] := base.traits | throw "expected Resource"
+  let parameter : TypeParameter := {name := "R", discard := false}
+  let bound : TraitApplication := {name := resource.name, receiver := .param "R"}
+  let member : GenericFnDecl := {
+    parameters := [parameter], bounds := [bound], logical := true
+    definition := {name := "observe", resourceStep := true} }
+  let interface : TraitDecl := {name := "InspectShared", members := [member]}
+  let application : TraitApplication := {name := interface.name, receiver := .bool}
+  let implementation : ImplDecl := {name := "Boolean inspector", application}
+  let initial := {base with traits := interface :: base.traits}
+  let signature scope name : Except String TokenContract := do
+    let resourceCarrier := Ty.param "R"
+    let (_,model,loc) ← LogicalWitness.tokenDomains initial scope [] resourceCarrier
+    let domains := [loc, LogicalWitness.liftTerm 1 loc, LogicalWitness.liftTerm 2 model]
+    let (_,validity) ← LogicalWitness.createRequirement initial scope domains resourceCarrier (.bound 0)
+    let ty : TokenType := {carrier := resourceCarrier, location := .bound 2, contribution := .bound 0}
+    return {domains, needs := [{name, mode := .shr, ty}], results := [validity], gives := []}
+  let declarationScope := Generics.memberScope (Generics.traitScope interface) member
+  let implementationScope := Generics.memberScope (Generics.implScope implementation) member
+  let declared ← signature declarationScope "permission"
+  let declared := if which == TypedTokenMemberCase.illFormedDeclaration then {declared with domains := [.bound 99]} else declared
+  let defaultBody := blk [.tokenStep (.validate "permission" "valid"), .tokenStep (.return_ [.bound 0] [])]
+  let declaration := {member with definition := {member.definition with
+    tokenContract := some declared
+    body := if which == TypedTokenMemberCase.default_ then some defaultBody else none}}
+  let actual ← signature implementationScope "loan"
+  let actual := match which with
+    | .wrongMode => {actual with needs := actual.needs.map fun p => {p with mode := .mut}}
+    | .wrongLocation => {actual with needs := actual.needs.map fun p =>
+        {p with ty := {p.ty with location := .bound 1}}}
+    | .wrongResult => {actual with results := [.constant "True" []]}
+    | _ => actual
+  let action := if which == TypedTokenMemberCase.runtimeBody then [Stmt.var "runtime data" .bool] else []
+  let returned := if which == TypedTokenMemberCase.badProof || which == TypedTokenMemberCase.wrongResult then .constant "True.intro" [] else .bound 0
+  let body := blk (action ++ [.tokenStep (.validate "loan" "valid"), .tokenStep (.return_ [returned] [])])
+  let actualMember := {member with definition := {member.definition with
+    tokenContract := some actual, body := some body}}
+  let implementation := {implementation with members := if which == TypedTokenMemberCase.default_ then [] else [actualMember]}
+  let create := Stmt.tokenStep (.create carrier contribution proof location token)
+  let other := if which == TypedTokenMemberCase.wrongCallLocation then
+    [Stmt.tokenStep (.create carrier contribution proof "other location" "other token")]
+    else []
+  let callerApplication := if which == TypedTokenMemberCase.abstract_ then {application with receiver := .param "S"} else application
+  let call := Stmt.tokenStep (.callInstance (.member callerApplication "observe" [carrier] [])
+    [.bound 0, .bound 0, contribution] [if which == TypedTokenMemberCase.wrongCallMode then .mut token else .shr token] ["proof"])
+  let exhaust := Stmt.tokenStep (.create carrier contribution (.term (.bound 0)) "proof used" "new token")
+  let client := {original with body := some (blk ([create] ++ other ++ [call,exhaust,.ret (.nat 42) []]))}
+  let standalone := {original with body := some (.ret (.nat 42) [])}
+  let program := {initial with
+    traits := {interface with members := [declaration]} :: base.traits
+    impls := if which == TypedTokenMemberCase.missingImplementation || which == TypedTokenMemberCase.illFormedDeclaration
+      then base.impls else implementation :: base.impls }
+  if which == TypedTokenMemberCase.abstract_ then
+    let relay : GenericFnDecl := {
+      parameters := [{name := "S", discard := false}]
+      bounds := [callerApplication]
+      definition := {client with name := "relay"} }
+    let output := Place.loc "answer"
+    let main := {original with body := some (blk [
+      .var "answer" u32, .assign output (.instance (.function "relay" [.bool] []) [] [] []),
+      .ret (.copy output) []])}
+    return { program with fns := [main], genericFns := [relay] }
+  return {program with fns := [if which == TypedTokenMemberCase.illFormedDeclaration then standalone else client]}
+
+private def typedTokenMemberCases : List Test :=
+  let check which name accept : Test := {
+    name, rule := "core.check.generic-logic", accept,
+    prog := match typedTokenMemberProgram which with
+      | .ok prog => prog
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none }
+  [check .checked "a typed resource member supplies checked evidence at a selected call" true,
+    check .default_ "a typed resource member can use its checked default" true,
+    check .abstract_ "a typed resource member supplies evidence through an abstract bound" true,
+    check .wrongMode "a typed resource implementation cannot change the token mode" false,
+    check .wrongLocation "a typed resource implementation cannot change the token location" false,
+    check .wrongResult "a typed resource implementation cannot change the proof result" false,
+    check .missingImplementation "a typed resource member call requires selected evidence" false,
+    check .runtimeBody "a typed resource member cannot hide a runtime operation" false,
+    check .badProof "a typed resource member cannot return an unrelated proof" false,
+    check .wrongCallMode "a typed resource member call checks the token mode" false,
+    check .wrongCallLocation "a typed resource member call checks the exact location" false,
+    check .illFormedDeclaration "an unused typed resource member requires a checked signature" false]
+
 private def exclusiveTokenPrograms : List (String × Bool × Program) := Id.run do
   let base := tokenCallProgram .borrow
   let [client, worker] := base.fns | panic! "expected a caller and borrower"
@@ -3187,7 +3281,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

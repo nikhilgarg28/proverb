@@ -695,7 +695,10 @@ impl Traits {
                 .methods
                 .iter()
                 .copied()
-                .filter(|f| checked.sigs.fns[f.0 as usize].logic)
+                .filter(|id| {
+                    let f = &checked.sigs.fns[id.0 as usize];
+                    f.logic && !f.resource_step
+                })
                 .collect();
             if methods.is_empty() && !tr.associated.iter().any(|a| a.logical) {
                 continue;

@@ -1,6 +1,7 @@
 //! Typed primitive token bindings, checked before removing ghost operations
 //! from the executable body. Signatures move or borrow existing token
 //! contributions at typed resource calls.
+mod members;
 mod records;
 
 use crate::generics::{
@@ -19,7 +20,7 @@ use crate::source_fact_scope::Declaration;
 use crate::typed_postcondition::join::substitute;
 use crate::{
     CallTarget, FnDecl, GenericFnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenFamily,
-    TokenInput, TokenProof, TokenStep, TokenType, Ty,
+    TokenInput, TokenProof, TokenStep, TokenType, TraitApplication, Ty, TypeParameter,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -145,23 +146,43 @@ fn instance_witnesses(
             .collect(),
         ..Substitution::default()
     };
+    let witnesses = witness_arguments(
+        &mut environment,
+        scope,
+        &template.parameters,
+        &template.bounds,
+        &substitution,
+        depth,
+    )?;
+    Ok((witnesses, substitution))
+}
+
+fn witness_arguments(
+    environment: &mut Environment<'_>,
+    scope: &Scope,
+    parameters: &[TypeParameter],
+    bounds: &[TraitApplication],
+    substitution: &Substitution,
+    depth: usize,
+) -> Result<Vec<Term>> {
+    let program = environment.program;
     let caller = WitnessScope::new_in(
         &program.generics.traits,
         &scope.parameters,
         &scope.bounds,
         Some(program),
     )?;
-    let declaration = WitnessScope::new_in(
-        &program.generics.traits,
-        &template.parameters,
-        &template.bounds,
-        Some(program),
-    )?;
-    let mut witness_arguments = Vec::with_capacity(types.len() + declaration.evidence.len());
-    for ty in types {
+    let declaration =
+        WitnessScope::new_in(&program.generics.traits, parameters, bounds, Some(program))?;
+    let mut witnesses = Vec::with_capacity(parameters.len() + declaration.evidence.len());
+    for parameter in parameters {
+        let ty = substitution
+            .types
+            .get(&parameter.name)
+            .ok_or("missing type argument for resource signature")?;
         let ty = environment.normalize(scope, ty)?;
         let model = crate::runtime_model::model_type(Some(program), &caller.models, &ty)?;
-        witness_arguments.push(shifted_by(&model, depth)?);
+        witnesses.push(shifted_by(&model, depth)?);
     }
     for (bound, _) in declaration.evidence {
         let witness = selected(
@@ -171,9 +192,9 @@ fn instance_witnesses(
             &caller.evidence,
             &substitution.application(&bound),
         )?;
-        witness_arguments.push(shifted_by(&witness, depth)?);
+        witnesses.push(shifted_by(&witness, depth)?);
     }
-    Ok((witness_arguments, substitution))
+    Ok(witnesses)
 }
 
 /// Result types in the caller's telescope, before admitting the call.
@@ -858,28 +879,37 @@ impl<'a> State<'a> {
         tokens: &'a [LArg],
         results: &'a [String],
     ) -> Result<()> {
-        let CallTarget::Function(name, types, indices) = target else {
-            return Err("typed resource instance needs a free function".into());
+        let (contract, witness_arguments, substitution) = match target {
+            CallTarget::Function(name, types, indices) => {
+                if !indices.is_empty() {
+                    return Err(
+                        "typed resource instance takes logical arguments in its typed telescope"
+                            .into(),
+                    );
+                }
+                let template = cx
+                    .templates
+                    .get(name.as_str())
+                    .ok_or("typed resource call needs a typed token signature")?;
+                if template.definition.resource_step == runtime {
+                    return Err("a typed call must match the callee's execution kind".into());
+                }
+                let contract = template
+                    .definition
+                    .token_contract
+                    .as_ref()
+                    .expect("indexed typed templates");
+                let (witnesses, substitution) =
+                    instance_witnesses(cx.program, cx.scope, template, types, self.domains.len())?;
+                (contract, witnesses, substitution)
+            }
+            CallTarget::Member(..) => {
+                if runtime {
+                    return Err("typed token members are erased steps".into());
+                }
+                members::resolve_call(cx.program, cx.scope, target, self.domains.len())?
+            }
         };
-        if !indices.is_empty() {
-            return Err(
-                "typed resource instance takes logical arguments in its typed telescope".into(),
-            );
-        }
-        let template = cx
-            .templates
-            .get(name.as_str())
-            .ok_or("typed resource call needs a typed token signature")?;
-        if template.definition.resource_step == runtime {
-            return Err("a typed call must match the callee's execution kind".into());
-        }
-        let contract = template
-            .definition
-            .token_contract
-            .as_ref()
-            .expect("indexed typed templates");
-        let (witness_arguments, substitution) =
-            instance_witnesses(cx.program, cx.scope, template, types, self.domains.len())?;
         self.call(
             cx,
             CallContract {
@@ -1406,6 +1436,10 @@ pub(crate) fn check_selected(
     program: &Program,
     helpers_only: bool,
 ) -> std::result::Result<(), TokenCheckError> {
+    members::check_contracts(program).map_err(|message| TokenCheckError {
+        declaration: None,
+        message,
+    })?;
     let contracts: FxMap<_, _> = program
         .fns
         .iter()
@@ -1438,11 +1472,9 @@ pub(crate) fn check_selected(
         }
     }
     let mut body = |at, decl: &FnDecl, scope: &Scope| {
-        let Some(body) = decl.body.as_ref() else {
-            return Ok(());
-        };
+        let body = decl.body.as_ref();
         let contract = decl.token_contract.as_ref();
-        if contract.is_none() && (helpers_only || !contains_step(body)) {
+        if contract.is_none() && (helpers_only || body.is_none_or(|body| !contains_step(body))) {
             return Ok(());
         }
         let mut context = Context {
@@ -1466,7 +1498,9 @@ pub(crate) fn check_selected(
             if let Some(signature) = contract {
                 state.seed(&mut context, signature)?;
             }
-            if state.visit(&mut context, &mut Vec::new(), body)? {
+            if let Some(body) = body
+                && state.visit(&mut context, &mut Vec::new(), body)?
+            {
                 state.require_consumed(0)?;
                 if contract.is_some() {
                     return Err("typed resource step reaches the end without a return".into());

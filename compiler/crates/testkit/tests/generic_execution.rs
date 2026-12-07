@@ -28,6 +28,56 @@ impl<'a> ExecutionProfiles<'a> {
 }
 
 #[test]
+fn typed_resource_members_erase_in_both_profiles() {
+    let all = fixtures();
+    let programs = [
+        "a typed resource member supplies checked evidence at a selected call",
+        "a typed resource member can use its checked default",
+        "a typed resource member supplies evidence through an abstract bound",
+    ]
+    .into_iter()
+    .map(|name| {
+        &all.iter()
+            .find(|(_, fixture)| fixture.name == name)
+            .unwrap()
+            .1
+            .program
+    });
+
+    let text = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-resource-member.prvb"),
+    );
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let source = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(source.diags.is_empty(), "{}", source.render(&resolved));
+
+    for original in programs.chain([&source.program]) {
+        let profiles = ExecutionProfiles::new(original);
+        for (program, release) in profiles.cases() {
+            let checked = proverb_erase::Checked::new(program).unwrap();
+            let erased = proverb_erase::erase(&checked, 1).unwrap();
+            assert!(
+                erased
+                    .functions
+                    .iter()
+                    .all(|function| !function.name.contains("observe"))
+            );
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            assert_eq!(
+                proverb_testkit::run_llvm(program, release).unwrap(),
+                "returns 42"
+            );
+        }
+    }
+}
+
+#[test]
 fn independent_lifetime_keys_share_one_checked_runtime_layout() {
     let all = fixtures();
     for name in [

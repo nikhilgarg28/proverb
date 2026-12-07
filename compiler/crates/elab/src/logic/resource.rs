@@ -825,7 +825,21 @@ impl Bindings {
                 _,
                 arguments,
                 results,
-            ) => (name, arguments, results),
+            ) => (
+                std::borrow::Cow::Borrowed(name.as_str()),
+                arguments,
+                results,
+            ),
+            TokenStep::CallInstance(
+                CallTarget::Member(application, member, ..),
+                _,
+                arguments,
+                results,
+            ) => (
+                std::borrow::Cow::Owned(format!("{}::{member}", application.name)),
+                arguments,
+                results,
+            ),
             _ => return,
         };
         for argument in arguments {
@@ -835,7 +849,7 @@ impl Bindings {
         }
         if let Some(contract) = calls.headers.values().find_map(|header| {
             let definition = &header.declaration.definition;
-            (definition.name == *call)
+            (definition.name == call)
                 .then_some(definition.token_contract.as_ref())
                 .flatten()
         }) {
@@ -1279,6 +1293,17 @@ fn call(
             "a runtime call inside an erased resource step",
         ));
     }
+    if callee.trait_owner.is_some()
+        && cx.checked.sigs.fns[cx.function_id().0 as usize].resource_step
+    {
+        return Err(unsupported(
+            call,
+            "a resource member call inside an erased resource step",
+        ));
+    }
+    if callee.owner.is_some() && member_owner(cx.checked, callee).is_some() {
+        return Err(unsupported(call, "an unqualified resource trait call"));
+    }
     let declaration = &header.declaration;
     let signature = declaration.definition.token_contract.as_ref().unwrap();
     if header.record_result.is_some()
@@ -1369,14 +1394,25 @@ fn call(
         .iter()
         .any(|p| p.kind == GenericKind::Logical)
     {
-        let owner_generics = callee
-            .owner
-            .map_or(0, |id| cx.checked.sigs.impls[id.0 as usize].generics.len());
+        let owner_generics = member_owner(cx.checked, callee).map_or_else(
+            || {
+                callee
+                    .owner
+                    .map_or(0, |id| cx.checked.sigs.impls[id.0 as usize].generics.len())
+            },
+            |(outer, _, _)| outer,
+        );
         let method_generics = &callee.generics[owner_generics..];
         let written = children(call)
             .first()
-            .and_then(|path| path.children().filter(|n| n.kind() == K::PathSeg).last())
-            .and_then(|segment| segment.child(K::GenericArgs))
+            .and_then(|path| {
+                path.child(K::GenericArgs).or_else(|| {
+                    path.children()
+                        .filter(|n| n.kind() == K::PathSeg)
+                        .last()?
+                        .child(K::GenericArgs)
+                })
+            })
             .map(children)
             .unwrap_or_default();
         if written.len() == method_generics.len() {
@@ -1806,6 +1842,27 @@ fn call(
         } else {
             TokenStep::RuntimeCall(place, name, arguments, logical, tokens, results)
         }
+    } else if let Some(interface) = callee.trait_owner {
+        let owner = &cx.checked.sigs.traits[&interface];
+        let outer = 1 + owner.generics.len();
+        if ordinary.len() < outer || owner.generics.iter().any(|g| g.kind != GenericKind::Type) {
+            return Err(unsupported(
+                call,
+                "these indexed trait arguments on a resource call",
+            ));
+        }
+        let target = CallTarget::Member(
+            Box::new(proverb_core::TraitApplication {
+                name: cx.names.items[&interface].clone(),
+                receiver: ordinary[0].clone(),
+                types: ordinary[1..outer].to_vec(),
+                indices: vec![],
+            }),
+            callee.name.clone(),
+            ordinary[outer..].to_vec(),
+            vec![],
+        );
+        TokenStep::CallInstance(target, logical, tokens, results)
     } else if generic {
         TokenStep::CallInstance(
             CallTarget::Function(name, ordinary, vec![]),
@@ -1964,6 +2021,42 @@ fn bind_runtime_witnesses(
     Ok(())
 }
 
+pub(crate) fn member_owner(checked: &Checked, f: &FnSig) -> Option<(usize, bool, u32)> {
+    if let Some(owner) = f.trait_owner {
+        return Some((
+            1 + checked.sigs.traits[&owner].generics.len(),
+            true,
+            owner.0,
+        ));
+    }
+    let owner = f.owner?;
+    let implementation = &checked.sigs.impls[owner.0 as usize];
+    implementation.interface.as_ref()?;
+    Some((implementation.generics.len(), false, owner.0))
+}
+
+pub(crate) fn erased_declaration(name: String) -> FnDecl {
+    FnDecl {
+        name,
+        trusted: None,
+        intrinsic: None,
+        resource_step: true,
+        token_contract: None,
+        linkage: Linkage::Internal,
+        params: vec![],
+        lparams: vec![],
+        needs: vec![],
+        needs_p: vec![],
+        ret: Ty::Unit,
+        gives: vec![],
+        gives_p: vec![],
+        typed_postcondition: None,
+        body: None,
+        lresults: vec![],
+        ret_mode: Mode::Val,
+    }
+}
+
 fn header(
     cx: &mut Context<'_>,
     schemas: &record::Schemas,
@@ -1974,11 +2067,10 @@ fn header(
         let owner = &cx.checked.sigs.impls[id.0 as usize];
         f.resource_step
             && f.receiver.is_none()
-            && owner.interface.is_none()
             && owner.generics.iter().all(|p| p.kind == GenericKind::Type)
     });
     if !supported_owner
-        || f.trait_owner.is_some()
+        || (f.trait_owner.is_some() && (!f.resource_step || f.receiver.is_some()))
         || mode(f.ret_mode) != Mode::Val
         || decl.child(K::Extern).is_some()
         || decl.child(K::Gives).is_some_and(|gives| {
@@ -2297,9 +2389,6 @@ fn header(
         equalities: vec![],
         logical: false,
         definition: FnDecl {
-            name: cx.names.fns[&cx.function_id()].clone(),
-            trusted: None,
-            intrinsic: None,
             resource_step: f.resource_step,
             token_contract: Some(TokenContract {
                 domains,
@@ -2307,18 +2396,7 @@ fn header(
                 results,
                 gives,
             }),
-            linkage: Linkage::Internal,
-            params: vec![],
-            lparams: vec![],
-            needs: vec![],
-            needs_p: vec![],
-            ret: Ty::Unit,
-            gives: vec![],
-            gives_p: vec![],
-            typed_postcondition: None,
-            body: None,
-            lresults: vec![],
-            ret_mode: Mode::Val,
+            ..erased_declaration(cx.names.fns[&cx.function_id()].clone())
         },
     };
     Ok(Header {
@@ -2960,6 +3038,28 @@ pub(super) fn elaborate(
     if diags.len() != start {
         return;
     }
+    let mut owners = BTreeMap::new();
+    let mut members = BTreeMap::new();
+    for (&id, header) in &headers {
+        let f = &checked.sigs.fns[id as usize];
+        if member_owner(checked, f).is_some() {
+            let id = FnId(id);
+            let Some(target) = runtime::Target::find(checked, names, program, id) else {
+                diags.push((
+                    f.file,
+                    codes::core_rejected(f.name_span, "resource member lost its declaration"),
+                ));
+                continue;
+            };
+            target.definition_mut(program).token_contract =
+                header.declaration.definition.token_contract.clone();
+            owners.insert(target.source_declaration(), id);
+            members.insert(id.0, target);
+        }
+    }
+    if diags.len() != start {
+        return;
+    }
     let mut bodies = Vec::with_capacity(headers.len());
     for id in names.token_steps.iter().copied() {
         let Some(header) = headers.get_mut(&id) else {
@@ -2970,6 +3070,9 @@ pub(super) fn elaborate(
             continue;
         }
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        if f.trait_owner.is_some() && decl.child(K::Block).is_none() {
+            continue;
+        }
         let mut cx = Context::new(
             resolved,
             checked,
@@ -3009,11 +3112,15 @@ pub(super) fn elaborate(
                     .is_some_and(Primitive::reads_token)
                 })
             });
+        let scope = members.get(&id).map_or_else(
+            || member_scope(&Scope::default(), &header.declaration),
+            |target| target.scope(program),
+        );
         let calls = Calls {
             program,
             headers: &headers,
             schemas: &schemas,
-            scope: member_scope(&Scope::default(), &header.declaration),
+            scope,
             witness_depth: header.witness_depth,
             track_token_types,
         };
@@ -3027,7 +3134,6 @@ pub(super) fn elaborate(
     if diags.len() != start {
         return;
     }
-    let mut owners = BTreeMap::new();
     for (id, sites) in runtime_sites {
         let f = &checked.sigs.fns[id.0 as usize];
         let tree = &resolved.world.file(f.file).parsed.tree;
@@ -3088,6 +3194,10 @@ pub(super) fn elaborate(
         }
     }
     for (id, body) in bodies {
+        if let Some(target) = members.get(&id) {
+            target.definition_mut(program).body = Some(body);
+            continue;
+        }
         let mut f = headers.remove(&id).unwrap().declaration;
         f.definition.body = Some(body);
         let target = if f.parameters.is_empty() && f.bounds.is_empty() {

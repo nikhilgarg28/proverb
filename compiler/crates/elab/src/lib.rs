@@ -1120,14 +1120,7 @@ fn run(
                     definition: decl,
                     logical: f.logic && !f.resource_step,
                 };
-                let owner = if let Some(tr) = f.trait_owner {
-                    Some((1 + sigs.traits[&tr].generics.len(), true, tr.0))
-                } else {
-                    f.owner
-                        .filter(|o| sigs.impls[o.0 as usize].interface.is_some())
-                        .map(|o| (sigs.impls[o.0 as usize].generics.len(), false, o.0))
-                };
-                if let Some((outer, is_trait, id)) = owner {
+                if let Some((outer, is_trait, id)) = logic::resource::member_owner(checked, f) {
                     generic.parameters = generic.parameters[outer..].to_vec();
                     generic.bounds=f.bounds.iter().zip(generic.bounds).filter_map(|(b,c)|matches!(sigs.interner.global_kind(b.receiver),Kind::Param(i) if i as usize>=outer).then_some(c)).collect();
                     generic.definition.name = f.name.clone();
@@ -1150,6 +1143,57 @@ fn run(
                 }
             }
             Some(Err(d)) => diags.push((f.file, *d)),
+            None if f.resource_step && names.token_steps.contains(&(i as u32)) => {
+                if let Some((outer, is_trait, owner)) = logic::resource::member_owner(checked, f) {
+                    let types = lower::Types {
+                        never_type_used: &names.never_type_used,
+                        sigs,
+                        names: &names,
+                        local: None,
+                        parameters: &f.generics,
+                    };
+                    let bounds = f
+                        .bounds
+                        .iter()
+                        .filter(|bound| {
+                            matches!(
+                                sigs.interner.global_kind(bound.receiver),
+                                Kind::Param(parameter) if parameter as usize >= outer
+                            )
+                        })
+                        .map(|bound| types.application(bound))
+                        .collect::<Option<Vec<_>>>();
+                    let Some(bounds) = bounds else {
+                        diags.push((
+                            f.file,
+                            codes::not_yet(
+                                f.name_span,
+                                "declared here",
+                                "this resource member's bound",
+                            ),
+                        ));
+                        continue;
+                    };
+                    let declaration = proverb_core::GenericFnDecl {
+                        parameters: generic_parameters(&f.generics[outer..]),
+                        bounds,
+                        equalities: vec![],
+                        logical: true,
+                        definition: logic::resource::erased_declaration(f.name.clone()),
+                    };
+                    if is_trait {
+                        trait_members
+                            .entry(ItemId(owner))
+                            .or_default()
+                            .push(declaration);
+                    } else {
+                        impl_members
+                            .entry(proverb_types::ImplId(owner))
+                            .or_default()
+                            .push(declaration);
+                    }
+                }
+            }
             None => {}
         }
     }

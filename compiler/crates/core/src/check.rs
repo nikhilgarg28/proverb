@@ -4007,7 +4007,9 @@ fn check_program_impl(
         }
     }
     for member in prog.generics.impls.iter().flat_map(|d| &d.members) {
-        if member.definition.intrinsic.is_some() || member.definition.resource_step {
+        if member.definition.intrinsic.is_some()
+            || (member.definition.resource_step && member.definition.token_contract.is_none())
+        {
             return Err(
                 "an intrinsic or erased resource-step binding requires a free declaration".into(),
             );
@@ -4021,7 +4023,7 @@ fn check_program_impl(
         .find(|member| {
             member.definition.trusted.is_some()
                 || member.definition.intrinsic.is_some()
-                || member.definition.resource_step
+                || (member.definition.resource_step && member.definition.token_contract.is_none())
         })
     {
         return Err(format!(
