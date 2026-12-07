@@ -11,27 +11,16 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
         .chain(program.generics.impls.iter().flat_map(|i| &i.members))
         .any(|f| f.definition.token_contract.is_some())
     {
-        return Err(
-            "typed token signatures currently require free monomorphic resource steps".into(),
-        );
+        return Err("typed token signatures currently require free resource steps".into());
     }
-    let functions = program.fns.iter().map(|f| (f, false)).chain(
-        program
-            .generics
-            .functions
-            .iter()
-            .map(|f| (&f.definition, true)),
-    );
+    let functions = program
+        .fns
+        .iter()
+        .chain(program.generics.functions.iter().map(|f| &f.definition));
     let mut graph = FxMap::default();
-    for (f, generic) in functions {
-        if let Some(signature) = &f.token_contract {
-            if generic {
-                return Err(
-                    "typed token signatures currently require free monomorphic resource steps"
-                        .into(),
-                );
-            }
-            if !f.resource_step
+    for f in functions {
+        if let Some(signature) = &f.token_contract
+            && (!f.resource_step
                 || f.body.is_none()
                 || f.trusted.is_some()
                 || !program.generics.traits.iter().any(|t| t.resource)
@@ -44,10 +33,9 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
                 || signature.needs.iter().any(|n| n.mode == Mode::Mut)
                 || (signature.needs.is_empty()
                     && signature.results.is_empty()
-                    && signature.gives.is_empty())
-            {
-                return Err(format!("{}: invalid typed token signature", f.name));
-            }
+                    && signature.gives.is_empty()))
+        {
+            return Err(format!("{}: invalid typed token signature", f.name));
         }
         if !f.resource_step {
             continue;
@@ -86,11 +74,16 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
 
 fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()> {
     match body {
-        Stmt::TokenStep(step) => {
-            if let crate::TokenStep::Call(name, ..) = step.as_ref() {
+        Stmt::TokenStep(step) => match step.as_ref() {
+            crate::TokenStep::Call(name, ..) => dependencies.push(name),
+            crate::TokenStep::CallInstance(CallTarget::Function(name, _, indices), ..)
+                if indices.is_empty() =>
+            {
                 dependencies.push(name);
             }
-        }
+            crate::TokenStep::CallInstance(..) => return Err(()),
+            _ => {}
+        },
         Stmt::Skip | Stmt::Prove(_) | Stmt::Let(..) | Stmt::Ret(Operand::Unit, _) => {}
         Stmt::Step(name, ..) | Stmt::StepInstance(CallTarget::Function(name, ..), ..) => {
             dependencies.push(name)

@@ -2,32 +2,53 @@
 //! from the executable body. Signatures move or borrow existing token
 //! contributions at typed resource calls.
 use crate::generics::{
-    calls::member_scope,
+    calls::{instantiate, member_scope},
     declarations::{impl_scope, trait_scope},
-    environment::Scope,
+    environment::{Environment, Scope},
+    substitute::Substitution,
 };
 use crate::intern::FxMap;
 use crate::logical_witness::{
     Scope as WitnessScope, borrowed_validation, check_create_result, create_requirement,
-    joined_contribution, shifted_by, token_domains, update_requirement,
+    joined_contribution, selected, shifted_by, token_domains, update_requirement,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::typed_postcondition::join::substitute;
-use crate::{FnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenStep, TokenType, Ty};
+use crate::{
+    CallTarget, FnDecl, GenericFnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenStep,
+    TokenType, Ty,
+};
+use std::borrow::Cow;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, String>;
 
 struct Token<'a> {
-    carrier: &'a Ty,
+    carrier: Carrier<'a>,
     location: Term,
     contribution: Term,
+}
+
+#[derive(Clone)]
+enum Carrier<'a> {
+    Declared(&'a Ty),
+    Applied(Rc<Ty>),
+}
+
+impl AsRef<Ty> for Carrier<'_> {
+    fn as_ref(&self) -> &Ty {
+        match self {
+            Self::Declared(ty) => ty,
+            Self::Applied(ty) => ty,
+        }
+    }
 }
 
 impl<'a> Token<'a> {
     fn instantiate(ty: &'a TokenType, args: &[Term]) -> Result<Self> {
         Ok(Self {
-            carrier: &ty.carrier,
+            carrier: Carrier::Declared(&ty.carrier),
             location: substitute(args, &ty.location)?,
             contribution: substitute(args, &ty.contribution)?,
         })
@@ -46,7 +67,25 @@ struct Context<'a, 'e> {
     env: &'e mut CheckedLogicEnv,
     scope: &'e Scope,
     contracts: &'e FxMap<&'a str, &'a TokenContract>,
+    templates: &'e FxMap<&'a str, &'a GenericFnDecl>,
     contract: Option<&'a TokenContract>,
+}
+
+impl Context<'_, '_> {
+    fn witnesses(&self) -> Result<WitnessScope> {
+        WitnessScope::new_in(
+            &self.program.generics.traits,
+            &self.scope.parameters,
+            &self.scope.bounds,
+            Some(self.program),
+        )
+    }
+}
+
+struct CallContract<'a, 't> {
+    contract: &'a TokenContract,
+    witness_arguments: &'t [Term],
+    substitution: Option<&'t Substitution>,
 }
 
 fn equality(env: &mut CheckedLogicEnv, domains: &[Term], ty: Term, a: Term, b: Term) -> Result<()> {
@@ -221,18 +260,19 @@ impl<'a> State<'a> {
     fn type_in(&self, owned: &Owned<'a>) -> Result<Token<'a>> {
         let count = self.domains.len() - owned.binder_depth;
         Ok(Token {
-            carrier: owned.ty.carrier,
+            carrier: owned.ty.carrier.clone(),
             location: shifted_by(&owned.ty.location, count)?,
             contribution: shifted_by(&owned.ty.contribution, count)?,
         })
     }
 
     fn same_location(&self, cx: &mut Context<'a, '_>, a: &Token<'a>, b: &Token<'a>) -> Result<()> {
-        if a.carrier != b.carrier {
+        if a.carrier.as_ref() != b.carrier.as_ref() {
             return Err("primitive token carriers differ".into());
         }
         if a.location != b.location {
-            let (domains, _, loc) = token_domains(cx.program, cx.scope, &self.domains, a.carrier)?;
+            let (domains, _, loc) =
+                token_domains(cx.program, cx.scope, &self.domains, a.carrier.as_ref())?;
             equality(
                 cx.env,
                 &domains,
@@ -253,7 +293,7 @@ impl<'a> State<'a> {
         self.same_location(cx, &actual, &expected)?;
         if actual.contribution != expected.contribution {
             let (domains, model, _) =
-                token_domains(cx.program, cx.scope, &self.domains, actual.carrier)?;
+                token_domains(cx.program, cx.scope, &self.domains, actual.carrier.as_ref())?;
             equality(
                 cx.env,
                 &domains,
@@ -272,7 +312,20 @@ impl<'a> State<'a> {
         cx.env.check_in_context(&domains, &ty.contribution, &model)
     }
 
-    fn check_domain(&mut self, env: &mut CheckedLogicEnv, domain: &Term) -> Result<()> {
+    fn with_witnesses<'s>(&'s self, witness_domains: &[Term]) -> Cow<'s, [Term]> {
+        if witness_domains.is_empty() {
+            Cow::Borrowed(&self.domains)
+        } else {
+            Cow::Owned([witness_domains, self.domains.as_slice()].concat())
+        }
+    }
+
+    fn check_domain(
+        &mut self,
+        env: &mut CheckedLogicEnv,
+        witness_domains: &[Term],
+        domain: &Term,
+    ) -> Result<()> {
         let body = |name: &str| {
             Box::new(Term::Constant {
                 name: name.into(),
@@ -287,19 +340,19 @@ impl<'a> State<'a> {
             domain: Box::new(domain.clone()),
             body: body("True"),
         };
-        env.check_in_context(&self.domains, &inhabitant, &ty)?;
+        env.check_in_context(
+            self.with_witnesses(witness_domains).iter(),
+            &inhabitant,
+            &ty,
+        )?;
         self.domains.push(domain.clone());
         Ok(())
     }
 
     fn seed(&mut self, cx: &mut Context<'a, '_>, signature: &'a TokenContract) -> Result<()> {
-        if !cx.scope.parameters.is_empty() || !cx.scope.bounds.is_empty() {
-            return Err(
-                "typed token signatures with generic witnesses are not represented yet".into(),
-            );
-        }
+        let witness = cx.witnesses()?;
         for domain in &signature.domains {
-            self.check_domain(cx.env, domain)?;
+            self.check_domain(cx.env, &witness.domains, domain)?;
         }
         for param in &signature.needs {
             self.check_type(cx, &param.ty)?;
@@ -307,7 +360,7 @@ impl<'a> State<'a> {
             self.bind(
                 &param.name,
                 Token {
-                    carrier: &param.ty.carrier,
+                    carrier: Carrier::Declared(&param.ty.carrier),
                     location: param.ty.location.clone(),
                     contribution: param.ty.contribution.clone(),
                 },
@@ -316,7 +369,7 @@ impl<'a> State<'a> {
         }
         let entry_depth = self.domains.len();
         for result in &signature.results {
-            self.check_domain(cx.env, result)?;
+            self.check_domain(cx.env, &witness.domains, result)?;
         }
         for ty in &signature.gives {
             self.check_type(cx, ty)?;
@@ -328,33 +381,45 @@ impl<'a> State<'a> {
     fn call(
         &mut self,
         cx: &mut Context<'a, '_>,
-        callee: &str,
+        callee: CallContract<'a, '_>,
         arguments: &[Term],
         tokens: &'a [LArg],
         results: &'a [String],
     ) -> Result<()> {
-        let signature = cx
-            .contracts
-            .get(callee)
-            .ok_or("typed resource call needs a typed token signature")?;
+        let signature = callee.contract;
         if arguments.len() != signature.domains.len()
             || tokens.len() != signature.needs.len()
             || results.len() != signature.results.len() + signature.gives.len()
         {
             return Err("typed resource call has the wrong arity".into());
         }
-        let mut domains = WitnessScope::new_in(
-            &cx.program.generics.traits,
-            &cx.scope.parameters,
-            &cx.scope.bounds,
-            Some(cx.program),
-        )?
-        .domains;
-        domains.extend_from_slice(&self.domains);
+        let witness = cx.witnesses()?;
+        let domains = self.with_witnesses(&witness.domains);
+        let witness_count = callee.witness_arguments.len();
+        let inputs = if witness_count == 0 {
+            Cow::Borrowed(arguments)
+        } else {
+            Cow::Owned([callee.witness_arguments, arguments].concat())
+        };
         for (i, (argument, domain)) in arguments.iter().zip(&signature.domains).enumerate() {
-            cx.env
-                .check_in_context(&domains, argument, &substitute(&arguments[..i], domain)?)?;
+            cx.env.check_in_context(
+                domains.iter(),
+                argument,
+                &substitute(&inputs[..witness_count + i], domain)?,
+            )?;
         }
+        let scope = cx.scope;
+        let mut generics = Environment::new(cx.program);
+        let mut instantiate_type = |ty: &'a TokenType, images: &[Term]| -> Result<Token<'a>> {
+            let mut token = Token::instantiate(ty, images)?;
+            if let Some(substitution) = callee.substitution {
+                let carrier = generics.normalize(scope, &substitution.ty(&ty.carrier))?;
+                if carrier != ty.carrier {
+                    token.carrier = Carrier::Applied(Rc::new(carrier));
+                }
+            }
+            Ok(token)
+        };
         let mut used = FxMap::default();
         for (argument, param) in tokens.iter().zip(&signature.needs) {
             let (name, owned) = match (argument, param.mode) {
@@ -376,7 +441,7 @@ impl<'a> State<'a> {
             self.match_type(
                 cx,
                 self.type_in(binding)?,
-                Token::instantiate(&param.ty, arguments)?,
+                instantiate_type(&param.ty, &inputs)?,
             )?;
             used.insert(name, owned);
         }
@@ -388,21 +453,93 @@ impl<'a> State<'a> {
         let (logical, permissions) = results.split_at(signature.results.len());
         let instantiated;
         let images = if logical.is_empty() {
-            arguments
+            inputs.as_ref()
         } else {
             for (count, (name, domain)) in logical.iter().zip(&signature.results).enumerate() {
                 self.declare(name)?;
                 self.domains
-                    .push(substitute(&result_images(arguments, count)?, domain)?);
+                    .push(substitute(&result_images(&inputs, count)?, domain)?);
             }
-            instantiated = result_images(arguments, logical.len())?;
+            instantiated = result_images(&inputs, logical.len())?;
             &instantiated
         };
         for (name, ty) in permissions.iter().zip(&signature.gives) {
             self.declare(name)?;
-            self.bind(name, Token::instantiate(ty, images)?, false);
+            self.bind(name, instantiate_type(ty, images)?, false);
         }
         Ok(())
+    }
+
+    fn call_instance(
+        &mut self,
+        cx: &mut Context<'a, '_>,
+        target: &CallTarget,
+        arguments: &[Term],
+        tokens: &'a [LArg],
+        results: &'a [String],
+    ) -> Result<()> {
+        let CallTarget::Function(name, types, indices) = target else {
+            return Err("typed resource instance needs a free function".into());
+        };
+        if !indices.is_empty() {
+            return Err(
+                "typed resource instance takes logical arguments in its typed telescope".into(),
+            );
+        }
+        let template = cx
+            .templates
+            .get(name.as_str())
+            .ok_or("typed resource call needs a typed token signature")?;
+        let contract = template
+            .definition
+            .token_contract
+            .as_ref()
+            .expect("indexed typed templates");
+        let mut environment = Environment::new(cx.program);
+        instantiate(&mut environment, cx.scope, template, types, &[])?;
+        let substitution = Substitution {
+            types: template
+                .parameters
+                .iter()
+                .map(|parameter| parameter.name.clone())
+                .zip(types.iter().cloned())
+                .collect(),
+            ..Substitution::default()
+        };
+        let caller = cx.witnesses()?;
+        let declaration = WitnessScope::new_in(
+            &cx.program.generics.traits,
+            &template.parameters,
+            &template.bounds,
+            Some(cx.program),
+        )?;
+        let mut witness_arguments = Vec::with_capacity(types.len() + declaration.evidence.len());
+        for ty in types {
+            let ty = environment.normalize(cx.scope, ty)?;
+            let model = crate::runtime_model::model_type(Some(cx.program), &caller.models, &ty)?;
+            witness_arguments.push(shifted_by(&model, self.domains.len())?);
+        }
+        for (bound, _) in declaration.evidence {
+            let witness = selected(
+                cx.program,
+                cx.scope,
+                &caller.models,
+                &caller.evidence,
+                &substitution.application(&bound),
+            )?;
+            witness_arguments.push(shifted_by(&witness, self.domains.len())?);
+        }
+        self.call(
+            cx,
+            CallContract {
+                contract,
+                witness_arguments: &witness_arguments,
+                substitution: Some(&substitution),
+            },
+            arguments,
+            tokens,
+            results,
+        )
     }
 
     fn return_tokens(
@@ -423,13 +560,15 @@ impl<'a> State<'a> {
         let images = if values.is_empty() {
             None
         } else {
-            let mut images = (count..self.domains.len())
+            let witnesses = cx.witnesses()?;
+            let domains = self.with_witnesses(&witnesses.domains);
+            let mut images = (count..domains.len())
                 .rev()
                 .map(bound)
                 .collect::<Result<Vec<_>>>()?;
             for (value, domain) in values.iter().zip(&signature.results) {
                 cx.env
-                    .check_in_context(&self.domains, value, &substitute(&images, domain)?)?;
+                    .check_in_context(domains.iter(), value, &substitute(&images, domain)?)?;
                 images.push(value.clone());
             }
             Some(images)
@@ -447,7 +586,7 @@ impl<'a> State<'a> {
             let expected = match &images {
                 Some(images) => Token::instantiate(expected, images)?,
                 None => Token {
-                    carrier: &expected.carrier,
+                    carrier: Carrier::Declared(&expected.carrier),
                     location: shifted_by(&expected.location, count)?,
                     contribution: shifted_by(&expected.contribution, count)?,
                 },
@@ -477,7 +616,7 @@ impl<'a> State<'a> {
                 self.bind(
                     token,
                     Token {
-                        carrier,
+                        carrier: Carrier::Declared(carrier),
                         location: Term::Bound { index: 0 },
                         contribution: shifted_by(value, 1)?,
                     },
@@ -501,7 +640,7 @@ impl<'a> State<'a> {
                     program,
                     scope,
                     &self.domains,
-                    carrier,
+                    carrier.as_ref(),
                     left.clone(),
                     right.clone(),
                 )?;
@@ -512,7 +651,7 @@ impl<'a> State<'a> {
                 self.bind(
                     first,
                     Token {
-                        carrier,
+                        carrier: carrier.clone(),
                         location: location.clone(),
                         contribution: left.clone(),
                     },
@@ -546,7 +685,7 @@ impl<'a> State<'a> {
                     program,
                     scope,
                     &self.domains,
-                    a.carrier,
+                    a.carrier.as_ref(),
                     a.contribution,
                     b.contribution,
                 )?;
@@ -572,8 +711,13 @@ impl<'a> State<'a> {
                     &owned.ty.contribution,
                     self.domains.len() - owned.binder_depth,
                 )?;
-                let (_, required) =
-                    create_requirement(program, scope, &self.domains, owned.ty.carrier, &value)?;
+                let (_, required) = create_requirement(
+                    program,
+                    scope,
+                    &self.domains,
+                    owned.ty.carrier.as_ref(),
+                    &value,
+                )?;
                 self.domains.push(required);
             }
             TokenStep::Update(token, value, frame, result) => {
@@ -589,7 +733,7 @@ impl<'a> State<'a> {
                     program,
                     scope,
                     &self.domains,
-                    current.carrier,
+                    current.carrier.as_ref(),
                     &current.contribution,
                     value,
                 )?;
@@ -615,7 +759,7 @@ impl<'a> State<'a> {
                     program,
                     scope,
                     &self.domains,
-                    a.carrier,
+                    a.carrier.as_ref(),
                     a.contribution,
                     b.contribution,
                 )?;
@@ -624,7 +768,19 @@ impl<'a> State<'a> {
                 self.domains.push(conclusion);
             }
             TokenStep::Call(name, arguments, tokens, results) => {
-                self.call(cx, name, arguments, tokens, results)?;
+                let contract = cx
+                    .contracts
+                    .get(name.as_str())
+                    .ok_or("typed resource call needs a typed token signature")?;
+                let callee = CallContract {
+                    contract,
+                    witness_arguments: &[],
+                    substitution: None,
+                };
+                self.call(cx, callee, arguments, tokens, results)?;
+            }
+            TokenStep::CallInstance(target, arguments, tokens, results) => {
+                self.call_instance(cx, target, arguments, tokens, results)?
             }
             TokenStep::Return(..) => {
                 return Err("typed token returns must end a resource step".into());
@@ -734,7 +890,14 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> 
                 .map(|signature| (f.name.as_str(), signature))
         })
         .collect();
-    if !contracts.is_empty() {
+    let templates: FxMap<_, _> = program
+        .generics
+        .functions
+        .iter()
+        .filter(|f| f.definition.token_contract.is_some())
+        .map(|f| (f.definition.name.as_str(), f))
+        .collect();
+    if !contracts.is_empty() || !templates.is_empty() {
         let mut seen = HashSet::new();
         for name in program.fns.iter().map(|f| f.name.as_str()).chain(
             program
@@ -743,7 +906,8 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> 
                 .iter()
                 .map(|f| f.definition.name.as_str()),
         ) {
-            if contracts.contains_key(name) && !seen.insert(name) {
+            if (contracts.contains_key(name) || templates.contains_key(name)) && !seen.insert(name)
+            {
                 return Err("typed resource call needs a unique free function".into());
             }
         }
@@ -761,6 +925,7 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> 
             env,
             scope,
             contracts: &contracts,
+            templates: &templates,
             contract,
         };
         let mut check = || -> Result<()> {

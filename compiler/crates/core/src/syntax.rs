@@ -280,6 +280,13 @@ pub enum TokenStep {
         Vec<LArg>,
         Vec<String>,
     ),
+    /// Instantiate a free resource function with its checked logical witnesses.
+    CallInstance(
+        CallTarget,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
     /// Return typed logical results and owned tokens from a checked resource function.
     Return(Vec<crate::proof_kernel::Term>, Vec<String>),
 }
