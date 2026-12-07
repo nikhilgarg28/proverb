@@ -1,8 +1,8 @@
-# 23. Trait values (proposed)
+# 23. Trait values
 
-These rules and the marked revisions of `gen.no-dyn` and `core.syntax.none`
-are proposed by [RFC 0012](../design/rfcs/0012-trait-values.md). They are not
-accepted or implemented. Open questions about them are in
+These rules and the revisions of `gen.no-dyn` and `core.syntax.none` were
+accepted with [RFC 0012](../design/rfcs/0012-trait-values.md). They are not
+yet implemented. Open questions about them are in
 [issues/trait-values.md](../issues/trait-values.md).
 
 ## The type

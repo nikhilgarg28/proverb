@@ -1,6 +1,6 @@
 # RFC 0012: Trait values
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/trait-values.md
 - **Supersedes:** none
 
