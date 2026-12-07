@@ -671,3 +671,35 @@ generated cases agreed. A matched Core workload of 5,000 member calls
 used 100.919 million instructions, compared with 100.934 million before
 this change (−0.015%). Median checking time was 15.017 ms versus
 14.332 ms across three interleaved runs.
+
+### 2026-12-07, exclusive loans through typed erased token helpers
+
+An erased helper can take an ordinary `&mut Token<R>(location, value)`
+argument, reborrow it exclusively or share it, and return a checked
+logical result. The caller retains the exact contribution and location.
+The checker rejects a shared-to-exclusive reborrow, concurrent
+arguments that overlap an exclusive loan, and consuming a borrowed
+token. A live exclusive loan is still a borrow of a fixed token
+contribution. Mutable contract entries, ordinary runtime helper ports,
+and mutable permission record fields remain separate work.
+
+The independent Lean ledger checks exclusive loans, reborrowing,
+overlap and consumption. Removing its overlap guard made the expected
+rejection accept. The full Lean model passes 1,319 fixed programs and
+its generated suites. Rust workspace checking and Clippy pass.
+
+The positive source and exact emitted Core pass at both target widths.
+Immutable and shared places reject exclusive borrowing, and repeated
+overlapping arguments reject. All 36 focused Rust source tests and 54
+Core tests passed. Rust and Lean agreed on all 1,319 fixed differential
+cases and the sampled generated cases. The exclusive and shared
+versions both returned 42 and produced identical object instructions
+for C, Cranelift and LLVM in both profiles on the 64-bit host.
+
+Against `13274f90`, unchanged ordinary typing, ordinary elaboration
+and shared-token elaboration used +0.008%, -0.160%
+and -0.000% instructions, respectively. Changing two
+successive shared borrows to exclusive used
+1,331.413M to 1,331.462M instructions (+0.004%) and 241.831 to 253.880 ms median
+in elaboration and 1,955.633M to 1,955.773M instructions (+0.007%) and 320.558 to 341.660 ms median
+in the Core checker, with three interleaved timings per case.

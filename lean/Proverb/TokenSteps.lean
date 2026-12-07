@@ -10,7 +10,10 @@ namespace Proverb.TokenSteps
 private structure Owned where
   ty : TokenType
   depth : Nat
-  borrowed : Bool := false
+  mode : Mode := .val
+
+private def Owned.borrowed (owned : Owned) : Bool :=
+  owned.mode != .val
 
 private structure Field where
   declared : TokenType
@@ -46,8 +49,8 @@ private def typeIn (s : State) (owned : Owned) : TokenType :=
   let lift := LogicalWitness.liftTerm (s.domains.length - owned.depth)
   {owned.ty with location := lift owned.ty.location, contribution := lift owned.ty.contribution}
 
-private def bindToken (s : State) (token : String) (ty : TokenType) (borrowed := false) : State :=
-  {s with tokens := (token, {ty, depth := s.domains.length, borrowed}) :: s.tokens}
+private def bindToken (s : State) (token : String) (ty : TokenType) (mode : Mode := .val) : State :=
+  {s with tokens := (token, {ty, depth := s.domains.length, mode}) :: s.tokens}
 
 private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKernel.Term)
     (term goal : ProofKernel.Term) : Except String Unit :=
@@ -230,7 +233,7 @@ private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.
     let some field := record.fields.lookup fieldName | throw "unknown token field"
     let some held := field.held | throw "borrow needs an occupied token field"
     let s ← declare s [destination]
-    let s := bindToken s destination (typeIn s held) true
+    let s := bindToken s destination (typeIn s held) .shr
     return {s with loans := (destination, {record := name, region := s.region}) :: s.loans}
   | .release name => do
     unless (s.loans.lookup name).isSome do throw "release needs a live token record loan"
@@ -275,18 +278,21 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   for ((argument,domain),i) in (args.zip contract.domains).zipIdx do
     prove env p domains argument (← RuntimeModel.substitute (witnessArguments ++ args.take i) domain)
   let images := witnessArguments ++ args
-  let mut taken : List String := []
-  let mut shared : List String := []
+  let mut used : List (String × Mode) := []
   for (argument,param) in tokens.zip contract.needs do
-    let (token,owned) ← match argument, param.mode with
-      | .own token, .val => pure (token,true)
-      | .shr token, .shr => pure (token,false)
-      | _, _ => throw "typed resource call uses the wrong permission mode"
+    let (token,mode) := match argument with
+      | .own token => (token,Mode.val)
+      | .shr token => (token,Mode.shr)
+      | .mut token => (token,Mode.mut)
+    unless mode == param.mode do throw "typed resource call uses the wrong permission mode"
     let some binding := s.tokens.lookup token | throw "typed resource call needs a live token"
-    if taken.contains token || (owned && (binding.borrowed || shared.contains token)) then
-      throw "typed resource call cannot consume an aliased or borrowed token"
+    if (mode == .val && binding.borrowed) || (mode == .mut && binding.mode == .shr) then
+      throw "typed resource call does not have the requested loan mode"
+    if used.any (fun (name, previous) => name == token && (mode != .shr || previous != .shr)) then
+      throw "typed resource call has overlapping token arguments"
     matchType env p scope s (typeIn s binding) (← instantiate images param.ty)
-    if owned then taken := token :: taken else shared := token :: shared
+    used := (token,mode) :: used
+  let taken := (used.filter (·.2 == .val)).map Prod.fst
   let mut out ← declare s results
   out := {out with tokens := out.tokens.filter fun (n,_) => !taken.contains n}
   for (type,count) in contract.results.zipIdx do
@@ -563,7 +569,7 @@ def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
     for param in signature.needs do
       checkType checked p scope entry param.ty
       entry ← declare entry [param.name]
-      entry := bindToken entry param.name param.ty (param.mode == .shr)
+      entry := bindToken entry param.name param.ty param.mode
     let mut output := entry
     for type in signature.results do
       prove checked p (witness.domains ++ output.domains) (.lam type (.constant "True.intro" []))

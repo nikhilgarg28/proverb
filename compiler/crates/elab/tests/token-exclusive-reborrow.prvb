@@ -1,0 +1,20 @@
+use std::perm::{Loc, Token};
+
+logic fn validate_loan<R: ?Discard + Resource, key: Loc<R>>(
+    token: &mut Token<R>(key, R::empty())
+) -> @(R::valid(R::empty())) {
+    Token<R>::validate(&token)
+}
+
+logic fn relay<R: ?Discard + Resource, key: Loc<R>>(
+    token: &mut Token<R>(key, R::empty())
+) -> @(R::valid(R::empty())) {
+    validate_loan<R, key>(&mut token)
+}
+
+fn main() -> u32 {
+    let (key, mut token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let first = relay<Piece, key>(&mut token);
+    let second = Token<Piece>::validate(&token);
+    42
+}

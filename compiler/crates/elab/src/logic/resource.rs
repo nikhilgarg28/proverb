@@ -893,7 +893,7 @@ fn argument<'a>(
     bound: &'a Bindings,
 ) -> Result<&'a BoundToken> {
     if value.kind() == K::RefExpr {
-        if mode != Mode::Shr || value.child(K::Mut).is_some() {
+        if mode == Mode::Val || value.child(K::Mut).is_some() != (mode == Mode::Mut) {
             return Err(cx.mismatch(value));
         }
         value = one(value)?;
@@ -1408,10 +1408,10 @@ fn call(
     let mut tokens = vec![];
     let supply = |cx: &Context<'_>, value, mode| {
         let name = argument(cx, value, mode, bound)?.name.clone();
-        Ok::<_, Box<Diagnostic>>(if mode == Mode::Shr {
-            LArg::Shr(name)
-        } else {
-            LArg::Own(name)
+        Ok::<_, Box<Diagnostic>>(match mode {
+            Mode::Val => LArg::Own(name),
+            Mode::Shr => LArg::Shr(name),
+            Mode::Mut => LArg::Mut(name),
         })
     };
     for (value, p) in arguments.iter().copied().zip(&callee.params) {
@@ -2001,6 +2001,12 @@ fn header(
             } else {
                 annotation
             };
+            if mode(p.mode) == Mode::Mut && !f.resource_step {
+                return Err(unsupported(
+                    path,
+                    "a runtime helper's mutable token parameter",
+                ));
+            }
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
         } else if record_item(cx.checked, cx.names, p.ty).is_some() {
             // Record fields are added together after explicit logical inputs.
@@ -2050,6 +2056,9 @@ fn header(
             |binding| binding.text(cx.text).to_string(),
         );
         let mode = need_mode(item);
+        if mode == Mode::Mut {
+            return Err(unsupported(item, "a mutable primitive token requirement"));
+        }
         explicit_needs.push(ContractNeed {
             label: binding.map(|_| name.clone()),
             kind: ContractInput::Token(mode),
@@ -2090,9 +2099,6 @@ fn header(
     let mut needs = pending
         .into_iter()
         .map(|(name, binding, mode, path)| {
-            if mode == Mode::Mut {
-                return Err(unsupported(path, "a mutable borrow of a primitive token"));
-            }
             let ty = token_type(cx, path)?;
             let token = BoundToken {
                 name: name.clone(),
@@ -3095,6 +3101,11 @@ pub(super) fn elaborate(
             (
                 "this function leaves a linear permission unconsumed",
                 "transfer, return or take apart the permission on every path that leaves its scope",
+            )
+        } else if error.contains("overlapping token arguments") {
+            (
+                "this call passes the same token to overlapping arguments",
+                "use separate tokens when one of the arguments moves or exclusively borrows a token",
             )
         } else if !f.resource_step && moved {
             (

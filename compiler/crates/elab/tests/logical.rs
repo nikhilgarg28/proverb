@@ -330,6 +330,43 @@ fn source_resource_laws_are_checked_and_available_to_generic_code() {
 }
 
 #[test]
+fn exclusive_token_arguments_reborrow_and_restore_the_original_contribution() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-exclusive-reborrow.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let immutable = source.replace("let (key, mut token)", "let (key, token)");
+    let resolved = resolve(PackageSource::from_example(&immutable));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(diagnostics.contains("P0210"), "{diagnostics}");
+
+    let overlap = source
+        .replace(
+            "token: &mut Token<R>(key, R::empty())",
+            "token: &mut Token<R>(key, R::empty()), other: &Token<R>(key, R::empty())",
+        )
+        .replace(
+            "relay<Piece, key>(&mut token)",
+            "relay<Piece, key>(&mut token, &token)",
+        )
+        .replace(
+            "validate_loan<R, key>(&mut token)",
+            "validate_loan<R, key>(&mut token, &token)",
+        );
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("same token to overlapping arguments"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn typed_source_token_helpers_borrow_and_forward() {
     let source = r#"
         use std::perm::{Loc, Resource, Token as Permission};

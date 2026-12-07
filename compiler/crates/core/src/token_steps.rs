@@ -87,9 +87,15 @@ impl<'a> Token<'a> {
 
 struct Owned<'a> {
     ty: Token<'a>,
-    borrowed: bool,
+    mode: Mode,
     binder_depth: usize,
     introduced_at: usize,
+}
+
+impl Owned<'_> {
+    fn borrowed(&self) -> bool {
+        self.mode != Mode::Val
+    }
 }
 
 struct Context<'a, 'e> {
@@ -514,12 +520,12 @@ impl<'a> State<'a> {
         }
     }
 
-    fn bind(&mut self, name: &'a str, ty: Token<'a>, borrowed: bool) {
+    fn bind(&mut self, name: &'a str, ty: Token<'a>, mode: Mode) {
         self.tokens.insert(
             name,
             Owned {
                 ty,
-                borrowed,
+                mode,
                 binder_depth: self.domains.len(),
                 // This binding's declaration has already been logged if a
                 // region is active. A later entry at this position sees it.
@@ -530,7 +536,7 @@ impl<'a> State<'a> {
 
     fn consume(&mut self, name: &'a str) {
         let owned = self.tokens.remove(name).expect("checked live token");
-        if owned.borrowed
+        if owned.borrowed()
             && let Some(loan) = self.remove_record_loan(name)
             && self.recording
         {
@@ -555,7 +561,11 @@ impl<'a> State<'a> {
         while self.changes.len() > entry.changes {
             match self.changes.pop().expect("an outstanding change") {
                 Change::Declare(name) => {
-                    if self.tokens.remove(name).is_some_and(|token| token.borrowed) {
+                    if self
+                        .tokens
+                        .remove(name)
+                        .is_some_and(|token| token.borrowed())
+                    {
                         self.remove_record_loan(name);
                     }
                     self.names.remove(name);
@@ -729,7 +739,7 @@ impl<'a> State<'a> {
                     location: param.ty.location.clone(),
                     contribution: param.ty.contribution.clone(),
                 },
-                param.mode == Mode::Shr,
+                param.mode,
             );
         }
         let entry_depth = self.domains.len();
@@ -780,31 +790,43 @@ impl<'a> State<'a> {
         };
         let mut used = FxMap::default();
         for (argument, param) in tokens.iter().zip(&signature.needs) {
-            let (name, owned) = match (argument, param.mode) {
-                (LArg::Own(name), Mode::Val) => (name.as_str(), true),
-                (LArg::Shr(name), Mode::Shr) => (name.as_str(), false),
-                _ => return Err("typed resource call uses the wrong permission mode".into()),
+            let (name, mode) = match argument {
+                LArg::Own(name) => (name.as_str(), Mode::Val),
+                LArg::Shr(name) => (name.as_str(), Mode::Shr),
+                LArg::Mut(name) => (name.as_str(), Mode::Mut),
             };
+            if mode != param.mode {
+                return Err("typed resource call uses the wrong permission mode".into());
+            }
             let binding = self
                 .tokens
                 .get(name)
                 .ok_or("typed resource call needs a live token")?;
-            if used.get(name) == Some(&true)
-                || (owned && (binding.borrowed || used.contains_key(name)))
-            {
+            if mode == Mode::Val && binding.borrowed() {
+                return Err("typed resource call cannot consume a borrowed token".into());
+            }
+            if mode == Mode::Mut && binding.mode == Mode::Shr {
                 return Err(
-                    "typed resource call cannot consume an aliased or borrowed token".into(),
+                    "typed resource call cannot reborrow a shared token exclusively".into(),
                 );
+            }
+            if used
+                .get(name)
+                .is_some_and(|previous| mode != Mode::Shr || *previous != Mode::Shr)
+            {
+                return Err("typed resource call has overlapping token arguments".into());
             }
             self.match_type(
                 cx,
                 self.type_in(binding)?,
                 instantiate_type(&param.ty, &inputs)?,
             )?;
-            used.insert(name, owned);
+            used.insert(name, mode);
         }
-        for (name, owned) in used {
-            if owned {
+        // A borrow's signature fixes its input contribution. Only owned
+        // arguments can leave the caller's ledger.
+        for (name, mode) in used {
+            if mode == Mode::Val {
                 self.consume(name);
             }
         }
@@ -822,7 +844,7 @@ impl<'a> State<'a> {
         };
         for (name, ty) in permissions.iter().zip(&signature.gives) {
             self.declare(name)?;
-            self.bind(name, instantiate_type(ty, images)?, false);
+            self.bind(name, instantiate_type(ty, images)?, Mode::Val);
         }
         Ok(())
     }
@@ -907,7 +929,7 @@ impl<'a> State<'a> {
                 .tokens
                 .get(name.as_str())
                 .ok_or("return needs a live token")?;
-            if binding.borrowed || !used.insert(name) {
+            if binding.borrowed() || !used.insert(name) {
                 return Err(
                     "typed resource return needs distinct owned tokens for every result".into(),
                 );
@@ -955,7 +977,7 @@ impl<'a> State<'a> {
                         location: Term::Bound { index: 0 },
                         contribution: shifted_by(value, 1)?,
                     },
-                    false,
+                    Mode::Val,
                 );
             }
             TokenStep::Split(token, left, right, first, second) => {
@@ -963,7 +985,7 @@ impl<'a> State<'a> {
                     .tokens
                     .get(token.as_str())
                     .ok_or("Split needs a live resource token")?;
-                if owned.borrowed {
+                if owned.borrowed() {
                     return Err("Split cannot consume a borrowed token".into());
                 }
                 let Token {
@@ -990,7 +1012,7 @@ impl<'a> State<'a> {
                         location: location.clone(),
                         contribution: left.clone(),
                     },
-                    false,
+                    Mode::Val,
                 );
                 self.bind(
                     second,
@@ -999,7 +1021,7 @@ impl<'a> State<'a> {
                         location,
                         contribution: right.clone(),
                     },
-                    false,
+                    Mode::Val,
                 );
             }
             TokenStep::Join(first, second, result) => {
@@ -1009,7 +1031,7 @@ impl<'a> State<'a> {
                 }
                 let a = self.tokens.get(first.as_str()).ok_or(missing)?;
                 let b = self.tokens.get(second.as_str()).ok_or(missing)?;
-                if a.borrowed || b.borrowed {
+                if a.borrowed() || b.borrowed() {
                     return Err(missing.into());
                 }
                 let a = self.type_in(a)?;
@@ -1033,7 +1055,7 @@ impl<'a> State<'a> {
                         contribution: joined,
                         ..a
                     },
-                    false,
+                    Mode::Val,
                 );
             }
             TokenStep::Transfer(source, indices, destination) => {
@@ -1041,7 +1063,7 @@ impl<'a> State<'a> {
                     .tokens
                     .get(source.as_str())
                     .ok_or("transfer needs a live resource token")?;
-                if owned.borrowed {
+                if owned.borrowed() {
                     return Err("transfer cannot consume a borrowed token".into());
                 }
                 let mut next = self.type_in(owned)?;
@@ -1070,7 +1092,7 @@ impl<'a> State<'a> {
                 }
                 self.declare(destination)?;
                 self.consume(source);
-                self.bind(destination, next, false);
+                self.bind(destination, next, Mode::Val);
             }
             TokenStep::Record(operation) => self.record_step(cx, operation)?,
             TokenStep::Validate(token, proof) | TokenStep::ValidateProof(token, proof, _) => {
@@ -1132,7 +1154,7 @@ impl<'a> State<'a> {
                     .tokens
                     .get(token.as_str())
                     .ok_or("Update needs a live resource token")?;
-                if owned.borrowed {
+                if owned.borrowed() {
                     return Err("Update cannot consume a borrowed token".into());
                 }
                 let current = self.type_in(owned)?;
@@ -1153,7 +1175,7 @@ impl<'a> State<'a> {
                         contribution: value.clone(),
                         ..current
                     },
-                    false,
+                    Mode::Val,
                 );
             }
             TokenStep::ValidateTwo(first, second, distinct, proof)
