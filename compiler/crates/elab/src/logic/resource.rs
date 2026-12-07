@@ -31,12 +31,33 @@ impl ProofBridges {
         &self,
         body: &Stmt,
         sites: Option<&crate::lower::ProofSites>,
+        parameter_prefix: usize,
     ) -> Option<crate::lower::ProofSites> {
-        if self.inputs.is_empty() {
+        if self.inputs.is_empty() && parameter_prefix == 0 {
             return None;
         }
         let mut sites = sites?.clone();
-        runtime_body::attach_input_sites(body, &mut sites);
+        if parameter_prefix != 0 {
+            // The parameter ledger is outside the original source block.
+            for (boundary, _) in &mut sites.events {
+                boundary.path.insert(0, parameter_prefix);
+            }
+            sites.match_names = std::mem::take(&mut sites.match_names)
+                .into_iter()
+                .map(|(mut path, names)| {
+                    path.insert(0, parameter_prefix);
+                    (path, names)
+                })
+                .collect();
+            // Trace points visit the ledger preamble and then the enclosed block.
+            for (range, _) in &mut sites.origins {
+                range.start += parameter_prefix + 1;
+                range.end += parameter_prefix + 1;
+            }
+        }
+        if !self.inputs.is_empty() {
+            runtime_body::attach_input_sites(body, &mut sites);
+        }
         Some(sites)
     }
 }
@@ -169,6 +190,11 @@ pub(super) fn requested_exports(
     exports
 }
 
+pub(super) struct PreparedCertificate {
+    pub token_contract: Option<TokenContract>,
+    pub parameter_prefix: usize,
+}
+
 pub(super) fn lower_for_certificate<'source>(
     mut cx: Context<'source>,
     program: &Program,
@@ -176,7 +202,7 @@ pub(super) fn lower_for_certificate<'source>(
     sites: &[ResourceSite],
     body: &mut Stmt,
     bridges: &ProofBridges,
-) -> (Context<'source>, Result<Option<TokenContract>>) {
+) -> (Context<'source>, Result<PreparedCertificate>) {
     let schemas = record::Schemas::default();
     let tree = &cx.resolved.world.file(cx.file).parsed.tree;
     let signature = &cx.checked.sigs.fns[cx.function_id().0 as usize];
@@ -241,8 +267,13 @@ pub(super) fn lower_for_certificate<'source>(
             track_token_types: true,
         };
         let entry = headers.get(&id);
-        runtime_body::lower(&mut cx, &calls, tree, sites, body, bridges, entry)?;
-        Ok(entry.and_then(|entry| entry.declaration.definition.token_contract.clone()))
+        let parameter_prefix =
+            runtime_body::lower(&mut cx, &calls, tree, sites, body, bridges, entry)?;
+        Ok(PreparedCertificate {
+            token_contract: entry
+                .and_then(|entry| entry.declaration.definition.token_contract.clone()),
+            parameter_prefix,
+        })
     })();
     (cx, result)
 }
@@ -1829,7 +1860,7 @@ pub(super) fn elaborate(
         })();
         environment = cx.environment;
         match lowered {
-            Ok(()) => target.definition_mut(program).body = Some(core_body),
+            Ok(_) => target.definition_mut(program).body = Some(core_body),
             Err(error) => {
                 diags.push((f.file, *error));
             }
