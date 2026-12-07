@@ -462,3 +462,13 @@ Each emits the same code with the ghost steps removed.
 Token locations are still private to the primitive operation checker.
 First-class typed locations, explicit proof and permission transport across
 joins, ordinary signatures and places, and source elaboration remain open.
+
+Rust records declarations and consumes while checking a control-flow
+region, rolls back only those changes between edges, and applies the agreed
+consumes at the join. This avoids copying the inherited proof telescope
+and token map. Compared with the copying checker, the stress body with 24
+live tokens, two proofs and 128 branches used 90.7% fewer counted Core
+instructions. Its median check time moved from 125.9 ms to 12.6 ms.
+Existing straight-line and no-token controls stayed within 0.04% in
+counted instructions. The independent Lean checker still compares
+projected states.
