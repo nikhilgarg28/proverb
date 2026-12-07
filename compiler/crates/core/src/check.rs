@@ -286,6 +286,7 @@ enum CallKind {
     Accessor,
     Enter,
     ResourceStep,
+    TypedRuntime,
 }
 
 struct Cx<'a, 'p> {
@@ -1449,14 +1450,18 @@ impl<'a, 'p> Cx<'a, 'p> {
         if callee.requires_certificate && !self.sig.checks_requirements {
             return Err("call requires a checked typed requirement certificate".into());
         }
-        let expected = if kind == CallKind::ResourceStep {
-            crate::decls::ResourceCall::Legacy
-        } else {
-            crate::decls::ResourceCall::Ordinary
+        use crate::decls::ResourceCall;
+        let expected = match kind {
+            CallKind::ResourceStep => ResourceCall::Legacy,
+            CallKind::TypedRuntime => ResourceCall::TypedRuntime,
+            _ => ResourceCall::Ordinary,
         };
         if callee.resource_call != expected {
             return Err(
-                if callee.resource_call == crate::decls::ResourceCall::Typed {
+                if matches!(
+                    callee.resource_call,
+                    ResourceCall::Typed | ResourceCall::TypedRuntime
+                ) {
                     "a typed token signature needs typed call arguments".into()
                 } else {
                     "an erased resource step must call a resource-step declaration".into()
@@ -1830,14 +1835,20 @@ impl<'a, 'p> Cx<'a, 'p> {
                 args,
                 largs,
                 binds,
+                typed_tokens,
             } => {
+                let kind = if *typed_tokens {
+                    CallKind::TypedRuntime
+                } else {
+                    CallKind::Plain
+                };
                 let (r, ty, _) = self.check_call(
                     s,
                     *f,
                     lists.args(*args),
                     lists.largs(*largs),
                     lists.names(*binds),
-                    CallKind::Plain,
+                    kind,
                 )?;
                 Ok((r, ty))
             }

@@ -13,15 +13,16 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
     {
         return Err("typed token signatures currently require free resource steps".into());
     }
-    let functions = program
-        .fns
+    let ordinary = program.fns.iter().map(|f| (f, false));
+    let generic = program
+        .generics
+        .functions
         .iter()
-        .chain(program.generics.functions.iter().map(|f| &f.definition));
+        .map(|f| (&f.definition, true));
     let mut graph = FxMap::default();
-    for f in functions {
+    for (f, generic) in ordinary.chain(generic) {
         if let Some(signature) = &f.token_contract
-            && (!f.resource_step
-                || f.body.is_none()
+            && (f.body.is_none()
                 || f.trusted.is_some()
                 || !program.generics.traits.iter().any(|t| t.resource)
                 || !f.needs.is_empty()
@@ -38,6 +39,19 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
             return Err(format!("{}: invalid typed token signature", f.name));
         }
         if !f.resource_step {
+            if let Some(contract) = &f.token_contract
+                && (f.name == "main"
+                    || generic
+                    || f.linkage != Linkage::Internal
+                    || f.ret_mode != Mode::Val
+                    || f.intrinsic.is_some()
+                    || f.typed_postcondition.is_some()
+                    || !contract.results.is_empty()
+                    || program.is_enter(&f.name)
+                    || program.is_exit(&f.name))
+            {
+                return Err(format!("{}: unsupported runtime token signature", f.name));
+            }
             continue;
         }
         if !f.params.is_empty()
@@ -82,6 +96,7 @@ fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()
                 dependencies.push(name);
             }
             crate::TokenStep::CallInstance(..)
+            | crate::TokenStep::RuntimeCall(..)
             | crate::TokenStep::Snapshot(..)
             | crate::TokenStep::CaptureSnapshot(..) => return Err(()),
             _ => {}

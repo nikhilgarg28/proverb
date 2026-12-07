@@ -837,3 +837,24 @@ Lean makes the forged loop certificate accept.
 
 Arbitrary resource-local values shared with runtime proof code and
 token transfer through runtime signatures and fields remain open.
+
+### 2026-12-07, owned token transfer at ordinary Core calls
+
+A Core call can pass runtime arguments and transfer an owned primitive
+token to a checked internal function. Its return can carry runtime data
+and a token. The ledger checks logical arguments and the exact carrier,
+location and contribution of each token. The ordinary place checker
+checks the runtime arguments and assignment. Erasure keeps the call
+and drops the logical arguments and token transfer.
+
+The Core fixture returns 42 on C, Cranelift and LLVM with development
+dictionary lowering and release specialization. Its runtime IR matches
+the same call written without ghost operations. Rust and Lean reject a
+different location, a reused token, an incompatible runtime argument
+and calls that try to bypass the contract. Weakening the location check
+in Lean makes the wrong-location fixture accept.
+
+This slice covers value-returning internal free functions with concrete
+Core signatures. Source translation, generic runtime targets, logical
+results and composition with typed runtime certificates remain open,
+along with general permission fields and the lifetime migration.

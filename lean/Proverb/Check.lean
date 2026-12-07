@@ -445,7 +445,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       let some d := env.prog.fn? f | err s!"unknown function {f}"
       if !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
           && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone
-          && !d.resourceStep) then
+          && !d.resourceStep && d.tokenContract.isNone) then
         err s!"the address of {f}: a function pointer is taken only of a function with no contract and no logical parameter" else
       if env.prog.isEnter f || env.prog.isExit f then err s!"the address of {f}, a function of Scope" else
       let ty := if d.linkage == .internal
@@ -455,7 +455,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
   | .fnInstance target => do
       let call ← Generics.resolveCall env.prog env.genericScope target
       let d := call.signature
-      if call.logical || d.resourceStep || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
+      if call.logical || d.resourceStep || d.tokenContract.isSome || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
           && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
         err "a generic function pointer requires an ordinary function with no contract"
       if env.prog.isEnter call.implementation || env.prog.isExit call.implementation then
@@ -588,7 +588,7 @@ def Term.hasFinal : Term → Bool
 /-- How a call is made: by a call statement, as the head of a hold, or by
 `enter`. -/
 inductive CallKind where
-  | plain | accessor | enter | resourceStep
+  | plain | accessor | enter | resourceStep | typedRuntime
   deriving BEq
 
 /-- core.check.call. Returns the result's term and type, and for an
@@ -615,7 +615,8 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     err "call requires a checked typed requirement certificate"
   if d.resourceStep != (kind == .resourceStep) then
     err "an erased resource step must call a resource-step declaration"
-  if d.tokenContract.isSome then err "a typed token signature needs typed call arguments"
+  unless d.tokenContract.isSome == (kind == .typedRuntime) do
+    err "a typed token signature needs typed call arguments"
   let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
   let d := Generics.substFn [] ((scopedLogical s).filter fun (name,_) => !bound.contains name) d
   if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
@@ -1125,6 +1126,33 @@ private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
     else g
   pure (some {s2 with holds := hs}, a1)
 
+private def checkAssign (env : Env) (s : Sym) (p : Place)
+    (rhs : Unit → Chk (Term × Ty × Sym × Aux)) : Chk (Option Sym × Aux) := do
+  let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+  if ty.isPerm then err "a permission place is not assigned; use put" else
+  if env.modeOf s p.root == some .shr then err s!"assignment to a place held by &" else
+  holdCheck s p false
+  match ← ownFC env.prog s p with
+  | .moved => do
+      let (t, rty, s1, a1) ← rhs ()
+      -- a local declared with type `_` takes the type of its first value;
+      -- this is how a value whose type mentions a fresh key gets a local
+      let infer := ty == .named "_" && p == .loc p.root
+      let s1 := if infer then
+        { s1 with G := s1.G.map fun (y, t0, c) => if y == p.root then (y, rty, c) else (y, t0, c) }
+        else s1
+      if !infer && rty != ty then err s!"assignment to {repr p}: wrong type" else
+      -- the target is checked again: the right side may not have filled it
+      match ← readFC env.prog s1 p with
+      | .moved => do
+          let s2 ← setFC env.prog s1 p (.whole t)
+          let s2 := match p with
+            | .loc x => { s2 with consumed := s2.consumed.filter (· != x) }
+            | _ => s2
+          pure (some s2, a1)
+      | _ => err s!"assignment to {repr p}: the place is not moved-out"
+  | _ => err s!"assignment to {repr p}: the place is not moved-out"
+
 mutual
 
 /-- `D; J; G; L |- s`. The result is the state after `s`, or `none` when no
@@ -1147,31 +1175,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let s1 ← declareLocal s x t (.flat .moved)
       let linear := (Generics.structInfo env.prog t).map (·.linear) |>.getD false
       pure (some { s1 with consumed := if linear then s1.consumed ++ [x] else s1.consumed }, a)
-  | .assign p r, s, a => do
-      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
-      if ty.isPerm then err "a permission place is not assigned; use put" else
-      if env.modeOf s p.root == some .shr then err s!"assignment to a place held by &" else
-      holdCheck s p false
-      match ← ownFC env.prog s p with
-      | .moved => do
-          let (t, rty, s1, a1) ← evalR env s a r
-          -- a local declared with type `_` takes the type of its first value;
-          -- this is how a value whose type mentions a fresh key gets a local
-          let infer := ty == .named "_" && p == .loc p.root
-          let s1 := if infer then
-            { s1 with G := s1.G.map fun (y, t0, c) => if y == p.root then (y, rty, c) else (y, t0, c) }
-            else s1
-          if !infer && rty != ty then err s!"assignment to {repr p}: wrong type" else
-          -- the target is checked again: the right side may not have filled it
-          match ← readFC env.prog s1 p with
-          | .moved => do
-              let s2 ← setFC env.prog s1 p (.whole t)
-              let s2 := match p with
-                | .loc x => { s2 with consumed := s2.consumed.filter (· != x) }
-                | _ => s2
-              pure (some s2, a1)
-          | _ => err s!"assignment to {repr p}: the place is not moved-out"
-      | _ => err s!"assignment to {repr p}: the place is not moved-out"
+  | .assign p r, s, a => checkAssign env s p (fun _ => evalR env s a r)
   | .step g largs binds, s, a => do
       let (_, _, s1, a1, _) ← checkCall env s a g [] largs binds .resourceStep
       pure (some s1, a1)
@@ -1187,9 +1191,16 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       unless actual == ty do err "token snapshot type does not match its place"
       pure (some s, a)
   | .tokenStep (.return_ ..), s, a => do
-      if env.fn.tokenContract.isNone then err "typed token return needs a typed token signature"
+      unless env.fn.resourceStep && env.fn.tokenContract.isSome do
+        err "a logical token return belongs to an erased resource step"
       checkReturn env s .unit []
       pure (none, a)
+  | .tokenStep (.runtimeCall p name args _ _ _), s, a => do
+      if env.fn.resourceStep || env.fn.typedPostcondition.isSome then
+        err "this body needs an ordinary token-call context"
+      checkAssign env s p fun _ => do
+        let (value,ty,next,a,_) ← checkCall env s a name args [] [] .typedRuntime
+        return (value,ty,next,a)
   | .tokenStep _, s, a => pure (some s, a)
   | .take k p, s, a => do
       holdCheck s p false
@@ -1679,7 +1690,7 @@ private def resourceCallees : Stmt → Option (List String)
   | .tokenStep (.call name ..) => some [name]
   | .tokenStep (.callInstance (.function name _ []) ..) => some [name]
   | .tokenStep (.callInstance ..) => none
-  | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..) => none
+  | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..) | .tokenStep (.runtimeCall ..) => none
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]
@@ -1692,12 +1703,17 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
     if let some signature := f.tokenContract then
       unless (fns.filter (·.name == f.name)).length == 1 do
         err "typed resource call needs a unique free function"
-      unless f.resourceStep && f.body.isSome && f.trusted.isNone &&
+      unless f.body.isSome && f.trusted.isNone &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams.isEmpty && f.lresults.isEmpty &&
           signature.needs.all (·.mode != .mut) &&
           !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
         err s!"{f.name}: invalid typed token signature"
+      unless f.resourceStep || (f.name != "main" && (prog.fns.any (·.name == f.name)) &&
+          f.linkage == .internal && f.retMode == .val &&
+          f.intrinsic.isNone && f.typedPostcondition.isNone && signature.results.isEmpty &&
+          !prog.isEnter f.name && !prog.isExit f.name) do
+        err s!"{f.name}: unsupported runtime token signature"
   if (prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
       (·.definition.tokenContract.isSome) then
     err "typed token signatures currently require free resource steps"

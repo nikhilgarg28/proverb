@@ -84,10 +84,12 @@ struct Context<'a, 'e> {
     program: &'a Program,
     env: &'e mut CheckedLogicEnv,
     scope: &'e Scope,
-    contracts: &'e FxMap<&'a str, &'a TokenContract>,
+    contracts: &'e FxMap<&'a str, &'a FnDecl>,
     templates: &'e FxMap<&'a str, &'a GenericFnDecl>,
     contract: Option<&'a TokenContract>,
     certified: bool,
+    resource_step: bool,
+    runtime_calls: bool,
 }
 
 impl Context<'_, '_> {
@@ -703,6 +705,9 @@ impl<'a> State<'a> {
             .templates
             .get(name.as_str())
             .ok_or("typed resource call needs a typed token signature")?;
+        if !template.definition.resource_step {
+            return Err("an erased call needs an erased declaration".into());
+        }
         let contract = template
             .definition
             .token_contract
@@ -957,13 +962,24 @@ impl<'a> State<'a> {
                 self.check_export(cx, &domains, &conclusion, step)?;
                 self.domains.push(conclusion);
             }
-            TokenStep::Call(name, arguments, tokens, results) => {
-                let contract = cx
+            TokenStep::Call(name, arguments, tokens, results)
+            | TokenStep::RuntimeCall(_, name, _, arguments, tokens, results) => {
+                let runtime = matches!(step, TokenStep::RuntimeCall(..));
+                if runtime && !cx.runtime_calls {
+                    return Err("this body needs an ordinary token-call context".into());
+                }
+                let declaration = cx
                     .contracts
                     .get(name.as_str())
                     .ok_or("typed resource call needs a typed token signature")?;
+                if declaration.resource_step == runtime {
+                    return Err("a typed call must match the callee's execution kind".into());
+                }
                 let callee = CallContract {
-                    contract,
+                    contract: declaration
+                        .token_contract
+                        .as_ref()
+                        .expect("indexed contracts"),
                     witness_arguments: &[],
                     substitution: None,
                 };
@@ -1007,6 +1023,11 @@ impl<'a> State<'a> {
         match statement {
             Stmt::TokenStep(step) => {
                 if let TokenStep::Return(values, names) = step.as_ref() {
+                    if !cx.resource_step {
+                        return Err(
+                            "a logical token return belongs to an erased resource step".into()
+                        );
+                    }
                     let signature = cx
                         .contract
                         .ok_or("typed token return needs a typed token signature")?;
@@ -1092,11 +1113,8 @@ pub(crate) fn check_selected(
     let contracts: FxMap<_, _> = program
         .fns
         .iter()
-        .filter_map(|f| {
-            f.token_contract
-                .as_ref()
-                .map(|signature| (f.name.as_str(), signature))
-        })
+        .filter(|f| f.token_contract.is_some())
+        .map(|f| (f.name.as_str(), f))
         .collect();
     let templates: FxMap<_, _> = program
         .generics
@@ -1138,6 +1156,8 @@ pub(crate) fn check_selected(
             contracts: &contracts,
             templates: &templates,
             contract,
+            resource_step: decl.resource_step,
+            runtime_calls: !decl.resource_step && decl.typed_postcondition.is_none(),
             certified: contract.is_none()
                 && decl.typed_postcondition.is_some()
                 && decl.trusted.is_none()
