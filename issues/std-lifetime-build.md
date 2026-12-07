@@ -1685,3 +1685,25 @@ Five matched elaboration workloads changed by -0.026% to +0.012%
 in instructions against `2a91152a`. The newly supported fixture
 uses 1.65 billion elaboration instructions. The base reports one
 diagnostic before elaborating that path.
+
+### 2026-12-07, primitive token contracts on erased helpers
+
+Erased resource helpers can use the same exact primitive Token input and
+output rules as ordinary runtime functions. A caller can bind an erased
+helper's result with `let _ # token` or leave it unnamed for another call.
+An erased helper with no ordinary result can return its matching owned
+token through `gives`. A borrow cannot satisfy that slot. Both model
+and compiler reject returning the argument already consumed by a call.
+
+The source fixture crosses two generic erased calls, then uses the
+forwarded permission in a runtime call. Both widths check and Lean
+independently executes their emitted Core. The fixture returns 42 on C,
+Cranelift and LLVM in dev and release on the 64-bit host. Removing
+the erased forwarding call leaves byte-identical backend text in all
+six combinations. Lean passed 1,272 fixed cases, 20,000 random programs
+and the generated suites. The Core comparison found no disagreements.
+Removing Lean's call consumption makes the rejected case pass.
+
+Six matched elaboration sources changed by -0.062% to -0.013% in
+instruction count against `f8aec193`. The newly supported fixture uses
+1.37 billion instructions. The base reports two diagnostics instead.
