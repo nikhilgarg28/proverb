@@ -1,0 +1,14 @@
+{
+  "question": "May a newtype around a trait value implement the bound by destructuring?",
+  "spec": [
+    "gen.any.no-impl"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nstruct Shows(AnyShow);\nimpl Show for Shows {\n    fn show(&self) -> u32 { let Shows(Any(b)) = self; b.show() }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  }
+}

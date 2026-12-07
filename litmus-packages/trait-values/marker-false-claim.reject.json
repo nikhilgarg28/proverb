@@ -1,0 +1,15 @@
+{
+  "question": "Is `LayoutIndependent` rejected on a type that stores its parameter inline?",
+  "spec": [
+    "gen.any.layout.marker"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[derive(LayoutIndependent(T))]\nstruct Inline<T> { x: T }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Inline` stores `T` inline"
+  }
+}

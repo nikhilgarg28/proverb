@@ -1,14 +1,14 @@
 {
-  "question": "May a value whose type mentions a `using` key be packed when the trait value type mentions that key through its bound?",
+  "question": "May a value whose type mentions a `using` key be wrapped when the trait value type mentions that key through its bound?",
   "spec": [
-    "gen.dyn.pack.keys"
+    "gen.any.keys"
   ],
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\n\nfn ok(x: &u32) {\n    using (k, r) = x.lend();\n    let d: dyn<S: Handler<Needs = Alive(k)>> Box<S> = pack!(Box::new(Peek { r }));\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\n\nfn ok(x: &u32) {\n    using (k, r) = x.lend();\n    let d: Any<|S: Handler<Needs = Alive(k)>| Box<S>> = Any(Box::new(Peek { r }));\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }
