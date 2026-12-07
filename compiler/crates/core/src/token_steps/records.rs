@@ -8,6 +8,8 @@ const UNCONSUMED: &str =
 struct Field<'a> {
     declared: &'a TokenType,
     held: Option<Owned<'a>>,
+    loans: usize,
+    exclusively_borrowed: bool,
 }
 
 pub(super) struct Record<'a> {
@@ -22,6 +24,8 @@ pub(super) struct Record<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Loan<'a> {
     record: &'a str,
+    field: usize,
+    mode: Mode,
     pub(super) region: usize,
 }
 
@@ -47,7 +51,7 @@ impl<'a> Record<'a> {
 
     fn require_unborrowed(&self) -> Result<()> {
         if self.loans != 0 {
-            return Err("cannot change a token record with an active shared loan".into());
+            return Err("cannot change a token record with an active field loan".into());
         }
         Ok(())
     }
@@ -58,9 +62,7 @@ impl<'a> State<'a> {
     // Rollback restores only releases of inherited loans.
     pub(super) fn require_released(&self, region: usize) -> Result<()> {
         if self.record_loans.values().any(|loan| loan.region >= region) {
-            return Err(
-                "shared token record loan must end before leaving its control-flow region".into(),
-            );
+            return Err("token record loan must end before leaving its control-flow region".into());
         }
         Ok(())
     }
@@ -79,19 +81,27 @@ impl<'a> State<'a> {
     }
 
     pub(super) fn restore_record_loan(&mut self, name: &'a str, loan: Loan<'a>) {
-        self.records
+        let record = self
+            .records
             .get_mut(loan.record)
-            .expect("a loan's record is live")
-            .loans += 1;
+            .expect("a loan's record is live");
+        let field = &mut record.fields[loan.field].1;
+        field.loans += 1;
+        field.exclusively_borrowed = loan.mode == Mode::Mut;
+        record.loans += 1;
         self.record_loans.insert(name, loan);
     }
 
     pub(super) fn remove_record_loan(&mut self, name: &str) -> Option<Loan<'a>> {
         let loan = self.record_loans.remove(name)?;
-        self.records
+        let record = self
+            .records
             .get_mut(loan.record)
-            .expect("a loan's record is live")
-            .loans -= 1;
+            .expect("a loan's record is live");
+        let field = &mut record.fields[loan.field].1;
+        field.loans -= 1;
+        field.exclusively_borrowed = false;
+        record.loans -= 1;
         Some(loan)
     }
 
@@ -181,6 +191,8 @@ impl<'a> State<'a> {
                                 Field {
                                     declared: ty,
                                     held: None,
+                                    loans: 0,
+                                    exclusively_borrowed: false,
                                 },
                             )
                         })
@@ -300,7 +312,13 @@ impl<'a> State<'a> {
                     self.changes.push(Change::Record(destination));
                 }
             }
-            TokenRecordStep::Borrow(name, field, destination) => {
+            TokenRecordStep::Borrow(name, label, destination)
+            | TokenRecordStep::BorrowMut(name, label, destination) => {
+                let mode = if matches!(operation, TokenRecordStep::BorrowMut(..)) {
+                    Mode::Mut
+                } else {
+                    Mode::Shr
+                };
                 let record = self
                     .records
                     .get(name.as_str())
@@ -308,18 +326,24 @@ impl<'a> State<'a> {
                 if !record.packed {
                     return Err("borrow needs a packed token record".into());
                 }
-                let held = record.fields[record.field(field)?]
-                    .1
+                let field = record.field(label)?;
+                let storage = &record.fields[field].1;
+                if storage.exclusively_borrowed || (mode == Mode::Mut && storage.loans != 0) {
+                    return Err("token field already has an overlapping loan".into());
+                }
+                let held = storage
                     .held
                     .as_ref()
                     .ok_or("borrow needs an occupied token field")?;
                 let ty = self.type_in(held)?;
                 self.declare(destination)?;
-                self.bind(destination, ty, Mode::Shr);
+                self.bind(destination, ty, mode);
                 self.restore_record_loan(
                     destination,
                     Loan {
                         record: name,
+                        field,
+                        mode,
                         region: self.region,
                     },
                 );

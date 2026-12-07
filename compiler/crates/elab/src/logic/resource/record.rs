@@ -35,9 +35,15 @@ impl Records {
     }
 
     pub fn alias(&mut self, source: u32, destination: u32, at: Node<'_>) -> Result<()> {
-        let (root, _) = self
+        let (root, record) = self
             .read(source)
             .ok_or_else(|| unsupported(at, "this token record alias"))?;
+        if record.mode == Mode::Mut {
+            return Err(unsupported(
+                at,
+                "a named alias of an exclusively borrowed permission record",
+            ));
+        }
         self.aliases.insert(destination, root);
         Ok(())
     }
@@ -94,23 +100,27 @@ pub(super) struct Parameter {
 #[derive(Default)]
 pub(super) struct Loans {
     steps: Vec<Stmt>,
-    bindings: BTreeMap<(u32, String), String>,
+    bindings: BTreeMap<(u32, String, bool), String>,
 }
 
 impl Loans {
-    fn token(&mut self, binding: u32, field: &str, mode: Mode, site: u32) -> String {
-        if mode == Mode::Shr {
+    fn token(&mut self, binding: u32, field: &str, held: Mode, mode: Mode, site: u32) -> String {
+        if held != Mode::Val {
             return token_name(binding, field);
         }
+        let exclusive = mode == Mode::Mut;
         self.bindings
-            .entry((binding, field.to_owned()))
+            .entry((binding, field.to_owned(), exclusive))
             .or_insert_with(|| {
-                let token = format!("$token record loan {site} {binding} {field}");
-                self.steps.push(operation(TokenRecordStep::Borrow(
-                    name(binding),
-                    field.to_owned(),
-                    token.clone(),
-                )));
+                let loan = if exclusive { "exclusive loan" } else { "loan" };
+                let token = format!("$token record {loan} {site} {binding} {field}");
+                let step = match mode {
+                    Mode::Mut => {
+                        TokenRecordStep::BorrowMut(name(binding), field.to_owned(), token.clone())
+                    }
+                    _ => TokenRecordStep::Borrow(name(binding), field.to_owned(), token.clone()),
+                };
+                self.steps.push(operation(step));
                 token
             })
             .clone()
@@ -136,9 +146,9 @@ impl Loans {
         expression: Node<'_>,
         records: &Records,
         tokens: &mut Bindings,
-    ) {
+    ) -> Result<()> {
         if records.locals.is_empty() {
-            return;
+            return Ok(());
         }
         let call = if expression.kind() == K::WithPerms {
             expression.child(K::CallExpr)
@@ -162,7 +172,7 @@ impl Loans {
                     .filter_map(|entry| entry.children().find(|part| !part.is_token())),
             )
         {
-            if arg.kind() != K::RefExpr || arg.child(K::Mut).is_some() {
+            if arg.kind() != K::RefExpr {
                 continue;
             }
             let Some(field) = arg.children().find(|n| n.kind() == K::FieldExpr) else {
@@ -171,7 +181,20 @@ impl Loans {
             let Some((binding, record, label, ty)) = projected_field(cx, field, records) else {
                 continue;
             };
-            let name = self.token(binding, label, record.mode, expression.index());
+            let mode = if arg.child(K::Mut).is_some() {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            if mode == Mode::Mut
+                && !field
+                    .child(K::PathExpr)
+                    .and_then(|base| local_binding(cx, base).ok())
+                    .is_some_and(|source| mutable_token_place(cx, source))
+            {
+                return Err(immutable_token_place(field));
+            }
+            let name = self.token(binding, label, record.mode, mode, expression.index());
             tokens.field_arguments.insert(
                 field.index(),
                 BoundToken {
@@ -181,6 +204,7 @@ impl Loans {
                 },
             );
         }
+        Ok(())
     }
 }
 
@@ -214,6 +238,12 @@ pub(super) fn field_alias(
     destination: u32,
 ) -> Result<(BoundToken, Option<Stmt>)> {
     if let Some((root, record, label, ty)) = projected_field(cx, source, records) {
+        if record.mode == Mode::Mut {
+            return Err(unsupported(
+                source,
+                "a named field alias of an exclusively borrowed permission record",
+            ));
+        }
         let (token, start) = if record.mode == Mode::Shr {
             (token_name(root, label), None)
         } else {
@@ -789,10 +819,19 @@ impl LocalRecord {
     }
 
     pub fn require_owned(&self, at: Node<'_>) -> Result<()> {
-        if self.mode == Mode::Shr {
-            return Err(shared_record_move(at));
+        match self.mode {
+            Mode::Val => Ok(()),
+            Mode::Shr => Err(shared_record_move(at)),
+            Mode::Mut => Err(Box::new(
+                Diagnostic::new(
+                    proverb_types::codes::WRONG_MODE,
+                    "cannot move an exclusively borrowed token record",
+                    at.span(),
+                    "this record is held by `&mut`",
+                )
+                .help("reborrow the record or move it from its owner"),
+            )),
         }
-        Ok(())
     }
 
     pub fn types(&self, depth: usize) -> impl Iterator<Item = (&str, TokenType)> {
@@ -865,11 +904,13 @@ impl LocalRecord {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn borrow(
         &self,
         source: u32,
         site: u32,
         depth: usize,
+        mode: Mode,
         loans: &mut Loans,
         logical: &mut Vec<Term>,
         tokens: &mut Vec<LArg>,
@@ -880,7 +921,12 @@ impl LocalRecord {
                     logical.push(traits::shifted(value, (depth - self.depth) as u32, 0))
                 }
                 Field::Token(_) => {
-                    tokens.push(LArg::Shr(loans.token(source, label, self.mode, site)))
+                    let loan = loans.token(source, label, self.mode, mode, site);
+                    tokens.push(if mode == Mode::Mut {
+                        LArg::Mut(loan)
+                    } else {
+                        LArg::Shr(loan)
+                    });
                 }
             }
         }

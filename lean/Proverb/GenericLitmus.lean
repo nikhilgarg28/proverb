@@ -2497,6 +2497,42 @@ private def tokenRecordProgram (which : TokenRecordCase) : Program := Id.run do
     body := some body }
   return {base with fns := [main]}
 
+private def exclusiveRecordFieldCases : List Test := Id.run do
+  let base := tokenPairProgram .pair
+  let field (op : TokenRecordStep) := Stmt.tokenStep (.record op)
+  let first : TokenType := {carrier := .bool, location := .bound 1, contribution := tokenTrue}
+  let second := {first with location := .bound 0}
+  let create loc tok := Stmt.tokenStep (.create .bool tokenTrue (boolRefl tokenTrue) loc tok)
+  let setup := [create "first" "left", create "second" "right",
+    field (.declare "record" [("left",first),("right",second)]),
+    field (.put "record" "left" "left"), field (.put "record" "right" "right"),
+    field (.pack "record" [])]
+  let left := field (.borrowMut "record" "left" "exclusive left")
+  let right := field (.borrowMut "record" "right" "exclusive right")
+  let shared := field (.borrow "record" "left" "shared left")
+  let closeLeft := field (.release "exclusive left")
+  let closeShared := field (.release "shared left")
+  let test name accepted rest : Test :=
+    let body := blk (setup ++ rest ++ [.ret (.nat 42) []])
+    let main : FnDecl := {name := "main", ret := u32, body := some body}
+    { name, rule := "values.alias.exclusive", accept := accepted,
+      run := if accepted then some (.returned "42") else none,
+      prog := {base with fns := [main]} }
+  return [
+    test "disjoint token record fields retain their permissions through exclusive loans" true
+      [left, right, closeLeft, shared, closeShared,
+        field (.release "exclusive right"), field (.unpack "record"),
+        field (.take "record" "left" "returned"), .tokenStep (.validate "returned" "valid")],
+    test "a shared field loan prevents an exclusive loan of the same token" false
+      [shared,left,closeLeft,closeShared],
+    test "an exclusive field loan prevents a shared loan of the same token" false
+      [left,shared,closeShared,closeLeft],
+    test "two exclusive loans cannot overlap the same token field" false
+      [left,field (.borrowMut "record" "left" "overlapping"),field (.release "overlapping"),closeLeft],
+    test "a packed token record cannot open before its exclusive field loan ends" false
+      [left,field (.unpack "record"),closeLeft],
+    test "an exclusive token record field loan cannot escape" false [left]]
+
 private def tokenRecordCases : List Test :=
   let test which name : Test := let accepted := which == .correct || which == .localArms || which == .moved; {
     name, prog := tokenRecordProgram which,
@@ -3151,7 +3187,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

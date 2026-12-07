@@ -173,6 +173,7 @@ private def tokenRecord : TokenRecordStep → String
   | .unpack name => con "Unpack" [jstr name]
   | .move source destination => con "Move" [jstr source, jstr destination]
   | .borrow name field destination => con "Borrow" [jstr name, jstr field, jstr destination]
+  | .borrowMut name field destination => con "BorrowMut" [jstr name, jstr field, jstr destination]
   | .release loan => con "Release" [jstr loan]
 
 mutual

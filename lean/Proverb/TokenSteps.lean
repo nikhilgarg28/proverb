@@ -28,6 +28,8 @@ private structure Record where
 
 private structure RecordLoan where
   record : String
+  field : String
+  mode : Mode
   region : Nat
 
 private structure State where
@@ -153,11 +155,11 @@ private def updateRecord (s : State) (name : String) (record : Record) : State :
 
 private def requireUnborrowed (s : State) (name : String) : Except String Unit := do
   if s.loans.any (fun (_, loan) => loan.record == name) then
-    throw "cannot change a token record with an active shared loan"
+    throw "cannot change a token record with an active field loan"
 
 private def requireReleased (s : State) (region : Nat) : Except String Unit := do
   if s.loans.any (fun (_, loan) => loan.region >= region) then
-    throw "shared token record loan must end before leaving its control-flow region"
+    throw "token record loan must end before leaving its control-flow region"
 
 private def Record.ownsLinearValue (record : Record) : Bool :=
   record.linear && (record.packed || record.fields.any (fun (_, field) => field.held.isSome))
@@ -177,6 +179,19 @@ private def declareRecord (env : Lean.Environment) (p : Program) (scope : Generi
   let fields := fields.map fun (field,ty) => (field, {declared := ty : Field})
   return {s with records :=
     (name, {fields, depth := s.domains.length, region := s.region, linear}) :: s.records}
+
+private def borrowField (s : State) (name fieldName destination : String) (mode : Mode) :
+    Except String State := do
+  let some record := s.records.lookup name | throw "unknown token record"
+  unless record.packed do throw "borrow needs a packed token record"
+  let some field := record.fields.lookup fieldName | throw "unknown token field"
+  let some held := field.held | throw "borrow needs an occupied token field"
+  if s.loans.any (fun (_, loan) => loan.record == name && loan.field == fieldName &&
+      (mode == .mut || loan.mode == .mut)) then
+    throw "token field already has an overlapping loan"
+  let s ← declare s [destination]
+  let s := bindToken s destination (typeIn s held) mode
+  return {s with loans := (destination, {record := name, field := fieldName, mode, region := s.region}) :: s.loans}
 
 private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) : TokenRecordStep → Except String State
@@ -227,14 +242,8 @@ private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.
     requireUnborrowed s source
     let s ← declare s [destination]
     return {s with records := (destination, record) :: s.records.filter (·.1 != source)}
-  | .borrow name fieldName destination => do
-    let some record := s.records.lookup name | throw "unknown token record"
-    unless record.packed do throw "borrow needs a packed token record"
-    let some field := record.fields.lookup fieldName | throw "unknown token field"
-    let some held := field.held | throw "borrow needs an occupied token field"
-    let s ← declare s [destination]
-    let s := bindToken s destination (typeIn s held) .shr
-    return {s with loans := (destination, {record := name, region := s.region}) :: s.loans}
+  | .borrow name fieldName destination => borrowField s name fieldName destination .shr
+  | .borrowMut name fieldName destination => borrowField s name fieldName destination .mut
   | .release name => do
     unless (s.loans.lookup name).isSome do throw "release needs a live token record loan"
     unless (s.tokens.lookup name).isSome do throw "release needs a live token record loan"
