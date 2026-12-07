@@ -1449,6 +1449,17 @@ pub(crate) fn collect_with_cache(
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
+    // Classify after merging the signature shards. The logical record may
+    // be declared in a different file from the helper which borrows it.
+    let has_token_record = |ty| {
+        matches!(sigs.interner.global_kind(ty), Kind::Adt(item, _)
+            if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
+                matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Token, _)))))
+    };
+    for f in sigs.fns.iter_mut().filter(|f| f.logic && !f.resource_step) {
+        f.resource_step =
+            has_token_record(f.ret) || f.params.iter().any(|p| has_token_record(p.ty));
+    }
     (sigs, reuse)
 }
 

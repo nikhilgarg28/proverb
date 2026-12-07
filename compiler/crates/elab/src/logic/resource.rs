@@ -374,8 +374,7 @@ pub(crate) fn has_token_signature(
     if token(checked, f.ret) || f.params.iter().any(|p| token(checked, p.ty)) {
         return true;
     }
-    if !f.resource_step
-        && !names.token_records.is_empty()
+    if !names.token_records.is_empty()
         && (record_item(checked, names, f.ret).is_some()
             || f.params
                 .iter()
@@ -937,8 +936,6 @@ enum Destination<'a> {
         pattern: Option<Node<'a>>,
         place: Place,
         arguments: Vec<Arg>,
-        records: &'a mut record::Records,
-        loans: &'a mut record::Loans,
         tail: Option<u32>,
     },
 }
@@ -1056,6 +1053,13 @@ struct Calls<'a> {
 struct ProofInputs<'a> {
     requested: &'a BTreeSet<u32>,
     captures: &'a BTreeMap<usize, String>,
+}
+
+struct SourceCall<'a> {
+    destination: Destination<'a>,
+    contract_binds: Option<Node<'a>>,
+    proof_inputs: Option<&'a ProofInputs<'a>>,
+    record_ports: Option<(&'a mut record::Records, &'a mut record::Loans)>,
 }
 
 fn implicit_token_call(cx: &Context<'_>, calls: &Calls<'_>, node: Node<'_>) -> bool {
@@ -1195,10 +1199,17 @@ fn call(
     cx: &mut Context<'_>,
     expression: Node<'_>,
     bound: &mut Bindings,
-    mut destination: Destination<'_>,
-    contract_binds: Option<Node<'_>>,
-    inputs: Option<&ProofInputs<'_>>,
+    source: SourceCall<'_>,
 ) -> Result<ResourceCall> {
+    let SourceCall {
+        destination,
+        contract_binds,
+        proof_inputs: inputs,
+        mut record_ports,
+    } = source;
+    if let Some((records, loans)) = &mut record_ports {
+        loans.arguments(cx, expression, records, bound);
+    }
     let named = expression.child(K::NamedPerms);
     let (call, positional) = if expression.kind() == K::WithPerms {
         let call = children(expression)
@@ -1224,7 +1235,9 @@ fn call(
         if !positional.is_empty() || named.is_some() {
             return Err(cx.mismatch(expression));
         }
-        return primitive.lower(calls, cx, call, body, target, bound, destination, inputs);
+        let result = primitive.lower(calls, cx, call, body, target, bound, destination, inputs);
+        bound.field_arguments.clear();
+        return result;
     }
     let header = calls
         .headers
@@ -1397,7 +1410,7 @@ fn call(
     for (value, p) in arguments.iter().copied().zip(&callee.params) {
         if token(cx.checked, p.ty) {
             tokens.push(supply(cx, value, mode(p.mode))?);
-        } else if !callee.resource_step && record_item(cx.checked, cx.names, p.ty).is_some() {
+        } else if record_item(cx.checked, cx.names, p.ty).is_some() {
             // Token record ports are supplied from their fields below.
         } else if callee.resource_step || !runtime_parameter(cx.resolved, cx.checked, callee, p.ty)
         {
@@ -1446,7 +1459,7 @@ fn call(
         .zip(declared_needs)
         .map(|(value, param)| value.map(|value| supply(cx, value, param.mode)).transpose())
         .collect::<Result<Vec<_>>>()?;
-    if let Destination::Runtime { records, loans, .. } = &mut destination {
+    if let Some((records, loans)) = &mut record_ports {
         for parameter in &header.record_parameters {
             let value = arguments[parameter.position];
             let place = if value.kind() == K::RefExpr {
@@ -1578,18 +1591,15 @@ fn call(
             result_types,
             logical_count,
         )?;
-        let Destination::Runtime {
-            pattern,
-            tail,
-            records,
-            ..
-        } = &mut destination
-        else {
+        let Destination::Runtime { pattern, tail, .. } = &destination else {
             return Err(unsupported(
                 call,
                 "a token record result without an owned local binding",
             ));
         };
+        let (records, _) = record_ports
+            .as_mut()
+            .expect("a runtime record result has storage");
         let binding = match (*pattern, *tail) {
             (Some(pattern), _) => {
                 let slot = if pattern.kind() == K::TuplePat {
@@ -1716,6 +1726,7 @@ fn call(
         transfer.steps.extend(result_record.into_iter().flatten());
         Stmt::Block(transfer.steps)
     };
+    bound.field_arguments.clear();
     Ok(ResourceCall {
         statement,
         logical: logical_results,
@@ -1885,7 +1896,13 @@ fn header(
                 annotation
             };
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
-        } else if runtime.is_some() && record_item(cx.checked, cx.names, p.ty).is_some() {
+        } else if record_item(cx.checked, cx.names, p.ty).is_some() {
+            if runtime.is_none() && mode(p.mode) != Mode::Shr {
+                return Err(unsupported(
+                    annotation,
+                    "a non-shared token record in an erased step",
+                ));
+            }
             // Record fields are added together after explicit logical inputs.
             pending_records.push((position, p, annotation));
         } else if runtime.is_some() && runtime_parameter(cx.resolved, cx.checked, f, p.ty) {
@@ -1999,7 +2016,10 @@ fn header(
         }
         let mut record_port = None;
         for (index, ((ty, binding), &ty_id)) in parameters.into_iter().zip(types).enumerate() {
-            if runtime.is_some() && record_item(cx.checked, cx.names, ty_id).is_some() {
+            if record_item(cx.checked, cx.names, ty_id).is_some() {
+                if runtime.is_none() {
+                    return Err(unsupported(ty, "a token record result of an erased step"));
+                }
                 if record_port.replace((index, ty_id, ty)).is_some() {
                     return Err(unsupported(ty, "an additional token record result"));
                 }
@@ -2125,7 +2145,7 @@ fn header(
     })
 }
 
-struct RuntimeStatement<'a> {
+struct StatementSite<'a> {
     kind: Option<&'a RuntimeTokenSite>,
     records: &'a mut record::Records,
     loans: &'a mut record::Loans,
@@ -2137,7 +2157,7 @@ fn statement(
     tokens: &mut Bindings,
     node: Node<'_>,
     inputs: Option<&ProofInputs<'_>>,
-    mut runtime: Option<RuntimeStatement<'_>>,
+    site: Option<StatementSite<'_>>,
 ) -> Result<Stmt> {
     let (expr, destination) = match node.kind() {
         K::ExprStmt => (one(node)?, Destination::Discard),
@@ -2161,39 +2181,32 @@ fn statement(
         }
         _ => return Err(unsupported(node, "this statement in a token helper")),
     };
-    if let Some(runtime) = &mut runtime {
-        runtime.loans.arguments(cx, expr, runtime.records, tokens);
-    }
-    let destination = match runtime {
-        Some(RuntimeStatement {
-            kind: Some(RuntimeTokenSite::Call(place, arguments)),
-            records,
-            loans,
-        }) => Destination::Runtime {
+    let destination = match site.as_ref().and_then(|site| site.kind) {
+        Some(RuntimeTokenSite::Call(place, arguments)) => Destination::Runtime {
             pattern: match destination {
                 Destination::Bind(pattern) => Some(pattern),
                 _ => None,
             },
             place: place.clone(),
             arguments: arguments.clone(),
-            records,
-            loans,
             tail: matches!(node.kind(), K::CallExpr | K::WithPerms).then(|| node.index()),
         },
-        Some(RuntimeStatement { kind: Some(_), .. }) => unreachable!("not a token call marker"),
-        _ => destination,
+        Some(_) => unreachable!("not a token call marker"),
+        None => destination,
     };
-    let called = call(
+    Ok(call(
         calls,
         cx,
         expr,
         tokens,
-        destination,
-        node.child(K::PermBinds),
-        inputs,
-    );
-    tokens.field_arguments.clear();
-    Ok(called?.statement)
+        SourceCall {
+            destination,
+            contract_binds: node.child(K::PermBinds),
+            proof_inputs: inputs,
+            record_ports: site.map(|site| (site.records, site.loans)),
+        },
+    )?
+    .statement)
 }
 
 fn transfer(
@@ -2395,26 +2408,46 @@ fn body(
         calls.track_token_types = true;
     }
     let mut steps = vec![];
+    let mut records = record::Records::default();
+    for parameter in &header.record_parameters {
+        records.insert(parameter.binding, parameter.layout.clone());
+    }
     for node in statements {
-        let statement = statement(cx, &calls, &mut bound, *node, None, None)?;
+        let mut loans = record::Loans::default();
+        let statement = statement(
+            cx,
+            &calls,
+            &mut bound,
+            *node,
+            None,
+            Some(StatementSite {
+                kind: None,
+                records: &mut records,
+                loans: &mut loans,
+            }),
+        )?;
         bound.track(&calls, None, &statement);
-        steps.push(statement);
+        loans.append(&mut steps, statement);
     }
     if header.outputs.is_empty() {
         if let Some(value) = tail
             && (value.kind() != K::TupleExpr || !children(value).is_empty())
         {
+            let mut loans = record::Loans::default();
             let result = call(
                 &calls,
                 cx,
                 value,
                 &mut bound,
-                Destination::Discard,
-                None,
-                None,
+                SourceCall {
+                    destination: Destination::Discard,
+                    contract_binds: None,
+                    proof_inputs: None,
+                    record_ports: Some((&mut records, &mut loans)),
+                },
             )?;
             bound.track(&calls, None, &result.statement);
-            steps.push(result.statement);
+            loans.append(&mut steps, result.statement);
         }
         let mut names = vec![];
         bound.append_contract_outputs(cx, tail.unwrap_or(body), header, entry, &[], &mut names)?;
@@ -2446,17 +2479,21 @@ fn body(
                 .is_some()
         });
     let (logical, mut tokens) = if resource_call {
+        let mut loans = record::Loans::default();
         let output = call(
             &calls,
             cx,
             value,
             &mut bound,
-            Destination::Return(&header.outputs),
-            None,
-            None,
+            SourceCall {
+                destination: Destination::Return(&header.outputs),
+                contract_binds: None,
+                proof_inputs: None,
+                record_ports: Some((&mut records, &mut loans)),
+            },
         )?;
         bound.track(&calls, None, &output.statement);
-        steps.push(output.statement);
+        loans.append(&mut steps, output.statement);
         (output.logical, output.tokens)
     } else {
         returned_values(cx, header, &bound, value, entry)?

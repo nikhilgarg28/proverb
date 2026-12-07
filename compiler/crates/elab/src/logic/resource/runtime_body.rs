@@ -667,7 +667,7 @@ impl Body<'_, '_> {
                             requested: &self.bridges.inputs,
                             captures: &self.captures,
                         }),
-                        Some(RuntimeStatement {
+                        Some(StatementSite {
                             kind: site.runtime.as_ref(),
                             records: &mut self.records,
                             loans: &mut loans,
