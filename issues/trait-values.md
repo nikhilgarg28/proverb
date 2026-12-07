@@ -177,7 +177,20 @@ proposes, and how should the choices it leaves open be settled?
 
     `Static` was left unclaimed. The rule is `gen.any.prebuilt`.
 
-13. **`Held` and `abandon`.** With an opaque `Held`, an arena that holds a linear trait value cannot be dissolved by its erased walk. The likely answer is that when the bound includes `Dissolve`, the dictionary carries it and `abandon` discharges through it. To be settled with the first Lean slice, which should also exercise logical binders. Blocks: nothing in the surface rules.
+13. **`Held` and `abandon`.** What is the `Held` of a trait value, so that an arena can release trait values by its erased walk (`mem.containers.release`)? The Lean spike ([spikes/any-lean](../spikes/any-lean/README.md), `Held.lean`) checked three rules. All three are sound: an accepted release never gets stuck and returns exactly the value's blocks.
+    - **(a) Opaque**, the current text of `gen.any.model`. The trait value's `Held` cannot be taken apart. This rejects even `Any<|S: Show| BoxIn<a, S>>`: the box's block is linear, so the `Held` is linear whatever `S` is. Yet every runtime value of that type releases cleanly. An arena holding trait values could never be destroyed.
+    - **(b) Through the dictionary when the bound includes `Dissolve<a>`.** This is what the issue first leaned to. It accepts `Any<|S: Job + ?Discard + Dissolve<a>| BoxIn<a, S>>`, but still rejects the `Show` case above. It accepts nothing that (c) rejects.
+    - **(c) Transparent.** `Held<Any<|S: B| Body>>` is the logical trait value `Any<|S: B| Held<Body>>`. Erased code takes it apart as a destructure, with a fresh `S` and the scope rules. The walk drops `Held<S>` when `S` is `Discard`, and dissolves it through the bound when the bound includes `Dissolve<a>`. Otherwise it rejects, which is required: `Any<|S: Job + ?Discard| BoxIn<a, S>>` has values that cannot be released.
+
+    **Recommendation: (c).**
+    - `gen.any.model` would keep snapshots and models opaque and make only `Held` transparent.
+    - A construction would give the fact `held(Any(e)) = Any(held(e))`.
+    - `gen.any.destructure.fresh` would say "not known to equal" instead of "distinct from". With that fact, a provable `S ≠ C` would be inconsistent. The runtime soundness proof (`Exist.lean`) already treats a destructured type as unknown, not as unequal.
+
+    Still open:
+    - The arena's static count (`outstanding === count(list)`) needs the count of a trait value. Under (c) it is computed from `Held`, but nothing in the model checks how user code states it.
+    - Logical binders are not modelled.
+    - Blocks: nothing in the surface rules.
 
 ## Log
 
@@ -255,3 +268,7 @@ Two reviewers read the rewrite.
   - The reviewers' acceptance cases were added: a direct upcast is accepted; a generic wrapper hiding a key and a generic helper wrapping a destructured type in `Pair` are both rejected.
 - **Decided by the owner:** `Prebuilt` is a class for closed types (decision 12). The frame-local exemption is recorded as a later extension in [frame-local-dictionaries](frame-local-dictionaries.md).
 - **Recorded as open:** `Held` and `abandon` (decision 13).
+
+### 2026-12-07, Lean spike
+- The owner asked for a standalone Lean model in the PR, kept out of `lean/`. It is in [spikes/any-lean](../spikes/any-lean/README.md). It checks soundness of construction and destructuring, `gen.any.prebuilt` under instantiation, `gen.any.keys`, and `gen.any.layout`. The earlier rules that the reviews broke are each refuted there by a counterexample. It found no new problem with the current rules.
+- The owner asked to test decision 13 with the model. The result is recorded under decision 13. The opaque `Held` rejects even trait values whose bound is `Discard`, as soon as the body holds an arena block. The dictionary rule covers only bounds that name `Dissolve`. The transparent rule covers both, and rejects only what must be rejected. It is recommended, with a narrower wording of freshness. Not decided.
