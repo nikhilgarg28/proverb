@@ -52,7 +52,7 @@ pub(super) struct Parameter {
 #[derive(Default)]
 pub(super) struct Loans {
     steps: Vec<Stmt>,
-    taken: BTreeMap<u32, BTreeMap<String, String>>,
+    bindings: BTreeMap<(u32, String), String>,
 }
 
 impl Loans {
@@ -60,18 +60,12 @@ impl Loans {
         if mode == Mode::Shr {
             return token_name(binding, field);
         }
-        let record = name(binding);
-        let taken = self.taken.entry(binding).or_insert_with(|| {
-            self.steps
-                .push(operation(TokenRecordStep::Unpack(record.clone())));
-            BTreeMap::new()
-        });
-        taken
-            .entry(field.to_owned())
+        self.bindings
+            .entry((binding, field.to_owned()))
             .or_insert_with(|| {
                 let token = format!("$token record loan {site} {binding} {field}");
-                self.steps.push(operation(TokenRecordStep::Take(
-                    record,
+                self.steps.push(operation(TokenRecordStep::Borrow(
+                    name(binding),
                     field.to_owned(),
                     token.clone(),
                 )));
@@ -83,17 +77,11 @@ impl Loans {
     pub fn append(self, steps: &mut Vec<Stmt>, action: Stmt) {
         steps.extend(self.steps);
         steps.push(action);
-        for (binding, taken) in self.taken {
-            let record = name(binding);
-            for (label, token) in taken {
-                steps.push(operation(TokenRecordStep::Put(
-                    record.clone(),
-                    label,
-                    token,
-                )));
-            }
-            steps.push(operation(TokenRecordStep::Pack(record, vec![])));
-        }
+        steps.extend(
+            self.bindings
+                .into_values()
+                .map(|loan| operation(TokenRecordStep::Release(loan))),
+        );
     }
 
     pub fn is_empty(&self) -> bool {

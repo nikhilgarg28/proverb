@@ -394,6 +394,10 @@ pub enum TokenRecordStep {
     Pack(String, Vec<(String, TokenEquality)>),
     Unpack(String),
     Move(String, String),
+    /// Borrow a packed field without moving its token out of the record.
+    Borrow(String, String, String),
+    /// End a borrowed field binding in the region that created it.
+    Release(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1187,3 +1187,32 @@ The temporary take and restoration of an owned record's fields use its
 Core control-flow region. Borrowing a local record in a different region,
 shared local alias bindings, mutable record borrows and field assignment
 still need lowering.
+
+### 2026-12-07, shared token fields across control-flow regions
+
+Core can borrow a packed record's token field from an enclosing region.
+The borrowed binding keeps the field's carrier, location and contribution.
+A loan must end in the region that created it. Leaving a case arm or loop
+with one of its loans still active is rejected. The record stays packed
+while a loan is active. Ending one of two shared loans leaves the other
+in force. Source lowering uses the same checked loans for shared calls
+and direct validation of token fields.
+
+The source fixture borrows an owned record in an `if` arm and validates
+its token in a loop. It takes a backedge, exits and moves the record to
+unpack its fields. The independent Core fixtures reject consuming a
+borrowed field, opening a record with another live loan, and letting a
+loan outlive a case arm or loop backedge. Removing the relevant Lean
+checks admits the opening and escape cases. After erasure the borrowing
+case has the same executable IR operations as the data-only call. The
+source checks at both target widths and returns 42 in development and
+release on C, Cranelift and LLVM. It also runs across a manifest dependency
+in Cranelift development.
+
+The existing shared-call fixture uses 2.475% fewer elaboration instructions
+than at `a2fcf284`. The other six controls change by at most 0.007%. The new
+branch-and-loop fixture uses 1.53 billion elaboration instructions. The base
+reports one diagnostic for it.
+
+Shared local alias bindings, mutable record borrows and field assignment
+remain open.

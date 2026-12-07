@@ -12,6 +12,13 @@ pub(super) struct Record<'a> {
     depth: usize,
     region: usize,
     packed: bool,
+    loans: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Loan<'a> {
+    record: &'a str,
+    region: usize,
 }
 
 impl<'a> Record<'a> {
@@ -29,9 +36,27 @@ impl<'a> Record<'a> {
             .position(|(field, _)| *field == name)
             .ok_or_else(|| "unknown token field".into())
     }
+
+    fn require_unborrowed(&self) -> Result<()> {
+        if self.loans != 0 {
+            return Err("cannot change a token record with an active shared loan".into());
+        }
+        Ok(())
+    }
 }
 
 impl<'a> State<'a> {
+    // Loans end in the region that created them. Its edges are checked before
+    // the token rollback, so the record counters never need undo entries.
+    pub(super) fn require_released(&self, region: usize) -> Result<()> {
+        if self.record_loans.values().any(|loan| loan.region >= region) {
+            return Err(
+                "shared token record loan must end before leaving its control-flow region".into(),
+            );
+        }
+        Ok(())
+    }
+
     fn record(&self, name: &str) -> Result<&Record<'a>> {
         let record = self.records.get(name).ok_or("unknown token record")?;
         if self.region != record.region {
@@ -122,6 +147,7 @@ impl<'a> State<'a> {
                     depth: self.domains.len(),
                     region: self.region,
                     packed: false,
+                    loans: 0,
                 };
                 self.records.insert(name, record);
                 if self.recording {
@@ -201,15 +227,19 @@ impl<'a> State<'a> {
                 record.packed = true;
             }
             TokenRecordStep::Unpack(name) => {
-                if !self.record(name)?.packed {
+                let record = self.record(name)?;
+                if !record.packed {
                     return Err("unpack needs a packed token record".into());
                 }
+                record.require_unborrowed()?;
                 self.records.get_mut(name.as_str()).unwrap().packed = false;
             }
             TokenRecordStep::Move(source, destination) => {
-                if !self.record(source)?.packed {
+                let record = self.record(source)?;
+                if !record.packed {
                     return Err("move needs a packed token record".into());
                 }
+                record.require_unborrowed()?;
                 self.declare(destination)?;
                 let record = self.records.remove(source.as_str()).unwrap();
                 self.records.insert(destination, record);
@@ -218,6 +248,49 @@ impl<'a> State<'a> {
                     // already logged, so rollback drops both bindings.
                     self.changes.push(Change::Record(destination));
                 }
+            }
+            TokenRecordStep::Borrow(name, field, destination) => {
+                let record = self
+                    .records
+                    .get(name.as_str())
+                    .ok_or("unknown token record")?;
+                if !record.packed {
+                    return Err("borrow needs a packed token record".into());
+                }
+                let held = record.fields[record.field(field)?]
+                    .1
+                    .held
+                    .as_ref()
+                    .ok_or("borrow needs an occupied token field")?;
+                let ty = self.type_in(held)?;
+                self.declare(destination)?;
+                self.bind(destination, ty, true);
+                self.record_loans.insert(
+                    destination,
+                    Loan {
+                        record: name,
+                        region: self.region,
+                    },
+                );
+                self.records.get_mut(name.as_str()).unwrap().loans += 1;
+            }
+            TokenRecordStep::Release(name) => {
+                let loan = *self
+                    .record_loans
+                    .get(name.as_str())
+                    .ok_or("release needs a live token record loan")?;
+                if loan.region != self.region {
+                    return Err("release must end the loan in its own control-flow region".into());
+                }
+                if !self.tokens.contains_key(name.as_str()) {
+                    return Err("release needs a live token record loan".into());
+                }
+                self.records
+                    .get_mut(loan.record)
+                    .ok_or("release needs the loan's token record")?
+                    .loans -= 1;
+                self.consume(name);
+                self.record_loans.remove(name.as_str());
             }
         }
         Ok(())
