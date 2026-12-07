@@ -708,6 +708,8 @@ inductive TokenStep where
   | split (token : String) (left right : ProofKernel.Term) (first second : String)
   | join (first second token : String)
   | validate (token proof : String)
+  | update (token : String) (value frame : ProofKernel.Term) (result : String)
+  | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
   deriving Repr, BEq, Inhabited
 
 mutual

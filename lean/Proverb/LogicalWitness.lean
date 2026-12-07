@@ -173,7 +173,7 @@ private def resourceValidity : Except String ProofKernel.Term := do
 private def resourceScope (p : Program) (context : Generics.Scope)
     (locals : List ProofKernel.Term) (carrier : Ty) :
     Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
-  let [resource] := p.traits.filter (·.resource) | throw "Create requires one Resource interface"
+  let [resource] := p.traits.filter (·.resource) | throw "token steps require one Resource interface"
   let binders ← scope p context.parameters context.bounds
   let models := binders.models.map fun (name, t) => (name, shifted locals.length t)
   let evidence := binders.evidence.map fun (a, t) => (a, shifted locals.length t)
@@ -190,16 +190,39 @@ def createRequirement (p : Program) (context : Generics.Scope)
   let validity ← resourceValidity
   return (domains, [carrierModel,witness,value].foldl ProofKernel.Term.app validity)
 
-def joinedContribution (p : Program) (context : Generics.Scope) (locals : List ProofKernel.Term)
-    (carrier : Ty) (left right : ProofKernel.Term) :
-    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
-  let (domains, model, witness) ← resourceScope p context locals carrier
+private def resourceJoin : Except String ProofKernel.Term := do
   let .lam carrierDomain witnessDomain := resourceInterface
     | throw "invalid canonical Resource family"
   let (joinDomain, joinTail) ← resourceFields (shifted 1 witnessDomain)
   let join := resourceProjection "PSigma.fst" joinDomain joinTail (.bound 0)
-  let projection := ProofKernel.Term.lam carrierDomain (.lam witnessDomain join)
+  return .lam carrierDomain (.lam witnessDomain join)
+
+def joinedContribution (p : Program) (context : Generics.Scope) (locals : List ProofKernel.Term)
+    (carrier : Ty) (left right : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let projection ← resourceJoin
   return (domains, model, [model,witness,left,right].foldl ProofKernel.Term.app projection)
+
+def updateRequirement (p : Program) (context : Generics.Scope) (locals : List ProofKernel.Term)
+    (carrier : Ty) (old new : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let join := shifted 1 (.app (.app (← resourceJoin) model) witness)
+  let valid := shifted 1 (.app (.app (← resourceValidity) model) witness)
+  -- First bind the arbitrary frame. The codomain also sits under the proof
+  -- of old validity, so lift it past that binder as well.
+  let framed value := ProofKernel.Term.app valid (.app (.app join (shifted 1 value)) (.bound 0))
+  return (domains, .pi model (.pi (framed old) (shifted 1 (framed new))))
+
+def borrowedValidation (p : Program) (context : Generics.Scope) (locals : List ProofKernel.Term)
+    (carrier : Ty) (left right : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let equality := [model,left,right].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let joined := [model,witness,left,right].foldl ProofKernel.Term.app (← resourceJoin)
+  let conclusion := [model,witness,joined].foldl ProofKernel.Term.app (← resourceValidity)
+  return (domains, .pi equality (.constant "False" []), conclusion)
 
 private def checkResourceInterface (env : Lean.Environment) (p : Program) (t : TraitDecl) : Except String Unit := do
   unless t.logicalModels == ["Self"] && !t.logicalSelfSnapshot &&
