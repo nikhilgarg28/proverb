@@ -685,6 +685,180 @@ impl Bindings {
     fn all(&self) -> impl Iterator<Item = &BoundToken> {
         self.tokens.values().chain(&self.unnamed)
     }
+
+    fn start_tracking(&mut self, entry: Option<&Header>) {
+        self.live = Some(
+            entry
+                .and_then(|entry| entry.declaration.definition.token_contract.as_ref())
+                .into_iter()
+                .flat_map(|contract| &contract.needs)
+                .map(|p| {
+                    (
+                        p.name.clone(),
+                        ScopedToken {
+                            mode: p.mode,
+                            scope: None,
+                        },
+                    )
+                })
+                .collect(),
+        );
+    }
+
+    fn track(&mut self, calls: &Calls<'_>, scope: Option<u32>, stmt: &Stmt) {
+        use proverb_core::TokenRecordStep;
+
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let owned = ScopedToken {
+            mode: Mode::Val,
+            scope,
+        };
+        let step = match stmt {
+            Stmt::Block(steps) => {
+                for step in steps {
+                    self.track(calls, scope, step);
+                }
+                return;
+            }
+            Stmt::TokenStep(step) => step.as_ref(),
+            _ => return,
+        };
+        let (call, arguments, results) = match step {
+            TokenStep::Create(_, _, _, _, result)
+            | TokenStep::Record(TokenRecordStep::Take(_, _, result)) => {
+                live.insert(result.clone(), owned);
+                return;
+            }
+            TokenStep::Record(TokenRecordStep::Borrow(_, _, result)) => {
+                live.insert(
+                    result.clone(),
+                    ScopedToken {
+                        mode: Mode::Shr,
+                        scope,
+                    },
+                );
+                return;
+            }
+            TokenStep::Record(
+                TokenRecordStep::Put(_, _, input) | TokenRecordStep::Release(input),
+            ) => {
+                live.remove(input);
+                return;
+            }
+            TokenStep::Transfer(input, _, result) | TokenStep::Update(input, _, _, result) => {
+                if live.remove(input).is_some() {
+                    live.insert(result.clone(), owned);
+                }
+                return;
+            }
+            TokenStep::Split(input, _, _, first, second) => {
+                if live.remove(input).is_some() {
+                    live.insert(first.clone(), owned);
+                    live.insert(second.clone(), owned);
+                }
+                return;
+            }
+            TokenStep::Join(first, second, result) => {
+                let first = live.remove(first);
+                let second = live.remove(second);
+                if first.is_some() && second.is_some() {
+                    live.insert(result.clone(), owned);
+                }
+                return;
+            }
+            TokenStep::Call(name, _, arguments, results)
+            | TokenStep::RuntimeCall(_, name, _, _, arguments, results)
+            | TokenStep::CallInstance(CallTarget::Function(name, ..), _, arguments, results)
+            | TokenStep::RuntimeCallInstance(
+                _,
+                CallTarget::Function(name, ..),
+                _,
+                _,
+                arguments,
+                results,
+            ) => (name, arguments, results),
+            _ => return,
+        };
+        for argument in arguments {
+            if let LArg::Own(token) = argument {
+                live.remove(token);
+            }
+        }
+        if let Some(contract) = calls.headers.values().find_map(|header| {
+            let definition = &header.declaration.definition;
+            (definition.name == *call)
+                .then_some(definition.token_contract.as_ref())
+                .flatten()
+        }) {
+            for name in results.iter().rev().take(contract.gives.len()) {
+                live.insert(name.clone(), owned);
+            }
+        }
+    }
+
+    fn append_contract_outputs(
+        &self,
+        cx: &mut Context<'_>,
+        at: Node<'_>,
+        entry: &Header,
+        depth_at_entry: usize,
+        logical: &[Term],
+        names: &mut Vec<String>,
+    ) -> Result<()> {
+        if entry.contract_gives == 0 {
+            return Ok(());
+        }
+        let Some(live) = &self.live else {
+            return Ok(());
+        };
+        let contract = entry
+            .declaration
+            .definition
+            .token_contract
+            .as_ref()
+            .unwrap();
+        let depth = cx.parameters.len();
+        let images = (0..depth_at_entry)
+            .map(|slot| Term::Bound {
+                index: (depth - 1 - slot) as u32,
+            })
+            .chain(logical.iter().cloned())
+            .collect::<Vec<_>>();
+        for expected in &contract.gives[contract.gives.len() - entry.contract_gives..] {
+            let expected = record::instantiate_token_type(cx, at, expected, &images)?;
+            let mut found = None;
+            for token in self.all() {
+                if live
+                    .get(&token.name)
+                    .is_some_and(|binding| binding.mode == Mode::Val)
+                    && !names.contains(&token.name)
+                    && token.matches(cx, at, &expected)
+                {
+                    if found.is_some_and(|previous| previous != &token.name) {
+                        return Err(Box::new(Diagnostic::new(
+                            codes::PERMISSION_NOT_IN_SCOPE,
+                            "more than one live token matches a returned permission",
+                            at.span(),
+                            "the permission to give must be unique",
+                        )));
+                    }
+                    found = Some(&token.name);
+                }
+            }
+            let Some(found) = found else {
+                return Err(Box::new(Diagnostic::new(
+                    codes::PERMISSION_NOT_IN_SCOPE,
+                    "this return needs a live owned token",
+                    at.span(),
+                    "no available token matches the declared permission",
+                )));
+            };
+            names.push(found.clone());
+        }
+        Ok(())
+    }
 }
 
 fn argument<'a>(
@@ -758,7 +932,6 @@ enum Destination<'a> {
     Return(&'a [Output]),
     Runtime {
         pattern: Option<Node<'a>>,
-        contract_binds: Option<Node<'a>>,
         place: Place,
         arguments: Vec<Arg>,
         records: &'a mut record::Records,
@@ -792,6 +965,7 @@ fn bind_outputs(
         Destination::Discard if shapes.contains(&Output::Logical) => {
             return Err(unsupported(call, "a discarded logical resource result"));
         }
+        Destination::Bind(pattern) if shapes.is_empty() && pattern.kind() == K::WildPat => vec![],
         Destination::Bind(pattern)
         | Destination::Runtime {
             pattern: Some(pattern),
@@ -881,6 +1055,20 @@ struct ProofInputs<'a> {
     captures: &'a BTreeMap<usize, String>,
 }
 
+fn implicit_token_call(cx: &Context<'_>, calls: &Calls<'_>, node: Node<'_>) -> bool {
+    let Some(body) = cx.checked.bodies[cx.function_id().0 as usize].as_ref() else {
+        return false;
+    };
+    let call = match node.kind() {
+        K::CallExpr => Some(node),
+        K::ExprStmt | K::LetStmt => node.child(K::CallExpr),
+        _ => None,
+    };
+    call.and_then(|call| body.calls.get(&call.index()))
+        .and_then(|target| calls.headers.get(&target.function.0))
+        .is_some_and(|header| !header.explicit_needs.is_empty())
+}
+
 fn select_token_input(
     cx: &mut Context<'_>,
     call: Node<'_>,
@@ -940,6 +1128,7 @@ fn call(
     expression: Node<'_>,
     bound: &mut Bindings,
     mut destination: Destination<'_>,
+    contract_binds: Option<Node<'_>>,
     inputs: Option<&ProofInputs<'_>>,
 ) -> Result<ResourceCall> {
     let (call, explicit) = if expression.kind() == K::WithPerms {
@@ -1210,10 +1399,6 @@ fn call(
     let contract_results = result_types
         .tokens
         .split_off(result_types.tokens.len() - header.contract_gives);
-    let contract_binds = match &destination {
-        Destination::Runtime { contract_binds, .. } => *contract_binds,
-        _ => None,
-    };
     let BoundOutputs {
         names: mut results,
         logical: logical_results,
@@ -1457,10 +1642,10 @@ fn header(
         || mode(f.ret_mode) != Mode::Val
         || decl.child(K::Extern).is_some()
         || decl.child(K::Gives).is_some_and(|gives| {
-            f.resource_step
-                || children(gives).into_iter().any(|item| {
-                    item.child(K::ProofType).is_none() && !token_need(cx.resolved, cx.file, item)
-                })
+            children(gives).into_iter().any(|item| {
+                !token_need(cx.resolved, cx.file, item)
+                    && (f.resource_step || item.child(K::ProofType).is_none())
+            })
         })
         || decl.child(K::WhereClause).is_some()
         || decl.child(K::TrustedNote).is_some()
@@ -1798,7 +1983,6 @@ fn statement(
                 Destination::Bind(pattern) => Some(pattern),
                 _ => None,
             },
-            contract_binds: node.child(K::PermBinds),
             place: place.clone(),
             arguments: arguments.clone(),
             records,
@@ -1808,7 +1992,15 @@ fn statement(
         Some(RuntimeStatement { kind: Some(_), .. }) => unreachable!("not a token call marker"),
         _ => destination,
     };
-    let called = call(calls, cx, expr, tokens, destination, inputs);
+    let called = call(
+        calls,
+        cx,
+        expr,
+        tokens,
+        destination,
+        node.child(K::PermBinds),
+        inputs,
+    );
     tokens.field_arguments.clear();
     Ok(called?.statement)
 }
@@ -1978,7 +2170,7 @@ fn returned_values(
 fn body(
     cx: &mut Context<'_>,
     decl: Node<'_>,
-    calls: &Calls<'_>,
+    mut calls: Calls<'_>,
     header: &Header,
     mut bound: Bindings,
 ) -> Result<Stmt> {
@@ -1997,23 +2189,48 @@ fn body(
         }
         _ => (pieces.as_slice(), None),
     };
+    let mut tail = tail;
+    while let Some(value) = tail.filter(|value| value.kind() == K::ParenExpr) {
+        tail = Some(one(value)?);
+    }
+    if header.contract_gives != 0
+        || statements
+            .iter()
+            .copied()
+            .chain(tail)
+            .any(|node| implicit_token_call(cx, &calls, node))
+    {
+        bound.start_tracking(Some(header));
+        calls.track_token_types = true;
+    }
     let mut steps = vec![];
     for node in statements {
-        steps.push(statement(cx, calls, &mut bound, *node, None, None)?);
+        let statement = statement(cx, &calls, &mut bound, *node, None, None)?;
+        bound.track(&calls, None, &statement);
+        steps.push(statement);
     }
     if header.outputs.is_empty() {
         if let Some(value) = tail
             && (value.kind() != K::TupleExpr || !children(value).is_empty())
         {
-            steps.push(call(calls, cx, value, &mut bound, Destination::Discard, None)?.statement);
+            let result = call(
+                &calls,
+                cx,
+                value,
+                &mut bound,
+                Destination::Discard,
+                None,
+                None,
+            )?;
+            bound.track(&calls, None, &result.statement);
+            steps.push(result.statement);
         }
-        steps.push(Stmt::Ret(Operand::Unit, vec![]));
+        let mut names = vec![];
+        bound.append_contract_outputs(cx, tail.unwrap_or(body), header, entry, &[], &mut names)?;
+        steps.push(Stmt::Ret(Operand::Unit, names));
         return Ok(Stmt::Block(steps));
     }
-    let mut value = tail.ok_or_else(|| unsupported(body, "a resource result without a value"))?;
-    while value.kind() == K::ParenExpr {
-        value = one(value)?;
-    }
+    let value = tail.ok_or_else(|| unsupported(body, "a resource result without a value"))?;
     let plain_call = if value.kind() == K::WithPerms {
         children(value)
             .into_iter()
@@ -2037,20 +2254,23 @@ fn body(
                 )
                 .is_some()
         });
-    let (logical, tokens) = if resource_call {
+    let (logical, mut tokens) = if resource_call {
         let output = call(
-            calls,
+            &calls,
             cx,
             value,
             &mut bound,
             Destination::Return(&header.outputs),
             None,
+            None,
         )?;
+        bound.track(&calls, None, &output.statement);
         steps.push(output.statement);
         (output.logical, output.tokens)
     } else {
         returned_values(cx, header, &bound, value, entry)?
     };
+    bound.append_contract_outputs(cx, value, header, entry, &logical, &mut tokens)?;
     steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
         logical, tokens,
     ))));
@@ -2149,7 +2369,7 @@ pub(super) fn elaborate(
             witness_depth: header.witness_depth,
             track_token_types,
         };
-        let result = body(&mut cx, decl, &calls, header, tokens);
+        let result = body(&mut cx, decl, calls, header, tokens);
         environment = cx.environment;
         match result {
             Ok(body) => bodies.push((id, body)),

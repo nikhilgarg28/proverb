@@ -122,24 +122,11 @@ pub(super) fn lower(
     }
     let mut tokens = entry.map(|entry| entry.tokens.clone()).unwrap_or_default();
     if entry.is_some_and(|entry| entry.contract_gives != 0)
-        || has_implicit_token_call(cx, calls, tree, sites)
+        || sites
+            .iter()
+            .any(|site| implicit_token_call(cx, calls, tree.node(site.source)))
     {
-        tokens.live = Some(
-            entry
-                .and_then(|entry| entry.declaration.definition.token_contract.as_ref())
-                .into_iter()
-                .flat_map(|contract| &contract.needs)
-                .map(|p| {
-                    (
-                        p.name.clone(),
-                        ScopedToken {
-                            mode: p.mode,
-                            scope: None,
-                        },
-                    )
-                })
-                .collect(),
-        );
+        tokens.start_tracking(entry);
     }
     let mut lowering = Body {
         cx,
@@ -175,28 +162,6 @@ pub(super) fn lower(
         *body = Stmt::Block(parameter_storage);
     }
     Ok(prefix)
-}
-
-fn has_implicit_token_call(
-    cx: &Context<'_>,
-    calls: &Calls<'_>,
-    tree: &Tree,
-    sites: &[ResourceSite],
-) -> bool {
-    let Some(body) = cx.checked.bodies[cx.function_id().0 as usize].as_ref() else {
-        return false;
-    };
-    sites.iter().any(|site| {
-        let node = tree.node(site.source);
-        let call = match node.kind() {
-            K::CallExpr => Some(node),
-            K::ExprStmt | K::LetStmt => node.child(K::CallExpr),
-            _ => None,
-        };
-        call.and_then(|call| body.calls.get(&call.index()))
-            .and_then(|target| calls.headers.get(&target.function.0))
-            .is_some_and(|header| !header.explicit_needs.is_empty())
-    })
 }
 
 struct Body<'a, 'source> {
@@ -363,97 +328,8 @@ impl Body<'_, '_> {
     }
 
     fn track_live_tokens(&mut self, stmt: &Stmt) {
-        use proverb_core::TokenRecordStep;
-
         let scope = self.lexical.last().map(|(scope, _, _)| *scope);
-        let Some(live) = &mut self.tokens.live else {
-            return;
-        };
-        let owned = ScopedToken {
-            mode: Mode::Val,
-            scope,
-        };
-        let step = match stmt {
-            Stmt::Block(steps) => {
-                for step in steps {
-                    self.track_live_tokens(step);
-                }
-                return;
-            }
-            Stmt::TokenStep(step) => step.as_ref(),
-            _ => return,
-        };
-        let (call, arguments, results) = match step {
-            TokenStep::Create(_, _, _, _, result)
-            | TokenStep::Record(TokenRecordStep::Take(_, _, result)) => {
-                live.insert(result.clone(), owned);
-                return;
-            }
-            TokenStep::Record(TokenRecordStep::Borrow(_, _, result)) => {
-                live.insert(
-                    result.clone(),
-                    ScopedToken {
-                        mode: Mode::Shr,
-                        scope,
-                    },
-                );
-                return;
-            }
-            TokenStep::Record(
-                TokenRecordStep::Put(_, _, input) | TokenRecordStep::Release(input),
-            ) => {
-                live.remove(input);
-                return;
-            }
-            TokenStep::Transfer(input, _, result) | TokenStep::Update(input, _, _, result) => {
-                if live.remove(input).is_some() {
-                    live.insert(result.clone(), owned);
-                }
-                return;
-            }
-            TokenStep::Split(input, _, _, first, second) => {
-                if live.remove(input).is_some() {
-                    live.insert(first.clone(), owned);
-                    live.insert(second.clone(), owned);
-                }
-                return;
-            }
-            TokenStep::Join(first, second, result) => {
-                let first = live.remove(first);
-                let second = live.remove(second);
-                if first.is_some() && second.is_some() {
-                    live.insert(result.clone(), owned);
-                }
-                return;
-            }
-            TokenStep::Call(name, _, arguments, results)
-            | TokenStep::RuntimeCall(_, name, _, _, arguments, results)
-            | TokenStep::CallInstance(CallTarget::Function(name, ..), _, arguments, results)
-            | TokenStep::RuntimeCallInstance(
-                _,
-                CallTarget::Function(name, ..),
-                _,
-                _,
-                arguments,
-                results,
-            ) => (name, arguments, results),
-            _ => return,
-        };
-        for argument in arguments {
-            if let LArg::Own(token) = argument {
-                live.remove(token);
-            }
-        }
-        if let Some(contract) = self.calls.headers.values().find_map(|header| {
-            let definition = &header.declaration.definition;
-            (definition.name == *call)
-                .then_some(definition.token_contract.as_ref())
-                .flatten()
-        }) {
-            for name in results.iter().rev().take(contract.gives.len()) {
-                live.insert(name.clone(), owned);
-            }
-        }
+        self.tokens.track(self.calls, scope, stmt);
     }
 
     fn append_contract_outputs(
@@ -462,52 +338,15 @@ impl Body<'_, '_> {
         logical: &[Term],
         names: &mut Vec<String>,
     ) -> Result<()> {
-        let (Some(entry), Some(live)) = (self.entry, &self.tokens.live) else {
-            return Ok(());
-        };
-        let contract = entry
-            .declaration
-            .definition
-            .token_contract
-            .as_ref()
-            .unwrap();
-        let depth = self.cx.parameters.len();
-        let images = (0..entry.parameters.len())
-            .map(|slot| Term::Bound {
-                index: (depth - 1 - slot) as u32,
-            })
-            .chain(logical.iter().cloned())
-            .collect::<Vec<_>>();
-        for expected in &contract.gives[contract.gives.len() - entry.contract_gives..] {
-            let expected = record::instantiate_token_type(self.cx, at, expected, &images)?;
-            let mut found = None;
-            for token in self.tokens.all() {
-                if live
-                    .get(&token.name)
-                    .is_some_and(|binding| binding.mode == Mode::Val)
-                    && !names.contains(&token.name)
-                    && token.matches(self.cx, at, &expected)
-                {
-                    if found.is_some_and(|previous| previous != &token.name) {
-                        return Err(Box::new(Diagnostic::new(
-                            codes::PERMISSION_NOT_IN_SCOPE,
-                            "more than one live token matches a returned permission",
-                            at.span(),
-                            "the permission to give must be unique",
-                        )));
-                    }
-                    found = Some(&token.name);
-                }
-            }
-            let Some(found) = found else {
-                return Err(Box::new(Diagnostic::new(
-                    codes::PERMISSION_NOT_IN_SCOPE,
-                    "this return needs a live owned token",
-                    at.span(),
-                    "no available token matches the declared permission",
-                )));
-            };
-            names.push(found.clone());
+        if let Some(entry) = self.entry {
+            self.tokens.append_contract_outputs(
+                self.cx,
+                at,
+                entry,
+                entry.parameters.len(),
+                logical,
+                names,
+            )?;
         }
         Ok(())
     }

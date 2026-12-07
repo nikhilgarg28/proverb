@@ -1186,6 +1186,34 @@ fn a_token_contract_can_find_implicit_inputs_by_exact_type() {
 }
 
 #[test]
+fn erased_token_helpers_select_and_return_primitive_permissions() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-contract-erased.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let named = source.replace(
+        "    forward<Piece, key>();",
+        "    let _ # returned = forward<Piece, key>();\n    let proof = Token<Piece>::validate(&returned);",
+    );
+    assert_ne!(named, source);
+    let (_, diagnostics) = elaborate(&named);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let borrowed = source.replace("needs(held: Token<R>", "needs(held: &Token<R>");
+    assert_ne!(borrowed, source);
+    let (_, diagnostics) = elaborate(&borrowed);
+    assert!(
+        diagnostics.contains("this return needs a live owned token"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

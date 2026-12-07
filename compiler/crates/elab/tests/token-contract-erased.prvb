@@ -1,0 +1,29 @@
+use std::perm::{Loc, Token};
+
+logic fn carry<R: ?Discard + Resource, k: Loc<R>>()
+    needs(held: Token<R>(k, R::empty()))
+    gives(Token<R>(k, R::empty()))
+{
+    let valid = Token<R>::validate(&held);
+}
+
+logic fn forward<R: ?Discard + Resource, k: Loc<R>>()
+    needs(Token<R>(k, R::empty()))
+    gives(Token<R>(k, R::empty()))
+{
+    carry<R, k>();
+}
+
+fn observe<k: Loc<Piece>>(data: u32) -> u32
+    needs(held: &Token<Piece>(k, Piece::empty()))
+{
+    let valid = Token<Piece>::validate(&held);
+    data
+}
+
+fn main() -> u32 {
+    let (key, original) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    forward<Piece, key>();
+    let value = observe<key>(42);
+    value
+}
