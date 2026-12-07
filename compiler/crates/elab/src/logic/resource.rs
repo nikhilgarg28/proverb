@@ -384,8 +384,7 @@ pub(crate) fn has_token_signature(
     }
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
     let named_ret = decl.child(K::Ret).and_then(|ret| ret.child(K::NamedRet));
-    if !f.resource_step
-        && !names.token_records.is_empty()
+    if !names.token_records.is_empty()
         && named_ret.is_some()
         && let Kind::Tuple(results) = checked.sigs.interner.global_kind(f.ret)
         && checked
@@ -1254,10 +1253,13 @@ fn call(
     if header.record_result.is_some()
         && !matches!(
             destination,
-            Destination::Runtime {
-                pattern: Some(_),
-                ..
-            } | Destination::Runtime { tail: Some(_), .. }
+            Destination::Bind(_)
+                | Destination::Return(_)
+                | Destination::Runtime {
+                    pattern: Some(_),
+                    ..
+                }
+                | Destination::Runtime { tail: Some(_), .. }
         )
     {
         return Err(unsupported(
@@ -1538,6 +1540,7 @@ fn call(
         );
     }
     let bind_tokens = !header.contract_gives.is_empty()
+        || header.record_result.is_some()
         || calls.track_token_types
             && matches!(
                 destination,
@@ -1582,7 +1585,11 @@ fn call(
             tokens: result_types.tokens.split_off(record.token_prefix),
         };
         let logical_count = record_types.logical.len();
-        let BoundOutputs { mut names, .. } = bind_outputs(
+        let BoundOutputs {
+            mut names,
+            logical,
+            tokens,
+        } = bind_outputs(
             cx,
             call,
             bound,
@@ -1591,28 +1598,29 @@ fn call(
             result_types,
             logical_count,
         )?;
-        let Destination::Runtime { pattern, tail, .. } = &destination else {
-            return Err(unsupported(
-                call,
-                "a token record result without an owned local binding",
-            ));
-        };
         let (records, _) = record_ports
             .as_mut()
-            .expect("a runtime record result has storage");
-        let binding = match (*pattern, *tail) {
-            (Some(pattern), _) => {
+            .expect("a record call has record storage");
+        let binding = match &destination {
+            Destination::Bind(pattern)
+            | Destination::Runtime {
+                pattern: Some(pattern),
+                ..
+            } => {
                 let slot = if pattern.kind() == K::TuplePat {
-                    children(pattern)[record.position]
+                    children(*pattern)[record.position]
                 } else {
-                    pattern
+                    *pattern
                 };
                 crate::pattern_binding(cx.resolved, cx.file, slot)
                     .ok_or_else(|| unsupported(slot, "this token record result binding"))?
                     .index()
             }
-            (None, Some(tail)) => tail,
-            (None, None) => {
+            Destination::Runtime {
+                tail: Some(tail), ..
+            } => *tail,
+            Destination::Return(_) => expression.index(),
+            _ => {
                 return Err(unsupported(
                     call,
                     "a token record result without an owned local binding",
@@ -1627,8 +1635,11 @@ fn call(
         records.insert(binding, std::rc::Rc::new(local));
         BoundOutputs {
             names,
-            logical: vec![],
-            tokens: vec![],
+            logical: logical
+                .into_iter()
+                .map(|term| traits::shifted(&term, logical_count as u32, 0))
+                .collect(),
+            tokens,
         }
     } else {
         bind_outputs(
@@ -1897,12 +1908,6 @@ fn header(
             };
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
         } else if record_item(cx.checked, cx.names, p.ty).is_some() {
-            if runtime.is_none() && mode(p.mode) != Mode::Shr {
-                return Err(unsupported(
-                    annotation,
-                    "a non-shared token record in an erased step",
-                ));
-            }
             // Record fields are added together after explicit logical inputs.
             pending_records.push((position, p, annotation));
         } else if runtime.is_some() && runtime_parameter(cx.resolved, cx.checked, f, p.ty) {
@@ -2017,9 +2022,6 @@ fn header(
         let mut record_port = None;
         for (index, ((ty, binding), &ty_id)) in parameters.into_iter().zip(types).enumerate() {
             if record_item(cx.checked, cx.names, ty_id).is_some() {
-                if runtime.is_none() {
-                    return Err(unsupported(ty, "a token record result of an erased step"));
-                }
                 if record_port.replace((index, ty_id, ty)).is_some() {
                     return Err(unsupported(ty, "an additional token record result"));
                 }
@@ -2167,6 +2169,15 @@ fn statement(
                 .into_iter()
                 .filter(|part| part.kind() != K::PermBinds)
                 .collect();
+            if let [pattern, initializer] = parts.as_slice()
+                && pattern.kind() == K::StructPat
+                && initializer.kind() == K::PathExpr
+                && let Some(site) = &site
+            {
+                let binding = record::local_binding(cx, *initializer)?;
+                let record = site.records.owned(binding, *initializer)?;
+                return record::destruct(cx, tokens, node, binding, record);
+            }
             if let [pattern, initializer] | [pattern, _, initializer] = parts.as_slice()
                 && pattern.kind() == K::IdentPat
                 && initializer.kind() == K::PathExpr
@@ -2410,6 +2421,13 @@ fn body(
     let mut steps = vec![];
     let mut records = record::Records::default();
     for parameter in &header.record_parameters {
+        if parameter.layout.mode == Mode::Val {
+            steps.extend(
+                parameter
+                    .layout
+                    .store(parameter.binding, cx.parameters.len()),
+            );
+        }
         records.insert(parameter.binding, parameter.layout.clone());
     }
     for node in statements {
@@ -2478,7 +2496,7 @@ fn body(
                 )
                 .is_some()
         });
-    let (logical, mut tokens) = if resource_call {
+    let (mut logical, mut tokens) = if resource_call {
         let mut loans = record::Loans::default();
         let output = call(
             &calls,
@@ -2498,6 +2516,13 @@ fn body(
     } else {
         returned_values(cx, header, &bound, value, entry)?
     };
+    if header.record_result.is_some() {
+        let mut transferred =
+            record::return_transfer(cx, header, &records, value, logical, tokens)?;
+        steps.append(&mut transferred.steps);
+        logical = transferred.logical;
+        tokens = transferred.tokens;
+    }
     bound.append_contract_outputs(cx, value, header, entry, &logical, &mut tokens)?;
     steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
         logical, tokens,

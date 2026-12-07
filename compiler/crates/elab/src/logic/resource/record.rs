@@ -845,7 +845,37 @@ pub(super) fn ports(parameter: &Parameter, depth: usize) -> impl Iterator<Item =
     })
 }
 
-pub(super) fn append_return_indices(
+pub(super) fn return_transfer(
+    cx: &mut Context<'_>,
+    entry: &Header,
+    records: &Records,
+    value: Node<'_>,
+    logical: Vec<Term>,
+    tokens: Vec<String>,
+) -> Result<Transfer> {
+    let record = entry.record_result.as_ref().expect("a record result");
+    let field = if matches!(value.kind(), K::CallExpr | K::WithPerms) {
+        value
+    } else {
+        returned_parts(cx, value, entry.outputs.len())?[record.position]
+    };
+    let binding = if matches!(field.kind(), K::CallExpr | K::WithPerms) {
+        field.index()
+    } else {
+        local_binding(cx, field)?
+    };
+    let local = records.owned(binding, field)?;
+    let mut transfer = Transfer {
+        logical,
+        tokens,
+        ..Default::default()
+    };
+    local.extract(binding, field, cx.parameters.len(), &mut transfer);
+    append_return_indices(cx, entry, field, local, &mut transfer.logical)?;
+    Ok(transfer)
+}
+
+fn append_return_indices(
     cx: &mut Context<'_>,
     entry: &Header,
     at: Node<'_>,
@@ -862,7 +892,7 @@ pub(super) fn append_return_indices(
         .as_ref()
         .unwrap();
     let depth = cx.parameters.len();
-    let mut images: Vec<_> = (0..entry.parameters.len())
+    let mut images: Vec<_> = (0..entry.witness_depth + contract.domains.len())
         .map(|slot| Term::Bound {
             index: (depth - 1 - slot) as u32,
         })

@@ -485,27 +485,14 @@ impl Body<'_, '_> {
                         value,
                         entry.parameters.len(),
                     )?;
-                    if let Some(record) = &entry.record_result {
-                        let value =
-                            returned_parts(self.cx, value, entry.outputs.len())?[record.position];
-                        let binding = if matches!(value.kind(), K::CallExpr | K::WithPerms) {
-                            value.index()
-                        } else {
-                            record::local_binding(self.cx, value)?
-                        };
-                        let local = self.records.owned(binding, value)?;
-                        let mut transfer = record::Transfer {
-                            logical,
-                            tokens,
-                            ..record::Transfer::default()
-                        };
-                        local.extract(binding, value, self.cx.parameters.len(), &mut transfer);
-                        record::append_return_indices(
+                    if entry.record_result.is_some() {
+                        let mut transfer = record::return_transfer(
                             self.cx,
                             entry,
+                            &self.records,
                             value,
-                            local,
-                            &mut transfer.logical,
+                            logical,
+                            tokens,
                         )?;
                         self.append_contract_outputs(
                             value,

@@ -263,3 +263,24 @@ Against `c308e0ec`, matched type checking instruction counts rose by
 The new passing source uses 1.52 billion elaboration instructions. The
 base leaves the resource function unelaborated. Owned transfers,
 structural snapshots and arbitrary nested record fields remain open.
+
+### 2026-12-07, owned permission records across erased calls
+
+Erased resource helpers can consume, unpack and return a logical
+permission record. A tail call can forward an owned record together
+with a proof. The caller receives the exact declared indices and cannot
+reuse the transferred input. A returned record with a different abstract
+location still fails when the particular caller passes equal locations.
+
+The independent Lean model checks both the returned logical telescope
+and the token ledger, including rejection of reusing the moved token.
+The source checks at 32 and 64 bits and the emitted Core runs in Lean
+at both widths. C, Cranelift and LLVM return 42 in dev and release on
+the 64-bit host. The 1,282 fixed cases, 20,000 generated programs, Core
+comparison, Clippy and existing token-record tests passed.
+
+Type checking instruction counts were within 0.005% and nine matched
+elaboration workloads were within 0.018% of `997ef791`. The new passing
+source uses 1.99 billion elaboration instructions. The base rejects it
+with four diagnostics. This covers whole records in ordinary erased
+arguments and results.

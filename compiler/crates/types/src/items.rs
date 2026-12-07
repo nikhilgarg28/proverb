@@ -1457,8 +1457,16 @@ pub(crate) fn collect_with_cache(
                 matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Token, _)))))
     };
     for f in sigs.fns.iter_mut().filter(|f| f.logic && !f.resource_step) {
-        f.resource_step =
-            has_token_record(f.ret) || f.params.iter().any(|p| has_token_record(p.ty));
+        let returns_record = match sigs.interner.global_kind(f.ret) {
+            Kind::Tuple(items) => sigs
+                .interner
+                .global_list(items)
+                .iter()
+                .copied()
+                .any(has_token_record),
+            _ => has_token_record(f.ret),
+        };
+        f.resource_step = returns_record || f.params.iter().any(|p| has_token_record(p.ty));
     }
     (sigs, reuse)
 }
