@@ -75,7 +75,7 @@ proposes, and how should the choices it leaves open be settled?
    - (3f) Unpacking as a closure generic in a type, `d.unpack(|T, b: &Box<T>| ..)`, against the `using` form. The closure form needs closures generic in a type, which extends the existing closures generic in a logical value. The `using` form keeps `return`, `break` and `?`, and lets facts survive. To be explored by the owner.
    - (3g) The name of the type former. The owner prefers `Any` for this one and `Some` for the static form (decision 9), over `Dyn` and `Impl`: the names should say what the type means. Hiding static or dynamic dispatch is acceptable, as many types hide whether they live on the stack or the heap. Whether `Some` can be told apart from `Option::Some` cleanly, or which other pair to use, is open.
 
-   The RFC text still uses `dyn<S: B> F` until this is decided. Blocks: the parser.
+   **Chosen by the owner, 2026-12-06:** the type is written `Any<|S: B| Body>` (3d with the name from 3g). The static form is `Some<|S: B| Body>`, and `One` is the fallback if the overlap with `Option::Some` proves confusing in practice. `Any` and `Some` are reserved in the type namespace, which keeps them apart from the `Some` variant. Diagnostics say "the `Some` type" or "the `Some` variant". The spelling of unpacking (3f) and the rest of the surface syntax are still open. The RFC text still uses `dyn<S: B> F` and will be rewritten once the remaining syntax is settled.
 
 4. **Inline storage.** Whether `F` may also be an inline buffer,
    `Inline<N, S>`, with a proof at `pack!` that the hidden type fits on the
@@ -175,3 +175,5 @@ Decisions 6 and 7 were added.
 - The owner chose proof-returning downcasting (decision 8, now in two parts).
 - He prefers `Any` and `Some` as names (3g).
 - He asked whether the binder notation extends to other quantifiers, such as for-all and exists.
+- The owner settled the type spelling as `Any<|S: B| Body>`, with `Some<|S: B| Body>` for the static form and `One` as the fallback (3g). He chose `Some` over `One` for Swift's `any`/`some` precedent.
+- He asked to revisit the rest of the surface syntax for ergonomics.
