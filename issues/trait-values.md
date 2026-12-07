@@ -192,6 +192,9 @@ proposes, and how should the choices it leaves open be settled?
     - Logical binders are not modelled.
     - Blocks: nothing in the surface rules.
 
+14. **How trait values are compiled.** The accepted text gave a trait value one dictionary address per trait, and compiled destructured code once with dictionaries in every profile. The existing development compiler never uses runtime-sized storage, and a destructure block has no per-instance adapter. Options: (A) full dictionaries with runtime-sized slots in erasure and all three backends; (B) dictionaries, but reject destructured code that needs the hidden type's layout; (C) specialize each destructure for every witness list, which is finite.
+    **Decided by the owner, 2026-12-07: C now, A later.** `gen.any.compile` is revised to make the representation implementation-defined and to specialize per witness. A is recorded in [trait-value-dictionaries](trait-value-dictionaries.md).
+
 ## Log
 
 ### 2026-12-06, RFC 0012 design PR
@@ -276,3 +279,6 @@ Two reviewers read the rewrite.
 
 ### 2026-12-07, acceptance
 - The owner accepted RFC 0012 (decision 1) and asked for implementation to start in a build PR. The RFC is marked `accepted`, chapter 23 loses its proposed marker, and the revisions of `gen.no-dyn` and `core.syntax.none` are applied. The task is [trait-values-impl](trait-values-impl.md).
+
+### 2026-12-07, compilation
+- While building, the dictionary representation turned out to need runtime-sized stack slots, which the development compiler does not have. The owner chose specialization per witness now, with dictionaries later (decision 14). `gen.any.compile` and the RFC's compilation section are revised; the planned work is [trait-value-dictionaries](trait-value-dictionaries.md).
