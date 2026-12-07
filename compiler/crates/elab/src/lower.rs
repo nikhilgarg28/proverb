@@ -4185,6 +4185,15 @@ impl<'a> Lw<'a> {
         else {
             return Ok(false);
         };
+        if statement.kind() == K::LetStmt
+            && statement.child(K::IdentPat).is_some()
+            && call.kind() == K::PathExpr
+            && resource::token(self.checked, self.ty_of(call)?)
+        {
+            let marker = self.resource_site(statement, vec![], None, None);
+            self.emit(Stmt::Var(marker, CTy::Unit));
+            return Ok(true);
+        }
         if call.kind() == K::WithPerms
             && let Some(inner) = call.child(K::CallExpr)
         {

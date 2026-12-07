@@ -1,0 +1,23 @@
+use std::perm::{Loc, Token};
+
+logic fn same_location<R: ?Discard + Resource>(loc: Loc<R>) -> @(loc === loc) { _ }
+
+fn forward<R: ?Discard + Resource>(
+    loc: Loc<R>, other: Loc<R>, same_loc: @(loc === other),
+    value: R, other_value: R, same_value: @(value === other_value),
+    token: Token<R>(loc, value), data: u32
+) -> (moved: Token<R>(other, other_value), result: u32) {
+    let renamed: Token<R>(other, other_value) = token;
+    let forwarded = renamed;
+    (forwarded, data)
+}
+
+fn main() -> u32 {
+    let (at, original) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (moved, result) = forward<Piece>(
+        at, at, same_location<Piece>(at), Piece::empty(), Piece::empty(),
+        unique(Piece::empty(), Piece::empty()), original, 42
+    );
+    let valid = Token<Piece>::validate(&moved);
+    result
+}

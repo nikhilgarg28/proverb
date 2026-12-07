@@ -33,6 +33,12 @@ resource-step cycle check. Preparation rewrites it to a checked `Step`.
 `[first, second, token_name]`, and `Validate` is `[token, proof_name]`.
 `Update` is `[token, replacement, frame_proof, token_name]`.
 `ValidateTwo` is `[first, second, disequality_proof, proof_name]`.
+`Transfer` is `[source, indices, destination]`. It moves an owned token
+to a fresh binding. `indices` is `null` to keep its type, or a pair of
+`{value, equality}` records for the location and contribution. Each
+equality proves that the original index equals the supplied value at the
+token's unchanged carrier. A `null` equality uses reflexivity checked by
+the kernel.
 Values and proofs are typed kernel terms. Their binders are the function's
 type models and logical witnesses, followed in order by the location
 values from `Create` and the proofs from `Validate` and `ValidateTwo`.

@@ -184,6 +184,13 @@ private def tokenInput (j : Json) : Except String TokenInput := do
     return .required (← site.getStr?) (← tokenProof (← j.getObjVal? "proof"))
   return .term (← fromJson? j)
 
+private def tokenIndices (j : Json) : Except String (TokenIndex × TokenIndex) := do
+  let pair ← args j 2
+  let index (value : Json) : Except String TokenIndex := do
+    fields value ["value", "equality"]
+    return ⟨← fromJson? (← value.getObjVal? "value"), ← optional fromJson? (field value "equality")⟩
+  return (← index pair[0]!, ← index pair[1]!)
+
 private partial def statement (j : Json) : Except String Stmt := do
   let cases (value : Json) : Except String Arms := do
     let arms ← (← value.getArr?).toList.mapM fun arm => do
@@ -232,6 +239,9 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("Join", payload) =>
       let a ← args payload 3
       return .tokenStep (.join (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?))
+    | ("Transfer", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.transfer (← a[0]!.getStr?) (← optional tokenIndices a[1]!) (← a[2]!.getStr?))
     | ("Update", payload) =>
       let a ← args payload 4
       return .tokenStep (.update (← a[0]!.getStr?) (← fromJson? a[1]!) (← tokenInput a[2]!) (← a[3]!.getStr?))

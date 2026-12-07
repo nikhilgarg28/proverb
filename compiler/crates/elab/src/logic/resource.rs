@@ -245,7 +245,7 @@ fn token_path(resolved: &Resolved, file: FileId, path: Node<'_>) -> bool {
             .is_some_and(|def| matches!(def, Def::Item(id) if resolved.world.is_std_item(id, "perm", "Token")))
 }
 
-fn token(checked: &Checked, ty: proverb_types::Ty) -> bool {
+pub(crate) fn token(checked: &Checked, ty: proverb_types::Ty) -> bool {
     matches!(
         checked.sigs.interner.global_kind(ty),
         Kind::Std(Std::Token, _)
@@ -1138,6 +1138,13 @@ fn statement(
         K::ExprStmt => (one(node)?, Destination::Discard),
         K::LetStmt => {
             let parts = children(node);
+            if let [pattern, initializer] | [pattern, _, initializer] = parts.as_slice()
+                && pattern.kind() == K::IdentPat
+                && initializer.kind() == K::PathExpr
+            {
+                let annotation = (parts.len() == 3).then(|| parts[1]);
+                return transfer(cx, tokens, *pattern, *initializer, annotation);
+            }
             let [pattern, initializer] = parts.as_slice() else {
                 return Err(unsupported(node, "a token binding with a type annotation"));
             };
@@ -1158,6 +1165,79 @@ fn statement(
         None => destination,
     };
     Ok(call(calls, cx, expr, tokens, destination, inputs)?.statement)
+}
+
+fn transfer(
+    cx: &mut Context<'_>,
+    tokens: &mut Bindings,
+    pattern: Node<'_>,
+    source: Node<'_>,
+    annotation: Option<Node<'_>>,
+) -> Result<Stmt> {
+    use proverb_core::TokenIndex;
+
+    let binding = crate::pattern_binding(cx.resolved, cx.file, pattern)
+        .ok_or_else(|| unsupported(pattern, "this token result binding"))?;
+    let destination = format!("$resource transfer {}", binding.index());
+    let original = argument(cx, source, Mode::Val, tokens)?;
+    let depth = cx.parameters.len();
+    let mut binding_type = original.clone();
+    binding_type.name = destination.clone();
+    let indices = if let Some(annotation) = annotation {
+        if !token_path(cx.resolved, cx.file, annotation) || original.ty.is_none() {
+            return Err(cx.mismatch(annotation));
+        }
+        let expected = token_type(cx, annotation)?;
+        let actual = original.type_at(depth);
+        if actual.carrier != expected.carrier {
+            return Err(cx.mismatch(annotation));
+        }
+        let new_index = |cx: &mut Context<'_>, old: &Term, value: &Term, label| {
+            let equality = if old == value {
+                None
+            } else {
+                let domain = cx.infer(old.clone(), source)?;
+                let goal = apps(cu("Eq", vec![1]), [domain, old.clone(), value.clone()]);
+                Some(cx.proof(&goal).ok_or_else(|| {
+                    Box::new(
+                        Diagnostic::new(
+                            codes::PROOF_NOT_FOUND,
+                            format!("cannot prove the token {label} required by this binding"),
+                            annotation.span(),
+                            format!(
+                                "the {label} of `{}` must equal the annotated {label}",
+                                source.text(cx.text)
+                            ),
+                        )
+                        .help(format!("supply an equality proof for the token's {label}")),
+                    )
+                })?)
+            };
+            Ok::<_, Box<Diagnostic>>(TokenIndex {
+                value: value.clone(),
+                equality,
+            })
+        };
+        let location = new_index(cx, &actual.location, &expected.location, "location")?;
+        let contribution = new_index(
+            cx,
+            &actual.contribution,
+            &expected.contribution,
+            "contribution",
+        )?;
+        binding_type.ty = Some(expected);
+        binding_type.depth = depth;
+        Some(Box::new((location, contribution)))
+    } else {
+        None
+    };
+    let from = original.name.clone();
+    tokens.insert(binding.index(), binding_type);
+    Ok(Stmt::TokenStep(Box::new(TokenStep::Transfer(
+        from,
+        indices,
+        destination,
+    ))))
 }
 
 fn returned_values(
@@ -1354,16 +1434,27 @@ pub(super) fn elaborate(
         let header = &headers[&id];
         // A relay's signature carries its token types across calls. Within a
         // body, only primitives that inspect inputs need intermediate types.
-        let track_token_types = checked.bodies[id as usize].as_ref().is_some_and(|body| {
-            body.calls.values().any(|call| {
-                Primitive::of(
-                    resolved,
-                    checked,
-                    &checked.sigs.fns[call.function.0 as usize],
-                )
-                .is_some_and(Primitive::reads_token)
-            })
-        });
+        let typed_binding = decl
+            .child(K::Block)
+            .into_iter()
+            .flat_map(children)
+            .any(|node| {
+                node.kind() == K::LetStmt
+                    && node
+                        .child(K::PathType)
+                        .is_some_and(|path| token_path(resolved, f.file, path))
+            });
+        let track_token_types = typed_binding
+            || checked.bodies[id as usize].as_ref().is_some_and(|body| {
+                body.calls.values().any(|call| {
+                    Primitive::of(
+                        resolved,
+                        checked,
+                        &checked.sigs.fns[call.function.0 as usize],
+                    )
+                    .is_some_and(Primitive::reads_token)
+                })
+            });
         let calls = Calls {
             program,
             headers: &headers,

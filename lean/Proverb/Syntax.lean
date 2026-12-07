@@ -715,12 +715,18 @@ inductive TokenInput where
 
 instance : Coe ProofKernel.Term TokenInput := ⟨TokenInput.term⟩
 
+structure TokenIndex where
+  value : ProofKernel.Term
+  equality : Option ProofKernel.Term := none
+  deriving Repr, BEq, Inhabited
+
 inductive TokenStep where
   | snapshot (name : String) (ty : Ty)
   | captureSnapshot (name : String) (ty : Ty) (capture : String)
   | create (carrier : Ty) (value : ProofKernel.Term) (validity : TokenInput) (location token : String)
   | split (token : String) (left right : ProofKernel.Term) (first second : String)
   | join (first second token : String)
+  | transfer (source : String) (indices : Option (TokenIndex × TokenIndex)) (destination : String)
   | validate (token proof : String)
   | validateProof (token proof : String) (predicate : TokenProof)
   | update (token : String) (value : ProofKernel.Term) (frame : TokenInput) (result : String)

@@ -1135,6 +1135,32 @@ fn resource_proofs_follow_branch_local_bindings_and_joined_captures() {
 }
 
 #[test]
+fn typed_token_bindings_require_equal_indices_and_consume_the_source() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-transfer.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let missing = source.replace("same_loc: @(loc === other)", "same_loc: @(loc === loc)");
+    let (_, diagnostics) = elaborate(&missing);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("token location"),
+        "{diagnostics}"
+    );
+
+    let reused = source.replace("(forwarded, data)", "(renamed, data)");
+    let (_, diagnostics) = elaborate(&reused);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("after transferring"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_token_calls_return_checked_dependent_logical_results() {
     let fixture = include_str!("token-call-logical-results.prvb");
     let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
