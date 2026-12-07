@@ -55,9 +55,11 @@ parameter or a type introduced by an unpack; its implementations are then
 the ones its bound supplies. `pack!` takes `e` by value.
 
 r[gen.dyn.pack.keys]
-A value made by `pack!` mentions everything `C` mentions, for the rules
-that keep a `using` key or an unpacked type inside its block
-([ops.using.key](06-operations.md), `gen.dyn.unpack.escape`).
+Every `using` key and every type introduced by an unpack that `C` mentions
+must be mentioned by the trait value type itself, for example through an
+associated-type equality such as `Needs = Alive(k)`. The rules that keep
+them inside their blocks ([ops.using.key](06-operations.md),
+`gen.dyn.unpack.escape`) then apply to the trait value by its type alone.
 
 ## Unpack
 

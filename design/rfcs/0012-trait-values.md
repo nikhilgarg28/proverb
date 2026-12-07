@@ -165,12 +165,26 @@ The rest of the check:
 fn wrap<C: Show>(c: C) -> dyn<S: Show> Box<S> { pack!(Box::new(c)) }
 ```
 
-**What a hidden type mentions.** A packed value mentions everything `C`
-mentions, as far as the rules that keep a `using` key or an unpacked type
-inside its block are concerned. Packing a struct that holds a reference
-lent in a `using` block is accepted, and the trait value can be used in
-that block, but it cannot leave the block. Without this rule, `pack!` would
-be a way around `ops.using.key`.
+**What a hidden type mentions.** Every `using` key and every unpacked
+type that `C` mentions must also be mentioned by the trait value type. The
+escape rules (`ops.using.key`, `gen.dyn.unpack.escape`) are checked on
+types, so a key that only the hidden type mentions would leave its block as
+soon as the value passed through a signature that does not show it:
+
+```
+fn store(v: &mut Vec<dyn<S: Show> Box<S>>, d: dyn<S: Show> Box<S>) { v.push(d); }
+
+fn leak(v: &mut Vec<dyn<S: Show> Box<S>>, set: &Set<u32>) {
+    using r = set.lend();
+    store(v, pack!(Box::new(Keep { r, n: 0 })));    // rejected: Keep<k> mentions k, the trait value type does not
+}
+```
+
+A trait value type mentions a key through its bound, for example
+`Handler<Needs = Alive(k)>`, and is then confined to that key's block by
+the ordinary rule. A capture list in the binder, after Scala's capture
+checking, would let a type mention keys without a bound that needs them;
+it is left for later.
 
 **Permissions and lifetimes.** A hidden type that must be *given* `Alive(k)`
 to use what it holds says so in `Needs`. Only a trait value type that fixes
@@ -402,7 +416,7 @@ If `Box` is declared otherwise, these examples change with it.
 | `gen.dyn.class` | `litmus-packages/trait-values/drop-discard.accept.json`, `litmus-packages/trait-values/drop-linear.reject.json` |
 | `gen.dyn.model` | `litmus-packages/trait-values/shared-unpack-keeps-model.accept.json`, `litmus-packages/trait-values/two-packs-equal-models.reject.json` |
 | `gen.dyn.pack` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/needs-names-lifetime.accept.json`, `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/pack-missing-impl.reject.json`, `litmus-packages/trait-values/needs-hides-lifetime.reject.json`, `litmus-packages/trait-values/pack-linear-into-discard.reject.json`, `litmus-packages/trait-values/pack-generic.open.json` |
-| `gen.dyn.pack.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/trait-values/key-in-hidden-type.reject.json` |
+| `gen.dyn.pack.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/trait-values/key-in-hidden-type.reject.json`, `litmus-packages/trait-values/key-through-signature.reject.json` |
 | `gen.dyn.unpack` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/one-shot-job.accept.json`, `litmus-packages/trait-values/generic-method-under-unpack.accept.json`, `litmus-packages/trait-values/unpack-outside-using.reject.json`, `litmus-packages/trait-values/using-unpack-in-pattern.reject.json` |
 | `gen.dyn.unpack.fresh` | `litmus-packages/trait-values/self-twice-one-unpack.accept.json`, `litmus-packages/trait-values/two-unpacks-differ.reject.json` |
 | `gen.dyn.unpack.escape` | `litmus-packages/trait-values/facts-inside-scope.accept.json`, `litmus-packages/trait-values/facts-after-scope.reject.json`, `litmus-packages/trait-values/hidden-value-escapes.reject.json`, `litmus-packages/trait-values/closure-captures-hidden.reject.json` |
@@ -438,7 +452,7 @@ one. The diagnostic is the misplaced unpack, not the unknown name.
 |---|---|
 | Types and interfaces | A new runtime type former with a binder. Traits gain no new kind of member, and no trait is excluded from bounds of trait values; what a caller can use follows from the escape rule. `dyn` is reserved; no existing example uses it as a name. |
 | Contracts, logic and proofs | Under an unpack, contracts and laws apply to the new type as to a type parameter. Facts mentioning it are dropped at the end of the block, with no projection. Snapshots, models and `Held` of trait values are opaque. |
-| Ownership and permissions | A hidden type may hold permissions and borrows. What it must be given is in `Needs`. A packed value keeps every key its hidden type mentions in scope for `ops.using.key`. The class follows `F` with an abstract `S`, and `pack!` requires `Discard` unless the bound says `?Discard`. |
+| Ownership and permissions | A hidden type may hold permissions and borrows. What it must be given is in `Needs`. A key or unpacked type the hidden type mentions must be mentioned by the trait value type, so escape checks need only types. The class follows `F` with an abstract `S`, and `pack!` requires `Discard` unless the bound says `?Discard`. |
 | Erasure and runtime behavior | A boxed trait value with one trait is two words: data and dictionary. Each further trait adds one word. Dispatch is an indirect call. Values of a hidden type handled by value under an unpack have sizes known only at run time. |
 | Modules, compilation and caching | Release builds keep dictionary-compiled code for what is reached under an unpack, and specialize the rest. Constant dictionaries are emitted once per implementation instance across the build. |
 | C interoperability | No rule here admits a trait value into an `extern` signature, and `trust.abi` admits only the types it lists. |

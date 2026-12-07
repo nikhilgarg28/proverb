@@ -60,22 +60,22 @@ proposes, and how should the choices it leaves open be settled?
    `litmus-packages/trait-values/pack-generic.open.json`. Example:
    `litmus-packages/trait-values/pack-runtime-dictionary.open.json`.
 
-3. **Spelling.** The proposal writes:
-   - `dyn<S: B> F`;
-   - `pack!(e)`;
-   - `using b = d.unpack<T>();`, with `unpack_mut<T>()` and
-     `unpack_owned<T>()`, where `<T>` binds a new name.
+3. **Spelling of the type.** Every option below is open. In conversation the owner said he likes the closure form (3d) best, with E4 (3c) next.
+   - (3a) `Box<dyn Show>`: `dyn Bound` only as the pointee of a holder type.
+   - (3b) `Box<any Show>`: the same with another keyword.
+   - (3c) `Dyn<Bound, Body>` with a hole marking the hidden type. The hole is one of:
+     - E1 `Box<_>`
+     - E2 a contextual word (`Box<it>`)
+     - E3 `Box<?>`
+     - E4 a binder in the argument list (`Dyn<S: Show, Box<S>>`)
+     - E5 the trait in hole position (`Dyn<Box<Show>>`)
+     - `Self` as the hole
+   - (3d) The closure form `Dyn<|S: Show| Box<S>>`. The argument is a function from types to types. The binder may also bind opaque logical parameters (`|a: AllocId|`) and possibly several names. It mirrors the closure form of unpacking (decision 3f).
+   - (3e) A declared type with a hidden parameter, `dyn struct AnyShow<dyn S: Show> { .. }`. Under 3d this is not needed: `struct AnyShow(Dyn<|S: Show| Box<S>>)` is a nominal newtype, and `type` gives an alias.
+   - (3f) Unpacking as a closure generic in a type, `d.unpack(|T, b: &Box<T>| ..)`, against the `using` form. The closure form needs closures generic in a type, which extends the existing closures generic in a logical value. The `using` form keeps `return`, `break` and `?`, and lets facts survive. To be explored by the owner.
+   - (3g) The name of the type former: `Dyn`, or `Any` paired with a static form (decision 9).
 
-   Alternatives:
-   - `using <T> b = d.unpack();`, which keeps type argument positions from
-     ever binding;
-   - other names for the three modes, such as `unpack` / `unpack_mut` /
-     `into_unpacked`;
-   - a `pack` keyword. Two decided examples declare a function named
-     `pack`, so a keyword would change their expectations.
-
-   Recommendation: as proposed, since it follows the owner's suggestion and
-   `ops.using`. Blocks: the parser.
+   The RFC text still uses `dyn<S: B> F` until this is decided. Blocks: the parser.
 
 4. **Inline storage.** Whether `F` may also be an inline buffer,
    `Inline<N, S>`, with a proof at `pack!` that the hidden type fits on the
@@ -97,9 +97,28 @@ proposes, and how should the choices it leaves open be settled?
    for each extra trait. It means an upcast never builds a dictionary.
    Recommendation: per trait. Blocks the erasure work.
 
-8. **Downcasting.** Out of scope for RFC 0012. A downcast giving a proof
-   that the hidden type equals a given type would need a type identity in
-   the dictionary. Recommendation: leave it out until a use needs it.
+8. **Downcasting.** Opt-in through the bound, with a compiler-derived trait `Typed` (a derived trait with one blanket implementation). A test of the hidden type against a given type returns a proof of type equality, which the program then uses to rewrite. It needs:
+   - a unique identity per type instance at run time, either the address of one symbol per instance deduplicated by the linker, or a structural descriptor. A hash is not enough, because a collision would yield a false proof;
+   - canonical identities for instances built at run time, tied to decision 2;
+   - a proposition for equality of runtime types, and transport of places along it;
+   - a trusted comparison primitive, recorded in the trust model.
+
+   A narrower form is a built-in `downcast` on trait values that returns the concrete holder or gives back the trait value. Recommendation: a separate RFC after this one.
+
+9. **A static counterpart.** A hidden type known to the compiler, one per declaration, with no dictionary. It covers results such as `fn counter(n: u32) -> Some<|S: Iterator<Item = u32>| S>` and makes it possible to return `move` closures (a deferred item). It uses the same binder notation and needs no `Indirect`. Its name pairs with 3g: `Any`/`Some` as in Swift (but `Some` is also `Option`'s constructor), or `Dyn` with `Impl` or `Opaque`. Recommendation: a separate RFC; choose 3d and 3g with it in mind.
+
+10. **Layout requirement.** The body must have a layout independent of `S`, not merely put `S` behind a fixed list of pointer types. Uniformity is defined by structure:
+    - erased fields never matter;
+    - `Ptr<X>` is always uniform;
+    - tuples and arrays are uniform when their components are;
+    - a struct or enum is uniform when the declaration of each type it applies to `S` declares itself indirect in that parameter.
+
+    Indirectness is declared and checked against the declaration's own fields, not inferred, so it is a public commitment. The standard holder types and `Vec`/`VecIn` declare it, and users may declare their own holders. `Dyn<|S: Column| Vec<S>>` is then one contiguous column of a hidden element type, dispatched once per column. Sub-questions, each with the owner's stated preference or the agent's recommendation:
+    - the marker's spelling: `#[derive(Indirect(T))]`, a parameter keyword, or an attribute. Recommendation: `derive`;
+    - whether `Vec` and `VecIn` declare it. Recommendation: yes;
+    - whether a type whose parameter appears only in erased fields may declare it. Recommendation: yes.
+
+    Blocks: revision of `gen.dyn.layout`.
 
 ## Log
 
@@ -131,3 +150,11 @@ A fresh review agent reported twenty findings. The proposal was revised:
 
 Decision 2 gained type growth and closures, and lost its recommendation.
 Decisions 6 and 7 were added.
+
+### 2026-12-06, conversation after the review
+- The owner found `dyn<S: Show> Box<S>` inconsistent with the rest of the syntax and asked for options; they are under decision 3.
+- He likes the closure form `Dyn<|S: Show| Box<S>>` best, with E4 next. He asked that every option be kept open.
+- He liked the closure form of unpacking and will explore it.
+- He asked for the body requirement to be made precise and open to user-defined holders (decision 10).
+- A comparison with Scala showed that `gen.dyn.pack.keys`, as revised after the review, tracked keys on values rather than in types. A key could then leave its block through a function signature. The owner approved the fix: a key or unpacked type the hidden type mentions must be mentioned by the trait value type.
+- He approved recording a static counterpart (decision 9) and proof-returning downcasting (decision 8) as later work. He asked whether `Any` should be the name.
