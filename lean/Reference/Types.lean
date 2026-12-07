@@ -313,7 +313,10 @@ def comparisonTraitName (w : World) (d : RDef) : Option String := do
 current `Ty` representation cannot compare their identities. -/
 partial def hasLogicalIndices (w : World) : Ty → Bool
   | .adt key args =>
-    ((w.adts[key]?).map (fun a => a.generics.any (·.kind == .logical))).getD false ||
+    ((w.adts[key]?).map (fun a =>
+      let f := w.files[a.file]!.src
+      a.generics.any (·.kind == .logical) ||
+        (f.child a.node "Params").any fun params => (f.nodes params).any (fun p => f.kind p == "Param"))).getD false ||
       args.any (hasLogicalIndices w)
   | .tuple parts => parts.any (hasLogicalIndices w)
   | .array t _ | .slice t | .ptr t => hasLogicalIndices w t
@@ -521,6 +524,22 @@ private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := 
       | some binder => .adt "Alive" [.param binder]
       | none => .unknown
 
+/-- Class markers and logical bounds follow resolved declaration identity. -/
+def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
+    !(f.has b "Bang") && !(f.has b "Question") &&
+    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
+
+private def logicalStructIndices (w : World) (declaration : RDef) : Option Nat := do
+  let .item key := declaration | none
+  let (fi, node) ← w.locate key
+  let f := w.files[fi]!.src
+  if f.kind node != "StructItem" || !hasClass w fi node "Logical" then none else do
+    let params ← f.child node "Params"
+    return ((f.nodes params).filter (fun p => f.kind p == "Param")).size
+
 /-- Read a written type with exact declaration-reading cycle keys. -/
 partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
   let tf := w.files[sc.file]!
@@ -538,7 +557,9 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
         if (f.nodes indices).size == 2 then .adt "Token" [readTy w sc carrier busy] else .error
       | _, _ => .error
     else match f.child n "ValueArgs" with
-      | some args => (aliveTy w sc n args).getD .unknown
+      | some args => match logicalStructIndices w declaration with
+        | some count => if (f.nodes args).size == count then pathTy w sc n busy else .error
+        | none => (aliveTy w sc n args).getD .unknown
       | none => pathTy w sc n busy
   | "QualifiedType" => Id.run do
     let ts := (f.nodes n).filter (fun c => isType (f.kind c))
@@ -684,6 +705,8 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               | some g => (f.nodes g).size
               | none => 0
             if given != a.generics.size then acc := acc.push ("P0201", n)
+          if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
+            if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
           if standardItem w (.item key) "perm" "PermItem" "Token" &&
               (((gargs.map f.nodes).getD #[]).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
@@ -712,14 +735,6 @@ partial def hasInvalidAssociated (w : World) : Ty → Bool
   | .adt _ args | .tuple args => args.any (hasInvalidAssociated w)
   | .ptr t | .slice t | .array t _ => hasInvalidAssociated w t
   | _ => false
-
-/-- Class markers and logical bounds follow resolved declaration identity. -/
-def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
-  let tf := w.files[fi]!
-  let f := tf.src
-  ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
-    !(f.has b "Bang") && !(f.has b "Question") &&
-    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
   match fuel, d with

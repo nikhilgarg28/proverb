@@ -906,6 +906,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
           if let some tok := f.child fld "Ident" then
             declare (f.text tok) (.loc tok "field")
             modify fun s => { s with fieldVis := s.fieldVis.push (tok, fv) }
+      else if f.kind c == "Params" then params c "param"
       else visit c
     pop
   | "TraitItem" | "ImplItem" =>

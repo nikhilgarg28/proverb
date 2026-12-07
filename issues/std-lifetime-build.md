@@ -1478,3 +1478,36 @@ instructions. The base reports six diagnostics for it.
 The next source slice transfers the type index on a library-defined
 permission wrapper. General contract transfer, inferred logical call
 arguments and Fungible evidence remain open.
+
+### 2026-12-07, stable location indices on owned logical wrappers
+
+A logical `!Discard` wrapper can declare an index such as
+`Right(k: Loc<R>)` and use it directly as a token field's location.
+An explicit construction annotation fixes the index. Ordinary
+arguments and results retain it through the selected Resource witness.
+The wrapper and its index occupy no runtime storage. A location
+mismatch rejects at construction, argument transfer or return.
+
+The concrete and generic clients check at both widths and return 42
+on C, Cranelift and LLVM in development and release. Lean independently
+checks and runs both emitted Core programs. The Rust indexed regression
+and two unindexed wrapper regressions passed. The focused Lean reference
+agrees on the 5,992 represented names and 604 compared types per width.
+A direct Lean frontend probe also checks seven written indexed type
+applications and rejects one wrong arity at each width. The frontend
+comparison skips logical index identity, which the Core model checks.
+The broader frontend run for the earlier nominal return change agrees
+on the represented cases in 646 programs per width. Clippy and
+repository checks passed.
+
+The three elaboration controls against `d2f98259` changed by -0.019%
+to -0.017% in instructions. Type checking changed by +0.301% on the
+ordinary control and -0.027% on the new case. The new case uses
+1.03 billion elaboration instructions. The base reports three
+elaboration diagnostics for it.
+
+An index not identified directly by a token location needs its own
+checked equality evidence. Explicit type ascriptions on existing
+indexed wrapper values also remain pending. Function ports currently
+take explicit logical generic arguments. Fungible contract transfer
+and the lifetime migration remain open.

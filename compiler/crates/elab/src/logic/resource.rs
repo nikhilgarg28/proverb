@@ -1337,12 +1337,14 @@ fn header(
         }
     }
     let mut pending = vec![];
+    let mut pending_records = vec![];
     let mut bound = Bindings::new();
-    for (node, p) in decl
+    for (position, (node, p)) in decl
         .child(K::Params)
         .into_iter()
         .flat_map(children)
         .zip(&f.params)
+        .enumerate()
     {
         let annotation = one(node)?;
         if token(cx.checked, p.ty) {
@@ -1352,12 +1354,11 @@ fn header(
                 annotation
             };
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
-        } else if runtime.is_some()
-            && (runtime_parameter(cx.resolved, cx.checked, f, p.ty)
-                || record_item(cx.checked, cx.names, p.ty).is_some())
-        {
-            // Data ports are represented by the runtime place signature.
+        } else if runtime.is_some() && record_item(cx.checked, cx.names, p.ty).is_some() {
             // Record fields are added together after explicit logical inputs.
+            pending_records.push((position, p, annotation));
+        } else if runtime.is_some() && runtime_parameter(cx.resolved, cx.checked, f, p.ty) {
+            // Data ports are represented by the runtime place signature.
         } else if mode(p.mode) == Mode::Val {
             let ty = cx.ty(annotation)?;
             cx.remember_model(p.decl, Some(annotation), None);
@@ -1390,21 +1391,21 @@ fn header(
         pending.push((name, binding.map(|b| b.index()), mode, path));
     }
     let mut record_parameters = Vec::new();
-    if runtime.is_some() && !cx.names.token_records.is_empty() {
-        for (position, p) in f.params.iter().enumerate() {
-            if record_item(cx.checked, cx.names, p.ty).is_none() {
-                continue;
-            }
-            if mode(p.mode) == Mode::Mut {
-                return Err(unsupported(decl, "a mutable token record parameter"));
-            }
-            let layout = schemas.signature(cx, decl, p.ty, mode(p.mode))?;
-            record_parameters.push(record::Parameter {
-                position,
-                binding: p.decl,
-                layout: std::rc::Rc::new(layout),
-            });
+    for (position, p, annotation) in pending_records {
+        if mode(p.mode) == Mode::Mut {
+            return Err(unsupported(annotation, "a mutable token record parameter"));
         }
+        let annotation = if annotation.kind() == K::RefType {
+            one(annotation)?
+        } else {
+            annotation
+        };
+        let layout = schemas.signature(cx, annotation, p.ty, mode(p.mode))?;
+        record_parameters.push(record::Parameter {
+            position,
+            binding: p.decl,
+            layout: std::rc::Rc::new(layout),
+        });
     }
     let mut needs = pending
         .into_iter()
@@ -1465,7 +1466,7 @@ fn header(
         let mut record_port = None;
         for (index, ((ty, binding), &ty_id)) in parameters.into_iter().zip(types).enumerate() {
             if runtime.is_some() && record_item(cx.checked, cx.names, ty_id).is_some() {
-                if record_port.replace((index, ty_id)).is_some() {
+                if record_port.replace((index, ty_id, ty)).is_some() {
                     return Err(unsupported(ty, "an additional token record result"));
                 }
                 outputs.push(Output::Record);
@@ -1505,11 +1506,11 @@ fn header(
                 }
             }
         }
-        if let Some((position, ty)) = record_port {
+        if let Some((position, ty, annotation)) = record_port {
             let logical_prefix = results.len();
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
-            let layout = schemas.signature(cx, result, ty, Mode::Val)?;
+            let layout = schemas.signature(cx, annotation, ty, Mode::Val)?;
             let added = (cx.parameters.len() - prefix_depth) as u32;
             results.extend(
                 cx.parameters[prefix_depth..]

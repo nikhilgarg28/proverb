@@ -910,9 +910,33 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let args = self.interner.mk_list(&args);
             return self.mk(Kind::Std(Std::Token, args));
         }
-        // Other value indices do not yet have a source type representation.
-        if n.child(K::ValueArgs).is_some() {
-            return self.unknown();
+        if let Some(arguments) = n.child(K::ValueArgs) {
+            let Some(Def::Item(id)) = def else {
+                return self.unknown();
+            };
+            let item = self.reader.resolved.world.item(id);
+            let declaration = self.reader.tree(item.file).node(item.node);
+            let Some(indices) = declaration.child(K::Params) else {
+                return self.unknown();
+            };
+            if item.kind != ItemKind::Struct || !declared_class(self.reader, id).2 {
+                return self.unknown();
+            }
+            let required = indices.children().filter(|p| p.kind() == K::Param).count();
+            let provided = arguments.children().filter(|n| !n.is_token()).count();
+            if required != provided {
+                return self.error(Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!(
+                        "`{}` takes {required} logical indices, and {provided} were given",
+                        item.name
+                    ),
+                    arguments.span(),
+                    "these are the logical indices",
+                ));
+            }
+            // Keep the declaration and ordinary type arguments here. The
+            // resource ledger checks the actual terms at construction and transfer.
         }
         let text = self.reader.text(self.file);
         match def {

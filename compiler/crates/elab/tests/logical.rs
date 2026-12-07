@@ -916,6 +916,78 @@ fn a_token_helper_passes_its_logical_generic_index_through_the_ledger() {
 }
 
 #[test]
+fn a_logical_wrapper_retains_the_index_in_its_declared_type() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-indexed-wrapper.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(core.program.structs.iter().all(|decl| decl.name != "Right"));
+    for name in ["forward", "observe"] {
+        let function = core.program.fns.iter().find(|f| f.name == name).unwrap();
+        assert!(function.params.is_empty());
+        assert_eq!(function.token_contract.as_ref().unwrap().domains.len(), 1);
+    }
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let other_index = source.replace(
+        "    let right: Right(k)",
+        "    let (other, spare) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right: Right(k)",
+    );
+    let wrong_result = other_index
+        .replace(
+            "forward<k: Loc<Piece>>",
+            "forward<k: Loc<Piece>, j: Loc<Piece>>",
+        )
+        .replace("out: Right(k)", "out: Right(j)")
+        .replace("forward<k>(right)", "forward<k, other>(right)");
+    for (wrong, reason) in [
+        (
+            other_index.replace("let right: Right(k)", "let right: Right(other)"),
+            "cannot prove the token location required here",
+        ),
+        (
+            other_index.replace("forward<k>(right)", "forward<other>(right)"),
+            "cannot satisfy a token call",
+        ),
+        (wrong_result, "cannot satisfy a token call"),
+        (
+            other_index.replace(
+                "let right = forward<k>(right);",
+                "let right: Right(other) = forward<k>(right);",
+            ),
+            "an explicit type annotation on an existing indexed token record",
+        ),
+    ] {
+        assert_ne!(wrong, other_index);
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains(reason), "{diagnostics}");
+    }
+
+    let generic = source
+        .replace(
+            "struct Right(k: Loc<Piece>)",
+            "struct Right<R: ?Discard + Resource>(k: Loc<R>)",
+        )
+        .replace(
+            "owned: Token<Piece>(k, Piece::empty())",
+            "owned: Token<R>(k, R::empty())",
+        )
+        .replace("<k: Loc<Piece>>", "<R: ?Discard + Resource, k: Loc<R>>")
+        .replace("right: Right(k))", "right: Right<R>(k))")
+        .replace("out: Right(k)", "out: Right<R>(k)")
+        .replace("let right: Right(k)", "let right: Right<Piece>(k)")
+        .replace("Token<Piece>::validate", "Token<R>::validate")
+        .replace("<k>(right)", "<Piece, k>(right)");
+    let (core, diagnostics) = elaborate(&generic);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+}
+
+#[test]
 fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

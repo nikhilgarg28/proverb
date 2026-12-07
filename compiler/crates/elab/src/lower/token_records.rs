@@ -105,6 +105,28 @@ impl<'a> Lw<'a> {
         }
     }
 
+    fn contains_indexed_token_record(&self, ty: Ty) -> bool {
+        match self.tys.kind(ty) {
+            Kind::Adt(item, _) if self.tys.names.token_records.contains(&item) => {
+                let declaration = self.resolved.world.item(item);
+                self.resolved
+                    .world
+                    .file(declaration.file)
+                    .parsed
+                    .tree
+                    .node(declaration.node)
+                    .child(K::Params)
+                    .is_some_and(|params| params.children().any(|p| p.kind() == K::Param))
+            }
+            Kind::Tuple(items) => self
+                .tys
+                .list(items)
+                .into_iter()
+                .any(|item| self.contains_indexed_token_record(item)),
+            _ => false,
+        }
+    }
+
     pub(super) fn record_token_record_statement(&mut self, statement: Node<'a>) -> R<bool> {
         if self.tys.names.token_records.is_empty() || statement.kind() != K::LetStmt {
             return Ok(false);
@@ -112,6 +134,28 @@ impl<'a> Lw<'a> {
         let Some(init) = first_expr(statement) else {
             return Ok(false);
         };
+        if init.kind() != K::StructExpr
+            && let Some(annotation) = statement
+                .children()
+                .find(|node| matches!(node.kind(), K::PathType | K::RefType | K::TupleType))
+            && {
+                let value = if init.kind() == K::RefExpr {
+                    first_expr(init).unwrap_or(init)
+                } else {
+                    init
+                };
+                self.body
+                    .exprs
+                    .get(&value.index())
+                    .is_some_and(|&ty| self.contains_indexed_token_record(ty))
+            }
+        {
+            return Err(ny(
+                annotation.span(),
+                "this indexed token record type",
+                "an explicit type annotation on an existing indexed token record",
+            ));
+        }
         let Some(item) = self.token_record_type(init) else {
             return Ok(false);
         };
