@@ -201,6 +201,34 @@ def unboundTrait : Program := base [mainU32 (blk [
     .drop (.loc "x"), .end_ "x",
     .ret (.nat 0) []])])]
 
+def pick : GenericFnDecl := {
+  parameters := [{name := "U"}]
+  definition := {
+    name := "pick",params := [{name := "v",mode := .val,ty := u32}],ret := u32
+    body := some (.ret (mv "v") [])} }
+
+def pickPtr : Ty := .fnPtr [(.val, u32)] u32
+
+/-- The address of a generic function at a closed type, taken inside a
+destructure. -/
+def addressClosed : Program := base (extra := [pick]) [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 5)),
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
+    letv "f" pickPtr (.use (.fnInstance (.function "pick" [u32] []))),
+    .end_ "f",
+    .drop (.loc "x"), .end_ "x",
+    .ret (.nat 5) []])])]
+
+/-- The address of a generic function at a destructured type
+(gen.any.fn-address). -/
+def addressHidden : Program := base (extra := [pick]) [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 5)),
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
+    letv "f" pickPtr (.use (.fnInstance (.function "pick" [.param "T"] []))),
+    .end_ "f",
+    .drop (.loc "x"), .end_ "x",
+    .ret (.nat 5) []])])]
+
 /-- (name, rule, program, expected result or the part of the rejection) -/
 def cases : List (String × String × Program × Bool × String) := [
   ("a trait value is built, taken apart, and its bound's method called", "gen.any.destructure", openAndShow, true, "42"),
@@ -222,7 +250,9 @@ def cases : List (String × String × Program × Bool × String) := [
   ("a destructured type is not its witness", "gen.any.destructure", notTheWitness, false, "wrong type"),
   ("a hidden type that may be linear is not dropped", "gen.any.class", linearEnded, false, "Discard evidence"),
   ("a trait value with a possibly linear hidden type is not dropped", "gen.any.class", linearValueDropped, false, "Discard evidence"),
-  ("a trait value type whose bound is not a trait", "gen.any.type", unboundTrait, false, "Missing")]
+  ("a trait value type whose bound is not a trait", "gen.any.type", unboundTrait, false, "Missing"),
+  ("a function address at a closed type inside a destructure", "gen.any.fn-address", addressClosed, true, "5"),
+  ("a function address at a destructured type", "gen.any.fn-address", addressHidden, false, "gen.any.fn-address")]
 
 def tests : List Test := cases.map fun (name, rule, prog, accept, detail) =>
   {name, rule, accept, prog, run := if accept then some (.returned detail) else none}

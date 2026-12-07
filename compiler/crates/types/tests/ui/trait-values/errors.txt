@@ -33,3 +33,10 @@ error[P0240]: `Pair<T>` cannot be the hidden type of a trait value: it is built 
    |                                  ^^^^^^ its implementations are not known before the program runs
 help: hide a destructured type exactly as it is, or bound the parameter with `Prebuilt`
 
+error[P0242]: an implementation may not name a trait value type
+  --> app/main.prvb:88:16
+   |
+88 | impl Named for AnyNamed {
+   |                ^^^^^^^^ a trait value type
+help: implement the trait for the types the trait value hides; their implementations are reached by destructuring it
+

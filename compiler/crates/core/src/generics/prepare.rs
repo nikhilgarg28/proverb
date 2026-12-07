@@ -36,6 +36,8 @@ struct Builder<'p> {
     imported: BTreeSet<&'p str>,
     /// Every builder lowers bodies in exactly one evidence context.
     instances: FxMap<CallTarget, String>,
+    /// The abstract types of the destructures being prepared.
+    hidden: BTreeSet<String>,
 }
 impl Builder<'_> {
     fn fresh(&mut self) -> String {
@@ -314,7 +316,27 @@ impl Builder<'_> {
     }
     fn operand(&mut self, scope: &Scope, rename: &Substitution, o: &Operand) -> Result<Operand> {
         Ok(match o {
-            Operand::FnInstance(t) => Operand::FnAddr(self.call(scope, rename, t)?),
+            Operand::FnInstance(t) => {
+                // gen.any.fn-address
+                if !self.hidden.is_empty() {
+                    let (CallTarget::Function(_, types, _) | CallTarget::Member(_, _, types, _)) =
+                        rename.target(t);
+                    let mut vs = BTreeSet::new();
+                    if let CallTarget::Member(app, ..) = rename.target(t) {
+                        super::substitute::type_variables(&app.receiver, &mut vs);
+                        for t in &app.types {
+                            super::substitute::type_variables(t, &mut vs);
+                        }
+                    }
+                    for t in &types {
+                        super::substitute::type_variables(t, &mut vs);
+                    }
+                    if vs.iter().any(|v| self.hidden.contains(v)) {
+                        return Err("the address of a function instance that mentions a type introduced by a destructure (gen.any.fn-address)".into());
+                    }
+                }
+                Operand::FnAddr(self.call(scope, rename, t)?)
+            }
             Operand::FnAddr(name) => {
                 self.import_ordinary(scope, rename, name)?;
                 o.clone()
@@ -613,7 +635,16 @@ impl Builder<'_> {
         let exist = self.ty(scope, rename, &t)?;
         let content = self.ty(&inner, &inner_rename, &opened.ty(content))?;
         let src = self.operand(scope, rename, src)?;
-        let body = self.statement(&inner, &inner_rename, body)?;
+        let added: Vec<String> = abstracts
+            .iter()
+            .filter(|a| self.hidden.insert((*a).clone()))
+            .cloned()
+            .collect();
+        let body = self.statement(&inner, &inner_rename, body);
+        for a in added {
+            self.hidden.remove(&a);
+        }
+        let body = body?;
         let mentions = |identity: &Ty| {
             let mut vs = BTreeSet::new();
             super::substitute::type_variables(identity, &mut vs);
@@ -737,6 +768,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
         shapes: vec![],
         projections: vec![],
         exists: vec![],
+        hidden: BTreeSet::new(),
         ordinary: None,
         imported: BTreeSet::new(),
         instances: FxMap::default(),
@@ -772,6 +804,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
         ordinary,
         imported: BTreeSet::new(),
         instances: FxMap::default(),
+        hidden: BTreeSet::new(),
     };
     let mut b = new_builder(None);
     for (index, definition) in program.fns.iter().enumerate() {

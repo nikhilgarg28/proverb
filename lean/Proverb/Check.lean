@@ -114,6 +114,8 @@ structure Env where
   /-- the terms that name the parameters on entry -/
   paramTerms : List (String × Term)
   genericScope : Generics.Scope := {}
+  /-- the types introduced by the destructures in scope -/
+  hidden : List String := []
 
 abbrev Chk := Except String
 
@@ -459,6 +461,12 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
         err "a generic function pointer requires an ordinary function with no contract"
       if env.prog.isEnter call.implementation || env.prog.isExit call.implementation then
         err "the address of a function of Scope"
+      -- gen.any.fn-address
+      let targetTypes := match target with
+        | .function _ ts _ => ts
+        | .member app _ ts _ => app.receiver :: app.types ++ ts
+      if targetTypes.any (fun t => (Generics.typeVariables t).any env.hidden.contains) then
+        err "the address of a function instance that mentions a type introduced by a destructure (gen.any.fn-address)"
       let ty := Ty.fnPtr (d.params.map fun p => (p.mode,p.ty)) d.ret
       -- Different ordinary arguments can select different dictionary entries
       -- even when layouts coincide. A declaration name alone is not an entry.
@@ -1175,7 +1183,8 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let xTy ← Generics.normalize env.prog inner (Generics.subst ren [] bodyTy)
       let (v, a1) := freshT a
       let s2 ← declareLocal s1 x xTy (.flat (.whole v))
-      let (out, a2) ← checkStmt {env with genericScope := inner} heads body s2 a1
+      let (out, a2) ← checkStmt {env with genericScope := inner, hidden := env.hidden ++ names}
+        heads body s2 a1
       let mentions (t : Ty) := (Generics.typeVariables t).any names.contains
       let inScope (st : Sym) : Chk Unit := do
         for (y, t, _) in st.G do

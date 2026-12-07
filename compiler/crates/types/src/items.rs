@@ -509,7 +509,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         ))
     }
 
-    fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
+    pub(crate) fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
         match last_args(path) {
             Some(args) => args
                 .children()
@@ -2120,6 +2120,22 @@ fn implementation(
             .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
         ));
     }
+    // gen.any.no-impl: a trait value type is reached only by destructuring
+    if std::iter::once(self_ty)
+        .chain(interface_args.iter().flatten().copied())
+        .any(|t| mentions_exist(&sigs.interner, t))
+    {
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::IMPL_FOR_TRAIT_VALUE,
+                "an implementation may not name a trait value type",
+                ty_node.map_or(n.span(), |t| t.span()),
+                "a trait value type",
+            )
+            .help("implement the trait for the types the trait value hides; their implementations are reached by destructuring it"),
+        ));
+    }
     let id = ImplId(sigs.impls.len() as u32);
     sigs.impls.push(ImplSig {
         file,
@@ -2370,6 +2386,18 @@ fn function(
 
 /// Whether the binder `index` of the trait value type `depth` levels out
 /// occurs in a type outside a projection.
+/// Whether a type mentions a trait value type.
+pub(crate) fn mentions_exist(store: &impl Store, t: Ty) -> bool {
+    match store.kind(t) {
+        Kind::Exist(..) => true,
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+            (0..store.len(l)).any(|k| mentions_exist(store, store.at(l, k)))
+        }
+        Kind::Array(e, _) | Kind::Slice(e) => mentions_exist(store, e),
+        _ => false,
+    }
+}
+
 pub(crate) fn mentions_bound(store: &impl Store, t: Ty, depth: u32, index: u32) -> bool {
     match store.kind(t) {
         Kind::Bound(d, i) => d == depth && i == index,

@@ -83,3 +83,9 @@ fn rewrap(d: AnyNamed) -> u32 {
     let again: Any<|S| Tag<S>> = Any(p);
     0
 }
+
+// gen.any.no-impl
+impl Named for AnyNamed {
+    fn id() -> u32 { 0 }
+}
+

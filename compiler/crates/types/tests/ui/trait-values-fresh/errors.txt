@@ -1,0 +1,16 @@
+error[P0101]: `U` is already a type here; a destructure introduces a new name
+  --> app/main.prvb:16:15
+   |
+15 | fn shadow<U>(d: AnyNamed) -> u32 {
+   |           - the type in scope
+16 |     let Any::<U>(t) = d;
+   |               ^ a name already in scope
+help: choose a name not in scope, or `_`
+
+error[P0101]: `A` is already a type here; a destructure introduces a new name
+  --> app/main.prvb:21:15
+   |
+21 |     let Any::<A>(t) = d;
+   |               ^ a name already in scope
+help: choose a name not in scope, or `_`
+

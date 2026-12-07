@@ -1615,6 +1615,46 @@ impl<'w> R<'w> {
         self.bind(name, kind);
     }
 
+    /// gen.any.destructure.fresh: a name a destructure introduces is not
+    /// already in scope as a type.
+    fn fresh_type_name(&mut self, name: Node<'w>) {
+        let text = self.text(name);
+        let earlier = self
+            .locals
+            .iter()
+            .rev()
+            .find(|(n, l)| *n == text && l.type_namespace)
+            .map(|(_, l)| self.f.parsed.tree.node(l.decl).span());
+        let declared = earlier.is_some()
+            || self.imports.iter().any(|i| i.name == text)
+            || self
+                .w
+                .module(self.f.module)
+                .names
+                .get(text)
+                .is_some_and(|ids| ids.iter().any(|id| is_type_like(self.w.item(*id).kind)))
+            || match self.w.prelude.get(text) {
+                Some(Def::Builtin(i)) => {
+                    matches!(BUILTIN[*i as usize].2, Standing::Type | Standing::Trait)
+                }
+                Some(Def::Item(id)) => is_type_like(self.w.item(*id).kind),
+                _ => false,
+            };
+        if declared {
+            let d = Diagnostic::new(
+                codes::DECLARED_TWICE,
+                format!("`{text}` is already a type here; a destructure introduces a new name"),
+                name.span(),
+                "a name already in scope",
+            )
+            .help("choose a name not in scope, or `_`");
+            self.error(match earlier {
+                Some(first) => d.also(first, "the type in scope"),
+                None => d,
+            });
+        }
+    }
+
     /// Whether a one-name tuple pattern names `Any` or a type alias, which
     /// take a trait value apart, rather than a variant.
     fn names_trait_value_type(&self, p: Node<'w>, names: &[Node<'w>]) -> bool {
@@ -1734,6 +1774,7 @@ impl<'w> R<'w> {
                             .and_then(|segs| segs[0].child(Kind::Ident));
                         match name {
                             Some(name) if destructure => {
+                                self.fresh_type_name(name);
                                 let old = self.type_namespace;
                                 self.type_namespace = true;
                                 self.bind_group(group, name, LocalKind::Generic);

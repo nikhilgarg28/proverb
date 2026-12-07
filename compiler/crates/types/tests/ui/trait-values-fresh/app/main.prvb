@@ -1,0 +1,23 @@
+trait Named {
+    fn id() -> u32;
+}
+
+struct A {}
+
+#[derive(LayoutIndependent(T))]
+struct Tag<T> {
+    n: u32,
+}
+
+type AnyNamed = Any<|S: Named| Tag<S>>;
+
+// gen.any.destructure.fresh
+fn shadow<U>(d: AnyNamed) -> u32 {
+    let Any::<U>(t) = d;
+    0
+}
+
+fn shadow_struct(d: AnyNamed) -> u32 {
+    let Any::<A>(t) = d;
+    0
+}

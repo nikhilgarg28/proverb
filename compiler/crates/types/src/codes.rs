@@ -37,6 +37,7 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 pub const HIDDEN_TYPE_ESCAPE: Code = Code(239);
 pub const WITNESS_NOT_PREBUILT: Code = Code(240);
 pub const BODY_NOT_LAYOUT_INDEPENDENT: Code = Code(241);
+pub const IMPL_FOR_TRAIT_VALUE: Code = Code(242);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -71,4 +72,5 @@ pub const ALL: &[Code] = &[
     HIDDEN_TYPE_ESCAPE,
     WITNESS_NOT_PREBUILT,
     BODY_NOT_LAYOUT_INDEPENDENT,
+    IMPL_FOR_TRAIT_VALUE,
 ];
