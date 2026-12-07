@@ -131,8 +131,8 @@ impl IntTy {
     }
 }
 
-/// Standard types with compiler-recognized shape. `Alive` additionally
-/// requires the resolved declaration in the lifetime library.
+/// Standard types with compiler-recognized shape. Permission types require
+/// their resolved declarations in the standard library.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
@@ -140,6 +140,9 @@ pub enum Std {
     Ptr,
     /// The canonical standard lifetime capability, with one logical key.
     Alive,
+    /// The primitive token's carrier. Its value indices are checked by the
+    /// typed resource checker in elaboration.
+    Token,
 }
 
 impl Std {
@@ -147,12 +150,13 @@ impl Std {
         match self {
             Std::Ptr => "Ptr",
             Std::Alive => "Alive",
+            Std::Token => "Token",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive => 1,
+            Std::Ptr | Std::Alive | Std::Token => 1,
         }
     }
 }

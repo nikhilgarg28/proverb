@@ -4211,7 +4211,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Std(Std::Alive, _) => false,
+            Kind::Std(Std::Alive | Std::Token, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;

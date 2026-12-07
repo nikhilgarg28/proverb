@@ -577,3 +577,35 @@ against the preceding PR head. The concrete and forwarded witness cases
 took 6.08 and 7.73 ms on the same machine. Matched samples are in the
 performance log. Source elaboration of primitive Token calls and general
 permission storage remain open.
+
+### 2026-12-07, typed token helper source signatures
+
+The standard library declares the primitive `Token<R>(loc, value)`.
+Resolution retains its identity through imports and aliases. Free
+source resource helpers lower their logical inputs, shared and owned
+token inputs, and typed results to the existing Core token contract.
+They can call another such helper with a selected Resource witness,
+pass named token requirements explicitly, bind an owned returned token,
+and return the token or a checked logical value. The location and
+contribution are checked in the kernel context, including when the
+carrier is abstract.
+
+The source regression covers abstract and concrete witnesses, explicit
+shared contract arguments, an owned local result, and an explicit proof
+result. It rejects a different location and token use after a move.
+Disabling the elaborator's token admission check makes the wrong-location
+case fail the test. Lean and Rust also check the Core emitted from source.
+A separate integration feeds the source-lowered helper a token created
+in saved Core, accepts its returned token for Validate, and checks the
+resulting proof at a subsequent Create. Both checkers reject the same
+integration with a different location. Both build profiles on C,
+Cranelift and LLVM return 42 and emit identical code with the ghost
+operations removed.
+
+The unchanged source controls stayed within 0.16% in counted
+instructions across resolution, typing and elaboration. The new
+source helper package took 1.77 ms to elaborate in the measured
+workload. Matched samples are in the performance log.
+
+Source invocation of primitive operations, binding a helper's pure
+logical call result, and runtime permission transfer remain open.

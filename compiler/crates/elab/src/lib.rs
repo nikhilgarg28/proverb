@@ -101,6 +101,7 @@ pub(crate) struct Names {
     lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
     ordinary_permissions: HashMap<FnId, OrdinaryPermissions>,
+    token_steps: std::collections::BTreeSet<u32>,
     has_permission_fields: bool,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
@@ -328,6 +329,7 @@ fn run(
         lifetime_needs: HashMap::default(),
         lifetime_gives: HashMap::default(),
         ordinary_permissions: HashMap::default(),
+        token_steps: Default::default(),
         has_permission_fields: false,
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
@@ -358,6 +360,12 @@ fn run(
         (!unlowered_std(sigs.fns[i].file) || source_std.functions[i])
             && !unused_imports.contains(&FnId(i as u32))
     };
+    names
+        .token_steps
+        .extend(sigs.fns.iter().enumerate().filter_map(|(i, f)| {
+            (emit_function(i) && logic::resource::is_token_step(resolved, checked, f))
+                .then_some(i as u32)
+        }));
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     let mut logical_definitions = Vec::new();
@@ -928,7 +936,7 @@ fn run(
             return (None, None);
         };
         let id = FnId(i as u32);
-        if f.logic && !f.resource_step {
+        if f.logic && !f.resource_step || names.token_steps.contains(&id.0) {
             return (None, None);
         }
         let empty = proverb_types::Body::default();

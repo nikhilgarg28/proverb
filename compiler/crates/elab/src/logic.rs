@@ -18,6 +18,7 @@ mod opening;
 mod proof_exports;
 mod propositions;
 mod quantification;
+pub(crate) mod resource;
 pub(crate) mod runtime;
 mod search;
 mod sequence;
@@ -2405,6 +2406,19 @@ pub(crate) fn elaborate(
             d.logical_witness = None;
         }
         return handled;
+    }
+    if !names.token_steps.is_empty()
+        && let Ok(environment) = environment
+    {
+        resource::elaborate(
+            resolved,
+            checked,
+            names,
+            &traits,
+            environment,
+            program,
+            diags,
+        );
     }
     handled
 }
