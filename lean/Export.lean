@@ -159,6 +159,11 @@ partial def stmt : Stmt → String
         (Lean.toJson right).compress, jstr first, jstr second]]
   | .tokenStep (.join first second token) => con "TokenStep" [con "Join" [jstr first, jstr second, jstr token]]
   | .tokenStep (.validate token proof) => con "TokenStep" [con "Validate" [jstr token, jstr proof]]
+  | .tokenStep (.update token value frame result) =>
+      con "TokenStep" [con "Update" [jstr token, (Lean.toJson value).compress,
+        (Lean.toJson frame).compress, jstr result]]
+  | .tokenStep (.validateTwo first second distinct proof) =>
+      con "TokenStep" [con "ValidateTwo" [jstr first, jstr second, (Lean.toJson distinct).compress, jstr proof]]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]
