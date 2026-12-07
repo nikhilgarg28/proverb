@@ -1294,7 +1294,70 @@ private def tokenCallCases : List Test :=
     test .wrongProof "typed resource call rejects a proof unrelated to its preceding argument" false,
     test .sharedThenOwned "typed resource call cannot consume an argument it also borrows" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ ([32,64].flatMap fun width => [
+inductive TokenResultCase where
+  | create | validate | wrongLocation | separateLocations | wrongProof | missingProof | reusedName
+  | malformedDomain | untypedReturn
+  deriving BEq, Inhabited
+
+def tokenResultProgram (which : TokenResultCase) : Program := Id.run do
+  let base := tokenPairProgram .pair
+  let loc := ProofKernel.Term.app (.constant locationModel.name []) tokenBool
+  let token location contribution : TokenType := {carrier := .bool, location, contribution}
+  let step := Stmt.tokenStep
+  let prime value proof location name := step (.create .bool value proof location name)
+  let createsProof := [.validate, .wrongProof, .missingProof, .malformedDomain].contains which
+  let wrong := which == .wrongLocation
+  let make : FnDecl := {
+    name := "make"
+    resourceStep := true
+    tokenContract := some {
+      domains := [tokenBool, boolEqual (.bound 0) (.bound 0)]
+      needs := []
+      results := [loc]
+      gives := [token (.bound 0) (.bound 2)] }
+    body := some (blk ([prime (.bound 1) (.bound 0) "location" "token"] ++
+      (if wrong then [prime (.bound 2) (.bound 1) "other location" "other token"] else []) ++
+      [step (.return_ [.bound 0] ["token"])])) }
+  let validate : FnDecl := {
+    name := "validate"
+    resourceStep := true
+    tokenContract := some {
+      domains := [loc, tokenBool]
+      needs := [{name := "borrowed", mode := .shr, ty := token (.bound 1) (.bound 0)}]
+      results := [tokenBool, if which == .malformedDomain then .bound 100 else boolEqual (.bound 0) (.bound 0)]
+      gives := [] }
+    body := some (blk [step (.validate "borrowed" "valid"),
+      if which == .missingProof then .ret .unit []
+      else step (.return_ [if which == .wrongProof then tokenFalse else .bound 1, .bound 0] [])]) }
+  let makeFirst := step (.call "make" [tokenTrue, boolRefl tokenTrue] []
+    ["first location", if which == .reusedName then "first location" else "first"])
+  let run := if which == .untypedReturn then [step (.return_ [] [])]
+    else if createsProof then [makeFirst,
+      step (.call "validate" [.bound 0, tokenTrue] [.shr "first"] ["value", "its proof"]),
+      prime (.bound 1) (.bound 0) "second location" "second",
+      step (.validate "first" "still live")]
+    else if which == .separateLocations then [makeFirst,
+      step (.call "make" [tokenTrue, boolRefl tokenTrue] [] ["second location", "second"]),
+      step (.join "first" "second" "merged")]
+    else [makeFirst, step (.validate "first" "valid")]
+  let main : FnDecl := {name := "main", ret := u32, body := some (blk (run ++ [.ret (.nat 42) []]))}
+  return {base with fns := [main, make] ++ if createsProof then [validate] else []}
+
+private def tokenResultCases : List Test :=
+  let test which name accept : Test := {
+    name, rule := "core.check.step", prog := tokenResultProgram which, accept,
+    run := if accept then some (.returned "42") else none }
+  [test .create "typed resource call returns a location with its token" true,
+    test .validate "typed resource call returns a value and its validity proof" true,
+    test .wrongLocation "typed resource return must pair its token with the actual location" false,
+    test .separateLocations "fresh locations from two resource calls cannot be joined" false,
+    test .wrongProof "typed resource return checks the proof against its returned value" false,
+    test .missingProof "ordinary resource return cannot omit a typed proof result" false,
+    test .reusedName "typed resource call cannot give the same name to a value and token" false,
+    test .malformedDomain "typed resource signature validates each logical result type" false,
+    test .untypedReturn "typed token return needs a typed signature" false]
+
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

@@ -167,6 +167,8 @@ partial def stmt : Stmt → String
   | .tokenStep (.call name arguments tokens results) =>
       con "TokenStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
         jarr (tokens.map larg), strs results]]
+  | .tokenStep (.return_ values tokens) =>
+      con "TokenStep" [con "Return" [jarr (values.map fun value => (Lean.toJson value).compress), strs tokens]]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]
@@ -235,10 +237,11 @@ def fnDecl (f : FnDecl) : String := jobj ([
   (f.tokenContract.toList.map fun c =>
     let port (t : TokenType) := jobj [("carrier",ty t.carrier),
       ("location",(Lean.toJson t.location).compress),("contribution",(Lean.toJson t.contribution).compress)]
-    ("token_contract", jobj [
+    ("token_contract", jobj ([
       ("domains",jarr (c.domains.map fun d => (Lean.toJson d).compress)),
       ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",port n.ty)])),
-      ("gives",jarr (c.gives.map port))])) ++
+      ("gives",jarr (c.gives.map port))] ++
+      (if c.results.isEmpty then [] else [("results",jarr (c.results.map fun t => (Lean.toJson t).compress))])))) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
