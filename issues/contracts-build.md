@@ -703,3 +703,44 @@ successive shared borrows to exclusive used
 1,331.413M to 1,331.462M instructions (+0.004%) and 241.831 to 253.880 ms median
 in elaboration and 1,955.633M to 1,955.773M instructions (+0.007%) and 320.558 to 341.660 ms median
 in the Core checker, with three interleaved timings per case.
+
+### 2026-12-07, exclusive primitive token requirements
+
+A typed primitive token can be borrowed exclusively in `needs`,
+including by ordinary runtime functions. An omitted request can use a
+mutable local or reborrow a live exclusive input. The source checker
+rejects an explicit `&mut` argument that names an immutable place.
+Explicit arguments reserve their places before the omitted entries are
+selected in declaration order. A shared choice that occupies the only
+mutable candidate makes a later exclusive choice fail without retrying.
+
+The same record-call path now handles a tail call that passes a
+primitive token and returns one ordinary data value. The resource
+arguments stay on the checked ledger, so a runtime call can forward
+the result while the caller retains its original token contribution.
+
+The focused source test checks an omitted reborrow through an unnamed
+requirement, a sparse explicit reservation, and an ordinary runtime
+tail call. Immutable arguments and greedy overlap reject. The Lean
+lookup model checks the candidate modes, reservation and no-retry
+behavior. Its immutable-place rejection fails when mutability is
+ignored. Three independent Core programs cover a retained exclusive
+runtime loan, overlapping borrows and a wrong location. All 1,322
+fixed Lean programs, its generated tests, 36 Rust token tests, the
+workspace check and Clippy pass.
+
+All three source fixtures pass and Lean independently checks their
+emitted Core at 32 and 64 bits. Two erased-call clients returned 42
+with Cranelift dev. The runtime tail-call client returned 42 with C,
+Cranelift and LLVM dev and release. The equivalent let-bound runtime
+fixtures emit the same object instructions with shared or exclusive
+ports in all six configurations. Rust and Lean agreed on 1,322 fixed
+Core programs and the sampled generated cases.
+
+Compared with `5fdb58dc`, unchanged ordinary typing, ordinary
+elaboration and shared-token elaboration used +0.017%,
+-0.196% and -0.012% instructions. The let-bound
+runtime contract changing shared to exclusive used
+1,016.690M to 1,016.438M instructions (-0.025%) and 203.122 to 214.740 ms median in elaboration and
+1,345.817M to 1,345.794M instructions (-0.002%) and 255.786 to 238.476 ms median in Core, with three
+interleaved timings per case.

@@ -710,17 +710,17 @@ impl Bindings {
         cx: &mut Context<'_>,
         at: Node<'_>,
         expected: &TokenType,
-        eligible: impl Fn(&ScopedToken, &str) -> bool,
+        eligible: impl Fn(&ScopedToken, &str, Option<u32>) -> bool,
     ) -> Option<&str> {
         let live = self.live.as_ref()?;
         self.tokens
-            .values()
-            .map(|token| (false, token))
-            .chain(self.unnamed.iter().map(|token| (true, token)))
-            .filter_map(|(unnamed, token)| {
+            .iter()
+            .map(|(&source, token)| (Some(source), token))
+            .chain(self.unnamed.iter().map(|token| (None, token)))
+            .filter_map(|(source, token)| {
                 let binding = live.get(&token.name)?;
-                (eligible(binding, &token.name) && token.matches(cx, at, expected))
-                    .then_some(((unnamed, binding.order), token.name.as_str()))
+                (eligible(binding, &token.name, source) && token.matches(cx, at, expected))
+                    .then_some(((source.is_none(), binding.order), token.name.as_str()))
             })
             .max_by_key(|(rank, _)| *rank)
             .map(|(_, name)| name)
@@ -869,7 +869,7 @@ impl Bindings {
             .collect::<Vec<_>>();
         for expected in &contract.gives[contract.gives.len() - count..] {
             let expected = record::instantiate_token_type(cx, at, expected, &images)?;
-            let found = self.select(cx, at, &expected, |binding, name| {
+            let found = self.select(cx, at, &expected, |binding, name, _| {
                 binding.mode == Mode::Val && names.iter().all(|taken| taken != name)
             });
             let Some(found) = found else {
@@ -897,6 +897,8 @@ fn argument<'a>(
             return Err(cx.mismatch(value));
         }
         value = one(value)?;
+    } else if mode == Mode::Mut {
+        return Err(cx.mismatch(value));
     }
     if mode == Mode::Shr
         && let Some(token) = bound.field_arguments.get(&value.index())
@@ -920,6 +922,19 @@ fn argument<'a>(
         && let Some(Def::Local(local)) = resolved_at(cx.resolved, cx.file, name.index())
         && let Some(name) = bound.get(&local.decl)
     {
+        if mode == Mode::Mut
+            && !cx.checked.bodies[cx.function_id().0 as usize]
+                .as_ref()
+                .and_then(|body| body.locals.get(&local.decl))
+                .is_some_and(|binding| binding.mutable)
+        {
+            return Err(Box::new(Diagnostic::new(
+                proverb_types::codes::NOT_MUTABLE,
+                "this token place cannot be borrowed exclusively",
+                value.span(),
+                "the token must be mutable or already held by `&mut`",
+            )));
+        }
         return Ok(name);
     }
     Err(unsupported(
@@ -1120,11 +1135,22 @@ fn select_token_input<'a>(
     expected: &TokenType,
     mode: Mode,
 ) -> Result<LArg> {
-    let selected = bound.select(cx, call, expected, |binding, token| {
-        (mode != Mode::Val || binding.mode == Mode::Val)
+    let body = (mode == Mode::Mut)
+        .then(|| cx.checked.bodies[cx.function_id().0 as usize].as_ref())
+        .flatten();
+    let selected = bound.select(cx, call, expected, |binding, token, source| {
+        let usable = match (mode, binding.mode) {
+            (Mode::Val, held) => held == Mode::Val,
+            (Mode::Shr, _) | (Mode::Mut, Mode::Mut) => true,
+            (Mode::Mut, Mode::Shr) => false,
+            (Mode::Mut, Mode::Val) => source
+                .and_then(|source| body?.locals.get(&source))
+                .is_some_and(|local| local.mutable),
+        };
+        usable
             && !supplied.clone().any(|argument| match argument {
                 LArg::Own(name) | LArg::Mut(name) => name == token,
-                LArg::Shr(name) => mode == Mode::Val && name == token,
+                LArg::Shr(name) => mode != Mode::Shr && name == token,
             })
     });
     let Some(name) = selected else {
@@ -1135,10 +1161,10 @@ fn select_token_input<'a>(
             "this call needs a token with the declared type and borrow mode",
         )));
     };
-    Ok(if mode == Mode::Val {
-        LArg::Own(name.to_owned())
-    } else {
-        LArg::Shr(name.to_owned())
+    Ok(match mode {
+        Mode::Val => LArg::Own(name.to_owned()),
+        Mode::Shr => LArg::Shr(name.to_owned()),
+        Mode::Mut => LArg::Mut(name.to_owned()),
     })
 }
 
@@ -2001,12 +2027,6 @@ fn header(
             } else {
                 annotation
             };
-            if mode(p.mode) == Mode::Mut && !f.resource_step {
-                return Err(unsupported(
-                    path,
-                    "a runtime helper's mutable token parameter",
-                ));
-            }
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
         } else if record_item(cx.checked, cx.names, p.ty).is_some() {
             // Record fields are added together after explicit logical inputs.
@@ -2056,9 +2076,6 @@ fn header(
             |binding| binding.text(cx.text).to_string(),
         );
         let mode = need_mode(item);
-        if mode == Mode::Mut {
-            return Err(unsupported(item, "a mutable primitive token requirement"));
-        }
         explicit_needs.push(ContractNeed {
             label: binding.map(|_| name.clone()),
             kind: ContractInput::Token(mode),

@@ -4260,7 +4260,7 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(value)?;
                 if matches!(self.tys.kind(ty), Kind::Never) {
                     self.effect(value)
-                } else if let Some(operand) = self.tail_token_record_call(value)? {
+                } else if let Some(operand) = self.tail_runtime_token_call(value)? {
                     self.ret(operand, ty, value.span())?;
                     if self
                         .runtime_token_result
@@ -4610,6 +4610,58 @@ impl<'a> Lw<'a> {
         let marker = self.resource_site(statement, snapshots, None, runtime);
         self.emit(Stmt::Var(marker, CTy::Unit));
         Ok(true)
+    }
+
+    fn tail_runtime_token_call(&mut self, value: Node<'a>) -> R<Option<Operand>> {
+        if self.resource_sites.is_none() {
+            return Ok(None);
+        }
+        let call = match value.kind() {
+            K::CallExpr => value,
+            K::WithPerms => match value.child(K::CallExpr) {
+                Some(call) => call,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(target) = self.body.calls.get(&call.index()) else {
+            return Ok(None);
+        };
+        if !self.tys.names.token_steps.contains(&target.function.0) {
+            return Ok(None);
+        }
+        let callee = &self.checked.sigs.fns[target.function.0 as usize];
+        if callee.resource_step {
+            return Ok(None);
+        }
+        let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
+        if shape.count != 1 || shape.data.is_none() {
+            return Ok(None);
+        }
+        let ty = self.ty_of(value)?;
+        let mut snapshots = Vec::new();
+        self.resource_snapshots(call, &mut snapshots)?;
+        if !snapshots.is_empty() {
+            return Err(ny(
+                value.span(),
+                "this token call",
+                "an inline snapshot in a runtime token call",
+            ));
+        }
+        let arguments = self.runtime_token_arguments(call, callee)?;
+        let place = Place::Loc(self.temp(self.runtime_token_ty(ty, value.span())?));
+        let marker = self.resource_site(
+            value,
+            snapshots,
+            None,
+            Some(RuntimeTokenSite::Call(place.clone(), arguments)),
+        );
+        self.emit(Stmt::Var(marker, CTy::Unit));
+        Ok(Some(if self.tys.copy(ty) {
+            Operand::Copy(place)
+        } else {
+            Operand::Move(place)
+        }))
     }
 
     fn runtime_token_arguments(&mut self, call: Node<'a>, callee: &FnSig) -> R<Vec<Arg>> {

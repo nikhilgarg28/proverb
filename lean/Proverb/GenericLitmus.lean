@@ -1072,6 +1072,34 @@ private def runtimeTokenCases : List Test :=
     prog := runtimeTokenProgram test, run := if test == .correct then some (.returned "42") else none
   }
 
+private def runtimeExclusiveTokenCases : List Test := Id.run do
+  let base := runtimeTokenProgram .correct
+  let [main, observe] := base.fns | panic! "expected a runtime token call"
+  let some (.seq (.tokenStep (.create carrier value validity location token)) _) := main.body
+    | panic! "expected token creation"
+  let some contract := observe.tokenContract | panic! "expected a token contract"
+  let [tokenInput] := contract.needs | panic! "expected one token input"
+  let primary := {tokenInput with mode := .mut}
+  let validate name := Stmt.tokenStep (.validate name "held validity")
+  let test name (overlap wrongLocation accept : Bool) : Test :=
+    let needs := primary :: if overlap then [{tokenInput with name := "alias", mode := .shr}] else []
+    let observe := {observe with
+      tokenContract := some {contract with needs, gives := []}
+      body := some (blk [validate tokenInput.name, .ret (.copy (.loc "number")) []])}
+    let create first second := Stmt.tokenStep (.create carrier value validity first second)
+    let setup := [create location token] ++
+      if wrongLocation then [create "second location" "second token"] else []
+    let place := Place.loc "answer"
+    let args := LArg.mut token :: if overlap then [.shr token] else []
+    let call := Stmt.tokenStep (.runtimeCall place observe.name [.val (.nat 42)] [.bound 0] args [])
+    let body := blk (setup ++ [.var "answer" u32, call, validate token, .ret (.copy place) []])
+    {name, rule := "core.check.step", accept, prog := {base with fns := [{main with body := some body},observe]},
+      run := if accept then some (.returned "42") else none}
+  return [
+    test "runtime token calls preserve the token after an exclusive loan" false false true,
+    test "runtime token calls reject overlapping exclusive loans" true false false,
+    test "runtime exclusive token arguments retain their location identity" false true false]
+
 private inductive TokenContractOutputCase where
   | valid | borrowed | consumed | differentKey | loop | loopBackedge | loopExits
   | forward | reuseForwarded | readForwarded | readConsumed
@@ -3123,7 +3151,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
