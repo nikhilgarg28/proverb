@@ -162,6 +162,7 @@ fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
                 roots_operand(o, out);
             }
         }
+        c::RVal::ExistIntro(_, _, o) | c::RVal::ExistPacked(_, _, o) => roots_operand(o, out),
         c::RVal::Len(p) => roots_place(p, out),
         c::RVal::Deref(n, _) => {
             if !out.contains(n) {
@@ -338,6 +339,9 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
                 c::RVal::ArrayRepeat(o, n) => c::RVal::ArrayRepeat(operand(o, &rename)?, *n),
                 c::RVal::Len(p) => c::RVal::Len(callback_place(p, &rename)?),
                 c::RVal::Deref(n, k) => c::RVal::Deref(rename(n)?, k.clone()),
+                c::RVal::ExistIntro(..) | c::RVal::ExistPacked(..) => {
+                    return Err(err("trait values are specialized before erasure"));
+                }
             };
             c::Stmt::Assign(callback_place(p, &rename)?, r)
         }

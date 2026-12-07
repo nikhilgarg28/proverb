@@ -4069,7 +4069,7 @@ fn check_program_impl(
 
 /// Whether a program builds, takes apart or names a trait value type: those
 /// are prepared even in a program with no generic declaration.
-fn has_trait_values(prog: &Program) -> bool {
+pub fn has_trait_values(prog: &Program) -> bool {
     serde_json::to_string(prog).is_ok_and(|text| text.contains("\"Exist"))
 }
 

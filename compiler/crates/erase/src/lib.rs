@@ -472,6 +472,15 @@ pub fn map_items<T: Send>(count: usize, threads: usize, f: impl Fn(usize) -> T +
 }
 
 pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
+    // gen.any.compile, as implemented: trait values are specialized for each
+    // witness in every build profile, then erased as an ordinary program.
+    if core::check::has_trait_values(checked.source) {
+        let specialized = core::generics::specialize::Specialized::new(checked.source)
+            .map_err(|e| Error::new(format!("trait value specialization: {e}")))?;
+        let program = specialized.program().clone();
+        let checked = Checked::new(&program)?;
+        return erase(&checked, threads);
+    }
     if !checked.source.generics.is_empty() {
         return dictionary::compile(checked, threads);
     }

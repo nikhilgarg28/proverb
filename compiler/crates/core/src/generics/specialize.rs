@@ -37,7 +37,28 @@ struct Builder<'p> {
     shapes: Vec<(Ty, String)>,
     pending: VecDeque<FnDecl>,
     recheck_bodies: bool,
+    /// Trait value types, each compiled as an enum with one variant per witness.
+    exists: Vec<ExistLayout>,
+    /// Destructures whose arms are made once every witness is known.
+    opens: Vec<OpenSite>,
 }
+/// gen.any.compile, as decided for this implementation: a trait value is
+/// its body and the identity of its witnesses, a tag here. Each destructure
+/// is specialized for every witness the program constructs; there are
+/// finitely many (`mono_witness` in spikes/any-lean).
+struct ExistLayout {
+    identity: Ty,
+    name: String,
+    witnesses: Vec<(Vec<Ty>, String, Ty)>,
+}
+struct OpenSite {
+    exist: usize,
+    names: Vec<String>,
+    local: String,
+    body: Stmt,
+    arms: Vec<Arm>,
+}
+const OPEN_MARKER: &str = "$open site ";
 /// Shared concrete-layout interning for both compilation strategies. This is
 /// a transformation utility, not a checking token; callers must check the
 /// original program before erasing any of its obligations.
@@ -145,6 +166,8 @@ impl<'p> Builder<'p> {
             } else {
                 VecDeque::new()
             },
+            exists: vec![],
+            opens: vec![],
         })
     }
     fn fresh(&mut self) -> String {
@@ -365,6 +388,7 @@ impl<'p> Builder<'p> {
                 }
                 self.shape_type(name, &actual)
             }
+            Ty::Exist(..) => Ty::Named(self.exist(&t)?.1),
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u)?)),
             Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)?), *n),
             Ty::Slice(u) => Ty::Slice(Box::new(self.ty(u)?)),
@@ -381,6 +405,56 @@ impl<'p> Builder<'p> {
             ),
             _ => t,
         })
+    }
+    /// The enum standing for a closed, normalized trait value type.
+    fn exist(&mut self, t: &Ty) -> Result<(usize, String)> {
+        if let Some(i) = self.exists.iter().position(|e| e.identity == *t) {
+            return Ok((i, self.exists[i].name.clone()));
+        }
+        self.env.well_formed(&Scope::default(), t)?;
+        let name = self.fresh();
+        self.exists.push(ExistLayout {
+            identity: t.clone(),
+            name: name.clone(),
+            witnesses: vec![],
+        });
+        self.out.enums.push(EnumDecl {
+            name: name.clone(),
+            model_origin: None,
+            linkage: Linkage::Internal,
+            variants: vec![],
+            copy: false,
+            plain: true,
+        });
+        Ok((self.exists.len() - 1, name))
+    }
+    /// The variant for a witness list, made on first use.
+    fn witness(&mut self, exist: usize, witnesses: &[Ty]) -> Result<String> {
+        if let Some((_, v, _)) = self.exists[exist]
+            .witnesses
+            .iter()
+            .find(|(w, _, _)| w == witnesses)
+        {
+            return Ok(v.clone());
+        }
+        let Ty::Exist(binders, _, body) = self.exists[exist].identity.clone() else {
+            unreachable!()
+        };
+        let content = Substitution {
+            types: binders
+                .iter()
+                .map(|b| b.name.clone())
+                .zip(witnesses.iter().cloned())
+                .collect(),
+            ..Default::default()
+        }
+        .ty(&body);
+        let content = self.ty(&content)?;
+        let variant = format!("$witness {}", self.exists[exist].witnesses.len());
+        self.exists[exist]
+            .witnesses
+            .push((witnesses.to_vec(), variant.clone(), content));
+        Ok(variant)
     }
     fn definition(&mut self, target: &CallTarget) -> Result<(FnDecl, String)> {
         let resolved = calls::resolve(&mut self.env, &Scope::default(), target)?;
@@ -531,6 +605,16 @@ impl<'p> Builder<'p> {
                     _ => return Err("a variant requires a concrete enum".into()),
                 }
             }
+            RVal::ExistIntro(t, ws, o) => {
+                let t = self.env.normalize(&Scope::default(), t)?;
+                let ws = ws
+                    .iter()
+                    .map(|w| self.env.normalize(&Scope::default(), w))
+                    .collect::<Result<Vec<_>>>()?;
+                let (exist, name) = self.exist(&t)?;
+                let variant = self.witness(exist, &ws)?;
+                RVal::Enum(name, variant, vec![self.operand(o)?])
+            }
             RVal::Use(o) => RVal::Use(self.operand(o)?),
             RVal::Unary(op, o) => RVal::Unary(*op, self.operand(o)?),
             RVal::Prim(n, a, b) => RVal::Prim(n.clone(), self.operand(a)?, self.operand(b)?),
@@ -604,6 +688,27 @@ impl<'p> Builder<'p> {
                 needs.clone(),
                 gives.clone(),
             ),
+            Stmt::ExistOpen(t, names, x, src, body) => {
+                let t = self.env.normalize(&Scope::default(), t)?;
+                let (exist, _) = self.exist(&t)?;
+                let site = self.opens.len();
+                self.opens.push(OpenSite {
+                    exist,
+                    names: names.clone(),
+                    local: x.clone(),
+                    body: (**body).clone(),
+                    arms: vec![],
+                });
+                // the arms are filled in once every witness is known
+                Stmt::CaseE(
+                    self.operand(src)?,
+                    vec![Arm {
+                        variant: format!("{OPEN_MARKER}{site}"),
+                        binds: vec![],
+                        body: Stmt::Skip,
+                    }],
+                )
+            }
             Stmt::EnterInstance(value, enter, exit, place, binds) => {
                 calls::check_scope_pair(self.env.program, enter, exit)?;
                 let (mut begin, original) = self.definition(enter)?;
@@ -658,6 +763,109 @@ impl<'p> Builder<'p> {
     }
     fn run(mut self) -> Result<Program> {
         self.base()?;
+        loop {
+            self.drain()?;
+            if !self.open_arms()? {
+                break;
+            }
+        }
+        self.finish_exists()?;
+        let functions: BTreeSet<_> = self.out.fns.iter().map(|f| &f.name).collect();
+        self.out
+            .scopes
+            .retain(|(begin, end)| functions.contains(begin) && functions.contains(end));
+        Ok(self.out)
+    }
+    /// Specialize each destructure for the witnesses it has not yet seen.
+    /// Returns whether anything was made.
+    fn open_arms(&mut self) -> Result<bool> {
+        let mut made = false;
+        let mut site = 0;
+        while site < self.opens.len() {
+            let exist = self.opens[site].exist;
+            while self.opens[site].arms.len() < self.exists[exist].witnesses.len() {
+                let (ws, variant, _) =
+                    self.exists[exist].witnesses[self.opens[site].arms.len()].clone();
+                let open = &self.opens[site];
+                let witnessed = Substitution {
+                    types: open.names.iter().cloned().zip(ws).collect(),
+                    ..Default::default()
+                }
+                .statement(&open.body);
+                let local = open.local.clone();
+                let body = self.statement(&witnessed)?;
+                self.opens[site].arms.push(Arm {
+                    variant,
+                    binds: vec![local],
+                    body,
+                });
+                made = true;
+            }
+            site += 1;
+        }
+        Ok(made)
+    }
+    /// Give each trait value enum its variants and each destructure its arms.
+    fn finish_exists(&mut self) -> Result<()> {
+        for e in 0..self.exists.len() {
+            let mut plain = true;
+            for (_, _, content) in &self.exists[e].witnesses {
+                plain &= self.env.classes(&Scope::default(), content)?.plain;
+            }
+            let variants = self.exists[e]
+                .witnesses
+                .iter()
+                .map(|(_, v, content)| (v.clone(), vec![content.clone()]))
+                .collect();
+            let name = self.exists[e].name.clone();
+            let d = self
+                .out
+                .enums
+                .iter_mut()
+                .find(|d| d.name == name)
+                .expect("trait value enum");
+            d.variants = variants;
+            d.plain = plain;
+        }
+        let arms: Vec<Vec<Arm>> = self.opens.iter().map(|o| o.arms.clone()).collect();
+        fn patch(s: &mut Stmt, arms: &[Vec<Arm>]) {
+            match s {
+                Stmt::CaseE(_, xs) => {
+                    if let [only] = xs.as_slice()
+                        && let Some(site) = only.variant.strip_prefix(OPEN_MARKER)
+                    {
+                        *xs = arms[site.parse::<usize>().expect("open site")].clone();
+                    }
+                    for a in xs {
+                        patch(&mut a.body, arms);
+                    }
+                }
+                Stmt::CasePlace(_, _, xs) => {
+                    for a in xs {
+                        patch(&mut a.body, arms);
+                    }
+                }
+                Stmt::Block(ss) => {
+                    for s in ss {
+                        patch(s, arms);
+                    }
+                }
+                Stmt::Ite(_, a, b) => {
+                    patch(a, arms);
+                    patch(b, arms);
+                }
+                Stmt::Loop(_, b) => patch(b, arms),
+                _ => {}
+            }
+        }
+        for f in &mut self.out.fns {
+            if let Some(body) = &mut f.body {
+                patch(body, &arms);
+            }
+        }
+        Ok(())
+    }
+    fn drain(&mut self) -> Result<()> {
         while let Some(mut f) = self.pending.pop_front() {
             f.typed_postcondition = f
                 .typed_postcondition
@@ -674,10 +882,6 @@ impl<'p> Builder<'p> {
             f.body = f.body.as_ref().map(|s| self.statement(s)).transpose()?;
             self.out.fns.push(f);
         }
-        let functions: BTreeSet<_> = self.out.fns.iter().map(|f| &f.name).collect();
-        self.out
-            .scopes
-            .retain(|(begin, end)| functions.contains(begin) && functions.contains(end));
-        Ok(self.out)
+        Ok(())
     }
 }

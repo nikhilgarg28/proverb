@@ -350,7 +350,11 @@ impl<'a, 'p> Lower<'a, 'p> {
     }
     fn value(&mut self, r: &c::RVal) -> Result<(Value, TypeId)> {
         Ok(match r {
-            c::RVal::Instance(..) | c::RVal::Construct(..) | c::RVal::Variant(..) => {
+            c::RVal::Instance(..)
+            | c::RVal::Construct(..)
+            | c::RVal::Variant(..)
+            | c::RVal::ExistIntro(..)
+            | c::RVal::ExistPacked(..) => {
                 return Err(Error::new(
                     "generic operations must be compiled before erasure",
                 ));
@@ -1018,7 +1022,10 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let id = self.slot(name, ty);
                 (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
             }
-            c::Stmt::EnterInstance(..) | c::Stmt::HoldCallInstance(..) => {
+            c::Stmt::EnterInstance(..)
+            | c::Stmt::HoldCallInstance(..)
+            | c::Stmt::ExistOpen(..)
+            | c::Stmt::ExistOpened(..) => {
                 return Err(Error::new("a generic scope entry was not prepared"));
             }
             c::Stmt::Lend(name, target, _, _) => {
