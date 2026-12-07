@@ -2413,6 +2413,76 @@ fn erased_resource_steps_check_proof_requirements() {
 }
 
 #[test]
+fn erased_resource_steps_supply_checked_proof_contract_results() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-proof-gives.prvb"),
+    );
+    let named = source
+        .replace(
+            "let _ # {returned: owned}",
+            "let _ # {valid: certified, returned: owned}",
+        )
+        .replace(
+            "replay<k>() # {held: &owned}",
+            "replay<k>() # {held: &owned, valid: certified}",
+        );
+    let positional = source.replace("let _ # {returned: owned}", "let _ # (_, owned)");
+    for source in [&source, &named, &positional] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    let false_result = source.replace(
+        "gives(valid: @(Piece::valid(Piece::empty()))",
+        "gives(valid: @(0 === 1)",
+    );
+    assert_ne!(false_result, source);
+    let (_, diagnostics) = elaborate(&false_result);
+    assert!(
+        diagnostics.contains("cannot prove this resource step's result contract"),
+        "{diagnostics}"
+    );
+
+    let visible = source
+        .replace(
+            "fn main() -> u32 {",
+            r#"logic fn inspect<k: Loc<Piece>>(held: &Token<Piece>(k, Piece::empty()))
+    gives(valid: @(Piece::valid(Piece::empty())))
+{
+    let checked = Token<Piece>::validate(&held);
+}
+
+fn main() -> u32 {"#,
+        )
+        .replace(
+            "    let checked = relay<key>() # {held: token};",
+            "    inspect<key>(&token);\n    let checked = replay<key>() # {held: &token};",
+        );
+    let (core, diagnostics) = elaborate(&visible);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let runtime_proof = source.replace(
+        "    let checked = relay<key>() # {held: token};",
+        "    let _ # {valid: certified, returned: back} = carry<key>() # {held: token};\n    prove(Piece::valid(Piece::empty())) by certified;\n    let checked = relay<key>() # {held: back};",
+    );
+    assert_ne!(runtime_proof, source);
+    let (core, diagnostics) = elaborate(&runtime_proof);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let hidden = visible.replace("    inspect<key>(&token);", "    { inspect<key>(&token); }");
+    assert_ne!(hidden, visible);
+    let (_, diagnostics) = elaborate(&hidden);
+    assert!(
+        diagnostics.contains("cannot prove this resource call's requirement"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn shared_token_record_arguments_keep_their_owned_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

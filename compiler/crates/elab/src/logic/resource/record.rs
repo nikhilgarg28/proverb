@@ -773,9 +773,11 @@ impl LocalRecord {
         cx: &mut Context<'_>,
         binding: u32,
         types: TokenCallResults,
+        trailing_logical: usize,
     ) -> (Vec<String>, LocalRecord) {
         let logical_count = types.logical.len();
-        let depth = cx.parameters.len() + logical_count;
+        let scope_size = logical_count + trailing_logical;
+        let depth = cx.parameters.len() + scope_size;
         let mut values = types.logical.into_iter().enumerate();
         let mut logical_names = Vec::new();
         let mut token_names = Vec::new();
@@ -789,7 +791,7 @@ impl LocalRecord {
                     cx.parameters.push((u32::MAX, domain));
                     logical_names.push(port);
                     Field::Value(Term::Bound {
-                        index: (logical_count - 1 - index) as u32,
+                        index: (scope_size - 1 - index) as u32,
                     })
                 }
                 Field::Token(_) => {
@@ -805,7 +807,7 @@ impl LocalRecord {
             cx.parameters.push((u32::MAX, domain));
             logical_names.push(format!("$token record index {binding} {index}"));
             indices.push(Term::Bound {
-                index: (logical_count - 1 - position) as u32,
+                index: (scope_size - 1 - position) as u32,
             });
             let (_, equality) = values.next().expect("checked record index equality");
             cx.parameters.push((u32::MAX, equality));

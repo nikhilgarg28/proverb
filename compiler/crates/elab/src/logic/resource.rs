@@ -187,12 +187,6 @@ pub(super) fn requested_exports(
         if statement.kind() != K::LetStmt {
             continue;
         }
-        let Some(pattern) = statement
-            .child(K::IdentPat)
-            .or_else(|| statement.child(K::TuplePat))
-        else {
-            continue;
-        };
         let call = statement
             .child(K::CallExpr)
             .or_else(|| statement.child(K::WithPerms)?.child(K::CallExpr));
@@ -215,12 +209,35 @@ pub(super) fn requested_exports(
                 candidates.insert(name.index());
             }
         };
-        if pattern.kind() == K::TuplePat {
-            for part in children(pattern) {
-                add(part);
+        if let Some(pattern) = statement
+            .child(K::IdentPat)
+            .or_else(|| statement.child(K::TuplePat))
+        {
+            if pattern.kind() == K::TuplePat {
+                for part in children(pattern) {
+                    add(part);
+                }
+            } else {
+                add(pattern);
             }
-        } else {
-            add(pattern);
+        }
+        if let Some(bindings) = statement.child(K::PermBinds) {
+            for part in children(bindings) {
+                if part.kind() == K::NamedPerms {
+                    for entry in children(part) {
+                        if let Some(name) = entry.children().filter(|n| n.kind() == K::Ident).nth(1)
+                        {
+                            candidates.insert(name.index());
+                        }
+                    }
+                }
+            }
+            candidates.extend(
+                bindings
+                    .children()
+                    .filter(|part| part.kind() == K::Ident)
+                    .map(|name| name.index()),
+            );
         }
     }
     let mut exports = BTreeSet::new();
@@ -598,6 +615,11 @@ pub(super) fn token_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<TokenTy
     })
 }
 
+fn shift_token_indices(ty: &mut TokenType, added: usize) {
+    ty.location = traits::shifted(&ty.location, added as u32, 0);
+    ty.contribution = traits::shifted(&ty.contribution, added as u32, 0);
+}
+
 fn exact_index(cx: &mut Context<'_>, at: Node<'_>, actual: &Term, expected: &Term) -> bool {
     if actual == expected {
         return true;
@@ -827,7 +849,8 @@ impl Bindings {
         logical: &[Term],
         names: &mut Vec<String>,
     ) -> Result<()> {
-        if entry.contract_gives.is_empty() {
+        let count = entry.token_give_count();
+        if count == 0 {
             return Ok(());
         }
         let contract = entry
@@ -843,7 +866,7 @@ impl Bindings {
             })
             .chain(logical.iter().cloned())
             .collect::<Vec<_>>();
-        for expected in &contract.gives[contract.gives.len() - entry.contract_gives.len()..] {
+        for expected in &contract.gives[contract.gives.len() - count..] {
             let expected = record::instantiate_token_type(cx, at, expected, &images)?;
             let found = self.select(cx, at, &expected, |binding, name| {
                 binding.mode == Mode::Val && names.iter().all(|taken| taken != name)
@@ -1576,7 +1599,9 @@ fn call(
             explicit_tokens.into_iter().flatten(),
         );
     }
-    let bind_tokens = !header.contract_gives.is_empty()
+    let token_gives = header.token_give_count();
+    let proof_gives = header.contract_gives.len() - token_gives;
+    let bind_tokens = token_gives != 0
         || header.record_result.is_some()
         || calls.track_token_types
             && matches!(
@@ -1609,7 +1634,10 @@ fn call(
     let mut result_record = None;
     let contract_results = result_types
         .tokens
-        .split_off(result_types.tokens.len() - header.contract_gives.len());
+        .split_off(result_types.tokens.len() - token_gives);
+    let contract_proofs = result_types
+        .logical
+        .split_off(result_types.logical.len() - proof_gives);
     let BoundOutputs {
         names: mut results,
         logical: logical_results,
@@ -1633,11 +1661,8 @@ fn call(
             &destination,
             &header.outputs,
             result_types,
-            logical_count,
+            logical_count + proof_gives,
         )?;
-        let (records, _) = record_ports
-            .as_mut()
-            .expect("a record call has record storage");
         let binding = match &destination {
             Destination::Bind(pattern)
             | Destination::Runtime {
@@ -1664,12 +1689,12 @@ fn call(
                 ));
             }
         };
-        let (mut record_names, local) = record.layout.result(cx, binding, record_types);
+        let (mut record_names, local) =
+            record.layout.result(cx, binding, record_types, proof_gives);
         let record_tokens = record_names.split_off(logical_count);
         names.splice(record.logical_prefix..record.logical_prefix, record_names);
         names.extend(record_tokens);
-        result_record = Some(local.store(binding, cx.parameters.len()));
-        records.insert(binding, std::rc::Rc::new(local));
+        result_record = Some((binding, local));
         BoundOutputs {
             names,
             logical: logical
@@ -1686,7 +1711,7 @@ fn call(
             &destination,
             &header.outputs,
             result_types,
-            0,
+            proof_gives,
         )?
     };
     let bindings = if let Some(named) = contract_binds.and_then(|binds| binds.child(K::NamedPerms))
@@ -1694,7 +1719,7 @@ fn call(
         let labels = header
             .contract_gives
             .iter()
-            .map(Option::as_deref)
+            .map(|entry| entry.label.as_deref())
             .collect::<Vec<_>>();
         contract_labels(cx, named, &labels)?
             .into_iter()
@@ -1714,21 +1739,33 @@ fn call(
             .filter(|binding| matches!(binding.kind(), K::Ident | K::Underscore))
             .map(|binding| (binding.kind() == K::Ident).then_some(binding))
             .collect();
-        if contract_binds.is_some() && bindings.len() != contract_results.len() {
-            return Err(unsupported(call, "this token contract result binding list"));
+        if contract_binds.is_some() && bindings.len() != header.contract_gives.len() {
+            return Err(unsupported(call, "this contract result binding list"));
         }
         bindings
     };
-    for (i, ty) in contract_results.into_iter().enumerate() {
+    let depth = cx.parameters.len() + proof_gives;
+    let mut proof_names = Vec::with_capacity(proof_gives);
+    let mut proof_types = contract_proofs.into_iter();
+    let mut token_types = contract_results.into_iter();
+    for (i, output) in header.contract_gives.iter().enumerate() {
         let binding = bindings.get(i).copied().flatten();
         let name = binding.map_or_else(
             || format!("$unnamed resource contract result {} {i}", call.index()),
             |binding| format!("$resource contract result {}", binding.index()),
         );
+        if output.proof {
+            cx.parameters.push((
+                binding.map_or(u32::MAX, |name| name.index()),
+                proof_types.next().expect("a checked contract proof result"),
+            ));
+            proof_names.push(name);
+            continue;
+        }
         let token = BoundToken {
             name: name.clone(),
-            ty: Some(ty),
-            depth: cx.parameters.len(),
+            ty: Some(token_types.next().expect("a checked contract token result")),
+            depth,
         };
         if let Some(binding) = binding {
             bound.insert(binding.index(), token);
@@ -1736,6 +1773,10 @@ fn call(
             bound.unnamed.push(token);
         }
         results.push(name);
+    }
+    if proof_gives != 0 {
+        let after_fields = signature.results.len() - proof_gives;
+        results.splice(after_fields..after_fields, proof_names);
     }
     let operation = if let Destination::Runtime {
         place, arguments, ..
@@ -1771,13 +1812,22 @@ fn call(
         statement
     } else {
         transfer.steps.push(statement);
-        transfer.steps.extend(result_record.into_iter().flatten());
+        if let Some((binding, local)) = result_record {
+            let (records, _) = record_ports
+                .as_mut()
+                .expect("a record call has record storage");
+            transfer.steps.extend(local.store(binding, depth));
+            records.insert(binding, std::rc::Rc::new(local));
+        }
         Stmt::Block(transfer.steps)
     };
     bound.field_arguments.clear();
     Ok(ResourceCall {
         statement,
-        logical: logical_results,
+        logical: logical_results
+            .into_iter()
+            .map(|term| traits::shifted(&term, proof_gives as u32, 0))
+            .collect(),
         tokens: token_results,
     })
 }
@@ -1785,7 +1835,7 @@ fn call(
 struct Header {
     declaration: GenericFnDecl,
     explicit_needs: Vec<ContractNeed>,
-    contract_gives: Vec<Option<String>>,
+    contract_gives: Vec<ContractGive>,
     outputs: Vec<Output>,
     tokens: Bindings,
     parameters: Vec<(u32, Term)>,
@@ -1795,6 +1845,20 @@ struct Header {
     witness_depth: usize,
     record_parameters: Vec<record::Parameter>,
     record_result: Option<RecordResult>,
+}
+
+impl Header {
+    fn token_give_count(&self) -> usize {
+        self.contract_gives
+            .iter()
+            .filter(|entry| !entry.proof)
+            .count()
+    }
+}
+
+struct ContractGive {
+    label: Option<String>,
+    proof: bool,
 }
 
 struct ContractNeed {
@@ -1902,8 +1966,7 @@ fn header(
         || decl.child(K::Extern).is_some()
         || decl.child(K::Gives).is_some_and(|gives| {
             children(gives).into_iter().any(|item| {
-                !token_need(cx.resolved, cx.file, item)
-                    && (f.resource_step || item.child(K::ProofType).is_none())
+                !token_need(cx.resolved, cx.file, item) && item.child(K::ProofType).is_none()
             })
         })
         || decl.child(K::WhereClause).is_some()
@@ -2107,8 +2170,11 @@ fn header(
                 let domain = cx.ty(ty)?;
                 if let Some(binding) = binding {
                     cx.remember_model(binding.index(), Some(ty), None);
-                    cx.parameters.push((binding.index(), domain.clone()));
                 }
+                cx.parameters.push((
+                    binding.map_or(u32::MAX, |name| name.index()),
+                    domain.clone(),
+                ));
                 results.push(domain);
             }
         }
@@ -2123,9 +2189,7 @@ fn header(
                 Output::Token => {
                     let token = tokens.next().unwrap();
                     if remaining != 0 {
-                        token.location = traits::shifted(&token.location, remaining as u32, 0);
-                        token.contribution =
-                            traits::shifted(&token.contribution, remaining as u32, 0);
+                        shift_token_indices(token, remaining);
                     }
                 }
             }
@@ -2135,7 +2199,7 @@ fn header(
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
             let layout = schemas.signature(cx, annotation, ty, Mode::Val)?;
-            let added = (cx.parameters.len() - prefix_depth) as u32;
+            let added = cx.parameters.len() - prefix_depth;
             results.extend(
                 cx.parameters[prefix_depth..]
                     .iter()
@@ -2143,8 +2207,7 @@ fn header(
             );
             for ty in &mut gives {
                 // Explicit tokens also live under the record's logical binders.
-                ty.location = traits::shifted(&ty.location, added, 0);
-                ty.contribution = traits::shifted(&ty.contribution, added, 0);
+                shift_token_indices(ty, added);
             }
             gives.extend(layout.types(cx.parameters.len()).map(|(_, ty)| ty));
             record_result = Some(RecordResult {
@@ -2156,18 +2219,47 @@ fn header(
         }
     }
     let mut contract_gives = Vec::new();
+    let mut given_tokens = Vec::new();
+    let before_contract = results.len();
     for item in decl.child(K::Gives).into_iter().flat_map(children) {
-        if let Some(ty) = path(item).filter(|ty| token_path(cx.resolved, cx.file, *ty)) {
+        let binding = item.child(K::Ident);
+        let label = binding.map(|name| name.text(cx.text).to_owned());
+        if let Some(proof) = item.child(K::ProofType) {
+            if runtime.is_some() {
+                continue;
+            }
+            if item.child(K::If).is_some() || need_mode(item) != Mode::Val {
+                return Err(unsupported(item, "this proof result contract"));
+            }
+            let domain = cx.ty(proof)?;
+            cx.parameters.push((
+                binding.map_or(u32::MAX, |name| name.index()),
+                domain.clone(),
+            ));
+            results.push(domain);
+            contract_gives.push(ContractGive { label, proof: true });
+        } else if let Some(ty) = path(item).filter(|ty| token_path(cx.resolved, cx.file, *ty)) {
             if item.child(K::If).is_some() || need_mode(item) != Mode::Val {
                 return Err(unsupported(item, "this token result contract"));
             }
-            gives.push(token_type(cx, ty)?);
-            contract_gives.push(
-                item.child(K::Ident)
-                    .map(|label| label.text(cx.text).to_owned()),
-            );
+            given_tokens.push((token_type(cx, ty)?, results.len()));
+            contract_gives.push(ContractGive {
+                label,
+                proof: false,
+            });
         }
     }
+    if results.len() != before_contract {
+        for ty in &mut gives {
+            shift_token_indices(ty, results.len() - before_contract);
+        }
+    }
+    gives.extend(given_tokens.into_iter().map(|(mut ty, at)| {
+        if at != results.len() {
+            shift_token_indices(&mut ty, results.len() - at);
+        }
+        ty
+    }));
     cx.parameters.truncate(result_base);
     let declaration = GenericFnDecl {
         parameters: crate::generic_parameters(&f.generics),
@@ -2461,6 +2553,51 @@ fn returned_values(
     Ok((logical, tokens))
 }
 
+fn prove_contract_outputs(
+    cx: &mut Context<'_>,
+    header: &Header,
+    at: Node<'_>,
+    entry: usize,
+    logical: &mut Vec<Term>,
+) -> Result<()> {
+    let proofs = header.contract_gives.len() - header.token_give_count();
+    if proofs == 0 {
+        return Ok(());
+    }
+    let signature = header
+        .declaration
+        .definition
+        .token_contract
+        .as_ref()
+        .unwrap();
+    let start = signature.results.len() - proofs;
+    if start != logical.len() {
+        return Err(cx.mismatch(at));
+    }
+    let depth = cx.parameters.len();
+    let mut images = (0..entry)
+        .map(|slot| Term::Bound {
+            index: (depth - 1 - slot) as u32,
+        })
+        .chain(logical.iter().cloned())
+        .collect::<Vec<_>>();
+    for domain in &signature.results[start..] {
+        let goal = proverb_core::typed_postcondition::join::substitute(&images, domain)
+            .map_err(|_| cx.mismatch(at))?;
+        let proof = cx.proof(&goal).ok_or_else(|| {
+            Box::new(Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                "cannot prove this resource step's result contract",
+                at.span(),
+                "the proved result is required on this return",
+            ))
+        })?;
+        images.push(proof.clone());
+        logical.push(proof);
+    }
+    Ok(())
+}
+
 fn body(
     cx: &mut Context<'_>,
     decl: Node<'_>,
@@ -2487,7 +2624,7 @@ fn body(
     while let Some(value) = tail.filter(|value| value.kind() == K::ParenExpr) {
         tail = Some(one(value)?);
     }
-    if !header.contract_gives.is_empty()
+    if header.token_give_count() != 0
         || statements
             .iter()
             .copied()
@@ -2547,8 +2684,15 @@ fn body(
             loans.append(&mut steps, result.statement);
         }
         let mut names = vec![];
-        bound.append_contract_outputs(cx, tail.unwrap_or(body), header, entry, &[], &mut names)?;
-        steps.push(Stmt::Ret(Operand::Unit, names));
+        let mut logical = vec![];
+        let result = tail.unwrap_or(body);
+        prove_contract_outputs(cx, header, result, entry, &mut logical)?;
+        bound.append_contract_outputs(cx, result, header, entry, &logical, &mut names)?;
+        if logical.is_empty() {
+            steps.push(Stmt::Ret(Operand::Unit, names));
+        } else {
+            steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(logical, names))));
+        }
         return Ok(Stmt::Block(steps));
     }
     let value = tail.ok_or_else(|| unsupported(body, "a resource result without a value"))?;
@@ -2602,6 +2746,7 @@ fn body(
         logical = transferred.logical;
         tokens = transferred.tokens;
     }
+    prove_contract_outputs(cx, header, value, entry, &mut logical)?;
     bound.append_contract_outputs(cx, value, header, entry, &logical, &mut tokens)?;
     steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
         logical, tokens,

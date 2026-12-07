@@ -1263,6 +1263,25 @@ def erasedProofRequirementCases : List Test :=
         | .error message => panic! message,
       run := if invalid then none else some (.returned "42") }
 
+private def replayErasedContractProof (invalid : Bool) : Except String Program := do
+  let base ← erasedProofRequirement false
+  let [entry, read] := base.fns | throw "expected a caller and erased helper"
+  let some (.seq creation (.seq first _)) := entry.body | throw "expected an erased call"
+  let .tokenStep (.call target _ tokens _) := first | throw "expected typed call arguments"
+  let number : LT := .nat "42"
+  let second := Stmt.tokenStep (.call target
+    [.bound 1, number, if invalid then number else .bound 0] tokens ["used"])
+  return {base with fns := [{entry with body := some (blk [creation, first, second, .ret (.nat 42) []])}, read]}
+
+def erasedContractProofResultCases : List Test :=
+  [(false, "an erased call can replay the typed proof returned by another step"),
+    (true, "an erased proof result slot cannot be replaced by an ordinary value")].map fun (invalid, name) => {
+      name, rule := "fn.contract.return", accept := !invalid,
+      prog := match replayErasedContractProof invalid with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if invalid then none else some (.returned "42") }
+
 private def pureSharedView (valid : Bool) : Program :=
   let equality (shift : Nat) : LT := .app (.app (.app (.constant "Eq" [1])
     (.bound (2 + shift))) (.bound (1 + shift))) (.bound shift)
@@ -2860,7 +2879,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
