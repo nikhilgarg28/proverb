@@ -4092,8 +4092,7 @@ impl<'a> Lw<'a> {
             return Ok(false);
         }
         let signature = &self.checked.sigs.fns[self.current.0 as usize];
-        if signature.owner.is_some()
-            || signature.trait_owner.is_some()
+        if signature.trait_owner.is_some()
             || signature
                 .generics
                 .iter()
@@ -4102,7 +4101,7 @@ impl<'a> Lw<'a> {
             return Err(ny(
                 statement.span(),
                 "this resource call",
-                "a typed token call in a method or a runtime function with logical parameters",
+                "a typed token call in a trait default or a runtime function with logical parameters",
             ));
         }
         let sites = self.resource_sites.as_mut().expect("resource caller");

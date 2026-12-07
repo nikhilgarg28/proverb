@@ -13,6 +13,7 @@ use crate::logical_witness::{
     joined_contribution, selected, shifted_by, token_domains, update_requirement,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
+use crate::source_fact_scope::Declaration;
 use crate::typed_postcondition::join::substitute;
 use crate::{
     CallTarget, FnDecl, GenericFnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenStep,
@@ -968,14 +969,24 @@ impl<'a> State<'a> {
 }
 
 pub(crate) fn check(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
-    check_selected(env, program, false)
+    check_selected(env, program, false).map_err(|error| {
+        match error.declaration.and_then(|d| d.definition(program).ok()) {
+            Some(f) => format!("{}: {}", f.name, error.message),
+            None => error.message,
+        }
+    })
+}
+
+pub struct TokenCheckError {
+    pub declaration: Option<Declaration>,
+    pub message: String,
 }
 
 pub(crate) fn check_selected(
     env: &mut CheckedLogicEnv,
     program: &Program,
     helpers_only: bool,
-) -> Result<()> {
+) -> std::result::Result<(), TokenCheckError> {
     let contracts: FxMap<_, _> = program
         .fns
         .iter()
@@ -1003,11 +1014,14 @@ pub(crate) fn check_selected(
         ) {
             if (contracts.contains_key(name) || templates.contains_key(name)) && !seen.insert(name)
             {
-                return Err("typed resource call needs a unique free function".into());
+                return Err(TokenCheckError {
+                    declaration: None,
+                    message: "typed resource call needs a unique free function".into(),
+                });
             }
         }
     }
-    let mut body = |decl: &FnDecl, scope: &Scope| {
+    let mut body = |at, decl: &FnDecl, scope: &Scope| {
         let Some(body) = decl.body.as_ref() else {
             return Ok(());
         };
@@ -1033,26 +1047,41 @@ pub(crate) fn check_selected(
             }
             Ok(())
         };
-        check().map_err(|e| format!("{}: {e}", decl.name))
+        check().map_err(|message| TokenCheckError {
+            declaration: Some(at),
+            message,
+        })
     };
     let empty = Scope::default();
-    for declaration in &program.fns {
-        body(declaration, &empty)?;
+    for (i, declaration) in program.fns.iter().enumerate() {
+        body(Declaration::Ordinary(i), declaration, &empty)?;
     }
-    for function in &program.generics.functions {
-        body(&function.definition, &member_scope(&empty, function))?;
+    for (i, function) in program.generics.functions.iter().enumerate() {
+        body(
+            Declaration::Function(i),
+            &function.definition,
+            &member_scope(&empty, function),
+        )?;
     }
-    for declaration in &program.generics.traits {
-        for member in &declaration.members {
+    for (i, declaration) in program.generics.traits.iter().enumerate() {
+        for (j, member) in declaration.members.iter().enumerate() {
             body(
+                Declaration::TraitMember {
+                    declaration: i,
+                    member: j,
+                },
                 &member.definition,
                 &member_scope(&trait_scope(declaration), member),
             )?;
         }
     }
-    for implementation in &program.generics.impls {
-        for member in &implementation.members {
+    for (i, implementation) in program.generics.impls.iter().enumerate() {
+        for (j, member) in implementation.members.iter().enumerate() {
             body(
+                Declaration::ImplMember {
+                    declaration: i,
+                    member: j,
+                },
                 &member.definition,
                 &member_scope(&impl_scope(implementation), member),
             )?;

@@ -957,6 +957,7 @@ pub(super) fn elaborate(
     if diags.len() != start {
         return;
     }
+    let mut owners = BTreeMap::new();
     for (id, sites) in runtime_sites {
         let f = &checked.sigs.fns[id.0 as usize];
         let tree = &resolved.world.file(f.file).parsed.tree;
@@ -968,6 +969,7 @@ pub(super) fn elaborate(
             ));
             continue;
         };
+        owners.insert(target.source_declaration(), *id);
         let Some(mut core_body) = target.definition_mut(program).body.take() else {
             diags.push((
                 f.file,
@@ -978,14 +980,34 @@ pub(super) fn elaborate(
         let mut cx = Context::new(resolved, checked, names, traits, *id, None, environment);
         let lowered = (|| {
             let bounds = bind_signature_witnesses(&mut cx, f, decl)?;
+            let scope = target.scope(program);
+            // The logical terms below must use the exact model and evidence
+            // order that the ledger will assign to this emitted declaration.
+            let has_witness = |bound: &&proverb_core::TraitApplication| {
+                program
+                    .generics
+                    .traits
+                    .iter()
+                    .any(|tr| tr.name == bound.name && tr.logical_interface.is_some())
+            };
+            let mut seen = std::collections::HashSet::new();
+            if scope.parameters != crate::generic_parameters(&f.generics)
+                || !scope
+                    .bounds
+                    .iter()
+                    .filter(has_witness)
+                    .filter(|bound| seen.insert(*bound))
+                    .eq(bounds.iter().filter(has_witness))
+            {
+                return Err(unsupported(
+                    decl,
+                    "a runtime method's resource witness order",
+                ));
+            }
             let calls = Calls {
                 program,
                 headers: &headers,
-                scope: Scope {
-                    parameters: crate::generic_parameters(&f.generics),
-                    bounds,
-                    ..Scope::default()
-                },
+                scope,
                 witness_depth: cx.parameters.len(),
                 track_token_types: true,
             };
@@ -1002,11 +1024,16 @@ pub(super) fn elaborate(
     for (id, body) in bodies {
         let mut f = headers.remove(&id).unwrap().declaration;
         f.definition.body = Some(body);
-        if f.parameters.is_empty() && f.bounds.is_empty() {
+        let target = if f.parameters.is_empty() && f.bounds.is_empty() {
+            let index = program.fns.len();
             program.fns.push(f.definition);
+            runtime::Target::Function(index)
         } else {
+            let index = program.generics.functions.len();
             program.generics.functions.push(f);
-        }
+            runtime::Target::Generic(index)
+        };
+        owners.insert(target.source_declaration(), FnId(id));
     }
     if diags.len() == start
         && let Err(error) = proverb_core::check_source_token_steps(
@@ -1015,18 +1042,24 @@ pub(super) fn elaborate(
             !runtime_sites.is_empty(),
         )
     {
-        let id = names
-            .token_steps
-            .iter()
-            .copied()
-            .map(FnId)
-            .chain(runtime_sites.iter().map(|(id, _)| *id))
-            .find(|id| {
-                error
-                    .split_once(": ")
-                    .is_some_and(|(name, _)| name == names.fns[id])
-            })
-            .unwrap_or_else(|| FnId(*names.token_steps.first().unwrap()));
+        let id = error
+            .declaration
+            .and_then(|d| owners.get(&d).copied())
+            .unwrap_or_else(|| {
+                names
+                    .token_steps
+                    .iter()
+                    .copied()
+                    .map(FnId)
+                    .find(|id| {
+                        error
+                            .message
+                            .split_once(": ")
+                            .is_some_and(|(name, _)| name == names.fns[id])
+                    })
+                    .unwrap_or_else(|| FnId(*names.token_steps.first().unwrap()))
+            });
+        let error = error.message;
         let f = &checked.sigs.fns[id.0 as usize];
         let moved = error.contains("live token") || error.contains("live resource token");
         let (headline, hint) = if !f.resource_step && moved {

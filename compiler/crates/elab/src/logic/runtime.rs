@@ -111,34 +111,35 @@ impl Target {
         proverb_core::FnDecl,
         proverb_core::generics::environment::Scope,
     ) {
+        (self.definition(program).clone(), self.scope(program))
+    }
+    pub(super) fn scope(
+        self,
+        program: &proverb_core::Program,
+    ) -> proverb_core::generics::environment::Scope {
         use proverb_core::generics::{
             calls::member_scope,
             declarations::{impl_scope, trait_scope},
             environment::Scope,
         };
         match self {
-            Self::Function(i) => (program.fns[i].clone(), Scope::default()),
+            Self::Function(_) => Scope::default(),
             Self::Generic(i) => {
                 let g = &program.generics.functions[i];
-                (
-                    g.definition.clone(),
-                    Scope {
-                        parameters: g.parameters.clone(),
-                        bounds: g.bounds.clone(),
-                        equalities: g.equalities.clone(),
-                        ..Default::default()
-                    },
-                )
+                Scope {
+                    parameters: g.parameters.clone(),
+                    bounds: g.bounds.clone(),
+                    equalities: g.equalities.clone(),
+                    ..Default::default()
+                }
             }
             Self::Trait(t, m) => {
                 let t = &program.generics.traits[t];
-                let m = &t.members[m];
-                (m.definition.clone(), member_scope(&trait_scope(t), m))
+                member_scope(&trait_scope(t), &t.members[m])
             }
             Self::Implementation(d, m) => {
                 let d = &program.generics.impls[d];
-                let m = &d.members[m];
-                (m.definition.clone(), member_scope(&impl_scope(d), m))
+                member_scope(&impl_scope(d), &d.members[m])
             }
         }
     }

@@ -665,3 +665,14 @@ proof about the overwritten value and use of a transferred token.
 The two proof contexts are still separate. Passing runtime snapshots
 to token operations, using token results as ordinary proof evidence,
 and exposing token ports on runtime signatures remain open.
+
+### 2026-12-07, token actions in runtime methods
+
+An inherent or trait implementation method can perform token actions
+using the Resource evidence declared on its implementation. Elaboration
+uses the emitted method's generic scope, and the ledger identifies the
+source declaration when it reports a transfer error. A Worker method
+with `&self` checks in either form. A later use of its transferred token
+rejects at the method declaration. Rust and Lean check the emitted Core,
+and C, Cranelift and LLVM produce identical backend output with the ghost
+actions removed in development and release builds.

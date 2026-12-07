@@ -730,6 +730,60 @@ fn runtime_snapshots_coexist_with_checked_resource_actions() {
 }
 
 #[test]
+fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
+    let free = include_str!("token-runtime.prvb");
+    let (helpers, rest) = free
+        .split_once("fn invoke<R: ?Discard + Resource>(value: u32) -> u32 {")
+        .unwrap();
+    let (body, _) = rest.split_once("\nfn main()").unwrap();
+    let source = format!(
+        "use std::perm::Resource;\n{helpers}\n\
+        struct Worker<R: ?Discard> {{ value: u32 }}\n\
+        impl<R: ?Discard + Resource> Worker<R> {{\n\
+            fn invoke(&self) -> u32 {{\n\
+                let value = self.value;\n{body}\n}}\n\
+        fn main() -> u32 {{ 42 }}\n",
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let method = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name.ends_with("::invoke"))
+        .expect("source inherent method");
+    assert!(
+        method
+            .bounds
+            .iter()
+            .any(|bound| bound.name == "std::perm::Resource")
+    );
+    let moved = source.replace("validate(&carried)", "validate(&original)");
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("uses a token after transferring it"),
+        "{diagnostics}"
+    );
+
+    let declared = source.replace(
+        "impl<R: ?Discard + Resource> Worker<R>",
+        "trait Run { fn invoke(&self) -> u32; }\nimpl<R: ?Discard + Resource> Run for Worker<R>",
+    );
+    let (core, diagnostics) = elaborate(&declared);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let moved = declared.replace("validate(&carried)", "validate(&original)");
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("uses a token after transferring it")
+            && diagnostics.contains("in this runtime function"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_resource_results_stay_in_their_source_scope() {
     let source = format!(
         "use std::perm::Resource;\n{}",

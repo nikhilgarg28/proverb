@@ -25,16 +25,18 @@ one contribution or the join of two distinct contributions. The checker
 tracks the current contribution across calls, and checks the ledger before
 erasing these operations.
 
-Free runtime functions can call these operations in statements and
-bindings inside blocks, branches, matches and loops. The logical inputs
-must be available at the call. Implicit proof search uses facts from the
-current source scope, and continuing paths must agree on live tokens.
+Free runtime functions, inherent methods, and trait implementation
+methods can call these operations in statements and bindings inside
+blocks, branches, matches and loops. A method can use the Resource
+evidence of its enclosing implementation. The logical inputs must be
+available at the call. Implicit proof search uses facts from the current
+source scope, and continuing paths must agree on live tokens.
 The same function can capture runtime snapshots and prove ordinary typed
 obligations. A token action leaves the runtime model unchanged and the
 resource ledger still checks it at that point in control flow. Passing a
 runtime snapshot to a resource action, using a resource-produced proof
-in a runtime certificate, and token ports on runtime signatures remain
-outside this fragment.
+in a runtime certificate, trait defaults, and token ports on runtime
+signatures remain outside this fragment.
 
 ## Input and output
 
