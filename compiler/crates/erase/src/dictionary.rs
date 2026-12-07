@@ -1299,6 +1299,9 @@ impl Plan {
             }
             c::Stmt::TokenStep(step) => {
                 let (destination, args, call) = match step.as_ref() {
+                    c::TokenStep::RuntimeReturn(value, ..) => {
+                        return self.control(&c::Stmt::Ret(value.clone(), vec![]));
+                    }
                     c::TokenStep::RuntimeCall(destination, name, args, ..) => (
                         destination,
                         args,
@@ -1487,6 +1490,9 @@ impl<'p> Builder<'p> {
             c::Stmt::Assert(o) => c::Stmt::Assert(self.operand(o)?),
             c::Stmt::Store(n, o, k) => c::Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
             c::Stmt::TokenStep(step) => match step.as_ref() {
+                c::TokenStep::RuntimeReturn(value, ..) => {
+                    c::Stmt::Ret(self.operand(value)?, vec![])
+                }
                 c::TokenStep::RuntimeCall(destination, name, args, ..) => c::Stmt::Assign(
                     destination.clone(),
                     c::RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),

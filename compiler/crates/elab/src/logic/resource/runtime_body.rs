@@ -302,7 +302,7 @@ impl Body<'_, '_> {
                 }
             }
             Stmt::Loop(_, body) => self.branch(body)?,
-            Stmt::Ret(_, names) => {
+            Stmt::Ret(operand, names) => {
                 if let [marker] = names.as_slice()
                     && let Some(site) = self.sites.remove(marker.as_str())
                 {
@@ -311,8 +311,22 @@ impl Body<'_, '_> {
                         return Err(self.lost_position());
                     };
                     self.lexical_at(&site.scopes);
-                    *names =
-                        returned_tokens(self.cx, entry, &self.tokens, self.tree.node(site.source))?;
+                    let (logical, tokens) = returned_values(
+                        self.cx,
+                        entry,
+                        &self.tokens,
+                        self.tree.node(site.source),
+                        entry.parameters.len(),
+                    )?;
+                    if logical.is_empty() {
+                        *names = tokens;
+                    } else {
+                        *stmt = Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(
+                            operand.clone(),
+                            logical,
+                            tokens,
+                        )));
+                    }
                 }
             }
             Stmt::Var(name, Ty::Unit) => {

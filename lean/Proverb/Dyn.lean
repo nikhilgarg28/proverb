@@ -396,6 +396,9 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
         exec prog n (.assign p (.call name args [] [])) st
     | .tokenStep (.runtimeCallInstance p target args _ _ _) =>
         exec prog n (.assign p (.instance target args [] [])) st
+    | .tokenStep (.runtimeReturn value ..) => do
+        let v ← evalOperand st value
+        pure (.ret v, st)
     | .skip | .step _ _ _ | .stepInstance .. | .tokenStep _ | .take _ _ | .put _ _ | .unpack _ | .destruct _ | .pack _ | .let_ _ _ =>
         pure (.next, st)
     | .seq a b => do

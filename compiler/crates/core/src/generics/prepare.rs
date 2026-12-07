@@ -446,6 +446,13 @@ impl Builder<'_> {
                 )
             }
             Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeReturn(value, logical, tokens) => {
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(
+                        self.operand(scope, rename, value)?,
+                        logical.clone(),
+                        tokens.clone(),
+                    )))
+                }
                 TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
                     self.import_ordinary(scope, rename, name)?;
                     Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(

@@ -40,13 +40,12 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
             return Err(format!("{}: invalid typed token signature", f.name));
         }
         if !f.resource_step {
-            if let Some(contract) = &f.token_contract
+            if f.token_contract.is_some()
                 && (f.name == "main"
                     || f.linkage != Linkage::Internal
                     || f.ret_mode != Mode::Val
                     || f.intrinsic.is_some()
                     || f.typed_postcondition.is_some()
-                    || !contract.results.is_empty()
                     || program.is_enter(&f.name)
                     || program.is_exit(&f.name))
             {
@@ -98,6 +97,7 @@ fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()
             crate::TokenStep::CallInstance(..)
             | crate::TokenStep::RuntimeCall(..)
             | crate::TokenStep::RuntimeCallInstance(..)
+            | crate::TokenStep::RuntimeReturn(..)
             | crate::TokenStep::Snapshot(..)
             | crate::TokenStep::CaptureSnapshot(..) => return Err(()),
             _ => {}

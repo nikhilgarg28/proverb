@@ -259,6 +259,10 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("Return", payload) =>
       let a ← args payload 2
       return .tokenStep (.return_ (← list fromJson? a[0]!) (← list Json.getStr? a[1]!))
+    | ("RuntimeReturn", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.runtimeReturn (← operand a[0]!) (← list fromJson? a[1]!)
+        (← list Json.getStr? a[2]!))
     | (name, _) => throw s!"unsupported token step {name}"
   | ("Hold",v) => let a ← args v 3; return .hold (← a[0]!.getStr?) (← mode a[1]!) (← place a[2]!)
   | ("HoldCall",v) =>
