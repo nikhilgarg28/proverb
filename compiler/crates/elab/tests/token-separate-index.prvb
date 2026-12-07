@@ -1,0 +1,29 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct Right(key: Nat) {
+    location: Loc<Piece>,
+    owned: Token<Piece>(location, Piece::empty()),
+}
+
+fn forward<k: Nat>(right: Right(k)) -> Right(k) {
+    right
+}
+
+fn observe<k: Nat>(right: Right(k)) -> u32 {
+    let Right { location, owned } = right;
+    let validity = Token<Piece>::validate(&owned);
+    42
+}
+
+fn check_borrow<k: Nat>(right: &Right(k)) {
+    let valid = Token<Piece>::validate(&right.owned);
+}
+
+fn main() -> u32 {
+    let (location, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right: Right(7) = Right { location, owned };
+    let right = forward<7>(right);
+    check_borrow<7>(&right);
+    observe<7>(right)
+}

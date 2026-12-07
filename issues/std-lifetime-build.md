@@ -1540,3 +1540,28 @@ The base reports two diagnostics on it.
 Direct ascriptions on call results and source lowering for separate
 non-location indices remain open. The latter can use the checked
 logical argument and result slots demonstrated by the model fixtures.
+
+### 2026-12-07, logical wrapper indices independent of token locations
+
+A logical permission wrapper may carry a stable type index that differs
+from its token's location. Its ordinary input and result ports carry
+the actual index and a proof that it equals the index in the signature.
+Source writes the index at construction and passes the wrapper
+normally. The ledger checks the equality, independently of the token's
+carrier, contribution and ownership. Direct location indices keep
+their existing path. The additional proof and index slots erase.
+
+The concrete and generic source examples use the wrapper through owned
+and shared calls, and return it unchanged. Wrong indices at an owned
+call, shared call or return reject even when the token location and
+contribution match. The two focused Rust tests pass. Both source cases
+check at 32 and 64 bits, return 42 on C, Cranelift and LLVM in both
+profiles, and check and run independently as emitted Core in Lean.
+The 1,259 fixed Core cases already include the same-location wrong-index
+tests. Clippy and repository checks passed.
+
+Five matched elaboration controls against `41b466e0` changed by
+-0.002% to +0.011% in instructions. The new case uses 1.04 billion
+instructions. The base reports three elaboration errors for it.
+Type ascriptions that change a separate index, and passing these
+permissions through `needs` and `gives`, remain open.

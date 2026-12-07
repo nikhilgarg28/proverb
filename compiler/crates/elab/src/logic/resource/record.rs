@@ -17,6 +17,7 @@ enum Field {
 
 pub(super) struct LocalRecord {
     fields: Vec<(String, Field)>,
+    indices: Vec<Term>,
     depth: usize,
     pub mode: Mode,
     linear_logical: bool,
@@ -62,6 +63,7 @@ impl Records {
 struct Schema {
     fields: Vec<(String, Field)>,
     domains: Vec<Term>,
+    index_domains: Vec<(Term, bool)>,
     indices: Vec<Term>,
     outer_depth: usize,
     models: Vec<usize>,
@@ -362,24 +364,24 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
         };
         layout.push((label.text(cx.text).to_owned(), field));
     }
-    // A typed port can identify each supported stable index through an
-    // exact token location. Other indices need checked value ports of their own.
-    for position in witnesses_end..prefix {
-        let index = (depth - 1 - position) as u32;
-        if !layout.iter().any(|(_, field)| {
-            matches!(field, Field::Token(ty) if ty.location == (Term::Bound { index }))
-        }) {
-            return Err(unsupported(at, "a token record index without a matching token location"));
-        }
-    }
-    let indices = cx.parameters[witnesses_end..prefix]
+    // A direct location is already checked by the token ports. A distinct
+    // index still needs equality evidence even if all token types match.
+    let index_domains = cx.parameters[witnesses_end..prefix]
         .iter()
-        .map(|(_, domain)| domain.clone())
+        .enumerate()
+        .map(|(position, (_, domain))| {
+            let index = (depth - 1 - witnesses_end - position) as u32;
+            let location = layout.iter().any(|(_, field)| {
+                matches!(field, Field::Token(ty) if ty.location == (Term::Bound { index }))
+            });
+            (domain.clone(), !location)
+        })
         .collect();
     Ok(Schema {
         fields: layout,
         domains: cx.parameters.drain(prefix..).map(|(_, ty)| ty).collect(),
-        indices,
+        index_domains,
+        indices: vec![],
         outer_depth: 0,
         models,
         witnesses,
@@ -429,7 +431,7 @@ impl Schema {
         let mut receivers = Vec::with_capacity(self.models.len());
         let mut substitution = Substitution::default();
         let mut images =
-            Vec::with_capacity(self.models.len() + self.witnesses.len() + self.indices.len());
+            Vec::with_capacity(self.models.len() + self.witnesses.len() + self.index_domains.len());
         for &index in &self.models {
             let argument = *arguments.get(index).ok_or_else(|| cx.mismatch(at))?;
             let receiver = Receiver::from_view(view, argument, parameters)
@@ -452,18 +454,22 @@ impl Schema {
                 .expect("a bound has a model binder");
             images.push(cx.traits.witness(cx, &receivers[position], interface, at)?);
         }
-        let indices = index_arguments.map(children).unwrap_or_default();
-        if indices.len() != self.indices.len() {
+        let written = index_arguments.map(children).unwrap_or_default();
+        if written.len() != self.index_domains.len() {
             return Err(unsupported(
                 at,
                 "a token record without its explicit logical indices",
             ));
         }
-        for (value, domain) in indices.into_iter().zip(&self.indices) {
+        let mut indices = vec![];
+        for (value, (domain, needs_equality)) in written.into_iter().zip(&self.index_domains) {
             let expected = substitute(&images, domain).map_err(|_| cx.mismatch(value))?;
             let actual = cx.expr(value)?;
             if !cx.check(actual.clone(), expected) {
                 return Err(cx.mismatch(value));
+            }
+            if *needs_equality {
+                indices.push(actual.clone());
             }
             images.push(actual);
         }
@@ -501,7 +507,8 @@ impl Schema {
         Ok(Self {
             fields,
             domains,
-            indices: vec![],
+            index_domains: vec![],
+            indices,
             outer_depth: cx.parameters.len(),
             models: vec![],
             witnesses: vec![],
@@ -570,9 +577,47 @@ impl Schemas {
                 .cloned()
                 .map(|domain| (u32::MAX, domain)),
         );
+        let field_depth = cx.parameters.len();
+        for index in &schema.indices {
+            let expected =
+                traits::shifted(index, (cx.parameters.len() - schema.outer_depth) as u32, 0);
+            let domain = cx.infer(expected.clone(), at)?;
+            let Term::Sort { level } = cx.infer(domain.clone(), at)? else {
+                return Err(cx.mismatch(at));
+            };
+            cx.parameters.push((u32::MAX, domain.clone()));
+            let same = apps(
+                cu("Eq", vec![level]),
+                [
+                    traits::shifted(&domain, 1, 0),
+                    traits::shifted(&expected, 1, 0),
+                    Term::Bound { index: 0 },
+                ],
+            );
+            cx.parameters.push((u32::MAX, same));
+        }
+        let depth = cx.parameters.len();
+        let mut fields = schema.fields.clone();
+        if depth != field_depth {
+            let shift = (depth - field_depth) as u32;
+            for (_, field) in &mut fields {
+                match field {
+                    Field::Value(value) => *value = traits::shifted(value, shift, 0),
+                    Field::Token(ty) => {
+                        ty.location = traits::shifted(&ty.location, shift, 0);
+                        ty.contribution = traits::shifted(&ty.contribution, shift, 0);
+                    }
+                }
+            }
+        }
         Ok(LocalRecord {
-            fields: schema.fields.clone(),
-            depth: cx.parameters.len(),
+            fields,
+            indices: schema
+                .indices
+                .iter()
+                .map(|term| traits::shifted(term, (depth - schema.outer_depth) as u32, 0))
+                .collect(),
+            depth,
             mode,
             linear_logical: schema.linear_logical,
         })
@@ -600,7 +645,7 @@ impl Schemas {
             return Err(cx.mismatch(at));
         };
         let template = self.get(cx, at, item)?;
-        if template.witnesses.is_empty() && template.indices.is_empty() {
+        if template.witnesses.is_empty() && template.index_domains.is_empty() {
             return Ok(template);
         }
         Ok(Rc::new(template.instantiate(
@@ -639,6 +684,12 @@ impl LocalRecord {
                 },
             ))
         })
+    }
+
+    pub fn indices_at(&self, depth: usize) -> impl Iterator<Item = Term> {
+        self.indices
+            .iter()
+            .map(move |term| traits::shifted(term, (depth - self.depth) as u32, 0))
     }
 
     pub fn store(&self, binding: u32, depth: usize) -> Vec<Stmt> {
@@ -742,11 +793,24 @@ impl LocalRecord {
             };
             fields.push((label.clone(), value));
         }
+        let mut indices = Vec::with_capacity(self.indices.len());
+        for index in 0..self.indices.len() {
+            let (position, domain) = values.next().expect("checked record index result");
+            cx.parameters.push((u32::MAX, domain));
+            logical_names.push(format!("$token record index {binding} {index}"));
+            indices.push(Term::Bound {
+                index: (logical_count - 1 - position) as u32,
+            });
+            let (_, equality) = values.next().expect("checked record index equality");
+            cx.parameters.push((u32::MAX, equality));
+            logical_names.push(format!("$token record index equality {binding} {index}"));
+        }
         logical_names.extend(token_names);
         (
             logical_names,
             LocalRecord {
                 fields,
+                indices,
                 depth,
                 mode: Mode::Val,
                 linear_logical: self.linear_logical,
@@ -773,6 +837,44 @@ pub(super) fn ports(parameter: &Parameter, depth: usize) -> impl Iterator<Item =
         mode: parameter.layout.mode,
         ty,
     })
+}
+
+pub(super) fn append_return_indices(
+    cx: &mut Context<'_>,
+    entry: &Header,
+    at: Node<'_>,
+    local: &LocalRecord,
+    logical: &mut Vec<Term>,
+) -> Result<()> {
+    if local.indices.is_empty() {
+        return Ok(());
+    }
+    let contract = entry
+        .declaration
+        .definition
+        .token_contract
+        .as_ref()
+        .unwrap();
+    let depth = cx.parameters.len();
+    let mut images: Vec<_> = (0..entry.parameters.len())
+        .map(|slot| Term::Bound {
+            index: (depth - 1 - slot) as u32,
+        })
+        .chain(logical.iter().cloned())
+        .collect();
+    for index in local.indices_at(depth) {
+        logical.push(index.clone());
+        images.push(index);
+        let expected = contract
+            .results
+            .get(logical.len())
+            .ok_or_else(|| cx.mismatch(at))?;
+        let expected = substitute(&images, expected).map_err(|_| cx.mismatch(at))?;
+        let proof = prove_index_equality(cx, at, &expected)?;
+        images.push(proof.clone());
+        logical.push(proof);
+    }
+    Ok(())
 }
 
 pub(super) fn local_binding(cx: &Context<'_>, value: Node<'_>) -> Result<u32> {
@@ -909,6 +1011,7 @@ pub(super) fn construct(
         Stmt::Block(code),
         LocalRecord {
             fields: logical,
+            indices: schema.indices.clone(),
             depth,
             mode: Mode::Val,
             linear_logical: schema.linear_logical,
@@ -930,6 +1033,12 @@ pub(super) fn ascribe(
         .expect("checked record body");
     let ty = body.locals[&destination].ty;
     let schema = schemas.for_type(cx, annotation, ty, true, annotation.child(K::ValueArgs))?;
+    if !schema.indices.is_empty() {
+        return Err(unsupported(
+            annotation,
+            "an ascription of a separate permission index",
+        ));
+    }
     let depth = cx.parameters.len();
     let mut transfer = Transfer::default();
     local.extract(source, statement, depth, &mut transfer);
@@ -996,6 +1105,7 @@ pub(super) fn ascribe(
         Stmt::Block(transfer.steps),
         LocalRecord {
             fields,
+            indices: vec![],
             depth,
             mode: Mode::Val,
             linear_logical: schema.linear_logical,
