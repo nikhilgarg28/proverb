@@ -273,6 +273,8 @@ pub struct Lower<'a, 'p> {
     pub scope: &'a mut Scope<'p>,
     pub store: &'a mut Store,
     pub lists: &'a mut Lists,
+    pub(crate) checked_token_steps: bool,
+    pub(crate) unchecked_token_steps: bool,
 }
 
 impl<'p> Lower<'_, 'p> {
@@ -616,6 +618,10 @@ impl<'p> Lower<'_, 'p> {
             }
             Stmt::Step(g, largs, binds) => {
                 IStmt::Step(self.name(g), self.largs(largs), self.names(binds))
+            }
+            Stmt::TokenStep(_) => {
+                self.unchecked_token_steps |= !self.checked_token_steps;
+                IStmt::Skip
             }
             Stmt::Take(k, p) => IStmt::Take(self.name(k), self.place(p)),
             Stmt::Put(p, k) => IStmt::Put(self.place(p), self.name(k)),

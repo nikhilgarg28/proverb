@@ -45,9 +45,15 @@ impl CheckMemo {
         discard_types: &[(String, bool)],
         shape_slots: &BTreeMap<String, Vec<String>>,
         sources: &BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+        checked_token_steps: bool,
     ) -> CheckPlan<'p> {
         let mut environment = blake3::Hasher::new();
         environment.update(&self.context);
+        // Preparation removes the Resource declarations. A receipt for the
+        // resulting runtime body must still depend on ghost-step admission.
+        if checked_token_steps {
+            environment.update(b"checked token steps");
+        }
         let Program {
             logical_definitions,
             generics,

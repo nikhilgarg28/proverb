@@ -148,6 +148,22 @@ pub(crate) fn resource_interface() -> Term {
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 
+pub(crate) fn resource_join() -> Term {
+    let fields = resource_fields();
+    let join_type = &fields[0].3;
+    let join_tail = lam(
+        "join",
+        join_type.clone(),
+        resource_witness_type(&fields[1..]),
+    );
+    let join = apps(
+        T::C("PSigma.fst", vec![1, 1]),
+        [join_type.clone(), join_tail, v("witness")],
+    );
+    let witness = lam("witness", resource_witness_type(&fields), join);
+    close(&lam("R", T::Sort(1), witness), &mut Vec::new())
+}
+
 pub(crate) fn resource_validity() -> Term {
     let fields = resource_fields();
     let join_type = &fields[0].3;

@@ -46,7 +46,11 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
 
 fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()> {
     match body {
-        Stmt::Skip | Stmt::Prove(_) | Stmt::Let(..) | Stmt::Ret(Operand::Unit, _) => {}
+        Stmt::Skip
+        | Stmt::Prove(_)
+        | Stmt::Let(..)
+        | Stmt::Ret(Operand::Unit, _)
+        | Stmt::TokenStep(_) => {}
         Stmt::Step(name, ..) | Stmt::StepInstance(CallTarget::Function(name, ..), ..) => {
             dependencies.push(name)
         }

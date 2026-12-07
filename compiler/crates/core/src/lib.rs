@@ -23,6 +23,7 @@ pub mod search;
 pub mod source_fact_scope;
 pub mod store;
 pub mod syntax;
+mod token_steps;
 pub mod typed_postcondition;
 
 pub use check::{check_program, check_program_on};

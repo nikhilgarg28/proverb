@@ -26,6 +26,18 @@ An erased resource step may use `StepInstance` with a free generic call
 target, a list of permission arguments and a list of result names. Core
 checks the instantiated signature and includes the declaration in the
 resource-step cycle check. Preparation rewrites it to a checked `Step`.
+
+`TokenStep` contains a primitive erased token operation. `Create` is
+`[carrier, value, validity, location_name, token_name]`. `Split` is
+`[token, left, right, first_name, second_name]`. `Join` is
+`[first, second, token_name]`, and `Validate` is `[token, proof_name]`.
+Values and validity proofs are typed kernel terms. Their binders are the
+function's type models and logical witnesses, followed by the proof results
+of preceding `Validate` steps in order. `Create` issues an opaque location
+and an owned token. `Split` and `Join` consume their inputs and keep the
+location unchanged. `Validate` borrows the token and binds the proof type
+derived from its carrier and contribution. Location and token names are
+local to these statements in the current straight-line fragment.
 An erased step needs no runtime dictionary entry.
 
 A trait declaration may set `resource` to mark the program's `Resource`
