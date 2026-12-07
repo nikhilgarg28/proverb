@@ -1340,3 +1340,26 @@ rejects the valid source.
 Across three matched controls against `821c9679`, instruction counts
 changed by -0.039% to +0.065%. The new fixture elaborates in
 1.68 billion instructions and the base reports one diagnostic for it.
+
+### 2026-12-07, named proof results from checked runtime token calls
+
+An ordinary proof can use the named result of a checked token helper.
+The ledger verifies that the actual evidence proves the exported
+proposition under the selected witness and recorded snapshots. The
+runtime certificate then uses that exact premise. Specialization keeps
+the premise for certificate checking, and both profiles erase it.
+A returned proof whose type refers to a separate ledger-only value
+still needs a way to bring that value into the ordinary context.
+
+The source regression rejects a different proposition. Three fixed Core
+fixtures and 64 generated Lean cases cover correct evidence, an incorrect
+proposition and a non-proof binder. Weakening the Lean evidence check
+admits the forged proposition. Lean checks and runs the emitted source
+Core. The case checks at both target widths and returns 42 on C,
+Cranelift and LLVM in development and release. Emitted backend code is
+byte-identical after removing the source proof use. The scoped Rust suite
+passes 495 tests. Lean passes 1,235 fixed cases and the generated
+suites. The Core checkers agree on the fixed and sampled cases in
+`diff-core --fuzz 32`.
+
+Three matched controls against `cfd6b303` changed by +0.003% to +0.086% in elaboration instructions. The new source case uses 1.74 billion instructions. The base reports one diagnostic for that case.

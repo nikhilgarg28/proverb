@@ -995,6 +995,17 @@ impl<'a> State<'a> {
                 self.check_export(cx, &domains, &required, step)?;
                 self.domains.push(required);
             }
+            TokenStep::ExportProof(name, evidence, predicate) => {
+                let required = self.applied_predicate(cx, predicate)?;
+                let witnesses = cx.witnesses()?;
+                let domains = self.with_witnesses(&witnesses.domains);
+                cx.env
+                    .check_in_context(domains.iter(), evidence, &required)
+                    .map_err(
+                        |_| "exported resource evidence does not prove the requested proposition",
+                    )?;
+                self.declare(name)?;
+            }
             TokenStep::Update(token, value, frame, result) => {
                 let owned = self
                     .tokens

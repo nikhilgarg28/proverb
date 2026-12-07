@@ -150,23 +150,48 @@ pub(super) fn requested_exports(
     let body = cx.checked.bodies[cx.function_id().0 as usize]
         .as_ref()
         .unwrap();
-    let candidates: BTreeSet<_> = sites
-        .iter()
-        .filter_map(|site| {
-            let statement = tree.node(site.source);
-            let pattern = statement.child(K::IdentPat)?;
-            let call = statement.child(K::CallExpr)?;
-            let target = body.calls.get(&call.index())?.function;
-            let signature = &cx.checked.sigs.fns[target.0 as usize];
-            if !matches!(
-                Primitive::of(cx.resolved, cx.checked, signature),
-                Some(Primitive::Validate | Primitive::ValidateTwo)
-            ) {
-                return None;
+    let mut candidates = BTreeSet::new();
+    for site in sites {
+        let statement = tree.node(site.source);
+        if statement.kind() != K::LetStmt {
+            continue;
+        }
+        let Some(pattern) = statement
+            .child(K::IdentPat)
+            .or_else(|| statement.child(K::TuplePat))
+        else {
+            continue;
+        };
+        let call = statement
+            .child(K::CallExpr)
+            .or_else(|| statement.child(K::WithPerms)?.child(K::CallExpr));
+        let Some(call) = call.and_then(|call| body.calls.get(&call.index())) else {
+            continue;
+        };
+        let target = call.function.0;
+        if !cx.names.token_steps.contains(&target) {
+            continue;
+        }
+        let signature = &cx.checked.sigs.fns[target as usize];
+        if matches!(
+            Primitive::of(cx.resolved, cx.checked, signature),
+            Some(primitive) if !matches!(primitive, Primitive::Validate | Primitive::ValidateTwo)
+        ) {
+            continue;
+        }
+        let mut add = |pattern| {
+            if let Some(name) = crate::pattern_binding(cx.resolved, file, pattern) {
+                candidates.insert(name.index());
             }
-            pattern.child(K::Ident).map(|name| name.index())
-        })
-        .collect();
+        };
+        if pattern.kind() == K::TuplePat {
+            for part in children(pattern) {
+                add(part);
+            }
+        } else {
+            add(pattern);
+        }
+    }
     let mut exports = BTreeSet::new();
     if candidates.is_empty() {
         return exports;

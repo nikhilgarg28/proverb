@@ -822,7 +822,9 @@ fn instantiate_resource_proofs(
                 | TokenStep::Update(_, _, input, _)
                 | TokenStep::ValidateTwo(_, _, input, _) => (Some(input), None),
                 TokenStep::ValidateTwoProof(_, _, input, _, output) => (Some(input), Some(output)),
-                TokenStep::ValidateProof(_, _, output) => (None, Some(output)),
+                TokenStep::ValidateProof(_, _, output) | TokenStep::ExportProof(_, _, output) => {
+                    (None, Some(output))
+                }
                 _ => (None, None),
             };
             let input = match input {

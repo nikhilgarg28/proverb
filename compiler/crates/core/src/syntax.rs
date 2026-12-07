@@ -308,6 +308,8 @@ pub enum TokenStep {
     Validate(String, String),
     /// Validate with a proof type exported over the generic witness telescope.
     ValidateProof(String, String, TokenProof),
+    /// Supply ordinary certificate evidence after checking a proof in the ledger.
+    ExportProof(String, crate::proof_kernel::Term, TokenProof),
     /// Consume an old token, checking the replacement against every frame.
     Update(String, crate::proof_kernel::Term, TokenInput, String),
     /// Borrow two tokens at one location, with proof of distinct contributions.
@@ -368,7 +370,8 @@ impl TokenStep {
     pub(crate) fn exported_proof(&self) -> Option<(&str, &TokenProof)> {
         match self {
             Self::ValidateProof(_, name, predicate)
-            | Self::ValidateTwoProof(_, _, _, name, predicate) => Some((name, predicate)),
+            | Self::ValidateTwoProof(_, _, _, name, predicate)
+            | Self::ExportProof(name, _, predicate) => Some((name, predicate)),
             _ => None,
         }
     }

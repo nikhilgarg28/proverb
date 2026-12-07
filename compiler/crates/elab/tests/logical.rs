@@ -739,6 +739,31 @@ fn runtime_token_helpers_check_data_requirements_and_guarantees() {
 }
 
 #[test]
+fn a_runtime_token_call_returns_named_evidence_for_an_ordinary_proof() {
+    let source = include_str!("resource-laws.prvb")
+        .replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("token-runtime-contracts.prvb"),
+        )
+        .replace(
+            "    let wrapped = Wrapped",
+            "    prove(0 === 0) by witness;\n    let wrapped = Wrapped",
+        );
+    let (checked, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&checked.program).unwrap();
+
+    let wrong = source.replace("prove(0 === 0) by witness", "prove(0 === 1) by witness");
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("witness"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn owned_token_record_storage_preserves_source_proof_boundaries() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
