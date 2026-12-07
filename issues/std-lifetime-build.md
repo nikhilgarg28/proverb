@@ -1389,3 +1389,27 @@ Explicit ordinary proof arguments to token helpers still need to cross
 from the runtime certificate into the ledger.
 
 Four matched controls against `27ff0e67` changed by -0.061% to +0.014% in elaboration instructions. The new source case uses 1.74 billion instructions. The base reports one diagnostic for that case.
+
+### 2026-12-07, checked ordinary proof arguments to token helpers
+
+A named proof established in an ordinary body can satisfy a token
+helper's explicit logical argument. The runtime certificate proves
+the selected callee's instantiated input type at the call site. The
+ledger checks that type under the selected Resource witness, binds
+the proof for the call and checks the actual argument. This also
+works inside a certified function that already accepts tokens.
+
+The six fixed Core fixtures and 64 generated Lean examples cover a
+missing certificate, the wrong proposition, and an invalid proof in
+a caller with its own token contract. Removing the certificate gate
+admits a forged import. Both source regressions reject providing
+a proof of the wrong proposition. Both target widths check and Lean
+independently checks and runs the emitted Core for each source case.
+C, Cranelift and LLVM return 42 in development and release for both
+source cases. Replacing the named ordinary proof with an equivalent
+direct lemma produces byte-identical backend output. The eight Rust
+Core fixture tests, six focused source tests and separate relay
+regression pass. The checkers agree on all 1,245 fixed cases and
+the sampled families in `diff-core --fuzz 32`.
+
+Five matched controls against `6b189591` changed by -0.057% to +0.018% in elaboration instructions. The new source case uses 1.77 billion instructions. The base reports one diagnostic for that case.

@@ -92,29 +92,60 @@ pub(super) fn requested_proofs(
                 .map(|name| name.index())
         })
         .collect();
-    let inputs = sites
-        .iter()
-        .filter_map(|site| {
-            let call = tree.node(site.source).child(K::CallExpr)?;
-            let target = body.calls.get(&call.index())?.function;
-            let signature = &cx.checked.sigs.fns[target.0 as usize];
-            let argument = match Primitive::of(cx.resolved, cx.checked, signature)? {
-                Primitive::Create => 1,
-                Primitive::Update | Primitive::ValidateTwo => 2,
-                _ => return None,
+    let mut inputs = BTreeSet::new();
+    if !bindings.is_empty() {
+        for site in sites {
+            let statement = tree.node(site.source);
+            let call = match statement.kind() {
+                K::CallExpr => Some(statement),
+                K::WithPerms => statement.child(K::CallExpr),
+                _ => statement
+                    .child(K::CallExpr)
+                    .or_else(|| statement.child(K::WithPerms)?.child(K::CallExpr)),
             };
-            let source = children(call.child(K::Args)?).get(argument).copied()?;
-            let mut path = source;
-            while path.kind() == K::ParenExpr {
-                path = one(path).ok()?;
+            let Some((call, target)) =
+                call.and_then(|call| Some((call, body.calls.get(&call.index())?.function)))
+            else {
+                continue;
+            };
+            if !cx.names.token_steps.contains(&target.0) {
+                continue;
             }
-            let name = path.child(K::PathSeg)?.child(K::Ident)?;
-            let Def::Local(local) = resolved_at(cx.resolved, cx.file, name.index())? else {
-                return None;
-            };
-            bindings.contains(&local.decl).then_some(source.index())
-        })
-        .collect();
+            let signature = &cx.checked.sigs.fns[target.0 as usize];
+            let primitive = Primitive::of(cx.resolved, cx.checked, signature);
+            for (position, source) in call
+                .child(K::Args)
+                .map(children)
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
+                let proof = match primitive {
+                    Some(Primitive::Create) => position == 1,
+                    Some(Primitive::Update | Primitive::ValidateTwo) => position == 2,
+                    Some(_) => false,
+                    None => signature
+                        .params
+                        .get(position)
+                        .is_some_and(|p| p.proof_type.is_some()),
+                };
+                if proof {
+                    let mut path = source;
+                    while path.kind() == K::ParenExpr {
+                        let Ok(inner) = one(path) else { break };
+                        path = inner;
+                    }
+                    let name = path.child(K::PathSeg).and_then(|path| path.child(K::Ident));
+                    if let Some(Def::Local(local)) =
+                        name.and_then(|name| resolved_at(cx.resolved, cx.file, name.index()))
+                        && bindings.contains(&local.decl)
+                    {
+                        inputs.insert(source.index());
+                    }
+                }
+            }
+        }
+    }
     // Loop cutpoints abstract the current integer model. Retain the
     // range at an explicitly written read even if the primitive takes a
     // proof term entirely within the ledger.
@@ -873,6 +904,29 @@ fn call(
             .help("pass the tokens after the call with a permission argument list"),
         ));
     }
+    let name = declaration.definition.name.clone();
+    let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
+    let ordinary = if generic {
+        let types = crate::lower::Types {
+            sigs: &cx.checked.sigs,
+            names: cx.names,
+            local: Some(&body.local),
+            parameters: &cx.scope().expect("the caller's signature").generics,
+            never_type_used: &cx.names.never_type_used,
+        };
+        target
+            .arguments
+            .iter()
+            .map(|ty| {
+                types
+                    .core_ty(*ty)
+                    .ok_or_else(|| unsupported(call, "this resource call's type argument"))
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        vec![]
+    };
+    let mut transfer = record::Transfer::default();
     let mut logical = vec![];
     let mut tokens = vec![];
     let supply = |cx: &Context<'_>, value, mode| {
@@ -892,13 +946,48 @@ fn call(
             tokens.push(supply(cx, value, mode(p.mode))?);
         } else if callee.resource_step || !runtime_parameter(cx.resolved, cx.checked, callee, p.ty)
         {
-            logical.push(cx.expr(value)?);
+            if let Some(inputs) = inputs
+                && p.proof_type.is_some()
+                && inputs.requested.contains(&value.index())
+            {
+                let depth = cx.parameters.len() - calls.witness_depth;
+                let domain = proverb_core::token_call_argument_type(
+                    calls.program,
+                    &calls.scope,
+                    declaration,
+                    &ordinary,
+                    &logical,
+                    depth,
+                )
+                .map_err(|_| cx.mismatch(value))?;
+                let family = runtime_body::proof_predicate(
+                    &cx.parameters,
+                    calls.witness_depth,
+                    inputs.captures,
+                    &domain,
+                    value,
+                )?;
+                let site = value.index();
+                transfer
+                    .steps
+                    .push(Stmt::TokenStep(Box::new(TokenStep::ImportProof(
+                        site.to_string(),
+                        format!("$resource proof argument {site}"),
+                        family,
+                    ))));
+                for argument in &mut logical {
+                    *argument = traits::shifted(argument, 1, 0);
+                }
+                cx.parameters.push((u32::MAX, domain));
+                logical.push(Term::Bound { index: 0 });
+            } else {
+                logical.push(cx.expr(value)?);
+            }
         }
     }
     for (value, &mode) in explicit.into_iter().zip(declared_needs) {
         tokens.push(supply(cx, value, mode)?);
     }
-    let mut transfer = record::Transfer::default();
     if let Destination::Runtime { records, loans, .. } = &mut destination {
         for parameter in &header.record_parameters {
             let value = arguments[parameter.position];
@@ -930,28 +1019,6 @@ fn call(
             }
         }
     }
-    let name = declaration.definition.name.clone();
-    let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
-    let ordinary = if generic {
-        let types = crate::lower::Types {
-            sigs: &cx.checked.sigs,
-            names: cx.names,
-            local: Some(&body.local),
-            parameters: &cx.scope().expect("the caller's signature").generics,
-            never_type_used: &cx.names.never_type_used,
-        };
-        target
-            .arguments
-            .iter()
-            .map(|ty| {
-                types
-                    .core_ty(*ty)
-                    .ok_or_else(|| unsupported(call, "this resource call's type argument"))
-            })
-            .collect::<Result<Vec<_>>>()?
-    } else {
-        vec![]
-    };
     let bind_tokens = calls.track_token_types
         && matches!(
             destination,

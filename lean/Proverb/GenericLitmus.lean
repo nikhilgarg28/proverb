@@ -1010,7 +1010,7 @@ private inductive RuntimeTokenCase where
   | correct | wrongLocation | useAfterMove | untyped | erased | address | erasedReturn | entry | wrongRuntimeArgument
   deriving BEq
 
-private def runtimeTokenProgram (test : RuntimeTokenCase) : Program := Id.run do
+private def runtimeTokenProgram (test : RuntimeTokenCase) (number := 42) : Program := Id.run do
   let base := tokenStepProgram .accept
   let [main] := base.fns | panic! "expected a single entry"
   let some (.seq (.tokenStep (.create carrier value validity location token)) _) := main.body
@@ -1033,7 +1033,7 @@ private def runtimeTokenProgram (test : RuntimeTokenCase) : Program := Id.run do
     [first,.tokenStep (.create carrier value validity "other location" "other token")]
   else [first]
   let output := Place.loc "answer"
-  let input := [Arg.val (if test == .wrongRuntimeArgument then .bool true else .nat 42)]
+  let input := [Arg.val (if test == .wrongRuntimeArgument then .bool true else .nat number)]
   let call := match test with
     | .address => Stmt.assign output (.use (.fnAddr "forward"))
     | .untyped => Stmt.assign output (.call "forward" input [] [])
@@ -1486,6 +1486,64 @@ def generatedRuntimeTokenValueExportChecks (env : Lean.Environment) (count : Nat
     let program := runtimeTokenValueExportProgram index (index != 0) sample (sample / 4)
     (checkProgram program (some env)).isOk == (index == 2) &&
       (index != 2 || runMain program == .returned (toString sample))
+
+private def runtimeTokenProofImportCases (number := 42) : List Test := Id.run do
+  let base := runtimeTokenProgram .correct number
+  let [entry, forward] := base.fns | panic! "expected a checked token call"
+  let some (.seq create _) := entry.body | panic! "expected token creation"
+  let some contract := forward.tokenContract | panic! "expected a token contract"
+  let premise := boolEqual tokenTrue tokenTrue
+  let forward := {forward with tokenContract := some {contract with
+    domains := contract.domains ++ [premise]
+    needs := contract.needs.map fun param => {param with ty := {param.ty with location := .bound 1}}
+    gives := contract.gives.map fun ty => {ty with location := .bound 1}}}
+  let nat := ProofKernel.Term.constant "Nat" []
+  let truth := ProofKernel.Term.constant "True" []
+  let truthIntro := ProofKernel.Term.constant "True.intro" []
+  let continuation := ProofKernel.Term.lam nat truthIntro
+  let relayTest (name : String) (accept : Bool) : Test :=
+    let evidence := if accept then boolRefl tokenTrue else truthIntro
+    let proof := proofApps "And.intro" [] [premise,.pi nat truth,evidence,continuation]
+    let relay := {forward with
+      tokenContract := some contract
+      body := some (blk [.var "answer" u32,
+        .tokenStep (.importProof "argument" "provided" ⟨premise,[]⟩),
+        .tokenStep (.runtimeCall (.loc "answer") "inner" [.val (.copy (.loc "number"))]
+          [.bound 1,.bound 0] [.own "owned"] ["back"]),
+        .tokenStep (.runtimeReturn (.copy (.loc "answer")) [] ["back"])])
+      typedPostcondition := some {condition := .lam nat (.lam nat truth),proof := .lam nat proof}}
+    {name,rule := "perm.rules",accept,prog := {base with fns :=
+      [entry,relay,{forward with name := "inner"}]},run := if accept then some (.returned (toString number)) else none}
+  let test name accept predicate evidence (certified := true) : Test :=
+    let proof := proofApps "And.intro" [] [predicate,.pi nat truth,evidence,continuation]
+    {name,rule := "perm.rules",accept,prog := {base with fns := [{entry with
+      body := some (blk [create,.var "answer" u32,
+        .tokenStep (.importProof "argument" "provided" ⟨predicate,[]⟩),
+        .tokenStep (.runtimeCall (.loc "answer") "forward" [.val (.nat number)] [.bound 1,.bound 0]
+          [.own "token"] ["back"]),
+        .ret (.copy (.loc "answer")) []])
+      typedPostcondition := if certified then some {condition := .lam nat truth,proof} else none},
+      forward]},run := if accept then some (.returned (toString number)) else none}
+  return [
+    test "a runtime certificate supplies an explicit logical token proof argument" true premise
+      (boolRefl tokenTrue),
+    test "an imported runtime proof must match the token argument type" false truth truthIntro,
+    test "an imported resource proof needs its runtime certificate" false premise
+      (boolRefl tokenTrue) false,
+    test "a runtime certificate must actually prove its imported resource proposition" false
+      premise truthIntro,
+    relayTest "a runtime token helper can import a proof from its own certificate" true,
+    relayTest "a runtime token helper must prove its own imported proposition" false]
+
+def generatedRuntimeTokenProofImportChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let tests := runtimeTokenProofImportCases sample
+    match tests[sample % tests.length]? with
+    | none => false
+    | some test =>
+      (checkProgram test.prog (some env)).isOk == test.accept &&
+        (test.run.isNone || test.run == some (runMain test.prog))
 
 private def tokenCapturedProofCases : List Test := Id.run do
   let resource := tokenPairProgram .update
@@ -2342,7 +2400,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

@@ -804,6 +804,86 @@ fn a_runtime_token_call_shares_the_logical_value_in_its_result_proof() {
 }
 
 #[test]
+fn a_runtime_token_call_accepts_an_ordinary_named_proof_argument() {
+    let source = include_str!("resource-laws.prvb")
+        .replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("token-runtime-contracts.prvb"),
+        )
+        .replace(
+            "owned: Token<R>(location, R::empty()), n: u32",
+            "owned: Token<R>(location, R::empty()), n: u32, proof: @(0 === 0)",
+        )
+        .replace(
+            "let (result, witness, back) = forward<Piece>(location, owned, 42);",
+            "let provided = prove(0 === 0);\n    \
+             let (result, witness, back) = forward<Piece>(location, owned, 42, provided);",
+        );
+    let (checked, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "let provided = prove(0 === 0)",
+        "let provided = prove(1 === 1)",
+    );
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("provided"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_runtime_function_with_tokens_imports_its_own_checked_proof() {
+    let relay = r#"
+fn relay<R: ?Discard + Resource>(
+    location: Loc<R>, owned: Token<R>(location, R::empty()), n: u32
+) -> (r: u32, h: @(0 === 0), back: Token<R>(location, R::empty()))
+    needs(@(model!(n) === 42))
+    gives(@(r === 42))
+{
+    let provided = prove(0 === 0);
+    let (data, proof, token) = forward<R>(location, owned, n, provided);
+    (data, proof, token)
+}
+
+fn main() -> u32 {
+"#;
+    let source = include_str!("resource-laws.prvb")
+        .replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("token-runtime-contracts.prvb"),
+        )
+        .replace(
+            "owned: Token<R>(location, R::empty()), n: u32",
+            "owned: Token<R>(location, R::empty()), n: u32, proof: @(0 === 0)",
+        )
+        .replace("fn main() -> u32 {", relay)
+        .replace(
+            "forward<Piece>(location, owned, 42)",
+            "relay<Piece>(location, owned, 42)",
+        );
+    let (checked, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "let provided = prove(0 === 0)",
+        "let provided = prove(1 === 1)",
+    );
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("provided"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn owned_token_record_storage_preserves_source_proof_boundaries() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
