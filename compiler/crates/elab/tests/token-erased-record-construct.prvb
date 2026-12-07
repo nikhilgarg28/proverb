@@ -1,0 +1,25 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct Right<R: ?Discard + Resource>(key: Loc<R>) {
+    owned: Token<R>(key, R::empty()),
+}
+
+logic fn make<R: ?Discard + Resource>() -> (key: Loc<R>, right: Right<R>(key)) {
+    let (key, owned) = Token<R>::create(R::empty(), R::valid_empty());
+    let right: Right<R>(key) = Right { owned };
+    (key, right)
+}
+
+logic fn consume<R: ?Discard + Resource, key: Loc<R>>(right: Right<R>(key))
+    -> @(R::valid(R::empty()))
+{
+    let Right { owned } = right;
+    Token<R>::validate(&owned)
+}
+
+fn main() -> u32 {
+    let (key, right) = make<Piece>();
+    let checked = consume<Piece, key>(right);
+    42
+}

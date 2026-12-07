@@ -2362,6 +2362,28 @@ fn erased_resource_steps_transfer_owned_logical_records() {
 }
 
 #[test]
+fn erased_resource_steps_construct_indexed_permission_records() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-construct.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let different_location = source.replace(
+        "    let right: Right<R>(key) = Right { owned };",
+        "    let (other, borrowed) = Token<R>::create(R::empty(), R::valid_empty());\n    let right: Right<R>(key) = Right { owned: borrowed };",
+    );
+    assert_ne!(different_location, source);
+    let (_, diagnostics) = elaborate(&different_location);
+    assert!(
+        diagnostics.contains("cannot prove the token location"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn shared_token_record_arguments_keep_their_owned_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
