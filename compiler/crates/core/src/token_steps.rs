@@ -88,6 +88,89 @@ struct CallContract<'a, 't> {
     substitution: Option<&'t Substitution>,
 }
 
+fn instance_witnesses(
+    program: &Program,
+    scope: &Scope,
+    template: &GenericFnDecl,
+    types: &[Ty],
+    depth: usize,
+) -> Result<(Vec<Term>, Substitution)> {
+    let mut environment = Environment::new(program);
+    instantiate(&mut environment, scope, template, types, &[])?;
+    let substitution = Substitution {
+        types: template
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .zip(types.iter().cloned())
+            .collect(),
+        ..Substitution::default()
+    };
+    let caller = WitnessScope::new_in(
+        &program.generics.traits,
+        &scope.parameters,
+        &scope.bounds,
+        Some(program),
+    )?;
+    let declaration = WitnessScope::new_in(
+        &program.generics.traits,
+        &template.parameters,
+        &template.bounds,
+        Some(program),
+    )?;
+    let mut witness_arguments = Vec::with_capacity(types.len() + declaration.evidence.len());
+    for ty in types {
+        let ty = environment.normalize(scope, ty)?;
+        let model = crate::runtime_model::model_type(Some(program), &caller.models, &ty)?;
+        witness_arguments.push(shifted_by(&model, depth)?);
+    }
+    for (bound, _) in declaration.evidence {
+        let witness = selected(
+            program,
+            scope,
+            &caller.models,
+            &caller.evidence,
+            &substitution.application(&bound),
+        )?;
+        witness_arguments.push(shifted_by(&witness, depth)?);
+    }
+    Ok((witness_arguments, substitution))
+}
+
+/// Instantiate the logical result telescope in the caller's scope. This
+/// computes binder types for elaboration. Core still checks the call's logical
+/// inputs and ledger transfers before making any result available.
+pub fn token_call_result_domains(
+    program: &Program,
+    scope: &Scope,
+    callee: &GenericFnDecl,
+    types: &[Ty],
+    arguments: &[Term],
+    depth: usize,
+) -> Result<Vec<Term>> {
+    let contract = callee
+        .definition
+        .token_contract
+        .as_ref()
+        .ok_or("typed resource call needs a typed token signature")?;
+    if arguments.len() != contract.domains.len() {
+        return Err("typed resource call has the wrong logical arity".into());
+    }
+    let inputs = if callee.parameters.is_empty() && callee.bounds.is_empty() {
+        Cow::Borrowed(arguments)
+    } else {
+        let (mut witnesses, _) = instance_witnesses(program, scope, callee, types, depth)?;
+        witnesses.extend_from_slice(arguments);
+        Cow::Owned(witnesses)
+    };
+    contract
+        .results
+        .iter()
+        .enumerate()
+        .map(|(count, domain)| result_domain(&inputs, count, domain))
+        .collect()
+}
+
 fn equality(env: &mut CheckedLogicEnv, domains: &[Term], ty: Term, a: Term, b: Term) -> Result<()> {
     let apply = |name: &str, args: Vec<Term>| {
         args.into_iter().fold(
@@ -118,6 +201,10 @@ fn result_images(arguments: &[Term], output_count: usize) -> Result<Vec<Term>> {
         .map(|argument| shifted_by(argument, output_count))
         .chain((0..output_count).rev().map(bound))
         .collect()
+}
+
+fn result_domain(arguments: &[Term], count: usize, domain: &Term) -> Result<Term> {
+    substitute(&result_images(arguments, count)?, domain)
 }
 
 #[derive(Default)]
@@ -457,8 +544,7 @@ impl<'a> State<'a> {
         } else {
             for (count, (name, domain)) in logical.iter().zip(&signature.results).enumerate() {
                 self.declare(name)?;
-                self.domains
-                    .push(substitute(&result_images(&inputs, count)?, domain)?);
+                self.domains.push(result_domain(&inputs, count, domain)?);
             }
             instantiated = result_images(&inputs, logical.len())?;
             &instantiated
@@ -495,40 +581,8 @@ impl<'a> State<'a> {
             .token_contract
             .as_ref()
             .expect("indexed typed templates");
-        let mut environment = Environment::new(cx.program);
-        instantiate(&mut environment, cx.scope, template, types, &[])?;
-        let substitution = Substitution {
-            types: template
-                .parameters
-                .iter()
-                .map(|parameter| parameter.name.clone())
-                .zip(types.iter().cloned())
-                .collect(),
-            ..Substitution::default()
-        };
-        let caller = cx.witnesses()?;
-        let declaration = WitnessScope::new_in(
-            &cx.program.generics.traits,
-            &template.parameters,
-            &template.bounds,
-            Some(cx.program),
-        )?;
-        let mut witness_arguments = Vec::with_capacity(types.len() + declaration.evidence.len());
-        for ty in types {
-            let ty = environment.normalize(cx.scope, ty)?;
-            let model = crate::runtime_model::model_type(Some(cx.program), &caller.models, &ty)?;
-            witness_arguments.push(shifted_by(&model, self.domains.len())?);
-        }
-        for (bound, _) in declaration.evidence {
-            let witness = selected(
-                cx.program,
-                cx.scope,
-                &caller.models,
-                &caller.evidence,
-                &substitution.application(&bound),
-            )?;
-            witness_arguments.push(shifted_by(&witness, self.domains.len())?);
-        }
+        let (witness_arguments, substitution) =
+            instance_witnesses(cx.program, cx.scope, template, types, self.domains.len())?;
         self.call(
             cx,
             CallContract {

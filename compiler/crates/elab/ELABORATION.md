@@ -11,8 +11,10 @@ ordinary resource type determines the witness and kernel model. Their
 location and contribution remain typed logical terms throughout lowering.
 A direct call between these helpers can move or share a named token. An
 owned token result can bind a local or flow directly into the caller's
-return. Source calls to helpers with pure logical results still need result
-binding support.
+return. A single logical result, including a proof, binds a fresh local
+at its call site or flows directly into a return. The local has the
+instantiated type from the signature. The call contributes no equality
+with the callee's implementation.
 
 ## Input and output
 

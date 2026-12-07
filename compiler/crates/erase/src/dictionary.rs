@@ -1508,11 +1508,16 @@ impl<'p> Builder<'p> {
     }
     fn run(mut self, threads: usize) -> Result<Program> {
         let mut projection_helpers = FxMap::default();
-        let roots = &self.env.program.fns;
-        // Entry admission and foreign interfaces use the original function
-        // ordinals. Instantiating an intrinsic must append outside that prefix.
-        self.functions.extend(roots.iter().cloned());
-        for (index, f) in roots.iter().enumerate() {
+        // Checked token helpers have no runtime entry. Keep the remaining
+        // declarations in order and append instances outside that prefix.
+        let roots = self
+            .env
+            .program
+            .fns
+            .iter()
+            .filter(|f| f.token_contract.is_none());
+        self.functions.extend(roots.clone().cloned());
+        for (index, f) in roots.enumerate() {
             let mut out = self.signature(f.clone())?;
             out.body = f.body.as_ref().map(|b| self.statement(b)).transpose()?;
             self.functions[index] = out;

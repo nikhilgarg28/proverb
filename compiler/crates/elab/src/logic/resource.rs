@@ -1,6 +1,7 @@
 //! Typed source resource helpers share Core's model and witness telescope.
 
 use super::*;
+use proverb_core::generics::{calls::member_scope, environment::Scope};
 use proverb_core::{
     CallTarget, FnDecl, GenericFnDecl, LArg, Linkage, Mode, Operand, Program, Stmt, TokenContract,
     TokenParam, TokenStep, TokenType, Ty,
@@ -181,11 +182,19 @@ fn need_mode(item: Node<'_>) -> Mode {
     }
 }
 
+struct Calls<'a> {
+    program: &'a Program,
+    headers: &'a BTreeMap<u32, Header>,
+    scope: Scope,
+    witness_depth: usize,
+}
+
 fn call(
+    calls: &Calls<'_>,
     cx: &mut Context<'_>,
     expression: Node<'_>,
     bound: &Bindings,
-    result: Option<String>,
+    result: Option<(u32, String)>,
 ) -> Result<Stmt> {
     let (call, explicit) = if expression.kind() == K::WithPerms {
         let call = children(expression)
@@ -208,14 +217,14 @@ fn call(
         .filter(|c| cx.names.token_steps.contains(&c.function.0))
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
     let callee = &cx.checked.sigs.fns[target.function.0 as usize];
-    let returns_token = token(cx.checked, callee.ret);
-    if !unit(cx.checked, callee.ret) && !returns_token {
-        return Err(unsupported(
-            call,
-            "a token call that binds a pure logical result",
-        ));
+    let header = &calls.headers[&target.function.0].declaration;
+    let signature = header.definition.token_contract.as_ref().unwrap();
+    let returns_logical = !signature.results.is_empty();
+    let returns_token = !signature.gives.is_empty();
+    if returns_logical && result.is_none() {
+        return Err(unsupported(call, "a discarded logical resource result"));
     }
-    if result.is_some() && !returns_token {
+    if result.is_some() && !returns_token && !returns_logical {
         return Err(cx.mismatch(call));
     }
     let declared_needs = needs(
@@ -261,15 +270,9 @@ fn call(
     for (value, entry) in explicit.into_iter().zip(declared_needs) {
         tokens.push(supply(cx, value, need_mode(entry))?);
     }
-    let name = cx.names.fns[&target.function].clone();
-    let results = if returns_token {
-        vec![result.unwrap_or_else(|| format!("$token {}", call.index()))]
-    } else {
-        vec![]
-    };
-    let operation = if callee.generics.is_empty() && callee.bounds.is_empty() {
-        TokenStep::Call(name, logical, tokens, results)
-    } else {
+    let name = header.definition.name.clone();
+    let generic = !header.parameters.is_empty() || !header.bounds.is_empty();
+    let ordinary = if generic {
         let types = crate::lower::Types {
             sigs: &cx.checked.sigs,
             names: cx.names,
@@ -277,7 +280,7 @@ fn call(
             parameters: &cx.scope().expect("the caller's signature").generics,
             never_type_used: &cx.names.never_type_used,
         };
-        let ordinary = target
+        target
             .arguments
             .iter()
             .map(|ty| {
@@ -285,18 +288,53 @@ fn call(
                     .core_ty(*ty)
                     .ok_or_else(|| unsupported(call, "this resource call's type argument"))
             })
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        vec![]
+    };
+    let mut results = vec![];
+    if let Some((declaration, name)) = result {
+        if returns_logical {
+            let domains = proverb_core::token_call_result_domains(
+                calls.program,
+                &calls.scope,
+                header,
+                &ordinary,
+                &logical,
+                cx.parameters.len() - calls.witness_depth,
+            )
+            .map_err(|_| cx.mismatch(call))?;
+            let [domain]: [Term; 1] = domains.try_into().map_err(|_| cx.mismatch(call))?;
+            cx.parameters.push((declaration, domain));
+        }
+        results.push(name);
+    } else if returns_token {
+        results.push(format!("$token {}", call.index()));
+    }
+    let operation = if generic {
         TokenStep::CallInstance(
             CallTarget::Function(name, ordinary, vec![]),
             logical,
             tokens,
             results,
         )
+    } else {
+        TokenStep::Call(name, logical, tokens, results)
     };
     Ok(Stmt::TokenStep(Box::new(operation)))
 }
 
-fn helper(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<GenericFnDecl> {
+struct Header {
+    declaration: GenericFnDecl,
+    tokens: Bindings,
+    parameters: Vec<(u32, Term)>,
+    witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
+    runtime_models: Vec<(Receiver, usize)>,
+    model_values: BTreeMap<u32, Receiver>,
+    witness_depth: usize,
+}
+
+fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     if f.owner.is_some()
         || f.trait_owner.is_some()
         || mode(f.ret_mode) != Mode::Val
@@ -408,70 +446,7 @@ fn helper(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<GenericFnDe
             results.push(cx.ty(result)?);
         }
     }
-    let body = decl
-        .child(K::Block)
-        .ok_or_else(|| unsupported(decl, "a token helper without a checked body"))?;
-    let pieces = children(body);
-    let (statements, tail) = match pieces.split_last() {
-        Some((statement, prefix)) if let Some(ret) = statement.child(K::ReturnExpr) => {
-            let value = children(ret).into_iter().next();
-            (prefix, value)
-        }
-        Some((tail, prefix)) if tail.kind() == K::ExprStmt && tail.child(K::Semi).is_none() => {
-            (prefix, Some(one(*tail)?))
-        }
-        _ => (pieces.as_slice(), None),
-    };
-    let mut steps = vec![];
-    for statement in statements {
-        if statement.kind() == K::ExprStmt {
-            steps.push(call(cx, one(*statement)?, &bound, None)?);
-        } else if statement.kind() == K::LetStmt {
-            let parts = children(*statement);
-            let [pattern, initializer] = parts.as_slice() else {
-                return Err(unsupported(
-                    *statement,
-                    "a token binding with a type annotation",
-                ));
-            };
-            let name = crate::pattern_binding(cx.resolved, cx.file, *pattern)
-                .ok_or_else(|| unsupported(*pattern, "this token binding pattern"))?;
-            let result = format!("$token local {}", name.index());
-            steps.push(call(cx, *initializer, &bound, Some(result.clone()))?);
-            bound.insert(name.index(), result);
-        } else {
-            return Err(unsupported(*statement, "this statement in a token helper"));
-        }
-    }
-    if !gives.is_empty() {
-        let value = tail.ok_or_else(|| unsupported(body, "a token result without a value"))?;
-        let name = if matches!(value.kind(), K::CallExpr | K::WithPerms) {
-            let name = format!("$token result {}", value.index());
-            steps.push(call(cx, value, &bound, Some(name.clone()))?);
-            name
-        } else {
-            argument(cx, value, Mode::Val, &bound)?
-        };
-        steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
-            vec![],
-            vec![name],
-        ))));
-    } else if let [result] = results.as_slice() {
-        let value = tail.ok_or_else(|| unsupported(body, "a logical result without a value"))?;
-        let term = cx.logical_value(value, result, value)?;
-        steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
-            vec![term],
-            vec![],
-        ))));
-    } else {
-        if let Some(value) = tail
-            && (value.kind() != K::TupleExpr || !children(value).is_empty())
-        {
-            steps.push(call(cx, value, &bound, None)?);
-        }
-        steps.push(Stmt::Ret(Operand::Unit, vec![]));
-    }
-    Ok(GenericFnDecl {
+    let declaration = GenericFnDecl {
         parameters: crate::generic_parameters(&f.generics),
         bounds,
         equalities: vec![],
@@ -496,11 +471,146 @@ fn helper(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<GenericFnDe
             gives: vec![],
             gives_p: vec![],
             typed_postcondition: None,
-            body: Some(Stmt::Block(steps)),
+            body: None,
             lresults: vec![],
             ret_mode: Mode::Val,
         },
+    };
+    Ok(Header {
+        declaration,
+        tokens: bound,
+        parameters: std::mem::take(&mut cx.parameters),
+        witness_parameters: std::mem::take(&mut cx.witness_parameters),
+        runtime_models: std::mem::take(&mut cx.runtime_models),
+        model_values: std::mem::take(&mut cx.model_values),
+        witness_depth: entry,
     })
+}
+
+fn body(
+    cx: &mut Context<'_>,
+    decl: Node<'_>,
+    calls: &Calls<'_>,
+    header: &Header,
+    mut bound: Bindings,
+) -> Result<Stmt> {
+    let entry = cx.parameters.len();
+    let TokenContract { results, gives, .. } = header
+        .declaration
+        .definition
+        .token_contract
+        .as_ref()
+        .unwrap();
+    let body = decl
+        .child(K::Block)
+        .ok_or_else(|| unsupported(decl, "a token helper without a checked body"))?;
+    let pieces = children(body);
+    let (statements, tail) = match pieces.split_last() {
+        Some((statement, prefix)) if let Some(ret) = statement.child(K::ReturnExpr) => {
+            let value = children(ret).into_iter().next();
+            (prefix, value)
+        }
+        Some((tail, prefix)) if tail.kind() == K::ExprStmt && tail.child(K::Semi).is_none() => {
+            (prefix, Some(one(*tail)?))
+        }
+        _ => (pieces.as_slice(), None),
+    };
+    let mut steps = vec![];
+    for statement in statements {
+        if statement.kind() == K::ExprStmt {
+            steps.push(call(calls, cx, one(*statement)?, &bound, None)?);
+        } else if statement.kind() == K::LetStmt {
+            let parts = children(*statement);
+            let [pattern, initializer] = parts.as_slice() else {
+                return Err(unsupported(
+                    *statement,
+                    "a token binding with a type annotation",
+                ));
+            };
+            let name = crate::pattern_binding(cx.resolved, cx.file, *pattern)
+                .ok_or_else(|| unsupported(*pattern, "this token binding pattern"))?;
+            let result = format!("$token local {}", name.index());
+            let depth = cx.parameters.len();
+            steps.push(call(
+                calls,
+                cx,
+                *initializer,
+                &bound,
+                Some((name.index(), result.clone())),
+            )?);
+            if cx.parameters.len() == depth {
+                bound.insert(name.index(), result);
+            }
+        } else {
+            return Err(unsupported(*statement, "this statement in a token helper"));
+        }
+    }
+    if !gives.is_empty() {
+        let value = tail.ok_or_else(|| unsupported(body, "a token result without a value"))?;
+        let name = if matches!(value.kind(), K::CallExpr | K::WithPerms) {
+            let name = format!("$token result {}", value.index());
+            steps.push(call(
+                calls,
+                cx,
+                value,
+                &bound,
+                Some((u32::MAX, name.clone())),
+            )?);
+            name
+        } else {
+            argument(cx, value, Mode::Val, &bound)?
+        };
+        steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
+            vec![],
+            vec![name],
+        ))));
+    } else if let [result] = results.as_slice() {
+        let value = tail.ok_or_else(|| unsupported(body, "a logical result without a value"))?;
+        let mut value = value;
+        while value.kind() == K::ParenExpr {
+            value = one(value)?;
+        }
+        let plain_call = if value.kind() == K::WithPerms {
+            children(value)
+                .into_iter()
+                .find(|n| n.kind() == K::CallExpr)
+        } else {
+            Some(value)
+        };
+        let resource_call = plain_call
+            .and_then(|call| {
+                cx.checked.bodies[cx.function_id().0 as usize]
+                    .as_ref()?
+                    .calls
+                    .get(&call.index())
+            })
+            .is_some_and(|call| calls.headers.contains_key(&call.function.0));
+        let term = if resource_call {
+            let depth = cx.parameters.len();
+            let name = format!("$logical result {}", value.index());
+            steps.push(call(calls, cx, value, &bound, Some((u32::MAX, name)))?);
+            if cx.parameters.len() != depth + 1 {
+                return Err(cx.mismatch(value));
+            }
+            Term::Bound { index: 0 }
+        } else {
+            let extra = cx.parameters.len() - entry;
+            let result = traits::shifted(result, extra as u32, 0);
+            cx.logical_value(value, &result, value)?
+        };
+        steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
+            vec![term],
+            vec![],
+        ))));
+    } else {
+        if let Some(value) = tail
+            && (value.kind() != K::TupleExpr || !children(value).is_empty())
+        {
+            steps.push(call(calls, cx, value, &bound, None)?);
+        }
+        steps.push(Stmt::Ret(Operand::Unit, vec![]));
+    }
+    Ok(Stmt::Block(steps))
 }
 
 pub(super) fn elaborate(
@@ -515,18 +625,66 @@ pub(super) fn elaborate(
     let ordinary = program.fns.len();
     let generic = program.generics.functions.len();
     let start = diags.len();
+    let mut headers = BTreeMap::new();
     for id in names.token_steps.iter().copied().map(FnId) {
         let f = &checked.sigs.fns[id.0 as usize];
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let mut cx = Context::new(resolved, checked, names, traits, id, None, environment);
-        let lowered = helper(&mut cx, f, decl);
+        let result = header(&mut cx, f, decl);
         environment = cx.environment;
-        match lowered {
-            Ok(f) if f.parameters.is_empty() && f.bounds.is_empty() => {
-                program.fns.push(f.definition)
+        match result {
+            Ok(header) => {
+                headers.insert(id.0, header);
             }
-            Ok(f) => program.generics.functions.push(f),
             Err(error) => diags.push((f.file, *error)),
+        }
+    }
+    if diags.len() != start {
+        return;
+    }
+    let mut bodies = Vec::with_capacity(headers.len());
+    for id in names.token_steps.iter().copied() {
+        let header = headers.get_mut(&id).unwrap();
+        let f = &checked.sigs.fns[id as usize];
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        let mut cx = Context::new(
+            resolved,
+            checked,
+            names,
+            traits,
+            FnId(id),
+            None,
+            environment,
+        );
+        cx.parameters = std::mem::take(&mut header.parameters);
+        cx.witness_parameters = std::mem::take(&mut header.witness_parameters);
+        cx.runtime_models = std::mem::take(&mut header.runtime_models);
+        cx.model_values = std::mem::take(&mut header.model_values);
+        let tokens = std::mem::take(&mut header.tokens);
+        let header = &headers[&id];
+        let calls = Calls {
+            program,
+            headers: &headers,
+            scope: member_scope(&Scope::default(), &header.declaration),
+            witness_depth: header.witness_depth,
+        };
+        let result = body(&mut cx, decl, &calls, header, tokens);
+        environment = cx.environment;
+        match result {
+            Ok(body) => bodies.push((id, body)),
+            Err(error) => diags.push((f.file, *error)),
+        }
+    }
+    if diags.len() != start {
+        return;
+    }
+    for (id, body) in bodies {
+        let mut f = headers.remove(&id).unwrap().declaration;
+        f.definition.body = Some(body);
+        if f.parameters.is_empty() && f.bounds.is_empty() {
+            program.fns.push(f.definition);
+        } else {
+            program.generics.functions.push(f);
         }
     }
     if diags.len() == start

@@ -438,6 +438,36 @@ fn typed_source_token_helpers_borrow_and_forward() {
 }
 
 #[test]
+fn source_token_calls_bind_checked_logical_results() {
+    let source =
+        include_str!("resource-laws.prvb").to_string() + include_str!("token-call-results.prvb");
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (invalid, reason) in [
+        (
+            source.replace("read_proof<R>(loc, value, &token, same_proof)", "n"),
+            "type does not match",
+        ),
+        (
+            source.replace(
+                "let proof = read_proof<R>(loc, value, &token, valid);",
+                "read_proof<R>(loc, value, &token, valid); let proof = read_proof<R>(loc, value, &token, valid);",
+            ),
+            "discarded logical resource result",
+        ),
+        (
+            source.replace("&token, 7, seven()", "&token, n, seven()"),
+            "cannot satisfy its token contract",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains(reason), "{diagnostics}");
+    }
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
