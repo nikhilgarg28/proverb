@@ -42,14 +42,15 @@ proposes, and how should the choices it leaves open be settled?
      never freed, as Swift's runtime does. It needs a trust entry and,
      once there are threads, synchronization inside the runtime. Its
      memory is unbounded under type growth.
-   - (b) `pack!` only of implementations resolved at compilation. Generic
-     signatures whose bodies pack a type that mentions a parameter carry a
-     marker, so that a caller passing an unpacked type can be rejected. It
+   - (b) Construction only from implementations resolved at compilation.
+     Generic signatures whose bodies construct a trait value from a type
+     that mentions a parameter carry a marker, so that a caller passing a
+     destructured type can be rejected. It
      keeps all dictionaries constant, but it makes `wrap<C: Show>` need the
      marker and puts a body property in signatures.
    - (c) A dictionary built at run time is copied into the trait value's
-     own allocation. `pack!` of such a type then needs an owning `F` and an
-     allocator. Memory is freed with the value, at the cost of a larger
+     own allocation. Constructing such a type then needs an owning body and
+     an allocator. Memory is freed with the value, at the cost of a larger
      allocation and a per-value copy.
 
    **Decided by the owner, 2026-12-06: option (b).** The hidden type of a new `Any` must be one of:
@@ -77,7 +78,7 @@ proposes, and how should the choices it leaves open be settled?
    - (3f) Unpacking as a closure generic in a type, `d.unpack(|T, b: &Box<T>| ..)`, against the `using` form. The closure form needs closures generic in a type, which extends the existing closures generic in a logical value. The `using` form keeps `return`, `break` and `?`, and lets facts survive. To be explored by the owner.
    - (3g) The name of the type former. The owner prefers `Any` for this one and `Some` for the static form (decision 9), over `Dyn` and `Impl`: the names should say what the type means. Hiding static or dynamic dispatch is acceptable, as many types hide whether they live on the stack or the heap. Whether `Some` can be told apart from `Option::Some` cleanly, or which other pair to use, is open.
 
-   **Chosen by the owner, 2026-12-06:** the type is written `Any<|S: B| Body>` (3d with the name from 3g). The static form is `Some<|S: B| Body>`, and `One` is the fallback if the overlap with `Option::Some` proves confusing in practice. `Any` and `Some` are prelude names, kept apart from the `Some` variant by namespace (see 3h). The spelling of unpacking (3f) and the rest of the surface syntax are still open. The RFC text still uses `dyn<S: B> F` and will be rewritten once the remaining syntax is settled.
+   **Chosen by the owner, 2026-12-06:** the type is written `Any<|S: B| Body>` (3d with the name from 3g). The static form is `Some<|S: B| Body>`, and `One` is the fallback if the overlap with `Option::Some` proves confusing in practice. `Any` and `Some` are prelude names, kept apart from the `Some` variant by namespace (see 3h). The spelling of unpacking (3f) and the rest of the surface syntax are still open. The RFC has since been rewritten to this spelling.
 
 3h. **Unpacking and constructing (the owner's direction).** An `Any` is conceptually a tuple struct with one field, `Any<|S: B| Body>(Body)`, so it has no `pack` or `unpack` operation in source. Tuple structs are to be added ([tuple-structs](tuple-structs.md)).
    - **Construction** uses the type as constructor: `AnyShow(Box::new(p))`, or bare `Any(..)` with an expected type. An alias of an `Any` type may be used as its constructor and pattern.
@@ -99,9 +100,9 @@ proposes, and how should the choices it leaves open be settled?
    - **No method shorthand** (decided by the owner). A method of the bound is called after destructuring. Where a user wants direct calls, they write a newtype (a tuple struct around the `Any`) with a forwarding implementation, which is ordinary Proverb. `Deref` cannot express a shorthand, because its `Target` would be the hidden type. Implicit opening (a built-in `d.m(..)` rule) and forwarding implementations on `Any` types themselves were considered, and either can be added later without breaking programs.
    - **`Any` is a prelude name, not a keyword.** In the type namespace it is a compiler-provided type former whose one argument has the form `|binders| Type`. In the value namespace it is the tuple-struct constructor. `Some` exists only in the type namespace and has no constructor, so it never clashes with `Option::Some`. Both may be shadowed like any prelude name.
 
-4. **Inline storage.** Whether `F` may also be an inline buffer,
-   `Inline<N, S>`, with a proof at `pack!` that the hidden type fits on the
-   target. It saves an allocation per element. Recommendation: later, in
+4. **Inline storage.** Whether the body may also be an inline buffer,
+   `Inline<N, S>`, with a proof at construction that the hidden type fits on
+   the target. It saves an allocation per element. Recommendation: later, in
    its own RFC. Blocks nothing.
 
 5. **Model.** Opaque as proposed. The alternative is transparent: a
@@ -110,9 +111,10 @@ proposes, and how should the choices it leaves open be settled?
    contains one. Recommendation: opaque. Blocks nothing now.
 
 6. **Forwarding implementations.** Whether a program may write
-   `impl Show for dyn<S: Show> Box<S>` by unpacking, which needs orphan
-   rules for trait value types. Recommendation: not in RFC 0012. Blocks
-   nothing.
+   `impl Show for Any<|S: Show| Box<S>>` by destructuring, which needs
+   orphan rules for trait value types. Superseded for now by 3h: a newtype
+   with a forwarding implementation needs no new rule. Recommendation: not
+   in RFC 0012. Blocks nothing.
 
 7. **Dictionary per trait.** One dictionary address per trait of the
    bound, as proposed, or one combined dictionary. Per trait costs a word
@@ -163,12 +165,19 @@ proposes, and how should the choices it leaves open be settled?
 
 11. **Several binders.** The rewritten RFC allows more than one binder, including opaque logical ones (`Any<|S: Show, a: AllocId| BoxIn<a, S>>`). The pattern names them in order. **Decided by the owner, 2026-12-06: keep them.**
 
-12. **The `Prebuilt` class** (named `Durable` in the first rewrite). Decision 2 rejects compound types around a hidden type. That has to hold in generic code as well. A generic function that wraps a value of its type parameter `C` cannot know, from its signature alone, whether a caller will pass `Pair<T>` for a destructured `T`. The rewrite therefore makes durability a class, which a bound requests (`C: Prebuilt`) and which is checked where the function is instantiated:
-    - a concrete type satisfies it;
-    - a destructured type itself satisfies it;
-    - a compound type around a destructured type does not.
+12. **The `Prebuilt` class** (named `Durable` in the first rewrite). Decision 2 rejects compound types around a hidden type, and that must also hold in generic code. **Decided by the owner, 2026-12-06:**
+    - `Prebuilt` is a class for *closed* types. A type has it when it mentions no destructured type, no `using` key, and no type parameter that lacks it, like Rust's `T: 'static` extended to hidden types.
+    - A bound requests it, and it is checked where a declaration is instantiated.
+    - A witness is either exactly a destructured type (re-wrapping and upcasting), or a type that mentions no destructured type and no type parameter except `Prebuilt` ones.
+    - Generic functions that build a trait value from a witness that mentions a parameter are specialized in every profile.
 
-    A dictionary passed for a `Prebuilt` parameter is therefore always one that may be stored. The alternative, inferring durability from function bodies, would make checking depend on bodies. **Decided by the owner, 2026-12-06:** a class, requested by a bound, and named `Prebuilt`. The class says that the type's implementation is already-built data, so nothing has to be assembled at run time. `Static` was considered and left unclaimed, since a later feature (types that are const parameters, or types allowed in `static` items) may want it. The rule is `gen.any.prebuilt`. This also changes what was recorded under decision 2: `wrap<C: Show>` is rejected unless `C: Prebuilt`, instead of being accepted through specialization.
+    This closes two holes a reviewer found:
+    - `Pair<C>` inside a generic helper, when `C` is secretly a destructured `T`;
+    - a caller's `using` key hidden through a generic wrapper.
+
+    `Static` was left unclaimed. The rule is `gen.any.prebuilt`.
+
+13. **`Held` and `abandon`.** With an opaque `Held`, an arena that holds a linear trait value cannot be dissolved by its erased walk. The likely answer is that when the bound includes `Dissolve`, the dictionary carries it and `abandon` discharges through it. To be settled with the first Lean slice, which should also exercise logical binders. Blocks: nothing in the surface rules.
 
 ## Log
 
@@ -233,3 +242,16 @@ Decisions 6 and 7 were added.
 - Decision 11 records that the RFC allows several binders.
 - The owner decided to keep several binders (decision 11). He asked who would write, read and use `Durable` (decision 12).
 - The owner named the class `Prebuilt` (decision 12), leaving `Static` free for later uses. He mentioned that the macro and compile-time design currently uses `Literal` for types that may be const parameters.
+
+### 2026-12-06, review of the rewrite
+Two reviewers read the rewrite.
+- **Applied:**
+  - The key rule now distinguishes the witness being hidden from its dependencies. The direct upcast is accepted, and a key the hidden value may carry stays visible.
+  - Logical witnesses are covered by the construct and scope rules, with a case that hides an allocator identity.
+  - Facts after an exclusive destructure are stated, as after any write.
+  - The dictionary layout is implementation-defined.
+  - Interoperability notes were added.
+  - Stale text in this issue was corrected.
+  - The reviewers' acceptance cases were added: a direct upcast is accepted; a generic wrapper hiding a key and a generic helper wrapping a destructured type in `Pair` are both rejected.
+- **Decided by the owner:** `Prebuilt` is a class for closed types (decision 12). The frame-local exemption is recorded as a later extension in [frame-local-dictionaries](frame-local-dictionaries.md).
+- **Recorded as open:** `Held` and `abandon` (decision 13).
