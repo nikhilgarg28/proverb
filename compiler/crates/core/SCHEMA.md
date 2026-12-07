@@ -57,6 +57,13 @@ token types. Each token type records the ordinary `carrier` and typed
 logical result type can refer to inputs and earlier logical results. Gives
 can refer to the full input and output telescope.
 
+`TokenStep.CallInstance` has the same arguments and results, with a free
+`CallTarget.Function` in place of the name. Its ordinary type arguments
+select the checked models and logical trait witnesses in declaration order.
+Logical arguments are carried in the typed telescope. The checker uses
+the instantiated ordinary carrier and checks its indices in the caller's
+kernel context.
+
 `TokenStep.Return` is `[logical_values, token_names]`. It ends the helper
 and checks each logical output and the types of the actual owned tokens.
 With no logical results, `Ret` can name the owned tokens in signature
@@ -65,9 +72,9 @@ borrows may use one token. A move conflicts with any other use of that
 token in the call. The call consumes moved inputs, binds fresh logical
 results with the declared types, then binds tokens with indices instantiated
 from those results. The call is included in the erased call graph. This
-fragment represents monomorphic signatures with by-value and shared
-permission inputs. Ordinary runtime signatures and stored primitive
-tokens remain outside this fragment.
+fragment represents free resource signatures with by-value and shared
+permission inputs. Ordinary runtime signatures and stored primitive tokens
+remain outside this fragment.
 
 A trait declaration may set `resource` to mark the program's `Resource`
 interface. The checker requires the single carrier model binder `Self`

@@ -554,3 +554,26 @@ controls against the preceding PR head. The location and validity
 result fixtures took 4.39 and 7.61 ms respectively. Matched samples are
 in the performance log. Generic typed signatures, source calls, and
 general storage of primitive tokens remain open.
+
+### 2026-12-07, checked generic resource calls
+
+Typed Core resource calls now instantiate free generic resource helpers.
+Ordinary arguments select the logical models and the checked witnesses for
+the declared bounds. The call instantiates the logical argument and
+result types and the token indices in that telescope. The ordinary token
+carrier retains its identity. A generic helper can forward its abstract
+Resource witness, and a concrete caller can use the selected
+implementation. The checked declarations add no runtime dictionary
+entries.
+
+The cases accept concrete and abstract witness selection and reject a
+missing bound, an unrelated proof, bad arity, a legacy call that omits the
+typed ports, and a cycle. Both positive fixtures execute in both profiles
+with C, Cranelift and LLVM. Their emitted code is identical with the ghost
+calls and helper declarations removed.
+
+Counted Core instructions stayed within 0.13% on seven unchanged controls
+against the preceding PR head. The concrete and forwarded witness cases
+took 6.08 and 7.73 ms on the same machine. Matched samples are in the
+performance log. Source elaboration of primitive Token calls and general
+permission storage remain open.
