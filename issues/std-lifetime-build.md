@@ -415,3 +415,18 @@ Core failure rather than the generic requirement at the call.
 The check covers operands only. A primitive Core step still needs to bind a
 fresh `Loc<R>` and an owned token indexed by that location and contribution,
 then carry them through source elaboration, transfer and erasure.
+
+### 2026-12-07, typed Core token steps
+
+The first Core fragment checks Create, Split, Join and Validate in
+straight-line bodies. Each Create checks the selected witness's validity
+predicate before binding a fresh location and an owned contribution. Split
+checks the exact joined contribution and consumes the input. Join requires
+two distinct owned tokens at the same location, then consumes both.
+Validate reads the live contribution and binds its typed proof for later
+steps. Both compilation profiles erase these operations. The ledger model
+derives validity after dropping an owned contribution from `valid_part`.
+
+Control-flow joins, Update, Validate-two, first-class location use and
+permission transfer at ordinary signatures and places remain open. Source
+elaboration still needs to emit the primitive operations.

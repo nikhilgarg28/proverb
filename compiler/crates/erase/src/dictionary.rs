@@ -1307,6 +1307,7 @@ impl Plan {
             | c::Stmt::Var(..)
             | c::Stmt::Step(..)
             | c::Stmt::StepInstance(..)
+            | c::Stmt::TokenStep(_)
             | c::Stmt::Take(..)
             | c::Stmt::Put(..)
             | c::Stmt::Unpack(..)

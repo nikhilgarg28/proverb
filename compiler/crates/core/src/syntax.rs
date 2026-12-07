@@ -243,6 +243,30 @@ pub struct Arm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TokenStep {
+    /// Carrier, contribution, validity proof, and fresh result names.
+    Create(
+        Ty,
+        crate::proof_kernel::Term,
+        crate::proof_kernel::Term,
+        String,
+        String,
+    ),
+    /// Consume one token and bind two contributions at its location.
+    Split(
+        String,
+        crate::proof_kernel::Term,
+        crate::proof_kernel::Term,
+        String,
+        String,
+    ),
+    /// Consume two tokens at one location and bind their combined contribution.
+    Join(String, String, String),
+    /// Shared borrow of a live token and the result proof's name.
+    Validate(String, String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stmt {
     Skip,
     Block(Vec<Stmt>),
@@ -250,6 +274,7 @@ pub enum Stmt {
     Assign(Place, RVal),
     Step(String, Vec<LArg>, Vec<String>),
     StepInstance(CallTarget, Vec<LArg>, Vec<String>),
+    TokenStep(Box<TokenStep>),
     Take(String, Place),
     Put(Place, String),
     Unpack(String),

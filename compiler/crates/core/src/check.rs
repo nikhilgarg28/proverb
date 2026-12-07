@@ -3498,7 +3498,7 @@ impl<'a, 'p> Cx<'a, 'p> {
 impl<'p> Worker<'p> {
     /// A function definition.
     pub fn check_fn(&mut self, d: &Decls<'p>, f: &'p FnDecl, sig: &Sig) -> Chk<()> {
-        self.check_fn_with_context(d, f, sig, None, None)
+        self.check_fn_with_context(d, f, sig, None, None, false)
     }
     fn check_fn_with_context(
         &mut self,
@@ -3507,6 +3507,7 @@ impl<'p> Worker<'p> {
         sig: &Sig,
         source: Option<&'p crate::source_fact_scope::Code>,
         function_lookups: Option<&mut Vec<Name>>,
+        checked_token_steps: bool,
     ) -> Chk<()> {
         if let Some(code) = source {
             if f.typed_postcondition.is_some() {
@@ -3668,11 +3669,16 @@ impl<'p> Worker<'p> {
             scope: &mut self.scope,
             store: &mut self.store,
             lists: &mut self.lists,
+            checked_token_steps,
+            unchecked_token_steps: false,
         };
         let body = match source {
             Some(code) => lower.source_stmt(code),
             None => lower.stmt(body),
         };
+        if lower.unchecked_token_steps {
+            return Err("a token step requires a checked Resource interface and body".into());
+        }
 
         let st = &mut self.store;
         let mut param_terms = Binds::with_capacity(sig.params.len() + sig.needs.len());
@@ -3844,9 +3850,13 @@ fn check_program_impl(
         }))
     .then(|| crate::proof_kernel::CheckedLogicEnv::new(prog.logical_definitions.clone()))
     .transpose()?;
+    let checked_token_steps = prog.generics.traits.iter().any(|t| t.resource);
     if let Some(environment) = &mut logic {
         crate::runtime_model::validate(environment, prog)?;
         crate::logical_witness::check(environment, prog)?;
+        if checked_token_steps {
+            crate::token_steps::check(environment, prog)?;
+        }
         for f in &prog.fns {
             crate::typed_postcondition::check(environment, prog, f, &[], &[])
                 .map_err(|e| format!("{}: {e}", f.name))?;
@@ -3969,7 +3979,18 @@ fn check_program_impl(
                 _ => Err("source fact scope: template in an ordinary program".to_string()),
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-        check_prepared(prog, threads, &[], &[], &Default::default(), &scoped, memo)
+        check_prepared(
+            prog,
+            threads,
+            &[],
+            &[],
+            &Default::default(),
+            BodyChecks {
+                sources: &scoped,
+                checked_token_steps,
+            },
+            memo,
+        )
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
             let mut scoped = std::collections::BTreeMap::new();
@@ -3992,12 +4013,20 @@ fn check_program_impl(
                 &prepared.abstract_types,
                 &prepared.discard_types,
                 &prepared.shape_slots,
-                &scoped,
+                BodyChecks {
+                    sources: &scoped,
+                    checked_token_steps,
+                },
                 memo.as_deref_mut(),
             )?;
         }
         Ok(())
     }
+}
+
+struct BodyChecks<'a> {
+    sources: &'a std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+    checked_token_steps: bool,
 }
 
 fn check_prepared(
@@ -4006,7 +4035,10 @@ fn check_prepared(
     abstract_types: &[crate::syntax::TypeParameter],
     discard_types: &[(String, bool)],
     shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
-    sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+    BodyChecks {
+        sources,
+        checked_token_steps,
+    }: BodyChecks<'_>,
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
@@ -4025,9 +4057,16 @@ fn check_prepared(
         }
     }
     let foreign = crate::foreign::Interface::new(prog);
-    let plan = memo
-        .as_deref_mut()
-        .map(|memo| memo.plan(prog, abstract_types, discard_types, shape_slots, sources));
+    let plan = memo.as_deref_mut().map(|memo| {
+        memo.plan(
+            prog,
+            abstract_types,
+            discard_types,
+            shape_slots,
+            sources,
+            checked_token_steps,
+        )
+    });
     let pending = plan.as_ref().map(|plan| &plan.pending);
     let n = pending.map_or(prog.fns.len(), Vec::len);
     let work: usize = match pending {
@@ -4073,6 +4112,7 @@ fn check_prepared(
                                 &d.fns[i],
                                 source,
                                 Some(&mut lookups),
+                                checked_token_steps,
                             )?;
                             lookups.sort_unstable_by_key(|n| n.index());
                             lookups.dedup();
@@ -4082,7 +4122,14 @@ fn check_prepared(
                             ));
                             Ok(())
                         } else {
-                            worker.check_fn_with_context(&d, &prog.fns[i], &d.fns[i], source, None)
+                            worker.check_fn_with_context(
+                                &d,
+                                &prog.fns[i],
+                                &d.fns[i],
+                                source,
+                                None,
+                                checked_token_steps,
+                            )
                         }
                     });
                 if let Err(e) = result {

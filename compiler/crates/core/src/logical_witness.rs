@@ -192,7 +192,7 @@ struct WitnessNode {
     ty: Term,
     value: Term,
 }
-fn shifted_by(term: &Term, count: usize) -> Result<Term> {
+pub(crate) fn shifted_by(term: &Term, count: usize) -> Result<Term> {
     (0..count).try_fold(term.clone(), |t, _| shift(&t, 0))
 }
 impl WitnessRef {
@@ -351,22 +351,18 @@ pub(crate) fn selected(
         }))
 }
 
-/// The exact proposition for Create's typed input. Its predicate comes from
-/// the selected Resource witness for `carrier`. The resulting telescope and
-/// proposition must be checked with the supplied proof before a step is admitted.
-pub fn create_requirement(
+fn resource_scope(
     program: &Program,
     context: &GenericScope,
     locals: &[Term],
     carrier: &Ty,
-    value: &Term,
-) -> Result<(Vec<Term>, Term)> {
+) -> Result<(Vec<Term>, Term, Term)> {
     let mut resources = program.generics.traits.iter().filter(|t| t.resource);
     let resource = resources
         .next()
-        .ok_or("Create requires one Resource interface")?;
+        .ok_or("token steps require one Resource interface")?;
     if resources.next().is_some() {
-        return Err("Create requires one Resource interface".into());
+        return Err("token steps require one Resource interface".into());
     }
     let mut binders = Scope::new_in(
         &program.generics.traits,
@@ -394,11 +390,40 @@ pub fn create_requirement(
         &binders.evidence,
         &application,
     )?;
+    binders.domains.extend_from_slice(locals);
+    Ok((binders.domains, model, witness))
+}
+
+/// The exact proposition for Create's typed input. Its predicate comes from
+/// the selected Resource witness for `carrier`. The resulting telescope and
+/// proposition must be checked with the supplied proof before a step is admitted.
+pub fn create_requirement(
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+) -> Result<(Vec<Term>, Term)> {
+    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
     let required = [model, witness, value.clone()]
         .into_iter()
         .fold(crate::proof_kernel::resource_validity(), app);
-    binders.domains.extend_from_slice(locals);
-    Ok((binders.domains, required))
+    Ok((domains, required))
+}
+
+pub(crate) fn joined_contribution(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    left: Term,
+    right: Term,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    let joined = [model.clone(), witness, left, right]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_join(), app);
+    Ok((domains, model, joined))
 }
 
 /// Check only Create's logical operands. Freshness and ownership are
@@ -414,69 +439,6 @@ pub fn check_create_inputs(
 ) -> Result<()> {
     let (domains, required) = create_requirement(program, context, locals, carrier, value)?;
     env.check_in_context(&domains, validity, &required)
-}
-
-#[cfg(test)]
-mod resource_tests {
-    use super::*;
-
-    #[test]
-    fn create_checks_the_contribution_in_its_dependent_context() {
-        let mut program: Program = serde_json::from_str(
-            r#"{"structs":[],"enums":[],"perms":[],"fns":[],"generics":{"traits":[
-                  {"name":"Resource","resource":true,"logical_models":["Self"]}
-                ]}}"#,
-        )
-        .unwrap();
-        program.generics.traits[0].logical_interface =
-            Some(crate::proof_kernel::resource_interface());
-        let carrier = Ty::Param("R".into());
-        let mut scope = GenericScope {
-            parameters: vec![TypeParameter {
-                name: "R".into(),
-                discard: false,
-                copy: false,
-            }],
-            bounds: vec![TraitApplication {
-                name: "Resource".into(),
-                receiver: carrier.clone(),
-                types: vec![],
-                indices: vec![],
-            }],
-            ..Default::default()
-        };
-        let bound = |index| Term::Bound { index };
-        // The initial telescope is [R, witness, a, b].
-        let mut locals = vec![bound(1), bound(2)];
-        let (_, valid_a) =
-            create_requirement(&program, &scope, &locals, &carrier, &bound(1)).unwrap();
-        locals.push(valid_a);
-        // Under the new proof binder, a and b are indices 2 and 1.
-        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
-        check_create_inputs(
-            &mut env,
-            &program,
-            &scope,
-            &locals,
-            &carrier,
-            &bound(2),
-            &bound(0),
-        )
-        .unwrap();
-        let stale = check_create_inputs(
-            &mut env,
-            &program,
-            &scope,
-            &locals,
-            &carrier,
-            &bound(1),
-            &bound(0),
-        );
-        assert_eq!(stale.unwrap_err(), "inferred and claimed types differ");
-
-        scope.bounds.clear();
-        assert!(create_requirement(&program, &scope, &[], &carrier, &bound(0)).is_err());
-    }
 }
 
 /// The complete unchecked candidate type of an implementation's witness.
@@ -615,4 +577,67 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    #[test]
+    fn create_checks_the_contribution_in_its_dependent_context() {
+        let mut program: Program = serde_json::from_str(
+            r#"{"structs":[],"enums":[],"perms":[],"fns":[],"generics":{"traits":[
+                  {"name":"Resource","resource":true,"logical_models":["Self"]}
+                ]}}"#,
+        )
+        .unwrap();
+        program.generics.traits[0].logical_interface =
+            Some(crate::proof_kernel::resource_interface());
+        let carrier = Ty::Param("R".into());
+        let mut scope = GenericScope {
+            parameters: vec![TypeParameter {
+                name: "R".into(),
+                discard: false,
+                copy: false,
+            }],
+            bounds: vec![TraitApplication {
+                name: "Resource".into(),
+                receiver: carrier.clone(),
+                types: vec![],
+                indices: vec![],
+            }],
+            ..Default::default()
+        };
+        let bound = |index| Term::Bound { index };
+        // The initial telescope is [R, witness, a, b].
+        let mut locals = vec![bound(1), bound(2)];
+        let (_, valid_a) =
+            create_requirement(&program, &scope, &locals, &carrier, &bound(1)).unwrap();
+        locals.push(valid_a);
+        // Under the new proof binder, a and b are indices 2 and 1.
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        check_create_inputs(
+            &mut env,
+            &program,
+            &scope,
+            &locals,
+            &carrier,
+            &bound(2),
+            &bound(0),
+        )
+        .unwrap();
+        let stale = check_create_inputs(
+            &mut env,
+            &program,
+            &scope,
+            &locals,
+            &carrier,
+            &bound(1),
+            &bound(0),
+        );
+        assert_eq!(stale.unwrap_err(), "inferred and claimed types differ");
+
+        scope.bounds.clear();
+        assert!(create_requirement(&program, &scope, &[], &carrier, &bound(0)).is_err());
+    }
 }

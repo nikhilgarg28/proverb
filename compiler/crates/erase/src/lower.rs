@@ -583,6 +583,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::Skip
             | c::Stmt::Step(..)
+            | c::Stmt::TokenStep(_)
             | c::Stmt::Take(..)
             | c::Stmt::Put(..)
             | c::Stmt::Destruct(..)

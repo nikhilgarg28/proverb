@@ -591,6 +591,8 @@ impl<'p> Builder<'p> {
             Stmt::StepInstance(target, needs, gives) => {
                 Stmt::Step(self.instance(target)?, needs.clone(), gives.clone())
             }
+            // This action was checked against the source witness, before specializing.
+            Stmt::TokenStep(_) => Stmt::Skip,
             Stmt::HoldCall(x, n, args, ls, gs) => Stmt::HoldCall(
                 x.clone(),
                 n.clone(),
