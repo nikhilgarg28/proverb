@@ -2791,6 +2791,32 @@ def genericTokenCallProgram (which : GenericTokenCallCase) : Program := Id.run d
     body := some (blk ([call] ++ validate ++ [.ret (.nat 42) []])) }
   return {base with fns := [main], genericFns := [factory] ++ if useRelay then [relay] else []}
 
+private def genericTokenRecordFactory (wrongLocation : Bool) : Except String Program := do
+  let base := genericTokenCallProgram .create
+  let [factory] := base.genericFns | throw "expected a generic factory"
+  let carrier : Ty := .param "R"
+  let field (step : TokenRecordStep) := Stmt.tokenStep (.record step)
+  let ty : TokenType := {carrier, location := .bound 1, contribution := .bound 3}
+  let body := blk [
+    .tokenStep (.create carrier (.bound 1) (.term (.bound 0)) "location" "token"),
+    .tokenStep (.create carrier (.bound 2) (.term (.bound 1)) "other location" "other token"),
+    field (.declareLinear "result record" [("permission", ty)]),
+    field (.put "result record" "permission" (if wrongLocation then "other token" else "token")),
+    field (.pack "result record" []),
+    field (.unpack "result record"),
+    field (.take "result record" "permission" "returned"),
+    .tokenStep (.return_ [.bound 1] ["returned"])]
+  return {base with genericFns := [{factory with definition := {factory.definition with body := some body}}]}
+
+def genericTokenRecordFactoryCases : List Test :=
+  [(false, "an erased generic factory constructs a record at the issued location"),
+    (true, "an erased generic factory cannot pack a token from another location")].map fun (wrong, name) => {
+      name, rule := "perm.define", accept := !wrong,
+      prog := match genericTokenRecordFactory wrong with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if wrong then none else some (.returned "42") }
+
 private def genericTokenCallCases : List Test :=
   let test which name accept : Test := {
     name, rule := "core.check.step", prog := genericTokenCallProgram which, accept,
@@ -2803,7 +2829,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

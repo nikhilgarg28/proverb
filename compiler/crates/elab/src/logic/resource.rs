@@ -2159,7 +2159,7 @@ fn statement(
     tokens: &mut Bindings,
     node: Node<'_>,
     inputs: Option<&ProofInputs<'_>>,
-    site: Option<StatementSite<'_>>,
+    mut site: Option<StatementSite<'_>>,
 ) -> Result<Stmt> {
     let (expr, destination) = match node.kind() {
         K::ExprStmt => (one(node)?, Destination::Discard),
@@ -2169,6 +2169,17 @@ fn statement(
                 .into_iter()
                 .filter(|part| part.kind() != K::PermBinds)
                 .collect();
+            if let [pattern, initializer] | [pattern, _, initializer] = parts.as_slice()
+                && initializer.kind() == K::StructExpr
+                && let Some(site) = &mut site
+            {
+                let binding = crate::pattern_binding(cx.resolved, cx.file, *pattern)
+                    .ok_or_else(|| unsupported(*pattern, "this token record initializer binding"))?
+                    .index();
+                let (code, record) = record::construct(cx, calls.schemas, tokens, node, binding)?;
+                site.records.insert(binding, std::rc::Rc::new(record));
+                return Ok(code);
+            }
             if let [pattern, initializer] = parts.as_slice()
                 && pattern.kind() == K::StructPat
                 && initializer.kind() == K::PathExpr

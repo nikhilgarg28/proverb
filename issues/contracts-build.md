@@ -284,3 +284,22 @@ elaboration workloads were within 0.018% of `997ef791`. The new passing
 source uses 1.99 billion elaboration instructions. The base rejects it
 with four diagnostics. This covers whole records in ordinary erased
 arguments and results.
+
+### 2026-12-07, construction inside an erased resource helper
+
+An erased generic helper can create a token, construct an indexed
+logical record and return the record together with its new location.
+Construction uses the checked record schema and the selected Resource
+witness. Both source and the independent Lean model reject packing a
+token from another location. The caller can consume the record through
+an ordinary erased argument.
+
+Source and emitted Core check at both widths. Lean executes both
+versions and passes 1,284 fixed cases and 20,000 generated programs.
+The Core comparison found zero disagreements. C, Cranelift and LLVM
+return 42 in both profiles on the 64-bit host. Clippy and the three
+focused erased-record tests passed.
+
+Three matched elaboration workloads were within 0.023% in instructions
+of `997a6db4`. The new factory program uses 1.44 billion instructions.
+The base rejects its construction statement.
