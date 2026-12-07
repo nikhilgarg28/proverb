@@ -2384,6 +2384,35 @@ fn erased_resource_steps_construct_indexed_permission_records() {
 }
 
 #[test]
+fn erased_resource_steps_check_proof_requirements() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-proof-needs.prvb"),
+    );
+    let call = "confirm<key, 42>() # {held: &token, evidence: answer()}";
+    for source in [
+        source.clone(),
+        source.replace(call, "confirm<key, 42>() # (answer(), &token)"),
+    ] {
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    let wrong_explicit = source.replace("confirm<key, 42>()", "confirm<key, 41>()");
+    let (_, diagnostics) = elaborate(&wrong_explicit);
+    assert!(diagnostics.contains("type does not match"), "{diagnostics}");
+
+    let missing = source.replace(call, "confirm<key, 41>() # {held: &token}");
+    assert_ne!(missing, source);
+    let (_, diagnostics) = elaborate(&missing);
+    assert!(
+        diagnostics.contains("cannot prove this resource call's requirement"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn shared_token_record_arguments_keep_their_owned_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

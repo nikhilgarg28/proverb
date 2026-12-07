@@ -1080,7 +1080,12 @@ fn implicit_token_call(cx: &Context<'_>, calls: &Calls<'_>, node: Node<'_>) -> b
     })
     .and_then(|call| body.calls.get(&call.index()))
     .and_then(|target| calls.headers.get(&target.function.0))
-    .is_some_and(|header| !header.explicit_needs.is_empty())
+    .is_some_and(|header| {
+        header
+            .explicit_needs
+            .iter()
+            .any(|need| need.token_mode().is_some())
+    })
 }
 
 fn select_token_input<'a>(
@@ -1275,11 +1280,11 @@ fn call(
         return Err(Box::new(
             Diagnostic::new(
                 codes::PERMISSION_NOT_IN_SCOPE,
-                "this call needs explicit token arguments",
+                "this call needs the full positional permission list",
                 expression.span(),
-                format!("expected {} token arguments", declared_needs.len()),
+                format!("expected {} contract arguments", declared_needs.len()),
             )
-            .help("pass the tokens after the call with a permission argument list"),
+            .help("pass all entries in declaration order or use names to omit entries"),
         ));
     }
     let explicit = if let Some(named) = named {
@@ -1295,6 +1300,13 @@ fn call(
         let mut slots: Vec<_> = positional.into_iter().map(Some).collect();
         slots.resize(declared_needs.len(), None);
         slots
+    };
+    let token_needs = || {
+        explicit
+            .iter()
+            .copied()
+            .zip(declared_needs)
+            .filter_map(|(value, param)| param.token_mode().map(|mode| (value, mode)))
     };
     let name = declaration.definition.name.clone();
     let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
@@ -1369,10 +1381,8 @@ fn call(
                     .map(|(slot, (value, parameter))| (slot, value, mode(parameter.mode)))
                     .collect();
                 let first_need = fixed_by_tokens.len();
-                fixed_by_tokens.extend(explicit.iter().zip(declared_needs).enumerate().filter_map(
-                    |(slot, (value, parameter))| {
-                        value.map(|value| (first_need + slot, value, parameter.mode))
-                    },
+                fixed_by_tokens.extend(token_needs().enumerate().filter_map(
+                    |(slot, (value, mode))| value.map(|value| (first_need + slot, value, mode)),
                 ));
                 infer_direct_token_indices(cx, signature, fixed_by_tokens, bound, &mut values)?;
             }
@@ -1455,11 +1465,38 @@ fn call(
             }
         }
     }
+    for (value, param) in explicit.iter().copied().zip(declared_needs) {
+        if param.kind != ContractInput::Proof {
+            continue;
+        }
+        let domain = proverb_core::token_call_argument_type(
+            calls.program,
+            &calls.scope,
+            declaration,
+            &ordinary,
+            &logical,
+            cx.parameters.len() - calls.witness_depth,
+        )
+        .map_err(|_| cx.mismatch(call))?;
+        let proof =
+            if let Some(value) = value {
+                cx.logical_value(value, &domain, value)?
+            } else {
+                cx.proof(&domain).ok_or_else(|| {
+                    Box::new(Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                "cannot prove this resource call's requirement",
+                call.span(),
+                "the omitted proof is required by the callee",
+            )
+            .help("establish the proposition before the call or pass its proof explicitly"))
+                })?
+            };
+        logical.push(proof);
+    }
     let contract_start = tokens.len();
-    let mut explicit = explicit
-        .into_iter()
-        .zip(declared_needs)
-        .map(|(value, param)| value.map(|value| supply(cx, value, param.mode)).transpose())
+    let mut explicit_tokens = token_needs()
+        .map(|(value, mode)| value.map(|value| supply(cx, value, mode)).transpose())
         .collect::<Result<Vec<_>>>()?;
     if let Some((records, loans)) = &mut record_ports {
         for parameter in &header.record_parameters {
@@ -1503,7 +1540,7 @@ fn call(
             }
         }
     }
-    if explicit.iter().any(Option::is_none) {
+    if explicit_tokens.iter().any(Option::is_none) {
         let expected = proverb_core::token_call_needs(
             calls.program,
             &calls.scope,
@@ -1511,12 +1548,12 @@ fn call(
             &ordinary,
             &logical,
             cx.parameters.len() - calls.witness_depth,
-            contract_start..contract_start + declared_needs.len(),
+            contract_start..contract_start + explicit_tokens.len(),
         )
         .map_err(|_| cx.mismatch(call))?;
-        let mut selected = Vec::with_capacity(declared_needs.len());
-        for (offset, (param, ty)) in declared_needs.iter().zip(&expected).enumerate() {
-            let token = match explicit[offset].take() {
+        let mut selected = Vec::with_capacity(explicit_tokens.len());
+        for (offset, ((_, mode), ty)) in token_needs().zip(&expected).enumerate() {
+            let token = match explicit_tokens[offset].take() {
                 Some(token) => token,
                 None => select_token_input(
                     cx,
@@ -1524,10 +1561,10 @@ fn call(
                     bound,
                     tokens
                         .iter()
-                        .chain(explicit.iter().flatten())
+                        .chain(explicit_tokens.iter().flatten())
                         .chain(&selected),
                     ty,
-                    param.mode,
+                    mode,
                 )?,
             };
             selected.push(token);
@@ -1536,7 +1573,7 @@ fn call(
     } else {
         tokens.splice(
             contract_start..contract_start,
-            explicit.into_iter().flatten(),
+            explicit_tokens.into_iter().flatten(),
         );
     }
     let bind_tokens = !header.contract_gives.is_empty()
@@ -1762,7 +1799,22 @@ struct Header {
 
 struct ContractNeed {
     label: Option<String>,
-    mode: Mode,
+    kind: ContractInput,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContractInput {
+    Proof,
+    Token(Mode),
+}
+
+impl ContractNeed {
+    fn token_mode(&self) -> Option<Mode> {
+        match self.kind {
+            ContractInput::Proof => None,
+            ContractInput::Token(mode) => Some(mode),
+        }
+    }
 }
 
 struct RecordResult {
@@ -1925,7 +1977,24 @@ fn header(
     }
     let mut explicit_needs = Vec::new();
     for item in needs(decl) {
-        if runtime.is_some() && item.child(K::ProofType).is_some() {
+        let binding = item.child(K::Ident);
+        if let Some(proof) = item.child(K::ProofType) {
+            if runtime.is_some() {
+                continue;
+            }
+            if item.child(K::If).is_some() {
+                return Err(unsupported(
+                    item,
+                    "a conditional proof requirement of an erased step",
+                ));
+            }
+            let domain = cx.ty(proof)?;
+            cx.parameters
+                .push((binding.map_or(u32::MAX, |binding| binding.index()), domain));
+            explicit_needs.push(ContractNeed {
+                label: binding.map(|binding| binding.text(cx.text).to_owned()),
+                kind: ContractInput::Proof,
+            });
             continue;
         }
         let Some(path) = path(item).filter(|p| token_path(cx.resolved, cx.file, *p)) else {
@@ -1934,7 +2003,6 @@ fn header(
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional token requirement"));
         }
-        let binding = item.child(K::Ident);
         let name = binding.map_or_else(
             || format!("$token need {}", item.index()),
             |binding| binding.text(cx.text).to_string(),
@@ -1942,7 +2010,7 @@ fn header(
         let mode = need_mode(item);
         explicit_needs.push(ContractNeed {
             label: binding.map(|_| name.clone()),
-            mode,
+            kind: ContractInput::Token(mode),
         });
         pending.push((name, binding.map(|b| b.index()), mode, path));
     }

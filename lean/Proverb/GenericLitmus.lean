@@ -1232,6 +1232,37 @@ def primitivePermissionSnapshotCases : List Test :=
       name, rule := "types.logical.snapshot.perm", accept, prog,
       run := if accept then some (.returned "42") else none }
 
+private def erasedProofRequirement (invalid : Bool) : Except String Program := do
+  let base := primitivePermissionSnapshot false
+  let [entry, read] := base.fns | throw "expected a caller and erased helper"
+  let some signature := read.tokenContract | throw "expected typed arguments"
+  let some (.seq creation _) := entry.body | throw "expected token creation"
+  let .tokenStep (.create _ _ _ _ token) := creation | throw "expected a token"
+  let natType : LT := .constant "Nat" []
+  let number : LT := .nat "42"
+  let equality (value : LT) : LT :=
+    .app (.app (.app (.constant "Eq" [1]) natType) value) number
+  let reflexivity : LT := .app (.app (.constant "Eq.refl" [1]) natType) number
+  let contract : TokenContract := {signature with
+    domains := signature.domains ++ [natType, equality (.bound 0)]
+    needs := signature.needs.map fun input => {input with ty := {input.ty with location := .bound 2}}
+    results := [equality (.bound 1)]}
+  let read := {read with
+    tokenContract := some contract
+    body := some (.tokenStep (.return_ [.bound 0] []))}
+  let call := Stmt.tokenStep (.call read.name [.bound 0, if invalid then .nat "41" else number, reflexivity]
+    [.shr token, .shr token] ["checked"])
+  return {base with fns := [{entry with body := some (blk [creation, call, .ret (.nat 42) []])}, read]}
+
+def erasedProofRequirementCases : List Test :=
+  [(false, "an erased resource call checks a proof requirement beside token inputs"),
+    (true, "a proof of a different proposition cannot satisfy an erased requirement")].map fun (invalid, name) => {
+      name, rule := "fn.contract.discharge", accept := !invalid,
+      prog := match erasedProofRequirement invalid with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if invalid then none else some (.returned "42") }
+
 private def pureSharedView (valid : Bool) : Program :=
   let equality (shift : Nat) : LT := .app (.app (.app (.constant "Eq" [1])
     (.bound (2 + shift))) (.bound (1 + shift))) (.bound shift)
@@ -2829,7 +2860,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

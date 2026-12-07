@@ -303,3 +303,24 @@ focused erased-record tests passed.
 Three matched elaboration workloads were within 0.023% in instructions
 of `997a6db4`. The new factory program uses 1.44 billion instructions.
 The base rejects its construction statement.
+
+### 2026-12-07, proof requirements alongside erased token contracts
+
+Erased resource helpers accept typed proof entries in `needs` beside
+primitive tokens. A written proof can occupy its positional slot or
+named slot. An omitted proof must follow from the caller's visible
+logical facts. In the body a named proof requirement is a checked
+hypothesis. Token lookup and permission accounting still use the
+exact instantiated types. The source rejects both a wrong written
+proof and an unprovable omitted entry.
+
+Lean independently checks the proof's instantiated proposition in
+the same call that checks the borrowed token. Both target widths check
+from source and run in Lean from the emitted Core. C, Cranelift and
+LLVM return 42 in both profiles on the 64-bit host. Lean passed
+1,286 fixed cases and 20,000 generated programs. Core comparison,
+Clippy and Rust regressions passed.
+
+Four matched elaboration workloads stayed within 0.023% in
+instructions against `0cdb8c1e`. The new passing source uses 1.03
+billion instructions. The base rejects its proof requirement.
