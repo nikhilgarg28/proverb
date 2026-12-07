@@ -112,6 +112,8 @@ pub(crate) struct ResourceSite {
     pub scopes: Vec<u32>,
     #[serde(default)]
     pub snapshots: Vec<ResourceSnapshot>,
+    #[serde(default)]
+    pub snapshot_binding: Option<u32>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -467,6 +469,7 @@ struct Lw<'a> {
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     resource_sites: Option<Vec<ResourceSite>>,
+    resource_snapshot_uses: FastSet<u32>,
     discard_evidence: HashMap<Ty, bool>,
     /// The logical context for source permission transfers.
     resource_permissions: Vec<Param>,
@@ -776,6 +779,25 @@ pub(crate) fn function(
             ));
         }
     }
+    let mut has_resource_sites = false;
+    // Only bindings referenced by a resource call need a ledger entry.
+    let mut resource_snapshot_uses = FastSet::default();
+    if !names.token_steps.is_empty() {
+        let uses = &resolved.files[f.file.0 as usize].uses;
+        for (&position, call) in &body.calls {
+            if !names.token_steps.contains(&call.function.0) {
+                continue;
+            }
+            has_resource_sites = true;
+            let end = tree.node(position).end_index();
+            let start = uses.partition_point(|usage| usage.at < position);
+            for usage in uses[start..].iter().take_while(|usage| usage.at < end) {
+                if let Def::Local(local) = usage.def {
+                    resource_snapshot_uses.insert(local.decl);
+                }
+            }
+        }
+    }
     let mut lw = Lw {
         current: id,
         resolved,
@@ -848,12 +870,8 @@ pub(crate) fn function(
         captured_arguments: Default::default(),
         pending_call_proofs: None,
         proof_origins: Vec::new(),
-        resource_sites: (!names.token_steps.is_empty()
-            && body
-                .calls
-                .values()
-                .any(|call| names.token_steps.contains(&call.function.0)))
-        .then(Vec::new),
+        resource_sites: has_resource_sites.then(Vec::new),
+        resource_snapshot_uses,
         discard_evidence: HashMap::default(),
         resource_permissions: if tracks_permissions {
             names.lifetime_needs.get(&id).cloned().unwrap_or_default()
@@ -4024,6 +4042,7 @@ impl<'a> Lw<'a> {
     }
 
     fn statement_inner(&mut self, s: Node<'a>) -> R<bool> {
+        self.record_resource_snapshot_binding(s)?;
         if self.record_resource_statement(s)? {
             return Ok(true);
         }
@@ -4115,6 +4134,16 @@ impl<'a> Lw<'a> {
         }
         let mut snapshots = Vec::new();
         self.resource_snapshots(call, &mut snapshots)?;
+        self.emit_resource_site(statement, snapshots, None);
+        Ok(true)
+    }
+
+    fn emit_resource_site(
+        &mut self,
+        statement: Node<'a>,
+        snapshots: Vec<ResourceSnapshot>,
+        snapshot_binding: Option<u32>,
+    ) {
         let sites = self.resource_sites.as_mut().expect("resource caller");
         let name = format!("$token call {}", sites.len());
         assert!(self.taken.insert(name.clone()));
@@ -4123,9 +4152,42 @@ impl<'a> Lw<'a> {
             source: statement.index(),
             scopes: self.proof_scopes[1..].to_vec(),
             snapshots,
+            snapshot_binding,
         });
         self.emit(Stmt::Var(name, CTy::Unit));
-        Ok(true)
+    }
+
+    fn record_resource_snapshot_binding(&mut self, statement: Node<'a>) -> R<()> {
+        if self.resource_sites.is_none() || statement.kind() != K::LetStmt {
+            return Ok(());
+        }
+        let Some(binding) = statement
+            .child(K::IdentPat)
+            .and_then(|pat| pat.child(K::Ident))
+        else {
+            return Ok(());
+        };
+        if !self.resource_snapshot_uses.contains(&binding.index())
+            || !self
+                .body
+                .locals
+                .get(&binding.index())
+                .is_some_and(|local| !local.mutable)
+        {
+            return Ok(());
+        }
+        let mut initializer = first_expr(statement);
+        while let Some(inner) = initializer.filter(|inner| inner.kind() == K::ParenExpr) {
+            initializer = first_expr(inner);
+        }
+        if let Some(initializer) = initializer.filter(|e| e.kind() == K::SnapExpr) {
+            let mut snapshots = Vec::new();
+            self.resource_snapshots(initializer, &mut snapshots)?;
+            if !snapshots.is_empty() {
+                self.emit_resource_site(statement, snapshots, Some(binding.index()));
+            }
+        }
+        Ok(())
     }
 
     fn resource_snapshots(

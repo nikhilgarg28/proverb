@@ -38,10 +38,12 @@ a resource action can read `snap!(x)` for a scalar local. The ownership
 checker validates the read and its type. Within the resource check, each
 call observes the current version of the local and can reuse that
 observation inside the call. The action must be valid for every value of
-that snapshot type. Named snapshots captured earlier, proof facts from
-the runtime certificate, resource-produced proofs in runtime
-certificates, trait defaults, and token ports on runtime signatures
-remain outside this fragment.
+that snapshot type. A resource call can also use an immutable
+`let saved = snap!(x)` binding. Its read stays at the binding, so later
+assignments to `x` preserve the value denoted by `saved`.
+Proof facts from the runtime certificate, resource-produced proofs in
+runtime certificates, trait defaults, and token ports on runtime
+signatures remain outside this fragment.
 
 ## Input and output
 
