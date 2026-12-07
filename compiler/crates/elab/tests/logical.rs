@@ -2627,6 +2627,65 @@ fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
 }
 
 #[test]
+fn an_inherent_resource_function_checks_its_selected_contract() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-associated.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(core.program.generics.functions.iter().any(|function| {
+        function.definition.name.starts_with("Reader::inspect#")
+            && function.definition.resource_step
+            && function.definition.token_contract.is_some()
+    }));
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_owner = source.replace("Reader<Piece>::inspect", "Reader<bool>::inspect");
+    let (_, diagnostics) = elaborate(&wrong_owner);
+    assert!(
+        diagnostics.contains("does not have the required type")
+            && diagnostics.contains("Reader<bool>::inspect"),
+        "{diagnostics}"
+    );
+
+    let wrong_key = source.replace(
+        "let written = Reader<Piece>::inspect<{key}>",
+        "let (different, spare) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let written = Reader<Piece>::inspect<{different}>",
+    );
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(
+        diagnostics.contains("cannot satisfy a token call")
+            && diagnostics.contains("token locations"),
+        "{diagnostics}"
+    );
+
+    let other = source
+        .replace(
+            "fn main() -> u32 {",
+            r#"struct OtherReader<R: ?Discard> { marker: bool }
+impl<R: ?Discard + Resource> OtherReader<R> {
+    pub logic fn inspect<key: Loc<R>>(held: &Token<R>(key, R::empty()))
+        -> @(R::valid(R::empty())) needs(@(0 === 1))
+    {
+        Token<R>::validate(&held)
+    }
+}
+
+fn main() -> u32 {"#,
+        )
+        .replace(
+            "Reader<Piece>::inspect(&held)",
+            "OtherReader<Piece>::inspect(&held)",
+        );
+    let (_, diagnostics) = elaborate(&other);
+    assert!(
+        diagnostics.contains("cannot prove this resource call's requirement"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn the_standard_unit_fungible_witness_is_checked() {
     let source = include_str!("unit-fungible.prvb");
     let (core, diagnostics) = elaborate(source);

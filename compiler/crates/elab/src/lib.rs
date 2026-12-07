@@ -576,6 +576,13 @@ fn run(
                 ),
             }
         };
+        let name = if f.owner.is_some() && f.resource_step && names.token_steps.contains(&id.0) {
+            // An erased associated function lowers to a checked Core
+            // function. Its declaration remains distinct across impls.
+            format!("{name}#{}", id.0)
+        } else {
+            name
+        };
         names.fns.insert(id, name);
     }
 

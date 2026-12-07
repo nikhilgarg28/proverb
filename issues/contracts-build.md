@@ -451,3 +451,30 @@ Seven matched resolution, type and elaboration controls changed by
 pure-witness Core control costs +1.055% to check with the additional
 standard witness. The new unit fixture elaborates in 11.15 million
 instructions. The base rejects its unit-qualified call.
+
+### 2026-12-07, checked inherent resource functions
+
+An associated erased resource function with ordinary owner type
+parameters can check and return a typed token proof. The source
+checker keeps the written owner type when selecting the function and
+fixing its arguments. The Core body uses the selected declaration's
+identity. The tests cover an inferred location and an explicit
+logical expression in the generic arguments, and reject a different
+owner type, a different location, and an unproved requirement on a
+same-named declaration. The step does not take an implicit receiver.
+Erased trait member dispatch still needs its own checked path.
+
+Lean independently rejects calling a different declaration with an
+incompatible proof requirement. It passes 1,298 fixed cases and
+20,000 generated programs. The source and exact emitted Core check
+at both target widths and run in Lean. C, Cranelift and LLVM return
+42 in both profiles on the 64-bit host. Core comparison, Clippy,
+the focused Rust regression and 23 Rust type tests passed.
+
+Six matched type checking and elaboration controls changed by
+-0.010% to +0.077% in instructions against `b0af1f37`.
+The new proof-heavy fixture takes 24.19 billion elaboration
+instructions. Three paired single-threaded wall samples gave medians
+of 7.85 s for the associated form and 7.80 s for the equivalent
+checked free function on the base. The profile shows repeated
+proof-term normalization, interning and cloning in this workload.

@@ -507,7 +507,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
-        match last_args(path) {
+        self.generic_arguments(last_args(path))
+    }
+
+    fn generic_arguments(&mut self, written: Option<Node<'r>>) -> Vec<Ty> {
+        match written {
             Some(args) => args
                 .children()
                 .filter(|c| !c.is_token())
@@ -528,6 +532,49 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .collect(),
             None => Vec::new(),
         }
+    }
+
+    pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
+        let item = self.reader.resolved.world.item(id);
+        let parameters = generics_of(self.reader, id);
+        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
+            written
+                .into_iter()
+                .flat_map(|l| l.children())
+                .filter(|c| !c.is_token())
+                .enumerate()
+                .map(|(i, arg)| {
+                    if let Some(expected) = parameters.get(i).and_then(|p| p.opaque_index) {
+                        self.index_argument(arg, expected)
+                    } else {
+                        self.ty(arg)
+                    }
+                })
+                .collect()
+        } else {
+            self.generic_arguments(written)
+        };
+        let wanted = parameters.len();
+        let mut args = args;
+        if args.len() != wanted && !args.is_empty() {
+            let d = Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "`{}` takes {wanted} generic argument{}, and {} {} given",
+                    item.name,
+                    if wanted == 1 { "" } else { "s" },
+                    args.len(),
+                    if args.len() == 1 { "is" } else { "are" }
+                ),
+                written.map_or(at, |a| a.span()),
+                format!("{} here", args.len()),
+            );
+            self.diags.push((self.file, d));
+        }
+        args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
+        args.truncate(wanted);
+        let l = self.interner.mk_list(&args);
+        self.mk(Kind::Adt(id, l))
     }
 
     pub(crate) fn index_argument(&mut self, arg: Node<'r>, expected: ItemId) -> Ty {
@@ -968,47 +1015,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let item = self.reader.resolved.world.item(id);
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
-                        let parameters = generics_of(self.reader, id);
-                        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
-                            last_args(n)
-                                .into_iter()
-                                .flat_map(|l| l.children())
-                                .filter(|c| !c.is_token())
-                                .enumerate()
-                                .map(|(i, arg)| {
-                                    if let Some(expected) =
-                                        parameters.get(i).and_then(|p| p.opaque_index)
-                                    {
-                                        self.index_argument(arg, expected)
-                                    } else {
-                                        self.ty(arg)
-                                    }
-                                })
-                                .collect()
-                        } else {
-                            self.args(n)
-                        };
-                        let wanted = parameters.len();
-                        let mut args = args;
-                        if args.len() != wanted && !args.is_empty() {
-                            let d = Diagnostic::new(
-                                codes::WRONG_COUNT,
-                                format!(
-                                    "`{}` takes {wanted} generic argument{}, and {} {} given",
-                                    item.name,
-                                    if wanted == 1 { "" } else { "s" },
-                                    args.len(),
-                                    if args.len() == 1 { "is" } else { "are" }
-                                ),
-                                last_args(n).map_or(last.span(), |a| a.span()),
-                                format!("{} here", args.len()),
-                            );
-                            self.diags.push((self.file, d));
-                        }
-                        args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
-                        args.truncate(wanted);
-                        let l = self.interner.mk_list(&args);
-                        self.mk(Kind::Adt(id, l))
+                        self.applied_data(id, last_args(n), last.span())
                     }
                     ItemKind::Type => self.alias(id, n),
                     // permissions and propositions are logical
