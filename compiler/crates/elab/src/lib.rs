@@ -166,6 +166,7 @@ pub(crate) fn pending_bounds(
     decl: proverb_syntax::Node<'_>,
     traits: bool,
     generics: &[proverb_types::Generic],
+    ledger_generics: bool,
 ) -> Option<proverb_syntax::Span> {
     use proverb_resolve::Def;
     use proverb_syntax::Kind as K;
@@ -179,9 +180,11 @@ pub(crate) fn pending_bounds(
     };
     for p in parameters {
         if p.child(K::Ident).is_some_and(|name| {
-            generics
-                .iter()
-                .any(|g| g.decl == name.index() && g.opaque_index.is_some())
+            generics.iter().any(|g| {
+                g.decl == name.index()
+                    && (g.opaque_index.is_some()
+                        || ledger_generics && logic::resource::ledger_generic(g))
+            })
         }) {
             continue;
         }
@@ -656,8 +659,14 @@ fn run(
                         .world
                         .is_std_item(bound.interface, "perm", "Resource")
             });
-        if let Some(span) = pending_bounds(resolved, adt.file, decl, resource_bounds, &adt.generics)
-        {
+        if let Some(span) = pending_bounds(
+            resolved,
+            adt.file,
+            decl,
+            resource_bounds,
+            &adt.generics,
+            false,
+        ) {
             diags.push((
                 adt.file,
                 codes::not_yet(
@@ -1121,6 +1130,7 @@ fn run(
                             .push(generic);
                     }
                 } else if (f.generics.is_empty()
+                    || names.token_steps.contains(&(i as u32)) && generic.parameters.is_empty()
                     || (f.resource_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
                     && generic.bounds.is_empty()
                 {
@@ -1140,7 +1150,7 @@ fn run(
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
-        if let Some(span) = pending_bounds(resolved, tr.file, decl, true, &[]) {
+        if let Some(span) = pending_bounds(resolved, tr.file, decl, true, &[], false) {
             diags.push((
                 tr.file,
                 codes::not_yet(
@@ -1231,7 +1241,7 @@ fn run(
             let source = resolved.world.file(tr.file).parsed.tree.node(a.node);
             if a.indexed
                 || a.value.is_some()
-                || pending_bounds(resolved, tr.file, source, true, &[]).is_some()
+                || pending_bounds(resolved, tr.file, source, true, &[], false).is_some()
             {
                 diags.push((
                     tr.file,
@@ -1318,7 +1328,7 @@ fn run(
             ));
             continue;
         }
-        if let Some(span) = pending_bounds(resolved, d.file, decl, true, &[]) {
+        if let Some(span) = pending_bounds(resolved, d.file, decl, true, &[], false) {
             diags.push((
                 d.file,
                 codes::not_yet(

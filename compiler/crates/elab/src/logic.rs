@@ -2597,6 +2597,23 @@ fn annotate_traits(
     }
 }
 
+fn bind_logical_generic(cx: &mut Context<'_>, generic: Node<'_>, token: Node<'_>) -> Result<()> {
+    let bounds = generic.child(K::Bounds).map(children).unwrap_or_default();
+    let [bound] = bounds.as_slice() else {
+        return Err(unsupported(
+            generic,
+            "a logical value parameter with multiple bounds",
+        ));
+    };
+    let annotation = bound
+        .child(K::PathType)
+        .filter(|_| bound.child(K::Question).is_none() && bound.child(K::Bang).is_none())
+        .ok_or_else(|| unsupported(*bound, "this logical value parameter type"))?;
+    let ty = cx.ty(annotation)?;
+    cx.parameters.push((token.index(), ty));
+    Ok(())
+}
+
 fn signature<'s>(
     cx: &mut Context<'_>,
     decl: Node<'s>,
@@ -2635,19 +2652,7 @@ fn signature<'s>(
                 .iter()
                 .any(|p| p.decl == token.index() && p.kind == proverb_types::GenericKind::Logical)
         {
-            let bounds = generic.child(K::Bounds).map(children).unwrap_or_default();
-            let [bound] = bounds.as_slice() else {
-                return Err(unsupported(
-                    generic,
-                    "a logical value parameter with multiple bounds",
-                ));
-            };
-            let annotation = bound
-                .child(K::PathType)
-                .filter(|_| bound.child(K::Question).is_none() && bound.child(K::Bang).is_none())
-                .ok_or_else(|| unsupported(*bound, "this logical value parameter type"))?;
-            let ty = cx.ty(annotation)?;
-            cx.parameters.push((token.index(), ty));
+            bind_logical_generic(cx, generic, token)?;
             continue;
         }
         let mut logical = false;

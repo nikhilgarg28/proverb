@@ -884,6 +884,38 @@ fn main() -> u32 {
 }
 
 #[test]
+fn a_token_helper_passes_its_logical_generic_index_through_the_ledger() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-logical-index.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let observe = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "observe")
+        .unwrap();
+    assert!(observe.params.is_empty());
+    assert!(observe.lparams.is_empty());
+    assert_eq!(observe.token_contract.as_ref().unwrap().domains.len(), 1);
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let wrong = source.replace(
+        "    let (answer, carried) = relay<Piece, place>(42, original);",
+        "    let (other, spare) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (answer, carried) = relay<Piece, other>(42, original);",
+    );
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("cannot satisfy a token call"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

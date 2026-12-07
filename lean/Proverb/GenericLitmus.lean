@@ -1125,10 +1125,55 @@ private def erasedTokenWrapperCases (number := 42) : List Test := Id.run do
     retained "process abort does not consume a linear logical wrapper" true
       (blk (keep ++ [.abort]))]
 
+private inductive IndexedWrapperCase where
+  | roundTrip | wrongInputIndex | wrongOutputIndex
+  deriving BEq
+
+private def indexedWrapperCase (case : IndexedWrapperCase) (number := 42) : Program := Id.run do
+  let base := tokenStepProgram .accept
+  let [entry] := base.fns | panic! "expected one entry"
+  let some (.seq (.tokenStep (.create carrier value validity loc token)) _) := entry.body
+    | panic! "expected token creation"
+  let .ok (_, _, locationType) := LogicalWitness.tokenDomains base {} [] carrier
+    | panic! "expected a location type"
+  let ty : TokenType := {carrier, location := .bound 0, contribution := value}
+  let record (op : TokenRecordStep) := Stmt.tokenStep (.record op)
+  let first := Stmt.tokenStep (.create carrier value validity loc token)
+  let second := Stmt.tokenStep (.create carrier value validity "other location" "other token")
+  let wrongOutput := case == .wrongOutputIndex
+  let forward : FnDecl := {
+    name := "forward", ret := u32
+    tokenContract := some {
+      domains := [locationType], needs := [{name := "input", mode := .val, ty}]
+      results := [], gives := [ty]}
+    body := some (blk ([
+      record (.declareLinear "wrapper" [("owned", ty)]),
+      record (.put "wrapper" "owned" "input"), record (.pack "wrapper" []),
+      record (.move "wrapper" "output"), record (.unpack "output"),
+      record (.take "output" "owned" "out"), record (.end_ "output")]
+      ++ (if wrongOutput then [second] else [])
+      ++ [.ret (.nat number) [if wrongOutput then "other token" else "out"]]))}
+  let wrongInput := case == .wrongInputIndex
+  let call := Stmt.tokenStep (.runtimeCall (.loc "answer") "forward" []
+    [.bound 0] [.own token] ["forwarded"])
+  let main := {entry with body := some (blk ([first]
+    ++ (if wrongInput then [second] else [])
+    ++ [.var "answer" u32, call, .tokenStep (.validate "forwarded" "valid"),
+      .ret (.copy (.loc "answer")) []]))}
+  return {base with fns := [main, forward]}
+
+def indexedWrapperTests (number := 42) : List Test :=
+  [(IndexedWrapperCase.roundTrip, "a linear wrapper can return at its declared index"),
+   (.wrongInputIndex, "a linear wrapper cannot enter a call at another index"),
+   (.wrongOutputIndex, "a linear wrapper cannot return at another index")].map fun (test, name) => {
+    name, rule := "perm.index-eq", accept := test == .roundTrip,
+    prog := indexedWrapperCase test number,
+    run := if test == .roundTrip then some (.returned (toString number)) else none}
+
 def generatedErasedTokenWrapperChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
-    let tests := erasedTokenWrapperCases sample
+    let tests := erasedTokenWrapperCases sample ++ indexedWrapperTests sample
     match tests[sample % tests.length]? with
     | none => false
     | some test =>
@@ -2463,7 +2508,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ erasedTokenWrapperCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

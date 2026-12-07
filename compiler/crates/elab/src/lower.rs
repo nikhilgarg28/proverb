@@ -778,17 +778,21 @@ pub(crate) fn function(
         permission_flow::check_control_flow(block, !f.resource_step)?;
     }
     let tracks_permissions = f.resource_step || transfers_permissions;
-    if f.generics
-        .iter()
-        .any(|p| p.kind != GenericKind::Type && (member || p.opaque_index.is_none()))
-    {
+    let runtime_token_fn = !f.resource_step && names.token_steps.contains(&id.0);
+    if f.generics.iter().any(|p| {
+        p.kind != GenericKind::Type
+            && (member || p.opaque_index.is_none())
+            && !(runtime_token_fn && resource::ledger_generic(p))
+    }) {
         return Err(ny(
             f.name_span,
             "a generic function",
             "a function with const or logical generic parameters",
         ));
     }
-    if let Some(span) = crate::pending_bounds(resolved, f.file, decl, true, &f.generics) {
+    if let Some(span) =
+        crate::pending_bounds(resolved, f.file, decl, true, &f.generics, runtime_token_fn)
+    {
         return Err(ny(
             span,
             "this bound",
@@ -798,7 +802,8 @@ pub(crate) fn function(
     if let Some(owner) = f.owner {
         let owner = &checked.sigs.impls[owner.0 as usize];
         let decl = resolved.world.file(owner.file).parsed.tree.node(owner.node);
-        if let Some(span) = crate::pending_bounds(resolved, owner.file, decl, true, &owner.generics)
+        if let Some(span) =
+            crate::pending_bounds(resolved, owner.file, decl, true, &owner.generics, false)
         {
             return Err(ny(
                 span,
@@ -807,12 +812,12 @@ pub(crate) fn function(
             ));
         }
     }
-    let runtime_token_result = if names.token_steps.contains(&id.0) && !f.resource_step {
+    let runtime_token_result = if runtime_token_fn {
         if f.owner.is_some()
             || f.trait_owner.is_some()
             || f.generics
                 .iter()
-                .any(|parameter| parameter.kind != GenericKind::Type)
+                .any(|p| p.kind != GenericKind::Type && !resource::ledger_generic(p))
             || decl.child(K::Extern).is_some()
             || f.ret_mode != Mode::Val
         {
@@ -4444,11 +4449,12 @@ impl<'a> Lw<'a> {
         }
         let callee = &self.checked.sigs.fns[selected.function.0 as usize];
         let signature = &self.checked.sigs.fns[self.current.0 as usize];
+        let caller_uses_token_contract = self.tys.names.token_steps.contains(&self.current.0);
         if signature.trait_owner.is_some()
-            || signature
-                .generics
-                .iter()
-                .any(|p| p.kind != GenericKind::Type)
+            || signature.generics.iter().any(|p| {
+                p.kind != GenericKind::Type
+                    && !(caller_uses_token_contract && resource::ledger_generic(p))
+            })
         {
             return Err(ny(
                 statement.span(),
