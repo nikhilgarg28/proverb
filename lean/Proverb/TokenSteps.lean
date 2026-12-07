@@ -1,8 +1,8 @@
 import Proverb.LogicalWitness
 
 /-! Typed primitive token steps. For this fragment the bindings stay local to
-the straight-line Core body, so ordinary code cannot manufacture, mutate,
-or transfer them. The resource ledger justifies issuing a fresh location
+the Core body, so ordinary code cannot manufacture, mutate, or transfer
+them. The resource ledger justifies issuing a fresh location
 and validating a held contribution. Neither step has a runtime action. -/
 namespace Proverb.TokenSteps
 
@@ -90,32 +90,83 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s ← declare s [proof]
     return {s with proofs := s.proofs ++ [conclusion]}
 
+/-- Leaving a control-flow region forgets its local proofs, locations and
+affine tokens. An inherited token is immutable while live, and declaring a
+new token cannot reuse its name even after consuming it. Project onto the
+entry state to keep exactly those inherited tokens that survive the edge. -/
+private def surviving (entry exit : State) : State :=
+  {entry with tokens := entry.tokens.filter fun (name, _) => (exit.tokens.lookup name).isSome}
+
+private def sameTokens (left right : State) : Bool :=
+  (left.tokens.map Prod.fst) == (right.tokens.map Prod.fst)
+
+private def join (entry : State) (paths : List State) : Except String (Option State) := do
+  let first :: rest := paths | return none
+  let result := surviving entry first
+  unless rest.all (fun path => sameTokens result (surviving entry path)) do
+    throw "paths disagree on live primitive tokens"
+  return some result
+
+private structure Transfer where
+  label : String
+  back : Bool
+  state : State
+
+private structure Flow where
+  next : Option State := none
+  transfers : List Transfer := []
+
 mutual
   private def visit (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
-      (nested : Bool) (s : State) : Stmt → Except String State
+      (s : State) : Stmt → Except String Flow
     | .tokenStep operation => do
-      if nested then throw "token steps in branches and loops are not represented yet"
-      step env p scope s operation
+      return {next := some (← step env p scope s operation)}
     | .seq a b => do
-      let s ← visit env p scope nested s a
-      visit env p scope nested s b
-    | .loop _ body => do
-      let _ ← visit env p scope true s body
-      return s
+      let first ← visit env p scope s a
+      let some next := first.next | return first
+      let rest ← visit env p scope next b
+      return {rest with transfers := first.transfers ++ rest.transfers}
+    | .loop label body => do
+      let flow ← visit env p scope s body
+      let (edges, outer) := flow.transfers.partition (·.label == label)
+      let backedges := flow.next.toList ++ (edges.filter (·.back)).map (·.state)
+      unless backedges.all (fun path => sameTokens s (surviving s path)) do
+        throw "loop backedge changes live primitive tokens"
+      let exits := (edges.filter fun edge => !edge.back).map (·.state)
+      return {next := ← join s exits, transfers := outer}
     | .caseE _ arms | .casePlace _ _ arms => do
-      visitArms env p scope s arms
-      return s
-    | _ => pure s
+      let (paths, transfers) ← visitArms env p scope s arms
+      return {next := ← join s paths, transfers}
+    | .brk label => pure {transfers := [{label, back := false, state := s}]}
+    | .cont label => pure {transfers := [{label, back := true, state := s}]}
+    | .ret .. | .returnPlace .. | .abort | .eliminateFalse => pure {}
+    | _ => pure {next := some s}
   private def visitArms (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
-      (s : State) : Arms → Except String Unit
-    | .nil => pure ()
+      (s : State) : Arms → Except String (List State × List Transfer)
+    | .nil => pure ([], [])
     | .cons _ _ body rest => do
-      let _ ← visit env p scope true s body
-      visitArms env p scope s rest
+      let arm ← visit env p scope s body
+      let (paths, transfers) ← visitArms env p scope s rest
+      return (arm.next.toList ++ paths, arm.transfers ++ transfers)
+end
+
+mutual
+  private def containsStep : Stmt → Bool
+    | .tokenStep .. => true
+    | .seq first rest => containsStep first || containsStep rest
+    | .loop _ body => containsStep body
+    | .caseE _ arms | .casePlace _ _ arms => armsContainStep arms
+    | _ => false
+  private def armsContainStep : Arms → Bool
+    | .nil => false
+    | .cons _ _ body rest => containsStep body || armsContainStep rest
 end
 
 def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope) (body : Stmt) :
     Except String Unit := do
-  let _ ← visit env p scope false {} body
+  unless containsStep body do return
+  unless env.isSome && p.traits.any (·.resource) do
+    throw "token steps require the checked Resource interface and body"
+  let _ ← visit env p scope {} body
 
 end Proverb.TokenSteps

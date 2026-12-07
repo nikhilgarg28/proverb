@@ -1119,7 +1119,52 @@ private def tokenPairCases : List Test := [
     accept := false, prog := tokenPairProgram .wrongConclusion }
 ]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ ([32,64].flatMap fun width => [
+def tokenFlowCases : List Test := Id.run do
+  let resource := tokenStepProgram .accept
+  let validity := proofApps "Eq.refl" [1] [resourceUnit,unitPiece]
+  let create location token proof := Stmt.tokenStep (.create .unit unitPiece proof location token)
+  let acquire := create "entry location" "entry" validity
+  let validate token := Stmt.tokenStep (.validate token "valid")
+  let split token := Stmt.tokenStep (.split token unitPiece unitPiece "left" "right")
+  let next := Stmt.ret (.nat 42) []
+  let choose yes no := Stmt.caseE (.bool true)
+    (.cons "true" [] yes (.cons "false" [] no .nil))
+  let test (name rule : String) (accept : Bool) (body : Stmt) : Test :=
+    {name, rule, accept, prog := {resource with
+      fns := [{name := "main", ret := u32, body := some body}]},
+      run := if accept then some (.returned "42") else none}
+  return [
+    test "a case borrows a live token and uses its proof inside an arm" "perm.rules" true
+      (blk [acquire, choose (blk [validate "entry", create "inner location" "inner" (.bound 0)]) .skip,
+        validate "entry", next]),
+    test "a token remains live when the consuming arm returns" "core.check.case" true
+      (blk [acquire, choose (blk [split "entry", next]) .skip, validate "entry", next]),
+    test "both continuing arms can consume the same incoming token" "core.check.case" true
+      (blk [acquire, choose (split "entry") (split "entry"), next]),
+    test "continuing arms cannot disagree on ownership of a primitive token" "core.check.case" false
+      (blk [acquire, choose (split "entry") .skip, next]),
+    test "validation in an arm does not export a proof binder" "core.check.case" false
+      (blk [acquire, choose (validate "entry") (validate "entry"),
+        create "later location" "later" (.bound 0), next]),
+    test "tokens created in separate arms do not escape as one location" "perm.loc" false
+      (blk [choose acquire acquire, validate "entry", next]),
+    test "a loop can use a borrow and forget an iteration-local token" "core.check.loop" true
+      (blk [acquire, .loop "outer" (blk [validate "entry",
+        create "inner location" "inner" (.bound 0), choose (.brk "outer") (.cont "outer")]),
+        validate "entry", next]),
+    test "a labelled break may consume a token before leaving nested loops" "core.check.loop" true
+      (blk [acquire, .loop "outer" (.loop "inner" (blk [split "entry", .brk "outer"])), next]),
+    test "a loop backedge cannot lose an inherited token" "core.check.loop" false
+      (blk [acquire, .loop "outer" (blk [split "entry", choose (.brk "outer") (.cont "outer")]), next]),
+    test "a loop fallthrough cannot lose an inherited token" "core.check.loop" false
+      (blk [acquire, .loop "outer" (blk [split "entry", choose (.brk "outer") .skip]), next]),
+    test "primitive token ownership must agree at loop exits" "core.check.loop" false
+      (blk [acquire, .loop "outer" (choose (blk [split "entry", .brk "outer"]) (.brk "outer")), next]),
+    test "a labelled continue preserves its own loop entry tokens" "core.check.loop" false
+      (blk [acquire, .loop "outer" (.loop "inner" (blk [split "entry",
+        choose (.brk "outer") (.cont "outer")])), next])]
+
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
