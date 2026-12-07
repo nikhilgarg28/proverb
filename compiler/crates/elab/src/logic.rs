@@ -802,7 +802,7 @@ impl<'a> Context<'a> {
         if let Some(value) = self.logical_variant(n, &[])? {
             return Ok(value);
         }
-        if resource::create_path(self, &segments) {
+        if resource::primitive_path(self, &segments) {
             return Err(Box::new(
                 Diagnostic::new(
                     codes::RESOURCE_STEP_TERM,

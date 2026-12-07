@@ -26,4 +26,25 @@ impl<R: ?Discard + Resource, prior: Loc<R>, old: R> Token<R>(prior, old) {
     pub trusted "Create supplies a fresh resource location" logic fn create(
         value: R, valid: @(R::valid(value))
     ) -> (at: Loc<R>, token: Token<R>(at, value));
+
+    pub trusted "Validate proves validity of the borrowed resource contribution" logic fn validate(
+        token: &Token<R>(prior, old)
+    ) -> @(R::valid(old));
+
+    pub trusted "Split separates a combined contribution" logic fn split(
+        a: R, b: R, token: Token<R>(prior, R::join(a, b))
+    ) -> (left: Token<R>(prior, a), right: Token<R>(prior, b));
+
+    pub trusted "Join combines two owned contributions at one location" logic fn join<other: R>(
+        first: Token<R>(prior, old), second: Token<R>(prior, other)
+    ) -> Token<R>(prior, R::join(old, other));
+
+    pub trusted "Update preserves validity for every frame" logic fn update(
+        token: Token<R>(prior, old), value: R,
+        frame: @(forall |f: R| R::valid(R::join(old, f)) ==> R::valid(R::join(value, f)))
+    ) -> Token<R>(prior, value);
+
+    pub trusted "Validate-two proves the join of distinct borrowed contributions valid" logic fn validate_two<other: R>(
+        first: &Token<R>(prior, old), second: &Token<R>(prior, other), distinct: @(old !== other)
+    ) -> @(R::valid(R::join(old, other)));
 }

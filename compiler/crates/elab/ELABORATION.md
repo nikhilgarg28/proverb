@@ -19,7 +19,11 @@ location, value, proof and owned token. The token's indices and a later
 proof's type can refer to earlier logical results. Destructuring the
 tuple creates those bindings at the call site. `Token::create(value, valid)`
 checks `valid` against the selected `Resource` implementation and binds a
-fresh location together with its token.
+fresh location together with its token. Resource helpers can also split,
+join and update owned tokens, and borrow tokens to prove the validity of
+one contribution or the join of two distinct contributions. The checker
+tracks the current contribution across calls, and checks the ledger before
+erasing these operations.
 
 ## Input and output
 

@@ -390,7 +390,7 @@ pub fn create_requirement(
     Ok((domains, required))
 }
 
-pub(crate) fn joined_contribution(
+pub fn joined_contribution(
     program: &Program,
     scope: &GenericScope,
     locals: &[Term],
@@ -413,7 +413,7 @@ fn with_resource_witness(model: Term, witness: Term, body: Term) -> Term {
     }
 }
 
-pub(crate) fn update_requirement(
+pub fn update_requirement(
     program: &Program,
     scope: &GenericScope,
     locals: &[Term],
@@ -448,7 +448,7 @@ pub(crate) fn update_requirement(
     Ok((domains, with_resource_witness(model, witness, required)))
 }
 
-pub(crate) fn borrowed_validation(
+pub fn borrowed_validation(
     program: &Program,
     scope: &GenericScope,
     locals: &[Term],

@@ -97,10 +97,16 @@ witness. Pass token requirements explicitly using `# (..)`.
 
 A resource helper can call `Token::create(value, valid)` to obtain a fresh
 location and its owned token. The validity proof uses the checked
-`Resource` implementation for the value's type. The lifetime task tracks
-the other primitive calls, calls from runtime code, and general
-permission wrappers. A source resource step with only borrowed `Alive`
-requirements erases at its call site. Its caller fixes each lifetime key
+`Resource` implementation for the value's type. `Token::split(a, b, token)` consumes a combined token and returns its two
+contributions. `Token::join(first, second)` combines owned tokens from one
+location. `Token::update(token, value, frame)` consumes a token and
+returns the new contribution when the frame proof checks.
+`Token::validate(&token)` gives a validity proof for the contribution.
+`Token::validate_two(&first, &second, distinct)` gives a validity proof
+for the join of distinct borrowed contributions at one location. The
+lifetime task tracks direct calls from runtime code and general permission
+wrappers. A source resource step with only borrowed `Alive` requirements
+erases at its call site. Its caller fixes each lifetime key
 before looking for a permission of the exact type.
 
 ## Type/numeric reconciliation status
