@@ -21,11 +21,14 @@ inductive StorageAddress where
   | field (parent : StorageAddress) (name : String)
   | elem (parent : StorageAddress) (index : Nat)
   | range (parent : StorageAddress) (lo hi : Nat)
+  /-- the content of the trait value at `parent`, held by `&` or `&mut` -/
+  | content (parent : StorageAddress) (mutable : Bool)
   deriving Repr, DecidableEq, Inhabited
 
 def StorageAddress.origin : StorageAddress → Nat × Root
   | .root fi r => (fi, r)
-  | .field base _ | .elem base _ | .range base _ _ | .payload base _ _ | .mutablePayload base _ _ => base.origin
+  | .field base _ | .elem base _ | .range base _ _ | .payload base _ _ | .mutablePayload base _ _
+  | .content base _ => base.origin
 
 inductive Val where
   | int (n : Int)
@@ -154,6 +157,9 @@ def readAddress (st : MState) : StorageAddress → Run Val
     let some value := fields[i]? | stuck "payload field outside its variant"
     pure value
   | .field parent f => do (← readAddress st parent).fieldValue f
+  | .content parent _ => do
+    let .pack _ v ← readAddress st parent | stuck "the content of a value that is not a trait value"
+    pure v
   | .elem parent i => do
     let .arr vs ← readAddress st parent | stuck "an element of a value that is not an array"
     let some v := vs[i]? | stuck s!"an index outside the array: {i} of {vs.length}"
@@ -184,6 +190,10 @@ def modifyAddress (st : MState) : StorageAddress → (Val → Run Val) → Run M
     pure (st.setSlot fi x (.own (← edit old)))
   | .mutablePayload parent tag i, edit => modifyAddress st parent (MutablePayload.edit tag i edit)
   | .payload .., _ => stuck "a write through a shared payload hold"
+  | .content parent true, edit => modifyAddress st parent fun old => do
+    let .pack ws v := old | stuck "the content of a value that is not a trait value"
+    pure (.pack ws (← edit v))
+  | .content _ false, _ => stuck "a write through a shared destructure"
   | .field parent f, edit => modifyAddress st parent fun old => do
     let v ← edit (← old.fieldValue f)
     match old with
@@ -408,6 +418,12 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
         let .pack ws v ← evalOperand st src | stuck "a destructure of a value that is not a trait value"
         unless ws.length == names.length do stuck "a destructure with the wrong number of names"
         exec prog n (Generics.substStmt (names.zip ws) [] body) (st.bind x (.own v))
+    | .existOpenAt _ names x m p body => do
+        let address ← argPlace st p
+        let .pack ws _ ← readAddress st address | stuck "a destructure of a place that is not a trait value"
+        unless ws.length == names.length do stuck "a destructure with the wrong number of names"
+        exec prog n (Generics.substStmt (names.zip ws) [] body)
+          (st.bind x (.ref (.content address (m == .mut))))
     | .assign p r => do
         let (v, st1) ← evalRV prog n r st
         let st2 ← writePlace st1 p v

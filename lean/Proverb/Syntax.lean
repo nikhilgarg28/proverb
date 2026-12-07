@@ -760,6 +760,10 @@ inductive Stmt where
   `src` has the trait value type `ty`; the names are new type parameters
   with its bounds, in scope in `body` only. -/
   | existOpen (ty : Ty) (names : List String) (x : String) (src : Operand) (body : Stmt)
+  /-- `{ let Any::<names>(x) = &src; body }` or `&mut src`
+  (gen.any.destructure): `x` holds the content of the trait value at `src`
+  by `m`, a hold that `body` releases. -/
+  | existOpenAt (ty : Ty) (names : List String) (x : String) (m : Mode) (src : Place) (body : Stmt)
 inductive Arms where
   | nil
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)

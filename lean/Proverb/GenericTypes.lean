@@ -134,6 +134,10 @@ def substStmt (types : Types) (indices : Indices) : Stmt → Stmt
     let t := subst types indices t
     let types := types.filter fun (n,_) => !names.contains n
     .existOpen t names x (substOperand types indices o) (substStmt types indices b)
+  | .existOpenAt t names x m p b =>
+    let t := subst types indices t
+    let types := types.filter fun (n,_) => !names.contains n
+    .existOpenAt t names x m p (substStmt types indices b)
   | s => s
 def substArms (types : Types) (indices : Indices) : Arms → Arms
   | .nil => .nil

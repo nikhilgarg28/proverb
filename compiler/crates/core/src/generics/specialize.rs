@@ -709,6 +709,32 @@ impl<'p> Builder<'p> {
                     }],
                 )
             }
+            Stmt::ExistOpenAt(t, names, x, m, p, body) => {
+                let t = self.env.normalize(&Scope::default(), t)?;
+                let (exist, _) = self.exist(&t)?;
+                let site = self.opens.len();
+                self.opens.push(OpenSite {
+                    exist,
+                    names: names.clone(),
+                    local: x.clone(),
+                    body: (**body).clone(),
+                    arms: vec![],
+                });
+                // the content is bound by the mode, as a payload is
+                let access = match m {
+                    Mode::Mut => CaseAccess::Borrow(Mode::Mut),
+                    _ => CaseAccess::ShareBound,
+                };
+                Stmt::CasePlace(
+                    access,
+                    p.clone(),
+                    vec![Arm {
+                        variant: format!("{OPEN_MARKER}{site}"),
+                        binds: vec![],
+                        body: Stmt::Skip,
+                    }],
+                )
+            }
             Stmt::EnterInstance(value, enter, exit, place, binds) => {
                 calls::check_scope_pair(self.env.program, enter, exit)?;
                 let (mut begin, original) = self.definition(enter)?;
@@ -844,6 +870,11 @@ impl<'p> Builder<'p> {
                     }
                 }
                 Stmt::CasePlace(_, _, xs) => {
+                    if let [only] = xs.as_slice()
+                        && let Some(site) = only.variant.strip_prefix(OPEN_MARKER)
+                    {
+                        *xs = arms[site.parse::<usize>().expect("open site")].clone();
+                    }
                     for a in xs {
                         patch(&mut a.body, arms);
                     }

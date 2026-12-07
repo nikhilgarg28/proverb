@@ -555,7 +555,12 @@ impl Builder<'_> {
                 Stmt::Enter(value.clone(), local_begin, place.clone(), binds.clone())
             }
             Stmt::ExistOpen(t, names, x, src, body) => {
-                self.exist_open(scope, rename, t, names, x, src, body)?
+                let src = ExistSource::Value(src.clone());
+                self.exist_open(scope, rename, t, names, x, &src, body)?
+            }
+            Stmt::ExistOpenAt(t, names, x, m, p, body) => {
+                let src = ExistSource::Held(*m, p.clone());
+                self.exist_open(scope, rename, t, names, x, &src, body)?
             }
             Stmt::ExistOpened(..) => return Err("a prepared destructure in unprepared core".into()),
             _ => s.clone(),
@@ -572,7 +577,7 @@ impl Builder<'_> {
         t: &Ty,
         names: &[String],
         x: &str,
-        src: &Operand,
+        src: &ExistSource,
         body: &Stmt,
     ) -> Result<Stmt> {
         self.env.well_formed(scope, t)?;
@@ -634,7 +639,10 @@ impl Builder<'_> {
         }
         let exist = self.ty(scope, rename, &t)?;
         let content = self.ty(&inner, &inner_rename, &opened.ty(content))?;
-        let src = self.operand(scope, rename, src)?;
+        let src = match src {
+            ExistSource::Value(o) => ExistSource::Value(self.operand(scope, rename, o)?),
+            ExistSource::Held(m, p) => ExistSource::Held(*m, p.clone()),
+        };
         let added: Vec<String> = abstracts
             .iter()
             .filter(|a| self.hidden.insert((*a).clone()))

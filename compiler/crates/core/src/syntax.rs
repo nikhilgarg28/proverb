@@ -303,11 +303,22 @@ pub enum Stmt {
     EnterInstance(String, CallTarget, CallTarget, String, Vec<String>),
     /// `{ let Ty::<names>(x) = src; body }` by value (gen.any.destructure).
     ExistOpen(Ty, Vec<String>, String, Operand, Box<Stmt>),
+    /// `{ let Ty::<names>(x) = &src; body }` or `&mut src`: `x` holds the
+    /// content by the mode, a hold that `body` releases (gen.any.destructure).
+    ExistOpenAt(Ty, Vec<String>, String, Mode, Place, Box<Stmt>),
     /// What preparation leaves of `ExistOpen`: the prepared trait value type,
     /// the prepared content type, and the abstract types standing for the
     /// names. Checker state; it has no serialized form.
     #[serde(skip)]
-    ExistOpened(Ty, Ty, Vec<String>, String, Operand, Box<Stmt>),
+    ExistOpened(Ty, Ty, Vec<String>, String, ExistSource, Box<Stmt>),
+}
+
+/// What a prepared destructure takes apart: a value, or a place held by
+/// `&` or `&mut`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExistSource {
+    Value(Operand),
+    Held(Mode, Place),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

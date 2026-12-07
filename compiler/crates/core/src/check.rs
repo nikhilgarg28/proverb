@@ -2446,6 +2446,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 | IStmt::Ite(..)
                 | IStmt::Case(..)
                 | IStmt::Loop(..)
+                | IStmt::ExistOpened { .. }
         );
         let before = s.facts.len();
         let owner = s.source_facts.as_ref().map(|m| m.owner());
@@ -2977,21 +2978,52 @@ impl<'a, 'p> Cx<'a, 'p> {
                 body,
             } => {
                 // gen.any.destructure, gen.any.scope
-                let (_, actual) = self.eval_op(s, *src)?;
-                if actual != *exist {
-                    return Err(
-                        "the destructured value does not have the declared trait value type".into(),
-                    );
-                }
+                let held = match *src {
+                    crate::ir::IExistSource::Value(o) => {
+                        let (_, actual) = self.eval_op(s, o)?;
+                        if actual != *exist {
+                            return Err("the destructured value does not have the declared trait value type".into());
+                        }
+                        None
+                    }
+                    crate::ir::IExistSource::Held(m, p) => {
+                        // under `&` or `&mut`: a hold of the content, by the
+                        // alias rules, which the body releases
+                        if m == Mode::Val {
+                            return Err("a destructure of a place is by & or &mut".into());
+                        }
+                        let actual = self.place_ty(s, p)?;
+                        if actual != *exist {
+                            return Err("the destructured value does not have the declared trait value type".into());
+                        }
+                        if m == Mode::Mut && self.root_mode(s, p) == Some(Mode::Shr) {
+                            return Err("a destructure by &mut of a place held by &".into());
+                        }
+                        if m == Mode::Mut && self.lists.local_root(p).is_none() {
+                            return Err("a static is never held by &mut".into());
+                        }
+                        self.hold_check(s, p, m == Mode::Shr)?;
+                        let FC::Whole(_) = self.read_fc(s, p)? else {
+                            return Err(format!("a destructure of {}, which is not whole", self.place(p)));
+                        };
+                        Some((m, p))
+                    }
+                };
                 if s.has_local(*x) {
                     return Err(format!("{} is already declared", self.n(*x)));
                 }
+                // gen.any.model: nothing is known of the content
                 let v = self.fresh()?;
                 s.g.push(Local {
                     name: *x,
                     ty: *content,
                     c: Content::Flat(FC::Whole(v)),
                 });
+                if let Some((m, p)) = held {
+                    // a payload hold: an exclusive one leaves a new term
+                    // in the trait value at its release
+                    self.hold_place(s, *x, m, p, Some((*x, 0)))?;
+                }
                 let scoped = lists.names(*names);
                 let (breaks, conts) = (self.breaks.len(), self.conts.len());
                 let continuing = self.stmt(lists.stmt(*body), s)?;

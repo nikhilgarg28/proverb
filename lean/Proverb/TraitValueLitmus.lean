@@ -229,6 +229,64 @@ def addressHidden : Program := base (extra := [pick]) [mainU32 (blk [
     .drop (.loc "x"), .end_ "x",
     .ret (.nat 5) []])])]
 
+/-- Take a trait value apart by `&`, call the bound's method, and use the
+trait value again afterwards. -/
+def sharedOpen : Program := base [mainU32 (blk [
+  letv "p" (.named "Point") (.struct "Point" [("x",.nat 11)]),
+  letv "d" anyShow (.existIntro anyShow [.named "Point"] (mv "p")),
+  .var "r" u32,
+  .existOpenAt anyShow ["T"] "x" .shr (.loc "d") (blk [
+    .assign (.loc "r") (.instance (.member {name := "Show",receiver := .param "T"} "show" [] [])
+      [.shr (.loc "x")] [] []),
+    .release "x"]),
+  .existOpen anyShow ["V"] "y" (mv "d") (blk [
+    showOf (.param "V") "y" "s",
+    .drop (.loc "y"), .end_ "y",
+    letv "t" u32 (.prim "add" (mv "r") (mv "s")),
+    .ret (mv "t") []])])]
+
+/-- Take a trait value apart by `&mut`; it is whole again after the release. -/
+def exclusiveOpen : Program := base [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 20)),
+  .var "r" u32,
+  .existOpenAt anyShow ["T"] "x" .mut (.loc "d") (blk [
+    .assign (.loc "r") (.instance (.member {name := "Show",receiver := .param "T"} "show" [] [])
+      [.shr (.loc "x")] [] []),
+    .release "x"]),
+  .existOpen anyShow ["V"] "y" (mv "d") (blk [
+    showOf (.param "V") "y" "s",
+    .drop (.loc "y"), .end_ "y",
+    letv "t" u32 (.prim "add" (mv "r") (mv "s")),
+    .ret (mv "t") []])])]
+
+/-- The hold outlives its destructure. -/
+def holdEscapes : Program := base [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
+  .existOpenAt anyShow ["T"] "x" .shr (.loc "d") .skip,
+  .ret (.nat 0) []])]
+
+/-- A shared destructure does not give a place to write. -/
+def writeThroughShared : Program := base [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
+  .existOpenAt anyShow ["T"] "x" .shr (.loc "d") (blk [
+    .drop (.loc "x"),
+    .release "x"]),
+  .ret (.nat 0) []])]
+
+/-- An exclusive destructure of a place already held by `&`. -/
+def exclusiveWhileShared : Program := base [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
+  .hold "h" .shr (.loc "d"),
+  .existOpenAt anyShow ["T"] "x" .mut (.loc "d") (blk [.release "x"]),
+  .release "h",
+  .ret (.nat 0) []])]
+
+/-- A destructure of a place by value is written `existOpen`. -/
+def placeByValue : Program := base [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
+  .existOpenAt anyShow ["T"] "x" .val (.loc "d") (blk [.release "x"]),
+  .ret (.nat 0) []])]
+
 /-- (name, rule, program, expected result or the part of the rejection) -/
 def cases : List (String × String × Program × Bool × String) := [
   ("a trait value is built, taken apart, and its bound's method called", "gen.any.destructure", openAndShow, true, "42"),
@@ -252,7 +310,13 @@ def cases : List (String × String × Program × Bool × String) := [
   ("a trait value with a possibly linear hidden type is not dropped", "gen.any.class", linearValueDropped, false, "Discard evidence"),
   ("a trait value type whose bound is not a trait", "gen.any.type", unboundTrait, false, "Missing"),
   ("a function address at a closed type inside a destructure", "gen.any.fn-address", addressClosed, true, "5"),
-  ("a function address at a destructured type", "gen.any.fn-address", addressHidden, false, "gen.any.fn-address")]
+  ("a function address at a destructured type", "gen.any.fn-address", addressHidden, false, "gen.any.fn-address"),
+  ("a trait value is taken apart by & and used again", "gen.any.destructure", sharedOpen, true, "22"),
+  ("a trait value is taken apart by &mut and used again", "gen.any.destructure", exclusiveOpen, true, "40"),
+  ("a hold of the content outlives its destructure", "gen.any.scope", holdEscapes, false, "gen.any.scope"),
+  ("the content held by & is dropped", "gen.any.destructure", writeThroughShared, false, "through a shared borrow"),
+  ("a destructure by &mut of a place held by &", "gen.any.destructure", exclusiveWhileShared, false, "held"),
+  ("a destructure of a place by value", "gen.any.destructure", placeByValue, false, "by & or &mut")]
 
 def tests : List Test := cases.map fun (name, rule, prog, accept, detail) =>
   {name, rule, accept, prog, run := if accept then some (.returned detail) else none}

@@ -173,6 +173,15 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             }
         }
         Stmt::Loop(_, b) => statement(b, out),
+        Stmt::ExistOpen(t, _, _, o, b) => {
+            types(t, out);
+            operand(o, out);
+            statement(b, out);
+        }
+        Stmt::ExistOpenAt(t, _, _, _, _, b) => {
+            types(t, out);
+            statement(b, out);
+        }
         Stmt::HoldCallInstance(_, call, args, _, _) => {
             target(call, out);
             for arg in args {

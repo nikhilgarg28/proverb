@@ -275,9 +275,16 @@ pub enum IStmt {
         content: TyId,
         names: Run,
         x: Name,
-        src: IOperand,
+        src: IExistSource,
         body: StmtId,
     },
+}
+
+/// What a prepared destructure takes apart.
+#[derive(Debug, Clone, Copy)]
+pub enum IExistSource {
+    Value(IOperand),
+    Held(Mode, IPlace),
 }
 
 /// What lowering a body writes to.
@@ -714,7 +721,10 @@ impl<'p> Lower<'_, 'p> {
                 x: self.name(x),
                 binds: self.names(binds),
             },
-            Stmt::EnterInstance(..) | Stmt::HoldCallInstance(..) | Stmt::ExistOpen(..) => {
+            Stmt::EnterInstance(..)
+            | Stmt::HoldCallInstance(..)
+            | Stmt::ExistOpen(..)
+            | Stmt::ExistOpenAt(..) => {
                 IStmt::UnpreparedInstance
             }
             Stmt::ExistOpened(t, c, abstracts, x, src, body) => {
@@ -723,7 +733,12 @@ impl<'p> Lower<'_, 'p> {
                 let content = self.store.lower_ty(c, &mut |s| scope.resolve(names, s));
                 let abstracts = self.names(abstracts);
                 let x = self.name(x);
-                let src = self.operand(src);
+                let src = match src {
+                    crate::syntax::ExistSource::Value(o) => IExistSource::Value(self.operand(o)),
+                    crate::syntax::ExistSource::Held(m, p) => {
+                        IExistSource::Held(*m, self.place(p))
+                    }
+                };
                 IStmt::ExistOpened {
                     exist,
                     content,

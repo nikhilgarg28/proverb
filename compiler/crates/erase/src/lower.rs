@@ -1025,6 +1025,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             c::Stmt::EnterInstance(..)
             | c::Stmt::HoldCallInstance(..)
             | c::Stmt::ExistOpen(..)
+            | c::Stmt::ExistOpenAt(..)
             | c::Stmt::ExistOpened(..) => {
                 return Err(Error::new("a generic scope entry was not prepared"));
             }

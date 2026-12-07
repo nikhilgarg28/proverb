@@ -425,6 +425,10 @@ pub fn open_parts(stmt: &Stmt) -> Option<(Stmt, &Stmt)> {
             Stmt::ExistOpen(t.clone(), names.clone(), x.clone(), src.clone(), empty()),
             body,
         )),
+        Stmt::ExistOpenAt(t, names, x, m, p, body) => Some((
+            Stmt::ExistOpenAt(t.clone(), names.clone(), x.clone(), *m, p.clone(), empty()),
+            body,
+        )),
         Stmt::ExistOpened(t, c, names, x, src, body) => Some((
             Stmt::ExistOpened(t.clone(), c.clone(), names.clone(), x.clone(), src.clone(), empty()),
             body,
@@ -436,7 +440,7 @@ pub fn open_parts(stmt: &Stmt) -> Option<(Stmt, &Stmt)> {
 /// A destructure's header with this body put back.
 pub fn open_with(header: &Stmt, body: Stmt) -> Stmt {
     let mut out = header.clone();
-    if let Stmt::ExistOpen(.., b) | Stmt::ExistOpened(.., b) = &mut out {
+    if let Stmt::ExistOpen(.., b) | Stmt::ExistOpenAt(.., b) | Stmt::ExistOpened(.., b) = &mut out {
         **b = body;
     }
     out
@@ -451,6 +455,7 @@ fn nested(stmt: &Stmt) -> bool {
             | Stmt::CasePlace(..)
             | Stmt::Loop(..)
             | Stmt::ExistOpen(..)
+            | Stmt::ExistOpenAt(..)
             | Stmt::ExistOpened(..)
     )
 }

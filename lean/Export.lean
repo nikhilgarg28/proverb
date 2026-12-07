@@ -180,6 +180,8 @@ partial def stmt : Stmt → String
   | .enterInstance v enter exit x binds =>
       con "EnterInstance" [jstr v, target enter, target exit, jstr x, strs binds]
   | .existOpen t names x src body => con "ExistOpen" [ty t, strs names, jstr x, operand src, stmt body]
+  | .existOpenAt t names x m p body =>
+    con "ExistOpenAt" [ty t, strs names, jstr x, mode m, place p, stmt body]
 /-- A chain of `seq` as a list. -/
 partial def flat : Stmt → List String
   | .seq a b => flat a ++ flat b

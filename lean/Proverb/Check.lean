@@ -1196,6 +1196,53 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       for (_, st) in a2.breaks ++ a2.conts do inScope st
       if let some st := out then inScope st
       pure (out, a2)
+  | .existOpenAt declared names x m p body, s, a => do
+      -- gen.any.destructure under `&` or `&mut`: `x` is a hold of the
+      -- content, by the alias rules (values.alias), released in `body`
+      if m == .val then err "a destructure of a place is by & or &mut" else
+      let declared := declared.substIdx (scopedLogical s)
+      Generics.wellFormed env.prog env.genericScope declared
+      let declared ← Generics.normalize env.prog env.genericScope declared
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+      let .exist bs bounds bodyTy := ty | err "a destructure needs a trait value"
+      if ty != declared then err "the destructured value does not have the declared trait value type"
+      if names.length != bs.length then err "a destructure names one type for each binder"
+      if !names.Nodup then err "a destructure introduces each name once"
+      for n in names do
+        if env.genericScope.parameters.any (·.name == n) then
+          err s!"{n} is already a type in scope; a destructure introduces new names"
+      if m == .mut && env.modeOf s p.root == some .shr then
+        err s!"a destructure by &mut of a place held by &" else
+      if m == .mut && p.isStatic then err "a static is never held by &mut" else
+      holdCheck s p (m == .shr)
+      let .whole _ ← readFC env.prog s p | err s!"a destructure of {repr p}, which is not whole"
+      let ren := (bs.map (·.name)).zip (names.map Ty.param)
+      let params := (bs.zip names).map fun (b, n) => {b with name := n}
+      let bounds := bounds.map fun (t, r, ts) =>
+        (t, Generics.subst ren [] r, ts.map (Generics.subst ren []))
+      let inner := env.genericScope.enterExist params bounds
+      let xTy ← Generics.normalize env.prog inner (Generics.subst ren [] bodyTy)
+      -- gen.any.model: the content is a term of which nothing is known
+      let (v, a1) := freshT a
+      let s1 ← declareLocal s x xTy (.flat (.whole v))
+      -- a payload hold: at the release of an exclusive one the trait value
+      -- is a new term, so facts about its earlier content say nothing of it
+      let captured ← captureIndices s [(p, m)]
+      let hold : Hold := { name := x, mode := m, keeps := [(p, m)], indices := captured, payload := some ("$content", 0) }
+      let s2 := { s1 with holds := s1.holds ++ [hold] }
+      let (out, a2) ← checkStmt {env with genericScope := inner, hidden := env.hidden ++ names}
+        heads body s2 a1
+      let mentions (t : Ty) := (Generics.typeVariables t).any names.contains
+      let inScope (st : Sym) : Chk Unit := do
+        for (y, t, _) in st.G do
+          if mentions t then
+            err s!"{y}: its type mentions a type introduced by the destructure, whose scope has ended (gen.any.scope)"
+        for (k, t) in st.L do
+          if mentions t then
+            err s!"{k}: its type mentions a type introduced by the destructure, whose scope has ended (gen.any.scope)"
+      for (_, st) in a2.breaks ++ a2.conts do inScope st
+      if let some st := out then inScope st
+      pure (out, a2)
   | .var x t, s, a => do
       Generics.checkTargetWidth t
       if !env.prog.genericFns.isEmpty || !env.prog.genericStructs.isEmpty ||

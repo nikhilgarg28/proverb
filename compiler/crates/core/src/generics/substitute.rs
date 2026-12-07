@@ -263,12 +263,29 @@ impl Substitution {
                     Box::new(inner.statement(body)),
                 )
             }
+            Stmt::ExistOpenAt(t, names, x, m, p, body) => {
+                let mut inner = self.clone();
+                inner.types.retain(|n, _| !names.contains(n));
+                Stmt::ExistOpenAt(
+                    self.ty(t),
+                    names.clone(),
+                    x.clone(),
+                    *m,
+                    p.clone(),
+                    Box::new(inner.statement(body)),
+                )
+            }
             Stmt::ExistOpened(t, c, names, x, o, body) => Stmt::ExistOpened(
                 self.ty(t),
                 self.ty(c),
                 names.clone(),
                 x.clone(),
-                self.operand(o),
+                match o {
+                    crate::syntax::ExistSource::Value(o) => {
+                        crate::syntax::ExistSource::Value(self.operand(o))
+                    }
+                    held => held.clone(),
+                },
                 Box::new(self.statement(body)),
             ),
             _ => s.clone(),
