@@ -1147,6 +1147,45 @@ fn an_unnamed_token_contract_output_can_satisfy_the_callers_gives() {
 }
 
 #[test]
+fn a_token_contract_can_find_implicit_inputs_by_exact_type() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-contract-implicit.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let mut consumed = source.replace(
+        "    let data = forward<Piece, key>(42);",
+        "    let discarded = spend<key>(0);\n    let data = forward<Piece, key>(42);",
+    );
+    assert_ne!(consumed, source);
+    consumed.push_str("\nfn spend<k: Loc<Piece>>(value: u32) -> u32 needs(Token<Piece>(k, Piece::empty())) { value }\n");
+    let borrowed = source.replace("needs(Token<R>", "needs(&Token<R>");
+    for changed in [consumed, borrowed] {
+        assert_ne!(changed, source);
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(
+            diagnostics.contains("no live token matches this call's required permission"),
+            "{diagnostics}"
+        );
+    }
+
+    let ambiguous = source.replace(
+        "    needs(Token<R>(k, R::empty()))",
+        "    needs(first: Token<R>(k, R::empty()), second: Token<R>(k, R::empty()))",
+    );
+    assert_ne!(ambiguous, source);
+    let (_, diagnostics) = elaborate(&ambiguous);
+    assert!(
+        diagnostics.contains("more than one live token matches this call's required permission"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

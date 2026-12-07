@@ -120,6 +120,27 @@ pub(super) fn lower(
             records.insert(p.binding, p.layout.clone());
         }
     }
+    let mut tokens = entry.map(|entry| entry.tokens.clone()).unwrap_or_default();
+    if entry.is_some_and(|entry| entry.contract_gives != 0)
+        || has_implicit_token_call(cx, calls, tree, sites)
+    {
+        tokens.live = Some(
+            entry
+                .and_then(|entry| entry.declaration.definition.token_contract.as_ref())
+                .into_iter()
+                .flat_map(|contract| &contract.needs)
+                .map(|p| {
+                    (
+                        p.name.clone(),
+                        ScopedToken {
+                            mode: p.mode,
+                            scope: None,
+                        },
+                    )
+                })
+                .collect(),
+        );
+    }
     let mut lowering = Body {
         cx,
         calls,
@@ -129,22 +150,7 @@ pub(super) fn lower(
             .map(|site| (site.marker.as_str(), site))
             .collect(),
         lexical: vec![],
-        tokens: entry.map(|entry| entry.tokens.clone()).unwrap_or_default(),
-        live_owned: entry
-            .filter(|entry| entry.contract_gives != 0)
-            .map(|entry| {
-                entry
-                    .declaration
-                    .definition
-                    .token_contract
-                    .as_ref()
-                    .unwrap()
-                    .needs
-                    .iter()
-                    .filter(|p| p.mode == Mode::Val)
-                    .map(|p| (p.name.clone(), None))
-                    .collect()
-            }),
+        tokens,
         loops: Vec::new(),
         records,
         field_loans: BTreeMap::new(),
@@ -171,6 +177,28 @@ pub(super) fn lower(
     Ok(prefix)
 }
 
+fn has_implicit_token_call(
+    cx: &Context<'_>,
+    calls: &Calls<'_>,
+    tree: &Tree,
+    sites: &[ResourceSite],
+) -> bool {
+    let Some(body) = cx.checked.bodies[cx.function_id().0 as usize].as_ref() else {
+        return false;
+    };
+    sites.iter().any(|site| {
+        let node = tree.node(site.source);
+        let call = match node.kind() {
+            K::CallExpr => Some(node),
+            K::ExprStmt | K::LetStmt => node.child(K::CallExpr),
+            _ => None,
+        };
+        call.and_then(|call| body.calls.get(&call.index()))
+            .and_then(|target| calls.headers.get(&target.function.0))
+            .is_some_and(|header| !header.explicit_needs.is_empty())
+    })
+}
+
 struct Body<'a, 'source> {
     cx: &'a mut Context<'source>,
     calls: &'a Calls<'a>,
@@ -178,7 +206,6 @@ struct Body<'a, 'source> {
     sites: BTreeMap<&'a str, &'a ResourceSite>,
     lexical: Vec<(u32, usize, usize)>,
     tokens: Bindings,
-    live_owned: Option<OwnedTokens>,
     loops: Vec<OwnedLoop>,
     records: record::Records,
     field_loans: BTreeMap<u32, String>,
@@ -188,27 +215,10 @@ struct Body<'a, 'source> {
     used_captures: BTreeSet<String>,
 }
 
-type OwnedTokens = BTreeMap<String, Option<u32>>;
-
 struct OwnedLoop {
     label: String,
-    entry: OwnedTokens,
-    exits: Option<OwnedTokens>,
-}
-
-fn exact_index(cx: &mut Context<'_>, at: Node<'_>, actual: &Term, expected: &Term) -> bool {
-    if actual == expected {
-        return true;
-    }
-    let Ok(domain) = cx.infer(actual.clone(), at) else {
-        return false;
-    };
-    let witness = apps(cu("Eq.refl", vec![1]), [domain.clone(), actual.clone()]);
-    let target = apps(
-        cu("Eq", vec![1]),
-        [domain, actual.clone(), expected.clone()],
-    );
-    cx.check(witness, target)
+    entry: LiveTokens,
+    exits: Option<LiveTokens>,
 }
 
 fn discard_unused_captures(body: &mut Stmt, used: &BTreeSet<String>) {
@@ -356,8 +366,12 @@ impl Body<'_, '_> {
         use proverb_core::TokenRecordStep;
 
         let scope = self.lexical.last().map(|(scope, _, _)| *scope);
-        let Some(live) = &mut self.live_owned else {
+        let Some(live) = &mut self.tokens.live else {
             return;
+        };
+        let owned = ScopedToken {
+            mode: Mode::Val,
+            scope,
         };
         let step = match stmt {
             Stmt::Block(steps) => {
@@ -372,23 +386,35 @@ impl Body<'_, '_> {
         let (call, arguments, results) = match step {
             TokenStep::Create(_, _, _, _, result)
             | TokenStep::Record(TokenRecordStep::Take(_, _, result)) => {
-                live.insert(result.clone(), scope);
+                live.insert(result.clone(), owned);
                 return;
             }
-            TokenStep::Record(TokenRecordStep::Put(_, _, input)) => {
+            TokenStep::Record(TokenRecordStep::Borrow(_, _, result)) => {
+                live.insert(
+                    result.clone(),
+                    ScopedToken {
+                        mode: Mode::Shr,
+                        scope,
+                    },
+                );
+                return;
+            }
+            TokenStep::Record(
+                TokenRecordStep::Put(_, _, input) | TokenRecordStep::Release(input),
+            ) => {
                 live.remove(input);
                 return;
             }
             TokenStep::Transfer(input, _, result) | TokenStep::Update(input, _, _, result) => {
                 if live.remove(input).is_some() {
-                    live.insert(result.clone(), scope);
+                    live.insert(result.clone(), owned);
                 }
                 return;
             }
             TokenStep::Split(input, _, _, first, second) => {
                 if live.remove(input).is_some() {
-                    live.insert(first.clone(), scope);
-                    live.insert(second.clone(), scope);
+                    live.insert(first.clone(), owned);
+                    live.insert(second.clone(), owned);
                 }
                 return;
             }
@@ -396,7 +422,7 @@ impl Body<'_, '_> {
                 let first = live.remove(first);
                 let second = live.remove(second);
                 if first.is_some() && second.is_some() {
-                    live.insert(result.clone(), scope);
+                    live.insert(result.clone(), owned);
                 }
                 return;
             }
@@ -425,7 +451,7 @@ impl Body<'_, '_> {
                 .flatten()
         }) {
             for name in results.iter().rev().take(contract.gives.len()) {
-                live.insert(name.clone(), scope);
+                live.insert(name.clone(), owned);
             }
         }
     }
@@ -436,7 +462,7 @@ impl Body<'_, '_> {
         logical: &[Term],
         names: &mut Vec<String>,
     ) -> Result<()> {
-        let (Some(entry), Some(live)) = (self.entry, &self.live_owned) else {
+        let (Some(entry), Some(live)) = (self.entry, &self.tokens.live) else {
             return Ok(());
         };
         let contract = entry
@@ -455,17 +481,12 @@ impl Body<'_, '_> {
         for expected in &contract.gives[contract.gives.len() - entry.contract_gives..] {
             let expected = record::instantiate_token_type(self.cx, at, expected, &images)?;
             let mut found = None;
-            for token in self.tokens.tokens.values().chain(&self.tokens.unnamed) {
-                if !live.contains_key(&token.name)
-                    || names.contains(&token.name)
-                    || token.ty.is_none()
-                {
-                    continue;
-                }
-                let actual = token.type_at(depth);
-                if actual.carrier == expected.carrier
-                    && exact_index(self.cx, at, &actual.location, &expected.location)
-                    && exact_index(self.cx, at, &actual.contribution, &expected.contribution)
+            for token in self.tokens.all() {
+                if live
+                    .get(&token.name)
+                    .is_some_and(|binding| binding.mode == Mode::Val)
+                    && !names.contains(&token.name)
+                    && token.matches(self.cx, at, &expected)
                 {
                     if found.is_some_and(|previous| previous != &token.name) {
                         return Err(Box::new(Diagnostic::new(
@@ -575,13 +596,13 @@ impl Body<'_, '_> {
     }
 
     fn visit(&mut self, stmt: &mut Stmt) -> Result<bool> {
-        if self.sites.is_empty() && self.live_owned.is_none() {
+        if self.sites.is_empty() && self.tokens.live.is_none() {
             return Ok(true);
         }
         match stmt {
             Stmt::Block(statements) => {
                 for stmt in statements {
-                    if !self.visit(stmt)? && self.live_owned.is_some() {
+                    if !self.visit(stmt)? && self.tokens.live.is_some() {
                         return Ok(false);
                     }
                 }
@@ -672,7 +693,7 @@ impl Body<'_, '_> {
                             tokens,
                         )));
                     }
-                } else if self.live_owned.is_some() {
+                } else if self.entry.is_some_and(|entry| entry.contract_gives != 0) {
                     let signature = &self.cx.checked.sigs.fns[self.cx.function_id().0 as usize];
                     self.append_contract_outputs(self.tree.node(signature.node), &[], names)?;
                 }
@@ -758,6 +779,7 @@ impl Body<'_, '_> {
                             }
                             self.tokens.insert(binding, token);
                             *stmt = start.unwrap_or(Stmt::Skip);
+                            self.track_live_tokens(stmt);
                             return Ok(true);
                         }
                         Some(RuntimeTokenSite::ReleaseTokenFieldAlias(binding)) => {
@@ -766,6 +788,7 @@ impl Body<'_, '_> {
                                 .get(&binding)
                                 .cloned()
                                 .map_or(Stmt::Skip, record::release_field_alias);
+                            self.track_live_tokens(stmt);
                             return Ok(true);
                         }
                         _ => {}
@@ -893,15 +916,15 @@ impl Body<'_, '_> {
             }
         }
         if let Some(joined) = joined {
-            self.live_owned = Some(joined);
+            self.tokens.live = Some(joined);
             Ok(true)
         } else {
-            Ok(self.live_owned.is_none())
+            Ok(self.tokens.live.is_none())
         }
     }
 
     fn visit_loop(&mut self, label: &str, body: &mut Stmt) -> Result<bool> {
-        let Some(entry) = &self.live_owned else {
+        let Some(entry) = &self.tokens.live else {
             self.branch(body)?;
             return Ok(true);
         };
@@ -916,7 +939,7 @@ impl Body<'_, '_> {
             return Err(self.loop_ownership_error(true));
         }
         if let Some(exits) = frame.exits {
-            self.live_owned = Some(exits);
+            self.tokens.live = Some(exits);
             Ok(true)
         } else {
             Ok(false)
@@ -924,7 +947,7 @@ impl Body<'_, '_> {
     }
 
     fn loop_edge(&mut self, label: &str, backedge: bool) -> Result<()> {
-        let Some(live) = &self.live_owned else {
+        let Some(live) = &self.tokens.live else {
             return Ok(());
         };
         let frame = self
@@ -967,16 +990,16 @@ impl Body<'_, '_> {
             proverb_types::codes::MISMATCH,
             message,
             self.function().span(),
-            "returning the permission requires consistent ownership across loop paths",
+            "the token must be available on every path that reaches the same point",
         ))
     }
 
-    fn branch(&mut self, body: &mut Stmt) -> Result<Option<OwnedTokens>> {
+    fn branch(&mut self, body: &mut Stmt) -> Result<Option<LiveTokens>> {
         let depth = self.cx.parameters.len();
         let values = self.cx.local_values.len();
         let lexical = self.lexical.clone();
         let facts = self.cx.visible_facts.clone();
-        let live = self.live_owned.clone();
+        let live = self.tokens.live.clone();
         let nested = self.tokens.branch.is_some();
         let unnamed = self.tokens.unnamed.len();
         let changes = self.tokens.branch.get_or_insert_with(Vec::new).len();
@@ -997,8 +1020,8 @@ impl Body<'_, '_> {
         if !nested {
             self.tokens.branch = None;
         }
-        let after = std::mem::replace(&mut self.live_owned, live);
-        match (after, &self.live_owned) {
+        let after = std::mem::replace(&mut self.tokens.live, live);
+        match (after, &self.tokens.live) {
             (Some(mut after), Some(before)) if reaches_join => {
                 after.retain(|token, _| before.contains_key(token));
                 Ok(Some(after))
@@ -1015,9 +1038,9 @@ impl Body<'_, '_> {
             .take_while(|((actual, _, _), expected)| actual == *expected)
             .count();
         if shared < self.lexical.len()
-            && let Some(live) = &mut self.live_owned
+            && let Some(live) = &mut self.tokens.live
         {
-            live.retain(|_, scope| scope.is_none_or(|scope| scopes.contains(&scope)));
+            live.retain(|_, binding| binding.scope.is_none_or(|scope| scopes.contains(&scope)));
         }
         let depth = self.cx.parameters.len();
         if let Some(&(_, entry, values)) = self.lexical.get(shared) {

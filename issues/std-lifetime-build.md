@@ -1653,3 +1653,35 @@ Lean. C, Cranelift and LLVM dev and release builds return 42 on the
 Four matched elaboration workloads changed by +0.002% to +0.019%
 in instructions against `aa758a31`. The new source uses 1.31 billion
 instructions. The base rejects it. Omitted input selection remains open.
+
+### 2026-12-07, implicit primitive token contract inputs
+
+Runtime bodies can now discharge omitted primitive token requirements
+through exact type lookup. Elaboration instantiates the callee's checked
+carrier, location and contribution from the written arguments before
+searching current bindings. It also checks that by-value entries receive
+owned tokens and that a single call cannot consume a token borrowed by
+another argument. Scope lookup admits one matching live token under the
+current specification. The later RFC 0003 candidate policy belongs to
+its separate build stream.
+
+The source regression selects an owned token despite a different live
+location, forwards the returned permission without naming it, borrows it
+repeatedly and passes it on. It rejects after consuming the matching
+token, when only shared access exists for an owned entry and when two
+live tokens match. The Lean fixtures check shared use of a returned
+token and reject sharing the consumed argument. Removing Lean's call
+consumption admits the negative fixture.
+
+The four token-contract source regressions and eight Rust Core fixture
+tests passed. Lean passed 1,270 fixed cases, 20,000 random programs and
+the generated suites. The Core comparison found zero disagreements.
+Both widths check from source and return 42 in Lean's independent
+execution of the emitted Core. C, Cranelift and LLVM return 42 in dev
+and release on the 64-bit host. Implicit lookup within erased resource
+helper bodies is still open.
+
+Five matched elaboration workloads changed by -0.026% to +0.012%
+in instructions against `2a91152a`. The newly supported fixture
+uses 1.65 billion elaboration instructions. The base reports one
+diagnostic before elaborating that path.

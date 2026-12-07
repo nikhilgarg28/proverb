@@ -600,6 +600,21 @@ fn token_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<TokenType> {
     })
 }
 
+fn exact_index(cx: &mut Context<'_>, at: Node<'_>, actual: &Term, expected: &Term) -> bool {
+    if actual == expected {
+        return true;
+    }
+    let Ok(domain) = cx.infer(actual.clone(), at) else {
+        return false;
+    };
+    let witness = apps(cu("Eq.refl", vec![1]), [domain.clone(), actual.clone()]);
+    let target = apps(
+        cu("Eq", vec![1]),
+        [domain, actual.clone(), expected.clone()],
+    );
+    cx.check(witness, target)
+}
+
 // Elaboration carries types to build dependent source results. Core checks
 // whether the corresponding names are live, owned, borrowed or distinct.
 #[derive(Clone)]
@@ -619,7 +634,28 @@ impl BoundToken {
             contribution: traits::shifted(&ty.contribution, shift, 0),
         }
     }
+
+    fn matches(&self, cx: &mut Context<'_>, at: Node<'_>, expected: &TokenType) -> bool {
+        if self
+            .ty
+            .as_ref()
+            .is_none_or(|ty| ty.carrier != expected.carrier)
+        {
+            return false;
+        }
+        let actual = self.type_at(cx.parameters.len());
+        exact_index(cx, at, &actual.location, &expected.location)
+            && exact_index(cx, at, &actual.contribution, &expected.contribution)
+    }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ScopedToken {
+    mode: Mode,
+    scope: Option<u32>,
+}
+
+type LiveTokens = BTreeMap<String, ScopedToken>;
 
 #[derive(Clone, Default)]
 struct Bindings {
@@ -627,6 +663,7 @@ struct Bindings {
     unnamed: Vec<BoundToken>,
     field_arguments: BTreeMap<u32, BoundToken>,
     branch: Option<Vec<(u32, Option<BoundToken>)>>,
+    live: Option<LiveTokens>,
 }
 
 impl Bindings {
@@ -643,6 +680,10 @@ impl Bindings {
         if let Some(changes) = &mut self.branch {
             changes.push((binding, previous));
         }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &BoundToken> {
+        self.tokens.values().chain(&self.unnamed)
     }
 }
 
@@ -840,6 +881,59 @@ struct ProofInputs<'a> {
     captures: &'a BTreeMap<usize, String>,
 }
 
+fn select_token_input(
+    cx: &mut Context<'_>,
+    call: Node<'_>,
+    bound: &Bindings,
+    supplied: &[LArg],
+    expected: &TokenType,
+    mode: Mode,
+) -> Result<LArg> {
+    let Some(live) = &bound.live else {
+        return Err(unsupported(
+            call,
+            "implicit token lookup in an erased resource helper",
+        ));
+    };
+    let mut selected = None;
+    for token in bound.all() {
+        let Some(binding) = live.get(&token.name) else {
+            continue;
+        };
+        if mode == Mode::Val && binding.mode != Mode::Val
+            || supplied.iter().any(|argument| match argument {
+                LArg::Own(name) | LArg::Mut(name) => *name == token.name,
+                LArg::Shr(name) => mode == Mode::Val && *name == token.name,
+            })
+            || !token.matches(cx, call, expected)
+        {
+            continue;
+        }
+        if selected.is_some_and(|previous| previous != &token.name) {
+            return Err(Box::new(Diagnostic::new(
+                codes::PERMISSION_NOT_IN_SCOPE,
+                "more than one live token matches this call's required permission",
+                call.span(),
+                "pass the intended token explicitly after `#`",
+            )));
+        }
+        selected = Some(&token.name);
+    }
+    let Some(name) = selected else {
+        return Err(Box::new(Diagnostic::new(
+            codes::PERMISSION_NOT_IN_SCOPE,
+            "no live token matches this call's required permission",
+            call.span(),
+            "this call needs a token with the declared type and borrow mode",
+        )));
+    };
+    Ok(if mode == Mode::Val {
+        LArg::Own(name.clone())
+    } else {
+        LArg::Shr(name.clone())
+    })
+}
+
 fn call(
     calls: &Calls<'_>,
     cx: &mut Context<'_>,
@@ -901,7 +995,8 @@ fn call(
         ));
     }
     let declared_needs = &header.explicit_needs;
-    if explicit.len() != declared_needs.len() {
+    let implicit = expression.kind() != K::WithPerms && !declared_needs.is_empty();
+    if !implicit && explicit.len() != declared_needs.len() {
         return Err(Box::new(
             Diagnostic::new(
                 codes::PERMISSION_NOT_IN_SCOPE,
@@ -1020,6 +1115,7 @@ fn call(
             }
         }
     }
+    let contract_start = tokens.len();
     for (value, &mode) in explicit.into_iter().zip(declared_needs) {
         tokens.push(supply(cx, value, mode)?);
     }
@@ -1063,6 +1159,22 @@ fn call(
                 .map_err(|_| cx.mismatch(value))?;
                 logical.push(prove_index_equality(cx, value, &equality)?);
             }
+        }
+    }
+    if implicit {
+        let expected = proverb_core::token_call_needs(
+            calls.program,
+            &calls.scope,
+            declaration,
+            &ordinary,
+            &logical,
+            cx.parameters.len() - calls.witness_depth,
+            contract_start..contract_start + declared_needs.len(),
+        )
+        .map_err(|_| cx.mismatch(call))?;
+        for (offset, (ty, &mode)) in expected.iter().zip(declared_needs).enumerate() {
+            let token = select_token_input(cx, call, bound, &tokens, ty, mode)?;
+            tokens.insert(contract_start + offset, token);
         }
     }
     let bind_tokens = header.contract_gives != 0
@@ -1463,15 +1575,15 @@ fn header(
                 return Err(unsupported(path, "a mutable borrow of a primitive token"));
             }
             let ty = token_type(cx, path)?;
+            let token = BoundToken {
+                name: name.clone(),
+                ty: Some(ty.clone()),
+                depth: cx.parameters.len(),
+            };
             if let Some(binding) = binding {
-                bound.insert(
-                    binding,
-                    BoundToken {
-                        name: name.clone(),
-                        ty: Some(ty.clone()),
-                        depth: cx.parameters.len(),
-                    },
-                );
+                bound.insert(binding, token);
+            } else {
+                bound.unnamed.push(token);
             }
             Ok(TokenParam { name, mode, ty })
         })
