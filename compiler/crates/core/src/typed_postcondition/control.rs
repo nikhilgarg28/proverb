@@ -34,6 +34,7 @@ pub enum Origin {
     CallResult(String),
     EntryRequirement,
     CallGuarantee,
+    ResourceProof(String),
     ComparisonResult(String),
     ComparisonFacts,
     BranchGuard(bool),
@@ -646,6 +647,7 @@ impl SourceContext {
         let category = match binder.origin {
             Origin::EntryRequirement => Some("requirement"),
             Origin::CallGuarantee => Some("call"),
+            Origin::ResourceProof(_) => Some("resource"),
             Origin::ComparisonFacts => Some("comparison"),
             Origin::BranchGuard(_) => Some("guard"),
             Origin::EnumGuard(_) => Some("enumGuard"),

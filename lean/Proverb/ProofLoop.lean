@@ -411,6 +411,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     (frames : List Frame) : List Stmt → Except String Term
   | [] => throw "proof loop: a path does not return or jump"
   | .seq a b :: rest => body program context state inputs post frames (a::b::rest)
+  | .tokenStep (.validateProof ..) :: _ => throw "exported resource proofs in loop certificates are not represented"
   | .skip :: rest | .tokenStep _ :: rest => body program context state inputs post frames rest
   | .var name ty :: rest => do
     discard <| model state.models ty program

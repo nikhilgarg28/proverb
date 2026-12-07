@@ -31,6 +31,7 @@ pub(super) fn lower(
     tree: &Tree,
     sites: &[ResourceSite],
     body: &mut Stmt,
+    exports: &BTreeSet<u32>,
 ) -> Result<()> {
     let mut lowering = Body {
         cx,
@@ -42,6 +43,7 @@ pub(super) fn lower(
             .collect(),
         lexical: vec![],
         tokens: Bindings::new(),
+        exports,
     };
     lowering.visit(body)?;
     if !lowering.sites.is_empty() {
@@ -57,6 +59,7 @@ struct Body<'a, 'source> {
     sites: BTreeMap<&'a str, &'a ResourceSite>,
     lexical: Vec<(u32, usize)>,
     tokens: Bindings,
+    exports: &'a BTreeSet<u32>,
 }
 
 impl Body<'_, '_> {
@@ -130,7 +133,31 @@ impl Body<'_, '_> {
                         self.tree.node(site.source),
                     );
                     self.cx.resource_snapshots.clear();
-                    let action = action?;
+                    let mut action = action?;
+                    if !self.exports.is_empty()
+                        && let Stmt::TokenStep(step) = &mut action
+                        && let TokenStep::Validate(token, name) = step.as_ref()
+                        && let Some((binding, domain)) = self.cx.parameters.last()
+                        && self.exports.contains(binding)
+                    {
+                        let depth = self.cx.parameters.len() - self.calls.witness_depth - 1;
+                        let node = self.tree.node(site.source);
+                        let domain = proverb_core::typed_postcondition::join::lower(domain, depth)
+                            .map_err(|_| {
+                                unsupported(
+                                    node,
+                                    "a validation proof that depends on a resource-local value",
+                                )
+                            })?;
+                        let predicate = self.cx.parameters[..self.calls.witness_depth]
+                            .iter()
+                            .rev()
+                            .fold(domain, |body, (_, ty)| lam(ty.clone(), body));
+                        self.cx
+                            .resource_proof_sources
+                            .insert(name.clone(), *binding);
+                        **step = TokenStep::ValidateProof(token.clone(), name.clone(), predicate);
+                    }
                     *stmt = if steps.is_empty() {
                         action
                     } else {

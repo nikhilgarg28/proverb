@@ -78,6 +78,13 @@ private def shift (n : Nat) (t : LTerm) : LTerm :=
   go 0 t
 private def shiftModels (n : Nat) (models : Models) : Models :=
   models.map fun (x,t) => (x,shift n t)
+
+def resourcePremise (context : Generics.Scope) (models : Models)
+    (evidence : LogicalWitness.Evidence) (predicate : LTerm) : Except String LTerm := do
+  let arguments ← context.parameters.mapM fun param => do
+    let some model := models.lookup param.name | throw "resource proof is missing a generic model"
+    pure model
+  return (arguments ++ evidence.map Prod.snd).foldl ProofKernel.Term.app predicate
 private def applyModels (p : Program) (models : Models) (arguments : List Ty) (term : LTerm) : Except String LTerm := do
   return (← arguments.mapM (modelType p models)).foldl ProofKernel.Term.app term
 abbrev Evidence := List (TraitApplication × LTerm)
@@ -379,6 +386,12 @@ statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (holds : HoldModels) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   let edit := code.head?.bind (RecordEdit.extractionState edit)
+  if let .tokenStep (.validateProof _ _ predicate) :: rest := code then
+    let premise ← resourcePremise context models evidence predicate
+    let goal ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence)
+      types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) rest
+      (edit.map (RecordEdit.OpenRecord.underBinders 1))
+    return .pi premise goal
   if let stmt :: rest := code then
     unless stmt matches .seq .. do
       if let some action := RecordEdit.transition p models types edit stmt (fun o => operandType types o p models) (fun o => value locals o p models types) then
@@ -693,6 +706,7 @@ inductive BinderOrigin where
   | entryRequirement
   | entryRanges
   | callGuarantee (site : StatementPath)
+  | resourceProof (site : StatementPath) (name : String)
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
   | branchGuard (site : StatementPath) (value : Bool)
@@ -812,6 +826,11 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
     let before := Plan.point {path,phase := .before} s
     let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
       return .point {path,phase := .after} state (← planBody finalNames control p context state condition rest nextEdit)
+    if let .tokenStep (.validateProof _ name predicate) := code then
+      let premise ← resourcePremise context s.models s.evidence predicate
+      let binder : PlanBinder := ⟨.resourceProof path name, premise⟩
+      return before (.intro binder (← after (s.enter binder) (shift 1 post)
+        (edit.map (RecordEdit.OpenRecord.underBinders 1))))
     let read (o : Operand) := match o with
       | .copy (.loc x) | .move (.loc x) => s.capture x
       | _ => value s.symbols o p s.models s.types

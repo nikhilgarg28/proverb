@@ -24,6 +24,7 @@ use crate::intern::{
 };
 use crate::ir::{
     IArg, IArm, ICaseInput, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part,
+    ResourceChecks,
 };
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TY_BOOL, TY_U32, TY_UNIT, TermId, TyId, TyNode, find};
@@ -3516,7 +3517,7 @@ impl<'a, 'p> Cx<'a, 'p> {
 impl<'p> Worker<'p> {
     /// A function definition.
     pub fn check_fn(&mut self, d: &Decls<'p>, f: &'p FnDecl, sig: &Sig) -> Chk<()> {
-        self.check_fn_with_context(d, f, sig, None, None, false)
+        self.check_fn_with_context(d, f, sig, None, None, ResourceChecks::Absent)
     }
     fn check_fn_with_context(
         &mut self,
@@ -3525,7 +3526,7 @@ impl<'p> Worker<'p> {
         sig: &Sig,
         source: Option<&'p crate::source_fact_scope::Code>,
         function_lookups: Option<&mut Vec<Name>>,
-        checked_token_steps: bool,
+        resource_checks: ResourceChecks,
     ) -> Chk<()> {
         if let Some(code) = source {
             if f.typed_postcondition.is_some() {
@@ -3687,7 +3688,7 @@ impl<'p> Worker<'p> {
             scope: &mut self.scope,
             store: &mut self.store,
             lists: &mut self.lists,
-            checked_token_steps,
+            resource_checks,
             unchecked_token_steps: false,
             typed_token_returns: f.token_contract.is_some(),
         };
@@ -3798,7 +3799,7 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
-    check_program_impl(prog, threads, &[], None)
+    check_program_impl(prog, threads, &[], None, false)
 }
 
 pub(crate) fn check_program_with_sources(
@@ -3807,7 +3808,7 @@ pub(crate) fn check_program_with_sources(
     sources: &[crate::source_fact_scope::ScopedFunction],
     memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
-    check_program_impl(prog, threads, sources, memo)
+    check_program_impl(prog, threads, sources, memo, false)
 }
 
 /// Revalidate declarations and check bodies whose receipts cannot be replayed.
@@ -3816,7 +3817,13 @@ pub fn check_program_with_memo(
     threads: usize,
     memo: &mut crate::check_memo::CheckMemo,
 ) -> Chk<()> {
-    check_program_impl(prog, threads, &[], Some(memo))
+    check_program_impl(prog, threads, &[], Some(memo), false)
+}
+
+/// Release checks the instantiated certificate with the premises retained
+/// by specialization from its already checked resource ledger.
+pub(super) fn check_specialized_with_resource_proofs(prog: &Program) -> Chk<()> {
+    check_program_impl(prog, 0, &[], None, true)
 }
 
 fn check_program_impl(
@@ -3824,6 +3831,7 @@ fn check_program_impl(
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
+    specialized_resource_proofs: bool,
 ) -> Chk<()> {
     crate::typed_postcondition::check_requirement_coverage(prog)?;
     let mut source_ids = std::collections::BTreeSet::new();
@@ -3870,11 +3878,18 @@ fn check_program_impl(
         }))
     .then(|| crate::proof_kernel::CheckedLogicEnv::new(prog.logical_definitions.clone()))
     .transpose()?;
-    let checked_token_steps = prog.generics.traits.iter().any(|t| t.resource);
+    let check_ledger = prog.generics.traits.iter().any(|t| t.resource);
+    let resource_checks = if check_ledger {
+        ResourceChecks::Ledger
+    } else if specialized_resource_proofs {
+        ResourceChecks::Specialized
+    } else {
+        ResourceChecks::Absent
+    };
     if let Some(environment) = &mut logic {
         crate::runtime_model::validate(environment, prog)?;
         crate::logical_witness::check(environment, prog)?;
-        if checked_token_steps {
+        if check_ledger {
             crate::token_steps::check(environment, prog)?;
         }
         for f in &prog.fns {
@@ -4007,7 +4022,7 @@ fn check_program_impl(
             &Default::default(),
             BodyChecks {
                 sources: &scoped,
-                checked_token_steps,
+                resource_checks,
             },
             memo,
         )
@@ -4035,7 +4050,7 @@ fn check_program_impl(
                 &prepared.shape_slots,
                 BodyChecks {
                     sources: &scoped,
-                    checked_token_steps,
+                    resource_checks,
                 },
                 memo.as_deref_mut(),
             )?;
@@ -4046,7 +4061,7 @@ fn check_program_impl(
 
 struct BodyChecks<'a> {
     sources: &'a std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
-    checked_token_steps: bool,
+    resource_checks: ResourceChecks,
 }
 
 fn check_prepared(
@@ -4057,7 +4072,7 @@ fn check_prepared(
     shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
     BodyChecks {
         sources,
-        checked_token_steps,
+        resource_checks,
     }: BodyChecks<'_>,
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
@@ -4084,7 +4099,7 @@ fn check_prepared(
             discard_types,
             shape_slots,
             sources,
-            checked_token_steps,
+            resource_checks != ResourceChecks::Absent,
         )
     });
     let pending = plan.as_ref().map(|plan| &plan.pending);
@@ -4132,7 +4147,7 @@ fn check_prepared(
                                 &d.fns[i],
                                 source,
                                 Some(&mut lookups),
-                                checked_token_steps,
+                                resource_checks,
                             )?;
                             lookups.sort_unstable_by_key(|n| n.index());
                             lookups.dedup();
@@ -4148,7 +4163,7 @@ fn check_prepared(
                                 &d.fns[i],
                                 source,
                                 None,
-                                checked_token_steps,
+                                resource_checks,
                             )
                         }
                     });

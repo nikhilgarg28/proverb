@@ -72,6 +72,14 @@ impl<'p> Checked<'p> {
         Self::after_check(source, core::check_program(source))
     }
 
+    /// The specialized artifact holds the checked, immutable input and owns
+    /// its rechecked output, including premises carried from the input ledger.
+    pub fn from_specialized(
+        source: &'p core::generics::specialize::Specialized<'_>,
+    ) -> Result<Self> {
+        Self::after_check(source.program(), Ok(()))
+    }
+
     pub fn with_memo(
         source: &'p core::Program,
         threads: usize,

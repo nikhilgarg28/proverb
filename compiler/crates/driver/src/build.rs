@@ -157,7 +157,14 @@ fn build(
     let runtime_source = specialized
         .as_ref()
         .map_or(&loaded.program, |p| p.program());
-    let checked = loaded.checked(runtime_source, options.threads, timings).map_err(|e| {
+    let check_result = match specialized.as_ref() {
+        Some(specialized) if specialized.retains_resource_proofs() => timings
+            .measure("erase-prepare-specialized", || {
+                proverb_erase::Checked::from_specialized(specialized)
+            }),
+        _ => loaded.checked(runtime_source, options.threads, timings),
+    };
+    let checked = check_result.map_err(|e| {
         if e.kind==proverb_erase::ErrorKind::Rejected {
             if let Some(failure) = loaded.report_index_obligation(&e.message, options.json)
                 .or_else(|| loaded.report_missing_scalar(&e.message, options.json)) {

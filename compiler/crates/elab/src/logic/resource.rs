@@ -13,6 +13,131 @@ use proverb_core::{
 use proverb_types::{FnSig, GenericKind, Kind, Std};
 pub(super) use runtime_body::mask_resource_markers;
 
+pub(super) fn requested_exports(
+    cx: &Context<'_>,
+    sites: &[ResourceSite],
+    proofs: Option<&crate::lower::ProofSites>,
+) -> BTreeSet<u32> {
+    use crate::lower::ProofEvent;
+    let Some(proofs) = proofs else {
+        return BTreeSet::new();
+    };
+    let file = cx.file;
+    let tree = &cx.resolved.world.file(file).parsed.tree;
+    let uses = &cx.resolved.files[file.0 as usize].uses;
+    let body = cx.checked.bodies[cx.function_id().0 as usize]
+        .as_ref()
+        .unwrap();
+    let candidates: BTreeSet<_> = sites
+        .iter()
+        .filter_map(|site| {
+            let statement = tree.node(site.source);
+            let pattern = statement.child(K::IdentPat)?;
+            let call = statement.child(K::CallExpr)?;
+            let target = body.calls.get(&call.index())?.function;
+            let signature = &cx.checked.sigs.fns[target.0 as usize];
+            if !matches!(
+                Primitive::of(cx.resolved, cx.checked, signature),
+                Some(Primitive::Validate)
+            ) {
+                return None;
+            }
+            pattern.child(K::Ident).map(|name| name.index())
+        })
+        .collect();
+    let mut exports = BTreeSet::new();
+    if candidates.is_empty() {
+        return exports;
+    }
+    for (_, event) in &proofs.events {
+        let node = match event {
+            ProofEvent::Statement(node) | ProofEvent::CaptureArgument(node) => *node,
+            ProofEvent::Export { value, .. } => *value,
+            _ => continue,
+        };
+        let end = tree.node(node).end_index();
+        let start = uses.partition_point(|usage| usage.at < node);
+        for usage in uses[start..].iter().take_while(|usage| usage.at < end) {
+            if let Def::Local(local) = usage.def
+                && candidates.contains(&local.decl)
+            {
+                exports.insert(local.decl);
+            }
+        }
+    }
+    exports
+}
+
+pub(super) fn lower_for_certificate<'source>(
+    mut cx: Context<'source>,
+    program: &Program,
+    scope: Scope,
+    sites: &[ResourceSite],
+    body: &mut Stmt,
+    exports: &BTreeSet<u32>,
+) -> (Context<'source>, Result<()>) {
+    let tree = &cx.resolved.world.file(cx.file).parsed.tree;
+    let signature = &cx.checked.sigs.fns[cx.function_id().0 as usize];
+    let checked_body = cx.checked.bodies[cx.function_id().0 as usize]
+        .as_ref()
+        .unwrap();
+    let helpers: BTreeSet<_> = checked_body
+        .calls
+        .values()
+        .map(|call| call.function.0)
+        .filter(|id| cx.names.token_steps.contains(id))
+        .filter(|id| {
+            Primitive::of(cx.resolved, cx.checked, &cx.checked.sigs.fns[*id as usize]).is_none()
+        })
+        .collect();
+    let mut headers = BTreeMap::new();
+    for id in helpers {
+        let signature = &cx.checked.sigs.fns[id as usize];
+        let declaration = cx
+            .resolved
+            .world
+            .file(signature.file)
+            .parsed
+            .tree
+            .node(signature.node);
+        let mut helper = Context::new(
+            cx.resolved,
+            cx.checked,
+            cx.names,
+            cx.traits,
+            FnId(id),
+            None,
+            cx.environment,
+        );
+        let result = header(&mut helper, signature, declaration);
+        cx.environment = helper.environment;
+        match result {
+            Ok(header) => {
+                headers.insert(id, header);
+            }
+            Err(error) => return (cx, Err(error)),
+        }
+    }
+    let result = (|| {
+        bind_runtime_witnesses(
+            &mut cx,
+            program,
+            &scope,
+            signature,
+            tree.node(signature.node),
+        )?;
+        let calls = Calls {
+            program,
+            headers: &headers,
+            scope,
+            witness_depth: cx.parameters.len(),
+            track_token_types: true,
+        };
+        runtime_body::lower(&mut cx, &calls, tree, sites, body, exports)
+    })();
+    (cx, result)
+}
+
 fn token_path(resolved: &Resolved, file: FileId, path: Node<'_>) -> bool {
     path.kind() == K::PathType
         && path.children().filter(|n| n.kind() == K::PathSeg).last()
@@ -563,6 +688,38 @@ fn bind_signature_witnesses(
     Ok(bounds)
 }
 
+fn bind_runtime_witnesses(
+    cx: &mut Context<'_>,
+    program: &Program,
+    scope: &Scope,
+    signature: &FnSig,
+    decl: Node<'_>,
+) -> Result<()> {
+    let bounds = bind_signature_witnesses(cx, signature, decl)?;
+    let has_witness = |bound: &&proverb_core::TraitApplication| {
+        program
+            .generics
+            .traits
+            .iter()
+            .any(|tr| tr.name == bound.name && tr.logical_interface.is_some())
+    };
+    let mut seen = std::collections::HashSet::new();
+    if scope.parameters != crate::generic_parameters(&signature.generics)
+        || !scope
+            .bounds
+            .iter()
+            .filter(has_witness)
+            .filter(|bound| seen.insert(*bound))
+            .eq(bounds.iter().filter(has_witness))
+    {
+        return Err(unsupported(
+            decl,
+            "a runtime method's resource witness order",
+        ));
+    }
+    Ok(())
+}
+
 fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     if f.owner.is_some()
         || f.trait_owner.is_some()
@@ -880,6 +1037,7 @@ pub(super) fn elaborate(
     traits: &Traits,
     mut environment: CheckedLogicEnv,
     runtime_sites: &[(FnId, Vec<ResourceSite>)],
+    prepared_exports: &BTreeSet<u32>,
     program: &mut Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) {
@@ -970,6 +1128,9 @@ pub(super) fn elaborate(
             continue;
         };
         owners.insert(target.source_declaration(), *id);
+        if prepared_exports.contains(&id.0) {
+            continue;
+        }
         let Some(mut core_body) = target.definition_mut(program).body.take() else {
             diags.push((
                 f.file,
@@ -979,31 +1140,10 @@ pub(super) fn elaborate(
         };
         let mut cx = Context::new(resolved, checked, names, traits, *id, None, environment);
         let lowered = (|| {
-            let bounds = bind_signature_witnesses(&mut cx, f, decl)?;
             let scope = target.scope(program);
             // The logical terms below must use the exact model and evidence
             // order that the ledger will assign to this emitted declaration.
-            let has_witness = |bound: &&proverb_core::TraitApplication| {
-                program
-                    .generics
-                    .traits
-                    .iter()
-                    .any(|tr| tr.name == bound.name && tr.logical_interface.is_some())
-            };
-            let mut seen = std::collections::HashSet::new();
-            if scope.parameters != crate::generic_parameters(&f.generics)
-                || !scope
-                    .bounds
-                    .iter()
-                    .filter(has_witness)
-                    .filter(|bound| seen.insert(*bound))
-                    .eq(bounds.iter().filter(has_witness))
-            {
-                return Err(unsupported(
-                    decl,
-                    "a runtime method's resource witness order",
-                ));
-            }
+            bind_runtime_witnesses(&mut cx, program, &scope, f, decl)?;
             let calls = Calls {
                 program,
                 headers: &headers,
@@ -1011,7 +1151,14 @@ pub(super) fn elaborate(
                 witness_depth: cx.parameters.len(),
                 track_token_types: true,
             };
-            runtime_body::lower(&mut cx, &calls, tree, sites, &mut core_body)
+            runtime_body::lower(
+                &mut cx,
+                &calls,
+                tree,
+                sites,
+                &mut core_body,
+                &BTreeSet::new(),
+            )
         })();
         environment = cx.environment;
         match lowered {

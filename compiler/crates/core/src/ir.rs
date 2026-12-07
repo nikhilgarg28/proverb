@@ -268,13 +268,20 @@ pub enum IStmt {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResourceChecks {
+    Absent,
+    Ledger,
+    Specialized,
+}
+
 /// What lowering a body writes to.
 pub struct Lower<'a, 'p> {
     pub names: &'a Names<'p>,
     pub scope: &'a mut Scope<'p>,
     pub store: &'a mut Store,
     pub lists: &'a mut Lists,
-    pub(crate) checked_token_steps: bool,
+    pub(crate) resource_checks: ResourceChecks,
     pub(crate) unchecked_token_steps: bool,
     pub(crate) typed_token_returns: bool,
 }
@@ -622,7 +629,13 @@ impl<'p> Lower<'_, 'p> {
                 IStmt::Step(self.name(g), self.largs(largs), self.names(binds))
             }
             Stmt::TokenStep(step) => {
-                self.unchecked_token_steps |= !self.checked_token_steps;
+                self.unchecked_token_steps |= match self.resource_checks {
+                    ResourceChecks::Absent => true,
+                    ResourceChecks::Ledger => false,
+                    ResourceChecks::Specialized => {
+                        !matches!(step.as_ref(), crate::TokenStep::ValidateProof(..))
+                    }
+                };
                 match step.as_ref() {
                     crate::TokenStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),
                     crate::TokenStep::Snapshot(name, ty) => {
