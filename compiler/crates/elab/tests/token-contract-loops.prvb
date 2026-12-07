@@ -1,0 +1,29 @@
+use std::perm::{Loc, Token};
+
+fn relay<R: ?Discard + Resource, k: Loc<R>>(data: u32) -> u32
+    needs(held: Token<R>(k, R::empty()))
+    gives(Token<R>(k, R::empty()))
+{
+    let mut again = true;
+    while again {
+        let valid = Token<R>::validate(&held);
+        loop { break; }
+        again = false;
+        continue;
+    }
+    loop {
+        if data == 42 { break; }
+        let carried = held;
+        let valid = Token<R>::validate(&carried);
+        return data;
+    }
+    data
+}
+
+fn main() -> u32 {
+    let (key, original) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let data # returned = relay<Piece, key>(42) # (original);
+    let later # restored = relay<Piece, key>(41) # (returned);
+    let validity = Token<Piece>::validate(&restored);
+    if later == 41 { data } else { 0 }
+}

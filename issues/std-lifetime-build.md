@@ -1601,3 +1601,30 @@ instructions. The base reports two diagnostics for it.
 Unnamed outputs, omitted token inputs, loop exits and user-defined
 Fungible contract entries remain open. This checkpoint uses explicit
 arguments and named outgoing bindings.
+
+### 2026-12-07, typed token contracts across loops
+
+A runtime function with a primitive token `gives` entry can return from
+inside a loop or after its breaks. Every backedge preserves the inherited
+live tokens. Breaks to the same loop must agree on which inherited tokens
+survive. Iteration-local bindings do not become candidates after the loop.
+Elaboration tracks the actual continuing paths and the checkers validate
+the resulting ledger independently.
+
+The source fixture takes a `while` backedge, exits a nested loop and runs
+both the early-return path and the break-then-return path. Source rejects
+consumption before a `continue` and disagreeing `break` edges. The three
+independent Lean fixtures include jumps to an outer loop. Removing the
+model's backedge check admits the malformed backedge. The exact emitted
+Core checks and returns 42 in Lean at both target widths. The source
+checks at both widths and runs in C, Cranelift and LLVM development and
+release builds on the 64-bit host.
+
+The 29 focused Rust source tests passed. Lean passed 1,266 fixed cases,
+20,000 generated programs and the generated certificate suites.
+`diff-core --fuzz 32` found no disagreements. All three matched
+elaboration workloads changed by at most 0.004% in instruction count
+against `b9aadd24`. The new fixture uses 1.64 billion instructions.
+The base rejects that fixture before elaborating its loops. Unnamed
+contract outputs, omitted inputs and general Fungible evidence still
+need work.

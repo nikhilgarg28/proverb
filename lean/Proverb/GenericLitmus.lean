@@ -1073,7 +1073,7 @@ private def runtimeTokenCases : List Test :=
   }
 
 private inductive TokenContractOutputCase where
-  | valid | borrowed | consumed | differentKey
+  | valid | borrowed | consumed | differentKey | loop | loopBackedge | loopExits
   deriving BEq
 
 private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.run do
@@ -1087,6 +1087,17 @@ private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.r
   let input : TokenType := {carrier, contribution := piece, location := .bound 0}
   let output : TokenType := {input with location :=
     if test == .differentKey then .bound 1 else .bound 0}
+  let split := Stmt.tokenStep (.split "permission" piece piece "left" "right")
+  let loops := match test with
+    | .loop | .loopBackedge | .loopExits =>
+      let other := match test with
+        | .loopBackedge => blk [split, .cont "outer"]
+        | .loopExits => blk [split, .brk "outer"]
+        | _ => .cont "outer"
+      let choose := Stmt.caseE (.bool true)
+        (.cons "true" [] (.brk "outer") (.cons "false" [] other .nil))
+      [.loop "outer" (.loop "inner" choose)]
+    | _ => []
   let relay : FnDecl := {
     name := "relay", ret := u32,
     params := [{name := "input", mode := .val, ty := u32}],
@@ -1095,7 +1106,7 @@ private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.r
       needs := [{name := "permission", mode := if test == .borrowed then .shr else .val, ty := input}],
       results := [], gives := [output]}
     body := some (blk ([.tokenStep (.validate "permission" "validity")] ++
-      (if test == .consumed then [.tokenStep (.split "permission" piece piece "left" "right")] else []) ++
+      loops ++ (if test == .consumed then [split] else []) ++
       [.ret (.copy (.loc "input")) ["permission"]]))}
   let call := Stmt.tokenStep (.runtimeCall (.loc "answer") relay.name [.val (.nat 42)]
     (if test == .differentKey then [.bound 0, .bound 1] else [.bound 0])
@@ -1113,11 +1124,15 @@ def tokenContractOutputCases : List Test :=
     (.valid, "an owned permission returns through a checked output slot"),
     (.borrowed, "a shared permission cannot satisfy an owned output slot"),
     (.consumed, "a consumed permission cannot satisfy an output slot"),
-    (.differentKey, "an output slot requires the declared resource location")]
-  cases.map fun (which, name) => {
-    name, rule := "fn.contract.return", accept := which == TokenContractOutputCase.valid,
-    run := if which == TokenContractOutputCase.valid then some (.returned "42") else none,
-    prog := permissionOutputs which }
+    (.differentKey, "an output slot requires the declared resource location"),
+    (.loop, "nested loop edges preserve a returned primitive permission"),
+    (.loopBackedge, "a backedge cannot consume a returned primitive permission"),
+    (.loopExits, "breaks must agree on ownership of a returned primitive permission")]
+  cases.map fun (which, name) =>
+    let accept := which == .valid || which == .loop
+    { name, rule := "fn.contract.return", accept,
+      run := if accept then some (.returned "42") else none,
+      prog := permissionOutputs which }
 
 private def erasedTokenWrapperCases (number := 42) : List Test := Id.run do
   let base := tokenStepProgram .accept
