@@ -378,10 +378,10 @@ def logicalType (w : World) (d : Def) : Bool :=
   | .loc _ "generic" => true
   | _ => false
 
-def genericType (w : World) (fi g p : Nat) : Bool :=
+def genericType (w : World) (fi g p : Nat) (outer : Array String := #[]) : Bool :=
   let f := w.files[fi]!.src
   if f.kind p == "ConstParam" then false else
-  let names := (f.nodes g).filterMap (fun n => (f.child n "Ident").map f.text)
+  let names := outer ++ (f.nodes g).filterMap (fun n => (f.child n "Ident").map f.text)
   !((f.child p "Bounds").map fun bs => (f.nodes bs).any fun b =>
     (f.nodes b).any fun path =>
       let words := headerSegments f path
@@ -396,10 +396,24 @@ def argumentSpaces (w : World) (d : Def) : Array Bool :=
     let f := w.files[it.file]!.src
     match f.child it.node "Generics" with
     | none => #[]
-    | some g => (f.nodes g).map (w.genericType it.file g)
+    | some g => (f.nodes g).map (fun p => w.genericType it.file g p)
   | .planned _ "Ref" | .planned _ "RefMut" | .planned _ "VecIn" => #[false, true]
   | .planned _ "Lent" | .planned _ "Alive" | .planned _ "Dead" | .planned _ "Allocator" | .planned _ "Raw" | .planned _ "StringIn" => #[false]
   | _ => #[]
+
+def qualifiedArgumentSpaces (w : World) (interface : Def) (name kind : String) : Array Bool := Id.run do
+  let .item i := w.canonical interface | return #[]
+  let item := w.items[i]!
+  if item.kind != "TraitItem" then return #[]
+  let f := w.files[item.file]!.src
+  let some items := f.child item.node "ItemList" | return #[]
+  let some member := (f.nodes items).find? (fun member =>
+    f.kind member == kind && ((f.child member "Ident").map f.text) == some name)
+    | return #[]
+  let some g := f.child member "Generics" | return #[]
+  let outer := (f.child item.node "Generics").map (fun group =>
+    (f.nodes group).filterMap (fun p => (f.child p "Ident").map f.text))
+  return (f.nodes g).map (fun p => w.genericType item.file g p (outer.getD #[]))
 
 end World
 
@@ -721,11 +735,14 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
       let owner := segs.toList.reverse.find? (fun t => t < x)
       let d := owner.bind (fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2))
       let spaces := d.map (← read).w.argumentSpaces |>.getD #[]
-      let args := f.nodes x
-      for k in [0:args.size] do
-        let a := args[k]!
-        if f.kind a == "PathType" then segPath a (spaces[k]?.getD true) else visit a
+      genericArguments x spaces
     else visit x
+
+partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
+  let f := (← read).f
+  for (arg, index) in (f.nodes n).zipIdx do
+    if f.kind arg == "PathType" then segPath arg (spaces[index]?.getD true)
+    else visit arg
 
 /-- The names declared directly in a block: in scope throughout it
 (choice 5). -/
@@ -1037,9 +1054,29 @@ partial def visit (n : Nat) : M Unit := do
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
   | "QualifiedExpr" | "QualifiedType" =>
+    let mut interface := Def.unresolved
+    let mut member := none
+    let mut afterAs := false
     for c in f.children n do
-      if f.kind c == "Ident" then use c .member
-      else if !f.isToken c then visit c
+      match f.kind c with
+      | "As" => afterAs := true
+      | "PathType" =>
+        segPath c true
+        if afterAs then
+          if let some last := ((f.nodes c).filter (fun seg => f.kind seg == "PathSeg")).back? then
+            if let some name := (f.children last).find? (fun tok => ["Ident", "SelfUpper"].contains (f.kind tok)) then
+              let state ← get
+              interface := ((state.uses.toList.reverse.find? (·.1 == name)).map (·.2)).getD .unresolved
+          afterAs := false
+      | "Ident" =>
+        use c .member
+        member := some (f.text c)
+      | "GenericArgs" =>
+        let kind := if f.kind n == "QualifiedExpr" then "FnItem" else "TypeItem"
+        let w := (← read).w
+        let spaces := member.map (fun name => w.qualifiedArgumentSpaces interface name kind)
+        genericArguments c (spaces.getD #[])
+      | _ => if !f.isToken c then visit c
   | "TakeExpr" =>
     for child in f.nodes n do
       if f.kind child == "CallExpr" then

@@ -1,0 +1,4 @@
+pub trait Family<T: Logical> {
+    type Out<index: T>;
+    fn lookup<index: T>() -> u32;
+}

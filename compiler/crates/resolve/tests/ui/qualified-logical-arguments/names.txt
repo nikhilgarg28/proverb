@@ -1,0 +1,20 @@
+app/main.prvb:
+  1:5 app = module app
+  1:10 types = module app::types
+  1:17 Family = trait app::types::Family
+  3:14 u32 = built-in std::prim::u32
+  5:19 bool = built-in std::prim::bool
+  5:27 Index = trait app::types::Family
+  5:33 Nat = built-in std::logical::Nat
+  5:40 Out = a member, for type checking to find
+  5:44 key = local at 4:9
+  5:52 bool = built-in std::prim::bool
+  5:60 Index = trait app::types::Family
+  5:66 Nat = built-in std::logical::Nat
+  5:73 lookup = a member, for type checking to find
+  5:80 key = local at 4:9
+app/types/family.prvb:
+  1:21 Logical = built-in std::class::Logical
+  2:21 T = generic parameter at 1:18
+  3:22 T = generic parameter at 1:18
+  3:30 u32 = built-in std::prim::u32
