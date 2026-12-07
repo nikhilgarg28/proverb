@@ -2784,6 +2784,56 @@ def erasedRecordRoundTripCases : List Test :=
         | .error message => panic! message,
       run := if reuse then none else some (.returned "42") }
 
+private def erasedRecordState (wrongCount : Bool) : Except String Program := do
+  let base ← erasedRecordBorrow false
+  let [entry] := base.fns | throw "expected the caller"
+  let [inspect] := base.genericFns | throw "expected the record reader"
+  let some signature := inspect.definition.tokenContract | throw "expected typed record inputs"
+  let some (.seq (.tokenStep (.create carrier value validity location token)) _) := entry.body
+    | throw "expected token creation"
+  let natType : LT := .constant "Nat" []
+  let number : LT := .nat "42"
+  let equality (a b : LT) : LT := .app (.app (.app (.constant "Eq" [1]) natType) a) b
+  let reflexivity (a : LT) : LT := .app (.app (.constant "Eq.refl" [1]) natType) a
+  let needs := signature.needs.map fun input =>
+    let ty := {input.ty with
+      location := ProofLoop.shift 2 input.ty.location
+      contribution := ProofLoop.shift 2 input.ty.contribution}
+    {input with ty}
+  let contract : TokenContract := {signature with
+    domains := signature.domains ++ [natType, equality (.bound 0) number]
+    needs
+    results := [natType, equality (.bound 0) (.bound 2)]}
+  let inspect := {inspect with definition := {inspect.definition with
+    tokenContract := some contract
+    body := some (.tokenStep (.return_ [.bound 1, reflexivity (.bound 1)] []))}}
+  let field (step : TokenRecordStep) := Stmt.tokenStep (.record step)
+  let ty : TokenType := {carrier, location := .bound 0, contribution := value}
+  let count : LT := if wrongCount then .nat "41" else number
+  let body := blk [
+    .tokenStep (.create carrier value validity location token),
+    field (.declare "fields" [("permission", ty)]),
+    field (.put "fields" "permission" token),
+    field (.pack "fields" []),
+    field (.borrow "fields" "permission" "loan"),
+    .tokenStep (.callInstance (.function inspect.definition.name [carrier] [])
+      [.bound 0, value, count, reflexivity number] [.shr "loan"] ["count", "equal"]),
+    field (.release "loan"),
+    field (.unpack "fields"),
+    field (.take "fields" "permission" "recovered"),
+    .tokenStep (.validate "recovered" "still valid"),
+    .ret (.nat 42) []]
+  return {base with genericFns := [inspect], fns := [{entry with body := some body}]}
+
+def erasedRecordStateCases : List Test :=
+  [(false, "an erased record call checks a contract over its borrowed state"),
+    (true, "a borrowed record requirement must prove the supplied state")].map fun (wrong, name) => {
+      name, rule := "perm.state", accept := !wrong,
+      prog := match erasedRecordState wrong with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if wrong then none else some (.returned "42") }
+
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -2879,7 +2929,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

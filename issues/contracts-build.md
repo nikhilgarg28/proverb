@@ -345,3 +345,22 @@ focused Rust regressions passed.
 Five matched elaboration workloads were within 0.320% in instructions
 against `4216669b`. The new passing fixture uses 1.18 billion
 instructions. The base rejects its proof result contract.
+
+### 2026-12-07, logical state in borrowed permission records
+
+An erased helper can borrow an indexed permission record with logical
+state and proof fields. It can read visible fields in its body and in
+proof contracts. The call checks those proofs against the state
+actually supplied with the borrowed token. Source tests reject a
+different returned state and a caller requirement for the wrong
+state. The independent Lean model checks the dependent proof input
+and result while retaining the original ledger loan.
+
+Source and emitted Core check at both widths and run in Lean. C,
+Cranelift and LLVM return 42 in both profiles on the 64-bit host.
+Lean passed 1,290 fixed cases and 20,000 generated programs. Core
+comparison, Clippy and the six erased-resource Rust regressions
+passed. Matched elaboration instruction counts changed by -0.242%
+to +0.003% across six controls against `a6304e3f`. The passing
+stateful fixture uses 1.47 billion instructions. The base reports four
+diagnostics for that fixture.

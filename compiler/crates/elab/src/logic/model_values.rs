@@ -344,9 +344,25 @@ impl Context<'_> {
             .skip_while(|n| n.kind() != K::Dot)
             .find(|n| n.kind() == K::Ident)
             .ok_or_else(|| unsupported(expression, "this model field"))?;
-        let snapshot = self.snapshot_value_receiver(base);
-        let receiver = snapshot
-            .clone()
+        let shared = if !self.shared_record_values.is_empty() && base.kind() == K::PathExpr {
+            one(base)
+                .ok()
+                .and_then(|segment| segment.child(K::Ident))
+                .and_then(|name| resolved_at(self.resolved, self.file, name.index()))
+                .and_then(|definition| match definition {
+                    Def::Local(local) => self.shared_record_values.get(&local.decl),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let snapshot = shared
+            .is_none()
+            .then(|| self.snapshot_value_receiver(base))
+            .flatten();
+        let receiver = shared
+            .map(|view| Receiver::Item(view.item))
+            .or_else(|| snapshot.clone())
             .or_else(|| self.model_value_receiver(base))
             .ok_or_else(|| unsupported(base, "this model field's source type"))?;
         let adt_id = match &receiver {
@@ -381,6 +397,18 @@ impl Context<'_> {
                 )
                 .help("use a public operation or prove a fact about the whole model"),
             ));
+        }
+        if let Some(view) = shared {
+            return view
+                .fields
+                .iter()
+                .find(|(label, _)| label == &field.name)
+                .map(|(_, value)| {
+                    traits::shifted(value, (self.parameters.len() - view.depth) as u32, 0)
+                })
+                .ok_or_else(|| {
+                    unsupported(expression, "a permission field as a pure logical value")
+                });
         }
         let value = self.expr(base)?;
         if snapshot.is_some() {
