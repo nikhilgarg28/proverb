@@ -1,0 +1,14 @@
+{
+  "question": "May a trait value hide an opaque logical value, such as an allocator identity, together with a type?",
+  "spec": [
+    "gen.any.type"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{AllocId};\n\ntrait Show { fn show(&self) -> u32; }\n\nfn keep(d: Any<|S: Show, a: AllocId| BoxIn<a, S>>) -> Any<|S: Show, a: AllocId| BoxIn<a, S>> { d }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Is the bare constructor `Any(e)` rejected where no trait value type is expected?",
+  "spec": [
+    "gen.any.construct"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\n\nfn bad() { let d = Any(Box::new(Point { x: 1 })); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any(..)` needs an expected trait value type"
+  }
+}
