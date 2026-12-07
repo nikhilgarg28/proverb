@@ -508,6 +508,25 @@ pub fn check_create_inputs(
     env.check_in_context(&domains, validity, &required)
 }
 
+/// Create's input telescope, required proof type and fresh location's type.
+/// Elaboration uses these types to check the supplied source terms before
+/// emitting a step. Core independently checks the step and handles freshness.
+pub fn create_result_types(
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
+    let location =
+        location_type(program, &model).map_err(|_| "Create needs a checked Loc family")?;
+    let required = [model, witness, value.clone()]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    Ok((domains, required, location))
+}
+
 pub(crate) fn check_create_result(
     env: &mut CheckedLogicEnv,
     program: &Program,
@@ -517,12 +536,8 @@ pub(crate) fn check_create_result(
     value: &Term,
     validity: &Term,
 ) -> Result<Term> {
-    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
-    let location =
-        location_type(program, &model).map_err(|_| "Create needs a checked Loc family")?;
-    let required = [model.clone(), witness, value.clone()]
-        .into_iter()
-        .fold(crate::proof_kernel::resource_validity(), app);
+    let (domains, required, location) =
+        create_result_types(program, context, locals, carrier, value)?;
     env.check_in_context(&domains, validity, &required)?;
     Ok(location)
 }

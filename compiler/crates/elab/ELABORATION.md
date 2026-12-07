@@ -17,7 +17,9 @@ instantiated type from the signature. The call contributes no equality
 with the callee's implementation. Named result tuples may combine a
 location, value, proof and owned token. The token's indices and a later
 proof's type can refer to earlier logical results. Destructuring the
-tuple creates those bindings at the call site.
+tuple creates those bindings at the call site. `Token::create(value, valid)`
+checks `valid` against the selected `Resource` implementation and binds a
+fresh location together with its token.
 
 ## Input and output
 

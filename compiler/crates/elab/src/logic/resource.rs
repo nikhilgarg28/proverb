@@ -48,6 +48,58 @@ pub(crate) fn is_token_step(resolved: &Resolved, checked: &Checked, f: &FnSig) -
             .any(|p| token_path(resolved, f.file, p))
 }
 
+fn is_create(resolved: &Resolved, checked: &Checked, f: &FnSig) -> bool {
+    if f.name != "create"
+        || !f.resource_step
+        || f.receiver.is_some()
+        || resolved.world.std_module("perm") != Some(resolved.world.file(f.file).module)
+    {
+        return false;
+    }
+    let Some(owner) = f.owner.map(|id| &checked.sigs.impls[id.0 as usize]) else {
+        return false;
+    };
+    if owner.interface.is_some() || !token(checked, owner.self_ty) {
+        return false;
+    }
+    let [value, validity] = f.params.as_slice() else {
+        return false;
+    };
+    if mode(value.mode) != Mode::Val
+        || mode(validity.mode) != Mode::Val
+        || checked.sigs.interner.global_kind(value.ty) != Kind::Param(0)
+        || validity.proof_type.is_none()
+    {
+        return false;
+    }
+    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    decl.child(K::TrustedNote).is_some()
+        && [K::Block, K::Extern, K::Needs, K::Gives, K::WhereClause]
+            .into_iter()
+            .all(|kind| decl.child(kind).is_none())
+}
+
+/// Pure logical bodies are checked without the ordinary body call table.
+pub(super) fn create_path(cx: &Context<'_>, segments: &[Node<'_>]) -> bool {
+    let [.., receiver, member] = segments else {
+        return false;
+    };
+    let (Some(receiver), Some(member)) = (receiver.child(K::Ident), member.child(K::Ident)) else {
+        return false;
+    };
+    member.text(cx.text) == "create"
+        && resolved_at(cx.resolved, cx.file, member.index()) == Some(Def::Member)
+        && matches!(resolved_at(cx.resolved, cx.file, receiver.index()), Some(Def::Item(id))
+            if cx.resolved.world.is_std_item(id, "perm", "Token"))
+        && cx.checked.sigs.fns.iter().any(|f| {
+            is_create(cx.resolved, cx.checked, f)
+                && cx
+                    .resolved
+                    .world
+                    .visibility_permits(f.vis, f.visibility_file, cx.file)
+        })
+}
+
 fn unit(checked: &Checked, ty: proverb_types::Ty) -> bool {
     matches!(checked.sigs.interner.global_kind(ty), Kind::Tuple(list)
         if checked.sigs.interner.global_list(list).is_empty())
@@ -203,11 +255,153 @@ struct ResourceCall {
     tokens: Vec<String>,
 }
 
+struct BoundOutputs {
+    names: Vec<String>,
+    logical: Vec<Term>,
+    tokens: Vec<String>,
+}
+
+fn bind_outputs(
+    cx: &mut Context<'_>,
+    call: Node<'_>,
+    bound: &mut Bindings,
+    destination: Destination<'_>,
+    shapes: &[Output],
+    domains: Vec<Term>,
+) -> Result<BoundOutputs> {
+    let output_bindings = match destination {
+        Destination::Discard if shapes.contains(&Output::Logical) => {
+            return Err(unsupported(call, "a discarded logical resource result"));
+        }
+        Destination::Bind(pattern) => {
+            let patterns = if pattern.kind() == K::TuplePat {
+                children(pattern)
+            } else {
+                vec![pattern]
+            };
+            if patterns.len() != shapes.len() {
+                return Err(cx.mismatch(pattern));
+            }
+            patterns
+                .into_iter()
+                .map(|pattern| {
+                    crate::pattern_binding(cx.resolved, cx.file, pattern)
+                        .map(|name| Some(name.index()))
+                        .ok_or_else(|| unsupported(pattern, "this resource result binding"))
+                })
+                .collect::<Result<Vec<_>>>()?
+        }
+        Destination::Return(expected) if expected != shapes => {
+            return Err(cx.mismatch(call));
+        }
+        _ => vec![None; shapes.len()],
+    };
+    let logical_count = domains.len();
+    let mut domains = domains.into_iter();
+    let mut logical_names = Vec::with_capacity(logical_count);
+    let mut token_names = Vec::with_capacity(shapes.len() - logical_count);
+    for (position, (kind, binding)) in shapes.iter().zip(output_bindings).enumerate() {
+        let name = format!("$resource result {} {position}", call.index());
+        match kind {
+            Output::Logical => {
+                cx.parameters
+                    .push((binding.unwrap_or(u32::MAX), domains.next().unwrap()));
+                logical_names.push(name);
+            }
+            Output::Token => {
+                if let Some(binding) = binding {
+                    bound.insert(binding, name.clone());
+                }
+                token_names.push(name);
+            }
+        }
+    }
+    let (logical_results, token_results) = if matches!(destination, Destination::Return(_)) {
+        let logical_results = (0..logical_count)
+            .rev()
+            .map(|i| Term::Bound { index: i as u32 })
+            .collect();
+        (logical_results, token_names.clone())
+    } else {
+        (vec![], vec![])
+    };
+    logical_names.extend(token_names);
+    Ok(BoundOutputs {
+        names: logical_names,
+        logical: logical_results,
+        tokens: token_results,
+    })
+}
+
 struct Calls<'a> {
     program: &'a Program,
     headers: &'a BTreeMap<u32, Header>,
     scope: Scope,
     witness_depth: usize,
+}
+
+fn create(
+    calls: &Calls<'_>,
+    cx: &mut Context<'_>,
+    call: Node<'_>,
+    body: &proverb_types::Body,
+    target: &proverb_types::BodyCall,
+    bound: &mut Bindings,
+    destination: Destination<'_>,
+) -> Result<ResourceCall> {
+    let arguments = call.child(K::Args).map(children).unwrap_or_default();
+    let [value, proof] = arguments.as_slice() else {
+        return Err(cx.mismatch(call));
+    };
+    let [resource, ..] = target.arguments.as_slice() else {
+        return Err(unsupported(
+            call,
+            "a token creation without a selected resource type",
+        ));
+    };
+    let types = crate::lower::Types {
+        sigs: &cx.checked.sigs,
+        names: cx.names,
+        local: Some(&body.local),
+        parameters: &cx.scope().expect("the caller's signature").generics,
+        never_type_used: &cx.names.never_type_used,
+    };
+    let carrier = types
+        .core_ty(*resource)
+        .ok_or_else(|| unsupported(*value, "this token carrier"))?;
+    let value = cx.expr(*value)?;
+    let locals = cx.parameters[calls.witness_depth..]
+        .iter()
+        .map(|(_, domain)| domain.clone())
+        .collect::<Vec<_>>();
+    let (_, required, domain) = proverb_core::logical_witness::create_result_types(
+        calls.program,
+        &calls.scope,
+        &locals,
+        &carrier,
+        &value,
+    )
+    .map_err(|_| cx.mismatch(call))?;
+    let validity = cx.logical_value(*proof, &required, *proof)?;
+    let result = bind_outputs(
+        cx,
+        call,
+        bound,
+        destination,
+        &[Output::Logical, Output::Token],
+        vec![domain],
+    )?;
+    let [location, token] = result
+        .names
+        .try_into()
+        .expect("Create binds a location and token");
+    Ok(ResourceCall {
+        statement: Stmt::TokenStep(Box::new(TokenStep::Create(
+            carrier, value, validity, location, token,
+        ))),
+        logical: result.logical,
+        tokens: result.tokens,
+    })
 }
 
 fn call(
@@ -235,39 +429,20 @@ fn call(
     let target = body
         .calls
         .get(&call.index())
-        .filter(|c| cx.names.token_steps.contains(&c.function.0))
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
     let callee = &cx.checked.sigs.fns[target.function.0 as usize];
-    let header = &calls.headers[&target.function.0];
+    if is_create(cx.resolved, cx.checked, callee) {
+        if !explicit.is_empty() {
+            return Err(cx.mismatch(expression));
+        }
+        return create(calls, cx, call, body, target, bound, destination);
+    }
+    let header = calls
+        .headers
+        .get(&target.function.0)
+        .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
     let declaration = &header.declaration;
     let signature = declaration.definition.token_contract.as_ref().unwrap();
-    let output_bindings = match destination {
-        Destination::Discard if !signature.results.is_empty() => {
-            return Err(unsupported(call, "a discarded logical resource result"));
-        }
-        Destination::Bind(pattern) => {
-            let patterns = if pattern.kind() == K::TuplePat {
-                children(pattern)
-            } else {
-                vec![pattern]
-            };
-            if patterns.len() != header.outputs.len() {
-                return Err(cx.mismatch(pattern));
-            }
-            patterns
-                .into_iter()
-                .map(|pattern| {
-                    crate::pattern_binding(cx.resolved, cx.file, pattern)
-                        .map(|name| Some(name.index()))
-                        .ok_or_else(|| unsupported(pattern, "this resource result binding"))
-                })
-                .collect::<Result<Vec<_>>>()?
-        }
-        Destination::Return(expected) if expected != header.outputs => {
-            return Err(cx.mismatch(call));
-        }
-        _ => vec![None; header.outputs.len()],
-    };
     let declared_needs = needs(
         cx.resolved
             .world
@@ -346,37 +521,11 @@ fn call(
         )
         .map_err(|_| cx.mismatch(call))?
     };
-    let logical_count = domains.len();
-    let mut domains = domains.into_iter();
-    let mut logical_names = Vec::with_capacity(logical_count);
-    let mut token_names = Vec::with_capacity(signature.gives.len());
-    for (position, (kind, binding)) in header.outputs.iter().zip(output_bindings).enumerate() {
-        let name = format!("$resource result {} {position}", call.index());
-        match kind {
-            Output::Logical => {
-                cx.parameters
-                    .push((binding.unwrap_or(u32::MAX), domains.next().unwrap()));
-                logical_names.push(name);
-            }
-            Output::Token => {
-                if let Some(binding) = binding {
-                    bound.insert(binding, name.clone());
-                }
-                token_names.push(name);
-            }
-        }
-    }
-    let (logical_results, token_results) = if matches!(destination, Destination::Return(_)) {
-        let logical_results = (0..logical_count)
-            .rev()
-            .map(|i| Term::Bound { index: i as u32 })
-            .collect();
-        (logical_results, token_names.clone())
-    } else {
-        (vec![], vec![])
-    };
-    logical_names.extend(token_names);
-    let results = logical_names;
+    let BoundOutputs {
+        names: results,
+        logical: logical_results,
+        tokens: token_results,
+    } = bind_outputs(cx, call, bound, destination, &header.outputs, domains)?;
     let operation = if generic {
         TokenStep::CallInstance(
             CallTarget::Function(name, ordinary, vec![]),
@@ -686,7 +835,14 @@ fn body(
                 .calls
                 .get(&call.index())
         })
-        .is_some_and(|call| calls.headers.contains_key(&call.function.0));
+        .is_some_and(|call| {
+            calls.headers.contains_key(&call.function.0)
+                || is_create(
+                    cx.resolved,
+                    cx.checked,
+                    &cx.checked.sigs.fns[call.function.0 as usize],
+                )
+        });
     let (logical, tokens) = if resource_call {
         let output = call(
             calls,
@@ -753,6 +909,9 @@ pub(super) fn elaborate(
     let mut headers = BTreeMap::new();
     for id in names.token_steps.iter().copied().map(FnId) {
         let f = &checked.sigs.fns[id.0 as usize];
+        if is_create(resolved, checked, f) {
+            continue;
+        }
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let mut cx = Context::new(resolved, checked, names, traits, id, None, environment);
         let result = header(&mut cx, f, decl);
@@ -769,7 +928,9 @@ pub(super) fn elaborate(
     }
     let mut bodies = Vec::with_capacity(headers.len());
     for id in names.token_steps.iter().copied() {
-        let header = headers.get_mut(&id).unwrap();
+        let Some(header) = headers.get_mut(&id) else {
+            continue;
+        };
         let f = &checked.sigs.fns[id as usize];
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let mut cx = Context::new(

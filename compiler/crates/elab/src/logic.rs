@@ -802,6 +802,17 @@ impl<'a> Context<'a> {
         if let Some(value) = self.logical_variant(n, &[])? {
             return Ok(value);
         }
+        if resource::create_path(self, &segments) {
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::RESOURCE_STEP_TERM,
+                    format!("`{}` is a resource step", n.text(self.text)),
+                    n.span(),
+                    "a proposition requires a pure logical term",
+                )
+                .help("call the resource step as an action outside this proposition"),
+            ));
+        }
         if let Some(term) = self.traits.method(self, n)? {
             return Ok(term);
         }

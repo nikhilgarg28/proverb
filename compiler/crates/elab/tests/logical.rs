@@ -504,6 +504,64 @@ fn source_resource_result_tuples_preserve_logical_dependencies() {
 }
 
 #[test]
+fn source_token_create_checks_the_witness_and_binds_a_fresh_location() {
+    let source = include_str!("token-create.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let direct = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "create_direct")
+        .unwrap();
+    assert!(
+        matches!(&direct.definition.body, Some(proverb_core::Stmt::Block(body))
+        if matches!(&body[0], proverb_core::Stmt::TokenStep(step)
+            if matches!(step.as_ref(), proverb_core::TokenStep::Create(..))))
+    );
+
+    let wrong_carrier = source.replace("Permission<R>::create", "Permission<u32>::create");
+    let resolved = resolve(PackageSource::from_example(&wrong_carrier));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostic = checked.render(&resolved);
+    assert!(diagnostic.contains("expected `u32`"), "{diagnostic}");
+
+    let wrong_location = source.replace(
+        "\n    (second, second_token)\n",
+        "\n    (first, second_token)\n",
+    );
+    let (_, diagnostics) = elaborate(&wrong_location);
+    assert!(
+        diagnostics.contains("cannot satisfy its token contract"),
+        "{diagnostics}"
+    );
+
+    let wrong_proof = source.replace(
+        "Permission::create(value, valid)",
+        "Permission::create(value, distinct())",
+    ) + "logic fn distinct() -> @(0 === 0) { _ }";
+    let (_, diagnostics) = elaborate(&wrong_proof);
+    assert!(
+        diagnostics.contains("does not have the required type"),
+        "{diagnostics}"
+    );
+
+    let concrete = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", "")
+        + &source.replace("Loc, Resource, Token", "Loc, Token")
+        + r#"
+        logic fn create_concrete() -> (at: Loc<Piece>, token: Permission<Piece>(at, Piece::empty())) {
+            Permission::create(Piece::empty(), concrete())
+        }
+        "#;
+    let (core, diagnostics) = elaborate(&concrete);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
