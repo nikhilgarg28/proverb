@@ -164,7 +164,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("trans", "logical", Standing::Function),
     ("congr", "logical", Standing::Function),
     ("subst", "logical", Standing::Function),
-    ("Token", "perm", Standing::Type),
 ];
 
 /// The entry of a table of `std`'s names with a name and a module.

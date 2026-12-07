@@ -3218,6 +3218,13 @@ impl<'a> Lw<'a> {
         })?;
         self.check_std_source(fid, callee.span())?;
         if f.resource_step {
+            if self.tys.names.token_steps.contains(&fid.0) {
+                return Err(ny(
+                    e.span(),
+                    "called here",
+                    "a primitive token call in runtime code",
+                ));
+            }
             self.resource_call(
                 fid,
                 e,

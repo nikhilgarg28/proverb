@@ -6,6 +6,14 @@ hands the result to the core checker. It covers ordinary runtime programs,
 generic declarations and the typed logical-contract fragment described below.
 Unsupported source forms report a diagnostic; they do not become unchecked core.
 
+Primitive `Token<R>` helpers lower to typed Core resource contracts. Their
+ordinary resource type determines the witness and kernel model. Their
+location and contribution remain typed logical terms throughout lowering.
+A direct call between these helpers can move or share a named token. An
+owned token result can bind a local or flow directly into the caller's
+return. Source calls to helpers with pure logical results still need result
+binding support.
+
 ## Input and output
 
 The input is what name resolution made and what type checking kept with

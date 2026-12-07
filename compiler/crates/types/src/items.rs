@@ -891,6 +891,25 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         {
             return self.alive_type(id, n);
         }
+        if let Some(Def::Item(id)) = def
+            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
+            && self.reader.resolved.world.is_std_item(id, "perm", "Token")
+        {
+            let args = self.args(n);
+            if args.len() != 1
+                || n.child(K::ValueArgs)
+                    .is_none_or(|args| args.children().filter(|arg| !arg.is_token()).count() != 2)
+            {
+                return self.error(Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    "`Token` takes one resource type and two value indices",
+                    n.span(),
+                    "write `Token<R>(location, contribution)`",
+                ));
+            }
+            let args = self.interner.mk_list(&args);
+            return self.mk(Kind::Std(Std::Token, args));
+        }
         // Other value indices do not yet have a source type representation.
         if n.child(K::ValueArgs).is_some() {
             return self.unknown();
@@ -2209,10 +2228,15 @@ fn function(
     };
     let resource_step = resource_step
         || logic
-            && (matches!(lower.interner.global_kind(ret), Kind::Std(Std::Alive, _))
-                || params
-                    .iter()
-                    .any(|p| matches!(lower.interner.global_kind(p.ty), Kind::Std(Std::Alive, _))));
+            && (matches!(
+                lower.interner.global_kind(ret),
+                Kind::Std(Std::Alive | Std::Token, _)
+            ) || params.iter().any(|p| {
+                matches!(
+                    lower.interner.global_kind(p.ty),
+                    Kind::Std(Std::Alive | Std::Token, _)
+                )
+            }));
     let bounds = lower.bounds();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {

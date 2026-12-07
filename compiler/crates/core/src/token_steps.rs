@@ -881,6 +881,14 @@ impl<'a> State<'a> {
 }
 
 pub(crate) fn check(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
+    check_selected(env, program, false)
+}
+
+pub(crate) fn check_helpers(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
+    check_selected(env, program, true)
+}
+
+fn check_selected(env: &mut CheckedLogicEnv, program: &Program, helpers_only: bool) -> Result<()> {
     let contracts: FxMap<_, _> = program
         .fns
         .iter()
@@ -917,7 +925,7 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> 
             return Ok(());
         };
         let contract = decl.token_contract.as_ref();
-        if contract.is_none() && !contains_step(body) {
+        if contract.is_none() && (helpers_only || !contains_step(body)) {
             return Ok(());
         }
         let mut context = Context {

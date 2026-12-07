@@ -330,6 +330,114 @@ fn source_resource_laws_are_checked_and_available_to_generic_code() {
 }
 
 #[test]
+fn typed_source_token_helpers_borrow_and_forward() {
+    let source = r#"
+        use std::perm::{Loc, Resource, Token as Permission};
+
+        logic fn observe<R: ?Discard + Resource>(loc: Loc<R>, value: R)
+            needs(token: &Permission<R>(loc, value)) {}
+
+        logic fn reflexive<R: ?Discard + Resource>(
+            loc: Loc<R>, value: R, token: &Permission<R>(loc, value)
+        ) -> @(value === value) { _ }
+
+        logic fn echo<R: ?Discard + Resource>(loc: Loc<R>, value: R, token: Permission<R>(loc, value))
+            -> Permission<R>(loc, value) { token }
+
+        logic fn forward<R: ?Discard + Resource>(
+            loc: Loc<R>, other: Loc<R>, value: R, token: Permission<R>(loc, value)
+        ) -> Permission<R>(loc, value) {
+            observe<R>(loc, value) # (&token);
+            echo<R>(loc, value, token)
+        }
+
+        fn main() -> u32 { 42 }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let forward = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "forward")
+        .unwrap();
+    let signature = forward.definition.token_contract.as_ref().unwrap();
+    assert_eq!(signature.needs.len(), 1);
+    assert_eq!(signature.gives.len(), 1);
+    assert_eq!(signature.needs[0].ty, signature.gives[0]);
+    let reflexive = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "reflexive")
+        .unwrap();
+    assert_eq!(
+        reflexive
+            .definition
+            .token_contract
+            .as_ref()
+            .unwrap()
+            .results
+            .len(),
+        1
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    let binding = source.replace(
+        "echo<R>(loc, value, token)",
+        "let give_back = echo<R>(loc, value, token); return give_back;",
+    );
+    let (core, diagnostics) = elaborate(&binding);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let concrete = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", "")
+        + &source.replace("Loc, Resource, Token", "Loc, Token")
+        + r#"
+        logic fn concrete_forward(loc: Loc<Piece>, value: Piece, token: Permission<Piece>(loc, value))
+            -> Permission<Piece>(loc, value) {
+            forward<Piece>(loc, loc, value, token)
+        }
+        "#;
+    let (core, diagnostics) = elaborate(&concrete);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let changed = source.replace("observe<R>(loc, value)", "observe<R>(other, value)");
+    let (_, diagnostics) = elaborate(&changed);
+    assert!(
+        diagnostics.contains("cannot satisfy its token contract"),
+        "{diagnostics}"
+    );
+
+    let moved = source.replace(
+        "echo<R>(loc, value, token)",
+        "echo<R>(loc, value, token); token",
+    );
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("uses a token after transferring it"),
+        "{diagnostics}"
+    );
+
+    let legacy = source.replace("logic fn observe<R:", "fn observe<R:");
+    let (core, diagnostics) = elaborate(&legacy);
+    assert!(
+        diagnostics.contains("P0300") && !diagnostics.contains("P0301"),
+        "{diagnostics}"
+    );
+    assert!(
+        core.program
+            .generics
+            .functions
+            .iter()
+            .all(|f| f.definition.name != "observe")
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

@@ -20,4 +20,4 @@ pub trait Resource: Logical {
 #[derive(Logical, Copy)]
 pub struct Loc<R: ?Discard + Resource> { key: Nat }
 
-// Token and its resource steps still need source lowering.
+pub perm Token<R: ?Discard + Resource>(loc: Loc<R>, value: R);

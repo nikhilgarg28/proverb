@@ -29,6 +29,16 @@ pub mod typed_postcondition;
 pub use check::{check_program, check_program_on};
 pub use syntax::*;
 
+/// Check the typed resource fragment before publishing a source elaboration.
+/// The ordinary Core entry point independently runs the same checks on input.
+pub fn check_token_helpers(
+    environment: &mut proof_kernel::CheckedLogicEnv,
+    program: &Program,
+) -> Result<(), String> {
+    token_steps::check_helpers(environment, program)?;
+    resource_steps::check(program)
+}
+
 use serde::{Deserialize, Serialize};
 
 /// What the Lean model said about a program when it was exported.
