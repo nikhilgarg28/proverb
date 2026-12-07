@@ -52,13 +52,39 @@ type name is a type parameter so bounded. A bound type name is `Discard`
 unless its bound includes `?Discard`.
 
 r[gen.any.model]
-The snapshot, the model and the `Held` of a trait value are values of opaque
-logical types that depend only on the trait value type. Equal snapshots have
-equal models. Nothing else is known about them. After a construction, and
+The snapshot and the model of a trait value are values of opaque logical
+types that depend only on the trait value type. Equal snapshots have equal
+models. Nothing else is known about them. After a construction, and
 after an exclusive or owning destructure ends, the content of the trait
 value is a new term about which no fact is known. As after any write, facts
 about the earlier content, and snapshots captured before the destructure,
 remain true of that earlier content.
+
+r[gen.any.held]
+The `Held` of a trait value type `Any<|S: B| Body>` is the logical trait
+value type `Any<|S: B| Held<Body>>`, with the same binders and bounds. The
+`Held` of a trait value built as `Any(e)` is `Any(held(e))`, with the same
+witnesses. In erased code the constructor and the destructuring pattern
+apply to it as to a trait value, with `gen.any.construct`, `gen.any.keys`,
+`gen.any.destructure`, `gen.any.destructure.fresh` and `gen.any.scope`.
+`gen.any.layout`, `gen.any.prebuilt` and `gen.any.compile` do not apply: it
+has no runtime representation. Its classes follow `gen.any.class`. So
+`abandon` of a cell holding a trait value returns a value that erased code
+can take apart, and the `Held` of each hidden type is then discarded if its
+bound makes it `Discard`, or ended through its bound, for example by
+`Dissolve`.
+
+```
+type Node<a: AllocId> = Any<|S: Show| BoxIn<a, S>>;
+
+logic fn dissolve_node<a: AllocId>(h: Held<Node<a>>, book: &mut Book<a>)
+    gives(@(final(book).outstanding() + 1 === book.outstanding()))
+{
+    let Any::<S>(b) = h;                       // Held<BoxIn<a, S>>
+    let inner = abandon(b.ptr) # (b.cell);     // Held<S>: S is Discard, so it may be dropped
+    book.free(b.block, as_bytes(..));          // accept
+}
+```
 
 ## Construction
 
@@ -111,8 +137,9 @@ contracts, laws and associated types the bound gives a type parameter, and
 each hidden logical value is a logical variable of its declared type.
 
 r[gen.any.destructure.fresh]
-A type a destructure introduces is distinct from every other type, including
-the type introduced by another destructure of the same trait value. A
+A type a destructure introduces is a new type: it is not known to equal any
+other type, including the type introduced by another destructure of the same
+trait value, and no fact that it differs from one is known either. A
 logical value it introduces is a new logical variable, of which nothing is
 known beyond its type. A name in `Any::<..>` always introduces a new name. A
 name already in scope as a type or logical value is rejected there.
