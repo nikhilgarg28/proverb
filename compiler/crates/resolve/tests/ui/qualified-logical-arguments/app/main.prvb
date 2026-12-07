@@ -1,0 +1,7 @@
+use app::types::Family as Index;
+
+fn main() -> u32 {
+    let key = 7;
+    let payload: <bool as Index<Nat>>::Out<key> = <bool as Index<Nat>>::lookup<key>();
+    42
+}

@@ -14,7 +14,8 @@ use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
 use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LocalKind {
@@ -218,6 +219,7 @@ struct R<'w> {
     imports: Vec<Imported<'w>>,
     blocks: Vec<BlockImports>,
     block_traits: Vec<(Span, HashSet<ItemId>)>,
+    qualified_argument_spaces: HashMap<(ItemId, Kind, &'w str), Rc<[bool]>>,
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
     gone: Vec<(&'w str, Local)>,
@@ -489,6 +491,7 @@ impl<'w> R<'w> {
             imports: Vec::new(),
             blocks: Vec::new(),
             block_traits: Vec::new(),
+            qualified_argument_spaces: HashMap::new(),
             locals: Vec::new(),
             gone: Vec::new(),
             uses: Vec::new(),
@@ -606,28 +609,9 @@ impl<'w> R<'w> {
     fn argument_namespaces(&self, def: Def) -> Vec<bool> {
         match self.canonical(def) {
             Def::Item(id) => {
-                let it = self.w.item(id);
-                let Some(g) = self
-                    .w
-                    .file(it.file)
-                    .parsed
-                    .tree
-                    .node(it.node)
-                    .child(Kind::Generics)
-                else {
-                    return vec![];
-                };
-                let mut r = Self::imported_file(self.w, it.file);
-                for p in g.children() {
-                    if let Some(n) = p.child(Kind::Ident) {
-                        r.type_namespace = true;
-                        r.bind(n, LocalKind::Generic);
-                    }
-                }
-                g.children()
-                    .filter(|p| matches!(p.kind(), Kind::GenericParam | Kind::ConstParam))
-                    .map(|p| r.generic_type(p))
-                    .collect()
+                let item = self.w.item(id);
+                let node = self.w.file(item.file).parsed.tree.node(item.node);
+                self.declared_argument_namespaces(item.file, None, node)
             }
             Def::Planned(i) if ["Ref", "RefMut", "VecIn"].contains(&PLANNED[i as usize].0) => {
                 vec![false, true]
@@ -642,8 +626,78 @@ impl<'w> R<'w> {
         }
     }
 
+    fn declared_argument_namespaces(
+        &self,
+        file: FileId,
+        enclosing: Option<Node<'w>>,
+        declaration: Node<'w>,
+    ) -> Vec<bool> {
+        let Some(generics) = declaration.child(Kind::Generics) else {
+            return vec![];
+        };
+        let mut resolver = Self::imported_file(self.w, file);
+        for group in [enclosing, Some(generics)].into_iter().flatten() {
+            for param in group.children() {
+                if let Some(name) = param.child(Kind::Ident) {
+                    resolver.type_namespace = true;
+                    resolver.bind(name, LocalKind::Generic);
+                }
+            }
+        }
+        generics
+            .children()
+            .filter(|param| matches!(param.kind(), Kind::GenericParam | Kind::ConstParam))
+            .map(|param| resolver.generic_type(param))
+            .collect()
+    }
+
+    fn qualified_argument_namespaces(
+        &mut self,
+        interface: Def,
+        member: Node<'w>,
+        kind: Kind,
+    ) -> Rc<[bool]> {
+        let Def::Item(id) = self.canonical(interface) else {
+            return Rc::default();
+        };
+        let name = self.text(member);
+        let key = (id, kind, name);
+        if let Some(spaces) = self.qualified_argument_spaces.get(&key) {
+            return Rc::clone(spaces);
+        }
+        let item = self.w.item(id);
+        let file = self.w.file(item.file);
+        let declaration = file.parsed.tree.node(item.node);
+        let spaces = declaration
+            .child(Kind::ItemList)
+            .filter(|_| item.kind == ItemKind::Interface)
+            .and_then(|items| {
+                items.children().find(|member| {
+                    member.kind() == kind
+                        && member
+                            .child(Kind::Ident)
+                            .is_some_and(|ident| ident.text(&file.text) == name)
+                })
+            })
+            .map(|member| {
+                self.declared_argument_namespaces(
+                    item.file,
+                    declaration.child(Kind::Generics),
+                    member,
+                )
+            })
+            .unwrap_or_default();
+        let spaces: Rc<[bool]> = spaces.into();
+        self.qualified_argument_spaces
+            .insert(key, Rc::clone(&spaces));
+        spaces
+    }
+
     fn arguments(&mut self, n: Node<'w>, def: Def) {
-        let spaces = self.argument_namespaces(def);
+        self.arguments_in(n, &self.argument_namespaces(def));
+    }
+
+    fn arguments_in(&mut self, n: Node<'w>, spaces: &[bool]) {
         for (i, arg) in n.children().filter(|n| !n.is_token()).enumerate() {
             if arg.kind() == Kind::PathType {
                 let old = self.type_namespace;
@@ -2611,11 +2665,36 @@ impl<'w> R<'w> {
                 self.declaration(n, DeclarationSite::Block);
             }
             Kind::QualifiedExpr | Kind::QualifiedType => {
+                let mut interface = Def::Unresolved;
+                let mut after_as = false;
+                let mut member = None;
+                let kind = if n.kind() == Kind::QualifiedExpr {
+                    Kind::FnItem
+                } else {
+                    Kind::TypeItem
+                };
                 for child in n.children() {
-                    if child.kind() == Kind::Ident {
-                        self.used(child, Def::Member);
-                    } else if !child.is_token() {
-                        self.walk(child);
+                    match child.kind() {
+                        Kind::As => after_as = true,
+                        Kind::PathType if after_as => {
+                            let old = self.type_namespace;
+                            self.type_namespace = true;
+                            interface = self.path_type(child);
+                            self.type_namespace = old;
+                            after_as = false;
+                        }
+                        Kind::Ident => {
+                            self.used(child, Def::Member);
+                            member = Some(child);
+                        }
+                        Kind::GenericArgs => {
+                            let spaces = member.map_or_else(Rc::default, |name| {
+                                self.qualified_argument_namespaces(interface, name, kind)
+                            });
+                            self.arguments_in(child, &spaces);
+                        }
+                        _ if !child.is_token() => self.walk(child),
+                        _ => {}
                     }
                 }
             }

@@ -783,3 +783,30 @@ record borrows, elaboration used 1,539.959M to 1,540.044M instructions (+0.005%)
 Core used 2,262.261M to 2,262.313M instructions (+0.002%) and 463.251 to 371.108 ms median. Both
 comparisons use the equivalent shared fixture and three interleaved
 timings per case.
+
+### 2026-12-07, logical arguments on qualified members
+
+Qualified associated types and methods now take their explicit
+argument namespaces from the trait member declaration, including its
+enclosing generic parameters. An imported alias retains the trait's
+identity. Both uses of a local `key` in the regression resolve to its
+value binding. The member name itself remains for type checking to
+resolve. This is needed for an erased call such as
+`<bool as CertifyToken>::observe<Piece, key>(&token)`.
+
+All eight resolver integration tests and Clippy passed. The independent
+Lean frontend agrees on the new fixture and all 647 comparison
+programs. The preceding compiler reported P0100 for the new fixture
+and disagreed with Lean on both uses of `key`. The explicit resource
+trait call passes type checking. Its typed member body and dispatch
+still need Core admission and lowering.
+
+Caching the namespaces by trait declaration and member per file
+avoids reopening an identical signature at each use. On 2,000
+qualified uses it reduced instructions from 50.826M to 24.864M for
+type arguments and 86.733M to 58.823M for logical arguments.
+Against the preceding compiler the final change used +0.081%
+instructions on ordinary source, +2.177% on the qualified type
+control and +0.039% on the qualified logical workload. The latter
+uses same-spelled value and type bindings, so the preceding resolver
+accepted the source but picked the wrong binding.
