@@ -739,7 +739,6 @@ pub(crate) fn function(
             || member
             || decl.child(K::Extern).is_some()
             || f.ret_mode != Mode::Val
-            || typed_contract
             || names.token_steps.contains(&id.0))
     {
         return Err(ny(

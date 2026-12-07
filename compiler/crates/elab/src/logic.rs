@@ -2941,7 +2941,13 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional typed contract"));
         }
-        if crate::permissions::permission_contract_item(cx.resolved, cx.file, clause.kind(), item)
+        if (clause.kind() == K::Needs && proverb_types::items::unit_need(item).is_some())
+            || crate::permissions::permission_contract_item(
+                cx.resolved,
+                cx.file,
+                clause.kind(),
+                item,
+            )
             || cx.names.token_steps.contains(&cx.function_id().0)
                 && resource::token_need(cx.resolved, cx.file, item)
         {
@@ -3052,16 +3058,27 @@ fn postcondition(
         .ok()
     };
     let token_function = cx.names.token_steps.contains(&cx.function_id().0);
-    let source_parameters = f.receiver.iter().map(|(_, decl)| *decl).chain(
-        f.params
-            .iter()
-            .filter(|p| {
-                p.proof_type.is_none()
-                    && (!token_function
-                        || resource::runtime_parameter(cx.resolved, cx.checked, f, p.ty))
-            })
-            .map(|p| p.decl),
-    );
+    let tree = &cx.resolved.world.file(f.file).parsed.tree;
+    let unit_needs = f.unit_needs.iter().map(|need| {
+        tree.node(need.node)
+            .child(K::Ident)
+            .map_or(u32::MAX, |name| name.index())
+    });
+    let source_parameters = f
+        .receiver
+        .iter()
+        .map(|(_, decl)| *decl)
+        .chain(
+            f.params
+                .iter()
+                .filter(|p| {
+                    p.proof_type.is_none()
+                        && (!token_function
+                            || resource::runtime_parameter(cx.resolved, cx.checked, f, p.ty))
+                })
+                .map(|p| p.decl),
+        )
+        .chain(unit_needs);
     if source_parameters.clone().count() != core.params.len() {
         return Err(unsupported(decl, "this runtime parameter telescope"));
     }

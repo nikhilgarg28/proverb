@@ -587,3 +587,33 @@ equivalent full positional call on the preceding compiler. Median
 elaboration times were 0.102 ms and 0.099 ms, respectively. Mixed
 sparse lists, typed proof and resource signatures, and generated
 calls still need their unit paths connected.
+
+### 2026-12-07, typed proof requirements with unit inputs
+
+A direct runtime callee can combine omitted unit inputs with a typed
+requirement. The certificate telescope includes the actual unit entry
+models and the final model of a mutable unit argument. A named unit
+input can occur in the body and in a `final!` guarantee. Unit entries
+take their ordinary argument positions and the proof remains an
+independent call obligation.
+
+Both pointer widths check the positive source, including a caller
+using its numeric guarantee, and reject the call with the wrong
+Boolean input. Lean independently checks a typed function with shared
+and exclusive unit inputs, rejects a missing proof and rejects
+overlapping unit borrows even with a correct proof. The full Lean
+suite passed all 1,310 fixed cases and found no stuck accepted programs
+in its 20,000-program run. The Core differential run agreed on the
+1,310 cases and the generated samples. Removing the typed requirement
+from the emitted certificate made the Rust regression fail.
+
+C, Cranelift and LLVM returned 42 in development and release.
+Disassembly matched the equivalent program with the same numeric
+contract and no units in all six configurations. The unchanged
+800-function control changed by +0.016% in type-checking instructions
+and −0.177% in elaboration instructions. The typed unit fixture took
+5.034 million elaboration instructions and a median 0.793 ms, versus
+2.530 million and 0.367 ms for the numeric-only comparison. The
+fixture checks two extra borrows and a final-value equality. Explicit
+lists mixing unit and proofs, normalized associated unit inputs, and
+unit inputs to erased resource calls remain open.
