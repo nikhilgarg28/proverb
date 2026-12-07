@@ -1,6 +1,8 @@
 //! Typed primitive token bindings, checked before removing ghost operations
 //! from the executable body. Signatures move or borrow existing token
 //! contributions at typed resource calls.
+mod records;
+
 use crate::generics::{
     calls::{instantiate, member_scope},
     declarations::{impl_scope, trait_scope},
@@ -22,6 +24,8 @@ use crate::{
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::rc::Rc;
+
+use records::Record;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -268,6 +272,8 @@ fn result_domain(arguments: &[Term], count: usize, domain: &Term) -> Result<Term
 #[derive(Default)]
 struct State<'a> {
     tokens: FxMap<&'a str, Owned<'a>>,
+    records: FxMap<&'a str, Record<'a>>,
+    region: usize,
     names: HashSet<&'a str>,
     domains: Vec<Term>,
     captures: FxMap<&'a str, usize>,
@@ -277,6 +283,7 @@ struct State<'a> {
 
 enum Change<'a> {
     Declare(&'a str),
+    Record(&'a str),
     Consume(&'a str, Owned<'a>),
 }
 
@@ -428,6 +435,7 @@ impl<'a> State<'a> {
     }
 
     fn enter_region(&mut self) -> Entry {
+        self.region += 1;
         Entry {
             domains: self.domains.len(),
             changes: self.changes.len(),
@@ -448,12 +456,16 @@ impl<'a> State<'a> {
                 Change::Consume(name, owned) => {
                     self.tokens.insert(name, owned);
                 }
+                Change::Record(name) => {
+                    self.records.remove(name);
+                }
             }
         }
         self.domains.truncate(entry.domains);
     }
 
     fn leave_region(&mut self, entry: Entry, joined: Option<Vec<&'a str>>) -> bool {
+        self.region -= 1;
         self.recording = entry.was_recording;
         let Some(consumed) = joined else { return false };
         for name in consumed {
@@ -944,6 +956,7 @@ impl<'a> State<'a> {
                 self.consume(source);
                 self.bind(destination, next, false);
             }
+            TokenStep::Record(operation) => self.record_step(cx, operation)?,
             TokenStep::Validate(token, proof) | TokenStep::ValidateProof(token, proof, _) => {
                 self.declare(proof)?;
                 let owned = self

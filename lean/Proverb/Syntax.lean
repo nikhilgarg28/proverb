@@ -720,6 +720,25 @@ structure TokenIndex where
   equality : Option ProofKernel.Term := none
   deriving Repr, BEq, Inhabited
 
+structure TokenType where
+  carrier : Ty
+  location : ProofKernel.Term
+  contribution : ProofKernel.Term
+  deriving Repr, BEq, Inhabited
+
+structure TokenEquality where
+  location : Option ProofKernel.Term := none
+  contribution : Option ProofKernel.Term := none
+  deriving Repr, BEq, Inhabited
+
+inductive TokenRecordStep where
+  | declare (record : String) (fields : List (String × TokenType))
+  | put (record field source : String)
+  | take (record field destination : String)
+  | pack (record : String) (proofs : List (String × TokenEquality))
+  | unpack (record : String)
+  deriving Repr, BEq, Inhabited
+
 inductive TokenStep where
   | snapshot (name : String) (ty : Ty)
   | captureSnapshot (name : String) (ty : Ty) (capture : String)
@@ -727,6 +746,7 @@ inductive TokenStep where
   | split (token : String) (left right : ProofKernel.Term) (first second : String)
   | join (first second token : String)
   | transfer (source : String) (indices : Option (TokenIndex × TokenIndex)) (destination : String)
+  | record (operation : TokenRecordStep)
   | validate (token proof : String)
   | validateProof (token proof : String) (predicate : TokenProof)
   | update (token : String) (value : ProofKernel.Term) (frame : TokenInput) (result : String)
@@ -863,12 +883,6 @@ structure Param where
   name : String
   mode : Mode
   ty : Ty
-  deriving Repr, Inhabited
-
-structure TokenType where
-  carrier : Ty
-  location : ProofKernel.Term
-  contribution : ProofKernel.Term
   deriving Repr, Inhabited
 
 structure TokenParam where

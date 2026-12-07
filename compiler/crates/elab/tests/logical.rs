@@ -1257,6 +1257,45 @@ fn a_certified_loop_uses_the_proof_for_each_token_operation() {
 }
 
 #[test]
+fn local_token_records_pack_proved_indices_and_return_their_fields() {
+    use proverb_core::Ty;
+
+    let source = include_str!("resource-laws.prvb")
+        .replace("fn main() -> u32 { 42 }", include_str!("token-record.prvb"));
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let record = core
+        .program
+        .structs
+        .iter()
+        .find(|shape| shape.name == "Wrapped")
+        .unwrap();
+    assert_eq!(record.fields, [("number".to_owned(), Ty::Int(32))]);
+    assert!(record.linear);
+
+    let wrong_index = source.replace(
+        "same: @(location === requested)",
+        "same: @(location === location)",
+    );
+    let (_, diagnostics) = elaborate(&wrong_index);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("location of `owned`"),
+        "{diagnostics}"
+    );
+
+    let moved = source.replace(
+        "    let Wrapped { location: saved_location",
+        "    let stale = Token<Piece>::validate(&owned);\n    let Wrapped { location: saved_location",
+    );
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("after transferring"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

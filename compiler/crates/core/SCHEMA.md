@@ -53,6 +53,16 @@ preserves the live tokens on loop entry. Proof, location, and token names
 created inside an arm or iteration belong to that region. An erased step
 needs no runtime dictionary entry.
 
+`TokenStep.Record` stores primitive permissions in an erased local record.
+`Declare` is `[name, fields]`, where fields pair a name and a token type.
+`Put` is `[record, field, token]` and moves an owned token into an empty
+field of the open record. `Take` is `[record, field, destination]` and
+moves its actual contents into a fresh binding. `Pack` is `[record, proofs]`,
+where `proofs` pairs a field name with an optional equality proof for each
+index. Every field must be present and match the declared carrier and indices.
+`Unpack` takes a packed record name and opens its fields for further moves.
+Local record operations currently stay in their declaring control-flow region.
+
 `TokenStep.Call` is `[function, logical_arguments, permission_arguments,
 result_names]`. It calls a checked free resource step with a
 `token_contract`. This contract has `domains` for the dependent telescope
@@ -79,8 +89,8 @@ token in the call. The call consumes moved inputs, binds fresh logical
 results with the declared types, then binds tokens with indices instantiated
 from those results. The call is included in the erased call graph. This
 fragment represents free resource signatures with by-value and shared
-permission inputs. Ordinary runtime signatures and stored primitive tokens
-remain outside this fragment.
+permission inputs. Runtime calls use the separately checked `RuntimeCall`
+and `RuntimeCallInstance` operations.
 
 A trait declaration may set `resource` to mark the program's `Resource`
 interface. The checker requires the single carrier model binder `Self`

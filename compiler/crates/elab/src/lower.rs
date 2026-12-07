@@ -36,6 +36,7 @@ mod permission_fields;
 mod permission_flow;
 mod proof_exports;
 mod proof_sites;
+pub(crate) mod token_records;
 pub(crate) use proof_sites::Markers as SourceMarkers;
 
 /// Erased source statements are checked at the boundary where runtime lowering
@@ -124,6 +125,8 @@ pub(crate) struct ResourceSite {
 pub(crate) enum RuntimeTokenSite {
     Call(Place, Vec<Arg>),
     Return,
+    RecordConstruct(proverb_resolve::ItemId, u32),
+    RecordDestruct(u32),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -346,6 +349,9 @@ impl Types<'_> {
                 ))
             }
             Kind::Adt(id, l) => {
+                if self.names.token_records.contains(&id) {
+                    return None;
+                }
                 let name = self.names.items.get(&id)?.clone();
                 let parameters = &self.sigs.adts[&id].generics;
                 if parameters.is_empty() {
@@ -810,7 +816,10 @@ pub(crate) fn function(
     } else {
         None
     };
-    let mut has_resource_sites = runtime_token_result.is_some();
+    let mut has_resource_sites = runtime_token_result.is_some()
+        || !names.token_records.is_empty() && body.locals.values().any(|local| {
+            matches!(tys.kind(local.ty), Kind::Adt(id, _) if names.token_records.contains(&id))
+        });
     // Only bindings referenced by a resource call need a ledger entry.
     let mut resource_snapshot_uses = FastSet::default();
     if !names.token_steps.is_empty() {
@@ -2152,6 +2161,14 @@ impl<'a> Lw<'a> {
     /// out of a field opens the place (`values.open.move`); a move of a
     /// whole alias leaves it moved-out until it is given a value again.
     fn place_operand(&mut self, p: Place, ty: Ty, at: Span) -> R<Operand> {
+        if matches!(self.tys.kind(ty), Kind::Adt(item, _) if self.tys.names.token_records.contains(&item))
+        {
+            return Err(ny(
+                at,
+                "this struct",
+                "moving or copying a whole token record",
+            ));
+        }
         if matches!(self.tys.kind(ty), Kind::Std(proverb_types::Std::Alive, _)) {
             return Err(ny(
                 at,
@@ -2243,6 +2260,15 @@ impl<'a> Lw<'a> {
             },
             K::PathExpr => match self.local_of(e) {
                 Some(decl) => {
+                    if !self.tys.names.token_records.is_empty()
+                        && self.token_record_type(e).is_some()
+                    {
+                        return Err(ny(
+                            e.span(),
+                            "this struct",
+                            "using a token record as a whole place",
+                        ));
+                    }
                     let x = self.name_of(decl, e.span())?;
                     match self.deferred.get(&decl) {
                         Some(Given::No) => {
@@ -3651,6 +3677,13 @@ impl<'a> Lw<'a> {
         let Kind::Adt(id, _) = self.tys.kind(ty) else {
             return Err(ny(e.span(), "here", "this struct"));
         };
+        if self.tys.names.token_records.contains(&id) {
+            return Err(ny(
+                e.span(),
+                "this struct",
+                "a token record constructor outside a local binding",
+            ));
+        }
         let name = self
             .tys
             .names
@@ -4121,6 +4154,9 @@ impl<'a> Lw<'a> {
     }
 
     fn statement_inner(&mut self, s: Node<'a>) -> R<bool> {
+        if self.record_token_record_statement(s)? {
+            return Ok(true);
+        }
         self.record_resource_snapshot_binding(s)?;
         if self.record_resource_statement(s)? {
             return Ok(true);
@@ -4188,7 +4224,10 @@ impl<'a> Lw<'a> {
         if statement.kind() == K::LetStmt
             && statement.child(K::IdentPat).is_some()
             && call.kind() == K::PathExpr
-            && resource::token(self.checked, self.ty_of(call)?)
+            && (statement
+                .child(K::PathType)
+                .is_some_and(|path| resource::token_path(self.resolved, self.file, path))
+                || resource::token(self.checked, self.ty_of(call)?))
         {
             let marker = self.resource_site(statement, vec![], None, None);
             self.emit(Stmt::Var(marker, CTy::Unit));

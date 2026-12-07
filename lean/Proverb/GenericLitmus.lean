@@ -1748,7 +1748,7 @@ private inductive TokenTransferCase where
   | correct | missingLocationEquality | wrongContributionProof | borrowed | moved
   deriving BEq, Inhabited
 
-private def tokenTransferProgram (which : TokenTransferCase) (piece := true) : Program := Id.run do
+private def tokenTransferProgram (which : TokenTransferCase) (piece := true) (viaRecord := false) : Program := Id.run do
   let base := tokenPairProgram .pair
   let carrier := Ty.bool
   let loc := ProofKernel.Term.app (.constant locationModel.name []) tokenBool
@@ -1762,7 +1762,12 @@ private def tokenTransferProgram (which : TokenTransferCase) (piece := true) : P
   let contribution : TokenIndex := {
     value := target.contribution
     equality := some (.bound (if which == .wrongContributionProof then 3 else 0)) }
-  let transfer := Stmt.tokenStep (.transfer "input" (some (location,contribution)) "moved")
+  let transition := if viaRecord then [
+      TokenRecordStep.declare "holder" [("owned",target)],
+      .put "holder" "owned" "input",
+      .pack "holder" [("owned", {location := location.equality, contribution := contribution.equality})],
+      .unpack "holder", .take "holder" "owned" "moved"] |>.map (Stmt.tokenStep ∘ TokenStep.record)
+    else [.tokenStep (.transfer "input" (some (location,contribution)) "moved")]
   let helper : FnDecl := {
     name := "transfer", resourceStep := true,
     tokenContract := some {
@@ -1770,7 +1775,7 @@ private def tokenTransferProgram (which : TokenTransferCase) (piece := true) : P
         boolEqual (.bound 1) (.bound 0)],
       needs := [{name := "input", mode := if borrowed then .shr else .val, ty := original}],
       gives := [target]},
-    body := some (blk ([transfer] ++
+    body := some (blk (transition ++
       (if which == .moved then [.tokenStep (.validate "input" "stale")] else []) ++
       [.ret .unit ["moved"]]))}
   let value := if piece then tokenTrue else tokenFalse
@@ -1801,6 +1806,72 @@ def generatedTokenTransferChecks (env : Lean.Environment) (count : Nat) : Bool :
     let which := ([.correct, .missingLocationEquality, .wrongContributionProof, .borrowed, .moved]
       : List TokenTransferCase)[sample % 5]!
     let program := tokenTransferProgram which (sample / 5 % 2 == 0)
+    (checkProgram program (some env)).isOk == (which == .correct)
+
+private inductive TokenRecordCase where
+  | correct | stale | empty | filled | alreadyTaken | packed | localArms | escaped
+  deriving BEq
+
+private def tokenRecordProgram (which : TokenRecordCase) : Program := Id.run do
+  let base := tokenPairProgram .pair
+  let holder (operation : TokenRecordStep) := Stmt.tokenStep (.record operation)
+  let declared : TokenType := {carrier := .bool, location := .bound 1, contribution := tokenTrue}
+  let setup := [
+    Stmt.tokenStep (.create .bool tokenTrue (boolRefl tokenTrue) "first" "original"),
+    .tokenStep (.create .bool tokenFalse (boolRefl tokenFalse) "second" "different"),
+    holder (.declare "holder" [("owned",declared)])]
+  let put token := holder (.put "holder" "owned" token)
+  let take token := holder (.take "holder" "owned" token)
+  let pack := holder (.pack "holder" [])
+  let operations := match which with
+    | .stale => [put "different", pack]
+    | .empty => [pack]
+    | .filled => [put "different",put "original"]
+    | .alreadyTaken => [put "original",take "first take",take "second take"]
+    | .packed => [put "original", pack,take "first take"]
+    | .localArms | .escaped => []
+    | .correct => [put "different", take "actual", .tokenStep (.validate "actual" "valid"),
+        .tokenStep (.create .bool tokenFalse (.term (.bound 0)) "third" "third token"),
+        put "original", pack,holder (.unpack "holder"),take "restored"]
+  let body := if which == .localArms || which == .escaped then
+      let arm := blk (setup ++ [put "original",pack])
+      blk ([.caseE (.bool true) (.cons "true" [] arm (.cons "false" [] arm .nil))] ++
+        (if which == .escaped then [holder (.unpack "holder")] else []) ++ [.ret (.nat 42) []])
+    else blk (setup ++ operations ++ [.ret (.nat 42) []])
+  let main : FnDecl := {
+    name := "main", ret := u32
+    body := some body }
+  return {base with fns := [main]}
+
+private def tokenRecordCases : List Test :=
+  let test which name : Test := {
+    name, prog := tokenRecordProgram which,
+    rule := match which with
+      | .correct | .alreadyTaken | .packed => "core.check.take"
+      | .filled => "core.check.put"
+      | .localArms | .escaped => "core.check.join"
+      | .stale | .empty => "core.check.pack",
+    accept := which == .correct || which == .localArms,
+    run := if which == .correct || which == .localArms then some (.returned "42") else none }
+  [test .correct "taking an open token field recovers its actual type",
+    test .stale "packing a token field checks the declared indices",
+    test .empty "packing a token record requires an occupied field",
+    test .filled "put requires an empty token field",
+    test .alreadyTaken "a token field can be taken only once",
+    test .packed "a packed token field must be opened before taking",
+    test .localArms "token records declared in separate arms are independent",
+    test .escaped "a token record declared in an arm cannot escape the join",
+    {name := "packing a token field can use proved index equalities", rule := "core.check.pack",
+      prog := tokenTransferProgram .correct true true, accept := true, run := some (.returned "42")},
+    {name := "packing a token field rejects an unrelated proof", rule := "core.check.pack",
+      prog := tokenTransferProgram .wrongContributionProof true true, accept := false}]
+
+def generatedTokenRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := ([.correct, .missingLocationEquality, .wrongContributionProof, .borrowed, .moved]
+      : List TokenTransferCase)[sample % 5]!
+    let program := tokenTransferProgram which (sample / 5 % 2 == 0) true
     (checkProgram program (some env)).isOk == (which == .correct)
 
 inductive GenericTokenCallCase where
@@ -1860,7 +1931,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
