@@ -478,3 +478,23 @@ instructions. Three paired single-threaded wall samples gave medians
 of 7.85 s for the associated form and 7.80 s for the equivalent
 checked free function on the base. The profile shows repeated
 proof-term normalization, interning and cloning in this workload.
+
+### 2026-12-07, proof normalization in the checked local context
+
+Source proof comparison now normalizes the open term directly after
+checking its binder telescope. It avoids normalizing and exporting the
+same local declarations as part of every comparison candidate.
+The kernel still checks each candidate used in a proof. Rust tests
+reject an invalid unused binder and reuse under the wrong binder type.
+
+The resource-function fixture falls from 24.19 to 16.98 billion
+elaboration instructions (-29.8%). Its three interleaved wall samples
+give medians of 8.38 and 6.81 s. The pure Fungible and erased logical
+statement fixtures decrease by 8.60% and 1.34% in instructions.
+The ordinary 800-helper control changes by -0.0001%.
+
+Emitted Core is byte-identical at 32 and 64 bits for the resource
+fixture and passes the independent Lean checker and interpreter.
+C, Cranelift and LLVM return 42 in dev and release. The proof-kernel
+comparison covers 1,354 terms with zero disagreements. Core litmus and
+generated comparisons, focused Rust checks, and Clippy pass.
