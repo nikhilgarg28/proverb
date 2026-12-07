@@ -1,0 +1,85 @@
+trait Named {
+    fn id() -> u32;
+}
+
+struct A {}
+struct B {}
+
+impl Named for A {
+    fn id() -> u32 { 1 }
+}
+impl Named for B {
+    fn id() -> u32 { 2 }
+}
+
+#[derive(LayoutIndependent(T))]
+struct Tag<T> {
+    n: u32,
+}
+
+type AnyNamed = Any<|S: Named| Tag<S>>;
+
+fn read(d: AnyNamed) -> u32 {
+    let Any::<T>(t) = d;
+    T::id()
+}
+
+fn main() -> u32 {
+    let ta: Tag<A> = Tag { n: 5 };
+    let tb: Tag<B> = Tag { n: 6 };
+    let a: AnyNamed = Any(ta);
+    let b = AnyNamed(tb);
+    read(a) * 10 + read(b)
+}
+
+// gen.any.layout.marker: a runtime field holds T
+#[derive(LayoutIndependent(T))]
+struct Inline<T> {
+    x: T,
+}
+
+// gen.any.layout.marker: behind a pointer
+#[derive(LayoutIndependent(T))]
+struct Handle<T> {
+    at: Ptr<T>,
+}
+
+// gen.any.layout: the body holds S itself
+type Bare = Any<|S: Named| S>;
+
+// gen.any.layout: S as an argument not declared independent
+struct Wrap<T> {
+    x: T,
+}
+type Wrapped = Any<|S: Named| Wrap<S>>;
+
+type Pointed = Any<|S: Named| Handle<S>>;
+
+// gen.any.scope: the hidden type escapes
+fn leak(d: AnyNamed) -> u32 {
+    let Any::<T>(t) = d;
+    let keep: Tag<T> = t;
+    keep.n
+}
+
+fn escape(d: AnyNamed) -> u32 {
+    let out = {
+        let Any::<T>(t) = d;
+        t
+    };
+    0
+}
+
+fn bare(d: Bare, w: Wrapped, p: Pointed) {}
+
+struct Pair<T> {
+    a: Tag<T>,
+}
+
+// gen.any.prebuilt: a witness built from a destructured type
+fn rewrap(d: AnyNamed) -> u32 {
+    let Any::<T>(t) = d;
+    let p: Tag<Pair<T>> = Tag { n: 1 };
+    let again: Any<|S| Tag<S>> = Any(p);
+    0
+}

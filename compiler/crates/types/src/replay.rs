@@ -365,6 +365,13 @@ struct CheckedBody {
 }
 
 pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Option<Vec<u8>> {
+    // Trait value metadata is not in the replay format: such bodies are
+    // checked again.
+    if checked.body.as_ref().is_some_and(|b| {
+        !b.hidden.is_empty() || !b.destructures.is_empty() || !b.constructions.is_empty()
+    }) {
+        return None;
+    }
     if !checked.diags.is_empty() {
         return None;
     }
@@ -542,6 +549,9 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             implementations,
             call_input_indices,
             lends,
+            hidden: Vec::new(),
+            destructures: Default::default(),
+            constructions: Default::default(),
         }),
         locals: summaries,
         diags: vec![],

@@ -1,6 +1,6 @@
 // Lifetimes (chapter 10 of the specification).
 //
-use std::class::{Copy, Logical};
+use std::class::{Copy, LayoutIndependent, Logical};
 use std::logical::Nat;
 use std::mem::Ptr;
 
@@ -8,9 +8,10 @@ use std::mem::Ptr;
 #[derive(Logical, Copy)]
 pub struct Lifetime { key: Nat }
 
-#[derive(Copy)]
+#[derive(Copy, LayoutIndependent(T))]
 pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
+#[derive(LayoutIndependent(T))]
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
 // A sealed view of the exclusive Token contribution for this lifetime.

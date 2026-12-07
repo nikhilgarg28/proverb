@@ -1615,6 +1615,31 @@ impl<'w> R<'w> {
         self.bind(name, kind);
     }
 
+    /// Whether a one-name tuple pattern names `Any` or a type alias, which
+    /// take a trait value apart, rather than a variant.
+    fn names_trait_value_type(&self, p: Node<'w>, names: &[Node<'w>]) -> bool {
+        let [name] = names else {
+            return false;
+        };
+        if !matches!(p.kind(), Kind::TupleStructPat | Kind::PathExpr) {
+            return false;
+        }
+        let text = self.text(*name);
+        if self.locals.iter().any(|(n, l)| *n == text && !l.type_namespace) {
+            return false;
+        }
+        if self.imports.iter().any(|i| i.name == text) {
+            return self
+                .imports
+                .iter()
+                .any(|i| i.name == text && matches!(i.def, Def::Item(id) if self.w.item(id).kind == ItemKind::Type));
+        }
+        if let Some(ids) = self.w.module(self.f.module).names.get(text) {
+            return ids.iter().any(|id| self.w.item(*id).kind == ItemKind::Type);
+        }
+        matches!(self.w.prelude.get(text), Some(Def::Builtin(i)) if BUILTIN[*i as usize].0 == "Any")
+    }
+
     /// The names a pattern binds, and the paths it uses.
     fn pattern(&mut self, p: Node<'w>, group: usize) {
         match p.kind() {
@@ -1689,7 +1714,9 @@ impl<'w> R<'w> {
                     .filter(|c| is_name(c.kind()))
                     .collect();
                 let old = self.type_namespace;
-                self.type_namespace = p.kind() == Kind::StructPat;
+                // `Any(p)` and `Alias(p)` name a type (gen.any.destructure)
+                self.type_namespace =
+                    p.kind() == Kind::StructPat || self.names_trait_value_type(p, &names);
                 let def = self.path(&names, absolute_path(p));
                 self.type_namespace = old;
                 // gen.any.destructure: `Any::<T>(b)` and `Alias::<T>(b)`
@@ -2175,6 +2202,11 @@ impl<'w> R<'w> {
                     }
                 }
                 Kind::GenericArgs => self.arguments(c, def),
+                // `LayoutIndependent(T)` names the declaration's own type
+                // parameters; the type checker reads them
+                Kind::ValueArgs
+                    if matches!(def, Def::Builtin(i)
+                        if BUILTIN[i as usize].0 == "LayoutIndependent") => {}
                 _ => self.walk(c),
             }
         }
@@ -2648,6 +2680,31 @@ impl<'w> R<'w> {
                 self.type_namespace = n.kind() != Kind::PathExpr;
                 self.path_type(n);
                 self.type_namespace = old;
+            }
+            // `Any(e)` and `Alias(e)`: the constructor of a trait value type
+            // (gen.any.construct)
+            Kind::CallExpr
+                if n.children().find(|c| !c.is_token()).is_some_and(|callee| {
+                    callee.kind() == Kind::PathExpr && {
+                        let names: Vec<_> = callee
+                            .children()
+                            .filter(|c| c.kind() == Kind::PathSeg)
+                            .filter_map(|seg| seg.children().find(|c| is_name(c.kind())))
+                            .collect();
+                        self.names_trait_value_type(callee, &names)
+                    }
+                }) =>
+            {
+                for c in n.children() {
+                    if c.kind() == Kind::PathExpr {
+                        let old = self.type_namespace;
+                        self.type_namespace = true;
+                        self.path_type(c);
+                        self.type_namespace = old;
+                    } else {
+                        self.walk(c);
+                    }
+                }
             }
             Kind::TakeExpr => {
                 for child in n.children().filter(|n| !n.is_token()) {

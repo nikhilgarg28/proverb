@@ -982,6 +982,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
     }
 
+    /// A path in a value or pattern position read as a type.
+    pub(crate) fn path_type(&mut self, n: Node<'r>) -> Ty {
+        self.path(n)
+    }
+
     /// `Any<|S: B, ..| Body>` (gen.any.type).
     fn exist_type(&mut self, n: Node<'r>, last: Node<'r>) -> Ty {
         let args: Vec<Node<'r>> = last_args(n)
@@ -1077,6 +1082,26 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     name,
                     "not in the body",
                 ));
+            }
+        }
+        for (index, b) in binders.iter().enumerate() {
+            let index = index as u32;
+            let target = |k: Kind, depth: u32| matches!(k, Kind::Bound(d, i) if d == depth && i == index);
+            if layout_depends(self.reader, &*self.interner, body, 0, &target) {
+                let name = b.child(K::Ident).map_or(b.span(), |t| t.span());
+                let text = self.reader.text(self.file);
+                let shown = b.child(K::Ident).map_or("it", |t| t.text(text));
+                return self.error(
+                    Diagnostic::new(
+                        codes::BODY_NOT_LAYOUT_INDEPENDENT,
+                        "the layout of a trait value's body must not depend on its hidden types (gen.any.layout)",
+                        name,
+                        format!("`{shown}` occurs where the body's layout depends on it"),
+                    )
+                    .help(format!(
+                        "put `{shown}` behind a pointer, or in a parameter its type declares with `#[derive(LayoutIndependent(..))]`"
+                    )),
+                );
             }
         }
         let l = self.interner.mk_list(&specs);
@@ -1619,6 +1644,34 @@ fn collect_file(
                 class_span: class_span.unwrap_or(item.name_span),
             },
         );
+        // gen.any.layout.marker: the declaration holds of the runtime fields
+        let adt = &sigs.adts[&id];
+        let runtime: Vec<Ty> = adt
+            .fields
+            .iter()
+            .filter(|f| !f.logical && !f.proof)
+            .map(|f| f.ty)
+            .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+            .collect();
+        for (position, at) in layout_independent_params(&reader, id) {
+            let target = |k: Kind, _| k == Kind::Param(position);
+            if runtime
+                .iter()
+                .any(|t| layout_depends(&reader, &sigs.interner, *t, 0, &target))
+            {
+                let name = &sigs.adts[&id].generics[position as usize].name;
+                sigs.diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::BODY_NOT_LAYOUT_INDEPENDENT,
+                        format!("the layout of `{}` depends on `{name}` (gen.any.layout.marker)", item.name),
+                        at,
+                        format!("a runtime field holds `{name}` other than behind a pointer"),
+                    )
+                    .help("only a parameter that occurs behind a pointer, or only in proofs and logical fields, may be declared"),
+                ));
+            }
+        }
     }
 
     // the functions traits declare, by name
@@ -2320,11 +2373,90 @@ fn function(
 pub(crate) fn mentions_bound(store: &impl Store, t: Ty, depth: u32, index: u32) -> bool {
     match store.kind(t) {
         Kind::Bound(d, i) => d == depth && i == index,
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
             (0..store.len(l)).any(|k| mentions_bound(store, store.at(l, k), depth, index))
         }
         Kind::Array(e, _) | Kind::Slice(e) => mentions_bound(store, e, depth, index),
         Kind::Exist(body, _) => mentions_bound(store, body, depth + 1, index),
+        _ => false,
+    }
+}
+
+/// The positions of the type parameters a struct or enum declares
+/// `LayoutIndependent` in (gen.any.layout.marker), from its
+/// `#[derive(LayoutIndependent(P, ..))]`. Read from the declaration, so it
+/// does not depend on the order signatures are collected in.
+pub(crate) fn layout_independent_params(reader: &Reader<'_>, id: ItemId) -> Vec<(u32, Span)> {
+    let item = reader.resolved.world.item(id);
+    let tree = reader.tree(item.file);
+    let decl = tree.node(item.node);
+    let text = reader.text(item.file);
+    let within = |n: Node<'_>| (n.index()..n.end_index()).map(|i| tree.node(i));
+    let generics: Vec<String> = decl
+        .child(K::Generics)
+        .into_iter()
+        .flat_map(|g| g.children())
+        .filter(|g| !g.is_token())
+        .filter_map(|g| g.child(K::Ident).map(|t| t.text(text).to_string()))
+        .collect();
+    let mut out = Vec::new();
+    for bound in decl
+        .child(K::Bounds)
+        .into_iter()
+        .flat_map(|b| b.children())
+        .filter(|b| b.kind() == K::Bound)
+    {
+        let Some(path) = bound.child(K::PathType) else {
+            continue;
+        };
+        let named = last_segment(path)
+            .and_then(|t| reader.def(item.file, t.index()))
+            .is_some_and(|d| matches!(d, Def::Builtin(i) if BUILTIN[i as usize].0 == "LayoutIndependent"));
+        if !named {
+            continue;
+        }
+        for args in within(path).filter(|a| a.kind() == K::ValueArgs) {
+            for token in within(args).filter(|t| t.kind() == K::Ident) {
+                let name = token.text(text);
+                if let Some(position) = generics.iter().position(|g| g == name) {
+                    out.push((position as u32, token.span()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the runtime layout of `t` depends on a type that `target`
+/// accepts (gen.any.layout): `target` occurs other than as an argument in a
+/// position its type declares `LayoutIndependent`. `depth` counts the trait
+/// value types entered, for `target` to read `Bound` levels.
+pub(crate) fn layout_depends(
+    reader: &Reader<'_>,
+    store: &impl Store,
+    t: Ty,
+    depth: u32,
+    target: &impl Fn(Kind, u32) -> bool,
+) -> bool {
+    let kind = store.kind(t);
+    if target(kind, depth) {
+        return true;
+    }
+    let any = |l: crate::List| {
+        (0..store.len(l)).any(|k| layout_depends(reader, store, store.at(l, k), depth, target))
+    };
+    match kind {
+        Kind::Std(Std::Ptr, _) => false,
+        Kind::Adt(id, l) => {
+            let free = layout_independent_params(reader, id);
+            (0..store.len(l)).any(|k| {
+                !free.iter().any(|(p, _)| *p as usize == k)
+                    && layout_depends(reader, store, store.at(l, k), depth, target)
+            })
+        }
+        Kind::Tuple(l) | Kind::Associated(_, _, l) => any(l),
+        Kind::Array(e, _) | Kind::Slice(e) => layout_depends(reader, store, e, depth, target),
+        Kind::Exist(body, _) => layout_depends(reader, store, body, depth + 1, target),
         _ => false,
     }
 }

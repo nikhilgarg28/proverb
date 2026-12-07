@@ -1,0 +1,35 @@
+error[P0241]: the layout of `Inline` depends on `T` (gen.any.layout.marker)
+  --> app/main.prvb:36:28
+   |
+36 | #[derive(LayoutIndependent(T))]
+   |                            ^ a runtime field holds `T` other than behind a pointer
+help: only a parameter that occurs behind a pointer, or only in proofs and logical fields, may be declared
+
+error[P0241]: the layout of a trait value's body must not depend on its hidden types (gen.any.layout)
+  --> app/main.prvb:48:18
+   |
+48 | type Bare = Any<|S: Named| S>;
+   |                  ^ `S` occurs where the body's layout depends on it
+help: put `S` behind a pointer, or in a parameter its type declares with `#[derive(LayoutIndependent(..))]`
+
+error[P0241]: the layout of a trait value's body must not depend on its hidden types (gen.any.layout)
+  --> app/main.prvb:54:21
+   |
+54 | type Wrapped = Any<|S: Named| Wrap<S>>;
+   |                     ^ `S` occurs where the body's layout depends on it
+help: put `S` behind a pointer, or in a parameter its type declares with `#[derive(LayoutIndependent(..))]`
+
+error[P0239]: a value of type `Tag<T>` leaves the scope of a type introduced by a destructure
+  --> app/main.prvb:66:15
+   |
+66 |     let out = {
+   |               ^ the destructured type is in scope only until the end of its block
+help: use the value inside the block, or hide it again in a trait value: `Any(..)`
+
+error[P0240]: `Pair<T>` cannot be the hidden type of a trait value: it is built around a type introduced by a destructure
+  --> app/main.prvb:83:34
+   |
+83 |     let again: Any<|S| Tag<S>> = Any(p);
+   |                                  ^^^^^^ its implementations are not known before the program runs
+help: hide a destructured type exactly as it is, or bound the parameter with `Prebuilt`
+

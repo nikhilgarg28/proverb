@@ -466,6 +466,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .flat_map(|b| b.children())
             .filter(|b| b.kind() == K::Bound)
         {
+            // gen.any.layout.marker: a fact about layout, not a requirement
+            if b
+                .child(K::PathType)
+                .and_then(last_segment)
+                .and_then(|n| self.reader.def(a.file, n.index()))
+                .is_some_and(|d| matches!(d, Def::Builtin(i)
+                    if proverb_resolve::names::BUILTIN[i as usize].0 == "LayoutIndependent"))
+            {
+                continue;
+            }
             self.written_bound(a.file, b.index())?;
             let class = b
                 .child(K::PathType)
