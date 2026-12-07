@@ -213,6 +213,51 @@ fn rust(request: &Value) -> Result<Value, String> {
     }
     Ok(result)
 }
+fn resource_cases() -> Result<Vec<(Value, bool)>, String> {
+    let mut requests = vec![];
+    for fixture in [
+        include_str!(
+            "../../../litmus-core/a-typed-loop-discharges-a-token-proof-at-its-operation.accept.json"
+        ),
+        include_str!(
+            "../../../litmus-core/a-typed-loop-uses-a-token-validation-result.accept.json"
+        ),
+    ] {
+        let fixture: Value = serde_json::from_str(fixture).map_err(|e| e.to_string())?;
+        let program = &fixture["program"];
+        let function = &program["fns"][0];
+        requests.push((json!({
+            "program":program, "function":function, "parameters":[], "bounds":[], "include_trace":true
+        }), true));
+    }
+    // Check the range binder at a read of an arbitrary integer argument.
+    let body = Stmt::Block(vec![
+        Stmt::TokenStep(Box::new(proverb_core::TokenStep::CaptureSnapshot(
+            "input".into(),
+            Ty::Int(32),
+            "observed".into(),
+        ))),
+        Stmt::Ret(copy("input"), vec![]),
+    ]);
+    let reader = function(
+        "read_range",
+        &Ty::Int(32),
+        Stmt::Loop("read".into(), Box::new(body)),
+        true,
+    );
+    let program: Program = serde_json::from_value(json!({
+        "structs":[], "enums":[], "perms":[], "fns":[reader]
+    }))
+    .map_err(|e| e.to_string())?;
+    requests.push((
+        json!({
+            "program":program, "function":reader, "parameters":[], "bounds":[], "include_trace":true
+        }),
+        true,
+    ));
+    Ok(requests)
+}
+
 pub fn compare(root: &Path, count: usize) -> bool {
     let result = (|| -> Result<(usize, usize), String> {
         let mut child = Adapter(
@@ -227,6 +272,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
+        requests.extend(resource_cases()?);
         for source in [
             include_str!("../../crates/elab/tests/loop-call-requirement.prvb"),
             include_str!("../../crates/elab/tests/loop-mutable-finals.prvb"),

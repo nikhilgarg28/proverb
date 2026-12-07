@@ -79,9 +79,9 @@ private def shift (n : Nat) (t : LTerm) : LTerm :=
 private def shiftModels (n : Nat) (models : Models) : Models :=
   models.map fun (x,t) => (x,shift n t)
 
-private abbrev Snapshots := List (String × LTerm)
+abbrev Snapshots := List (String × LTerm)
 
-private def resourcePremise (context : Generics.Scope) (models : Models)
+def resourcePremise (context : Generics.Scope) (models : Models)
     (evidence : LogicalWitness.Evidence) (snapshots : Snapshots) (proof : TokenProof) : Except String LTerm := do
   let arguments ← context.parameters.mapM fun param => do
     let some model := models.lookup param.name | throw "resource proof is missing a generic model"
@@ -91,12 +91,12 @@ private def resourcePremise (context : Generics.Scope) (models : Models)
     pure value
   return (arguments ++ evidence.map Prod.snd ++ captures).foldl ProofKernel.Term.app proof.predicate
 
-private def recordSnapshot (snapshots : Snapshots) (name : String) (value : LTerm) :
+def recordSnapshot (snapshots : Snapshots) (name : String) (value : LTerm) :
     Except String Snapshots := do
   if (snapshots.lookup name).isSome then throw "resource proof snapshot is already recorded"
   return (name,value) :: snapshots
 
-private def observedSnapshot (ty : Ty) (value : LTerm) : Except String (Option LTerm × LTerm) := do
+def observedSnapshot (ty : Ty) (value : LTerm) : Except String (Option LTerm × LTerm) := do
   let (width,signed) ← match ty with
     | .bool | .unit => return (none,value)
     | .int width => pure (width,false)

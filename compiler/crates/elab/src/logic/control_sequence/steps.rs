@@ -54,6 +54,9 @@ impl<'a> Iterator for Iter<'a> {
             Self::Loops(steps) => match steps.next()? {
                 trace::Step::Point(point) => Step::Point(&point.boundary, &point.state),
                 trace::Step::Intro(binder) => Step::Intro(binder),
+                trace::Step::ResourceRequirement(site, goal) => {
+                    Step::ResourceRequirement(site, goal)
+                }
                 trace::Step::Split(a, b) => Step::Split(Steps::Loops(a), Steps::Loops(b)),
                 trace::Step::Goal(goal) => Step::Goal(goal),
                 trace::Step::Loop {

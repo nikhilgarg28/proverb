@@ -118,6 +118,15 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
       return (← analyze requested program context next binders nextInputs nextPost nextFrames rest).point requested
         {path,phase := .after} next binders
     let result ← match code with
+      | .tokenStep action => do
+        let transition ← state.tokenTransition context action
+        let count := if transition.binder.isSome then 1 else 0
+        let added := transition.binder.toList.map fun (name,domain) =>
+          ({origin := .ordinary (name.elim (.resourceSnapshotRange path) (.resourceProof path ·)),domain} : Binder)
+        let report ← after transition.state (telescope ++ added)
+          (inputs.map (shift count)) (shift count post) (shiftFrames count frames)
+        let report := report.introduce (added.map (·.domain))
+        pure <| transition.requirement.elim report (fun required => {report with goal := andP required report.goal})
       | .skip => after state telescope inputs post frames
       | .var name ty => do
         discard <| model state.models ty program

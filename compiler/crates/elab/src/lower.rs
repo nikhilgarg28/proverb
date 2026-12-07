@@ -4168,7 +4168,10 @@ impl<'a> Lw<'a> {
         else {
             return Ok(());
         };
-        if !self.resource_snapshot_uses.contains(&binding.index())
+        let ledger_read = self.resource_snapshot_uses.contains(&binding.index());
+        let loop_proof_read =
+            !self.proof_loops.is_empty() && self.logical_rewrites.contains(&statement.index());
+        if !(ledger_read || loop_proof_read)
             || !self
                 .body
                 .locals

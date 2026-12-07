@@ -1234,6 +1234,47 @@ private def tokenRequiredProofCases : List Test := Id.run do
     test "a token proof requirement needs a runtime certificate" false false false
       "before" predicate truth]
 
+/-- A returning loop can use True as its invariant. The proof of its body
+still has to establish each token requirement and can use validation results
+only through the independently checked ledger. -/
+private def tokenLoopProofCases : List Test := Id.run do
+  let fixtures := tokenRequiredProofCases ++ tokenCapturedProofCases
+  let wrap (original : Test) (name : String) (accept : Bool) (omitProof : Bool := false)
+      : Test := Id.run do
+    let entry := original.prog.fns.head!
+    let some code := entry.body | return original
+    let some post := entry.typedPostcondition | return original
+    let .ok (_,goal) := TypedPostcondition.obligation [entry] entry post (program := original.prog)
+      | return original
+    let c := fun name => ProofKernel.Term.constant name []
+    -- The invalid certificate claims exactly the goal it would owe if
+    -- the loop checker ignored the token input obligation.
+    let goal := if omitProof then c "True" else goal
+    let proposition := ProofKernel.Term.sort 0
+    let property := proofApps "And" [] [.bound 0,.pi (.bound 0) (ProofLoop.shift 3 goal)]
+    let handler := ProofKernel.Term.pi proposition (.pi property (.bound 2))
+    let stepType := ProofKernel.Term.pi (c "True") (ProofLoop.shift 3 goal)
+    let body := if omitProof then c "True.intro" else post.proof
+    let stepProof := ProofKernel.Term.lam (c "True") (ProofLoop.shift 3 body)
+    let package := proofApps "And.intro" [] [c "True",stepType,c "True.intro",stepProof]
+    let proof := ProofKernel.Term.lam proposition (.lam handler (.app (.app (.bound 0) (c "True")) package))
+    let fn := {entry with body := some (.loop "Resource loop" code), typedPostcondition := some {post with proof}}
+    return {
+      name
+      rule := "perm.rules"
+      accept
+      prog := {original.prog with fns := [fn]}
+      run := if accept then some (.returned "42") else none}
+  let fixture name := fixtures.find? (·.name == name)
+  let some requirement := fixture "a checked runtime proof can supply token validity" | return []
+  let some result := fixture "a resource proof retains its captured value after assignment" | return []
+  let some stale := fixture "the runtime proof cannot substitute a new snapshot for the old one" | return []
+  return [
+    wrap requirement "a typed loop discharges a token proof at its operation" true,
+    wrap result "a typed loop uses a token validation result" true,
+    wrap requirement "a typed loop certificate cannot omit a token proof" false true,
+    wrap stale "a typed loop cannot substitute a later resource snapshot" false]
+
 private def tokenPairProofCases : List Test := Id.run do
   let resource := tokenPairProgram .pair
   let premise := boolEqual tokenTrue tokenTrue
@@ -1545,7 +1586,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

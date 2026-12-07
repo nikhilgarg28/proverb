@@ -1052,6 +1052,50 @@ fn resource_proofs_follow_branch_local_bindings_and_joined_captures() {
 }
 
 #[test]
+fn a_certified_loop_uses_the_proof_for_each_token_operation() {
+    let fixture = include_str!("token-loop-proof-runtime.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    assert!(specialized.retains_resource_proofs());
+
+    let stale = source.replace(
+        "contribution<R>(frozen), established",
+        "contribution<R>(snap!(current)), established",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`established`"),
+        "{diagnostics}"
+    );
+
+    let escaped = source
+        .replace(
+            "    loop {\n        let frozen = snap!(current);",
+            "    let frozen = snap!(current);\n    loop {",
+        )
+        .replace(
+            "    current\n}",
+            "    prove(R::valid(contribution<R>(frozen)));\n    current\n}",
+        );
+    let (_, diagnostics) = elaborate(&escaped);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("R::valid(contribution<R>(frozen))"),
+        "{diagnostics}"
+    );
+
+    let ledger_proof = source
+        .replace("        let established = prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen);\n", "")
+        .replace("frozen), established", "frozen), valid_at<R>(frozen)")
+        .replace("        prove(R::valid(contribution<R>(frozen))) by valid;\n", "");
+    let (core, diagnostics) = elaborate(&ledger_proof);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

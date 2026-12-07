@@ -45,6 +45,7 @@ pub struct Jump {
 pub enum Step {
     Point(Arc<Point>),
     Intro(Binder),
+    ResourceRequirement(String, Term),
     Split(VecDeque<Step>, VecDeque<Step>),
     Loop {
         cutpoint: Box<Cutpoint>,
@@ -63,6 +64,9 @@ pub fn erase(steps: &VecDeque<Step>) -> Result<Term> {
         result = Some(match (step, result.take()) {
             (Step::Point(_), Some(goal)) => goal,
             (Step::Intro(b), Some(goal)) => pi(b.domain.clone(), goal),
+            (Step::ResourceRequirement(_, premise), Some(goal)) => {
+                conjunction(premise.clone(), goal)
+            }
             (Step::Goal(goal), None) => goal.clone(),
             (Step::Split(a, b), None) => conjunction(erase(a)?, erase(b)?),
             (
@@ -288,17 +292,43 @@ impl Engine<'_> {
                     .into();
                     continue;
                 }
-                Stmt::TokenStep(step) if step.required_proof().is_some() => {
-                    return Err("runtime resource proof requirements in loop certificates are not represented".into());
-                }
-                Stmt::TokenStep(step) if step.exported_proof().is_some() => {
-                    return Err(
-                        "exported resource proofs in loop certificates are not represented".into(),
-                    );
-                }
-                Stmt::Skip | Stmt::TokenStep(_) => {
+                Stmt::Skip => {
                     pending = after.into();
                     continue;
+                }
+                Stmt::TokenStep(step) => {
+                    let transition = d.token_transition(&state.locals, step)?;
+                    if transition.unchanged() {
+                        pending = after.into();
+                        continue;
+                    }
+                    let next = transition.next.as_ref().unwrap_or(d);
+                    let mut report = if let Some((origin, domain)) = transition.binder {
+                        let mut bs = binders.to_vec();
+                        bs.push(Binder {
+                            path: path.clone(),
+                            origin,
+                            domain,
+                        });
+                        self.analyze(
+                            next,
+                            state.shifted(1)?,
+                            shifted_inputs(1)?,
+                            &shift_frames(frames, 1)?,
+                            &bs,
+                            &after,
+                        )?
+                        .introduce(&bs[binders.len()..])
+                    } else {
+                        self.analyze(next, state, inputs, frames, binders, &after)?
+                    };
+                    if let Some((site, goal)) = transition.required {
+                        report.goal = conjunction(goal.clone(), report.goal);
+                        report
+                            .steps
+                            .push_front(Step::ResourceRequirement(site.to_owned(), goal));
+                    }
+                    report
                 }
                 Stmt::Var(name, ty) => {
                     d.declarations.model(&d.models, ty)?;
