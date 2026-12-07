@@ -164,6 +164,8 @@ pub struct FnSig {
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
     pub written_receiver: Option<Ty>,
     pub params: Vec<ParamSig>,
+    /// Unconditional unit entries in `needs`, in written contract order.
+    pub unit_needs: Vec<UnitNeed>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
     pub ret: Ty,
@@ -177,6 +179,29 @@ pub struct FnSig {
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
     pub bounds: Vec<TraitApplication>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct UnitNeed {
+    pub position: usize,
+    pub node: u32,
+    pub mode: Mode,
+}
+
+pub fn unit_need(entry: Node<'_>) -> Option<Mode> {
+    if entry.child(K::If).is_some() {
+        return None;
+    }
+    let reference = entry.child(K::RefType);
+    let tuple = reference.unwrap_or(entry).child(K::TupleType)?;
+    if tuple.children().any(|c| !c.is_token()) {
+        return None;
+    }
+    Some(match reference {
+        Some(reference) if reference.child(K::Mut).is_some() => Mode::Mut,
+        Some(_) => Mode::Shr,
+        None => Mode::Val,
+    })
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -2328,6 +2353,20 @@ fn function(
                     )
                 }));
     let bounds = lower.bounds();
+    let unit_needs = n
+        .child(K::Needs)
+        .into_iter()
+        .flat_map(|clause| clause.children())
+        .filter(|entry| entry.kind() == K::ContractItem)
+        .enumerate()
+        .filter_map(|(position, entry)| {
+            Some(UnitNeed {
+                position,
+                node: entry.index(),
+                mode: unit_need(entry)?,
+            })
+        })
+        .collect();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
@@ -2341,6 +2380,7 @@ fn function(
         receiver,
         written_receiver,
         params,
+        unit_needs,
         ret,
         ret_mode,
         ret_span,

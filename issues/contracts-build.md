@@ -523,3 +523,41 @@ Four matched elaboration controls were within 0.018% in instructions
 against `7f1a311d`. The new conditional fixture uses 2.764 billion
 instructions. The preceding compiler rejects the resource action
 inside the conditional.
+
+### 2026-12-07, checked unit inputs at direct runtime calls
+
+Unconditional written unit entries in `needs` become ordinary unit
+parameters in Core, in their declared modes. A named entry introduces a
+unit local in the body. A positional `#` list keeps the original
+contract positions. The caller passes an actual value or borrow for a
+written unit entry. Omitted shared and exclusive entries each use their
+own initialized unit temporary, ended immediately after the call.
+By-value omission supplies the unit value directly.
+
+The four existing unit RFC fixtures check at both pointer widths. They
+accept omission and full positional supply, and reject overlapping
+explicit borrows and a missing positional slot. The Lean corpus checks
+distinct unit places, overlap, initialization and arity independently.
+Changing elaboration to share the synthetic places made the Rust
+regression test fail with a Core overlap error. Lean also accepts and
+returns 42 on the exact emitted positive program at both target widths.
+
+C, Cranelift and LLVM return 42 in development and release. The object
+disassemblies are identical to the equivalent contract-free example in
+all six configurations. The existing zero-sized argument handling is
+sufficient once checking has retained the places and argument modes.
+The current slice covers ordinary direct runtime calls. Sparse unit
+arguments, associated and aliased unit types, unit entries in the typed
+proof or resource path, and syntax-generated calls remain separate work.
+The independent Lean source frontend does not compare the new unit
+argument type check.
+
+Workspace checking, both focused elaboration regressions, Clippy for
+type checking and elaboration, and 43 type-checking tests passed. The
+Core comparison agreed on 1,307 fixed programs and on all generated
+cases sampled with `--fuzz 32`. The Lean suite passed its 20,000-program
+check. On the same host, the unchanged 800-function control took 0.101%
+more type-checking instructions and 0.071% more elaboration instructions.
+On the unit fixture, elaboration rose from 800,001 to 904,907
+instructions and median stage time from 0.097 ms to 0.115 ms compared
+with the equivalent runtime program without unit contract entries.

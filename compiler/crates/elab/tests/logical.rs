@@ -3136,6 +3136,49 @@ fn using_block_with_semicolon_requires_a_discardable_result() {
 }
 
 #[test]
+fn unit_contract_inputs_are_checked_before_erasure() {
+    let source = r#"
+        fn pass() -> u32 needs(value: (), read: &(), left: &mut (), right: &mut ()) {
+            left = value;
+            right = read;
+            42
+        }
+        fn main() -> u32 {
+            let read = ();
+            let mut left = ();
+            let mut right = ();
+            pass();
+            pass() # ((), &read, &mut left, &mut right)
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let signature = core.program.fns.iter().find(|f| f.name == "pass").unwrap();
+    use proverb_core::{Mode, Ty};
+    assert_eq!(
+        signature
+            .params
+            .iter()
+            .map(|p| (p.mode, &p.ty))
+            .collect::<Vec<_>>(),
+        [
+            (Mode::Val, &Ty::Unit),
+            (Mode::Shr, &Ty::Unit),
+            (Mode::Mut, &Ty::Unit),
+            (Mode::Mut, &Ty::Unit)
+        ],
+    );
+
+    let source = source.replace("&mut left, &mut right", "&mut left, &mut left");
+    let (_, diagnostics) = elaborate(&source);
+    assert!(
+        diagnostics.contains("overlapping mutable contract arguments"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
     let source = include_str!("shared-permission-tuples.prvb");
     let (core, diagnostics) = elaborate(source);
