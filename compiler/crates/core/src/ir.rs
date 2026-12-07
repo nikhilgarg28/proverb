@@ -652,6 +652,9 @@ impl<'p> Lower<'_, 'p> {
                             typed_tokens: true,
                         },
                     ),
+                    crate::TokenStep::RuntimeCallInstance(destination, ..) => {
+                        IStmt::Assign(self.place(destination), IRVal::UnpreparedGeneric)
+                    }
                     crate::TokenStep::Snapshot(name, ty)
                     | crate::TokenStep::CaptureSnapshot(name, ty, _) => {
                         let name = self.name(name);

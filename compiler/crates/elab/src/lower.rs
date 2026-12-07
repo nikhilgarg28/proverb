@@ -794,7 +794,9 @@ pub(crate) fn function(
         if typed_contract
             || f.owner.is_some()
             || f.trait_owner.is_some()
-            || !f.generics.is_empty()
+            || f.generics
+                .iter()
+                .any(|parameter| parameter.kind != GenericKind::Type)
             || decl.child(K::Extern).is_some()
             || f.ret_mode != Mode::Val
         {
@@ -957,7 +959,8 @@ pub(crate) fn function(
         typed_contract && crate::has_proof_inputs(f) && decl.child(K::Block).is_some();
     for p in &f.params {
         if erase_proofs && p.proof_type.is_some()
-            || runtime_token_result.is_some() && !resource::runtime_parameter(checked, p.ty)
+            || runtime_token_result.is_some()
+                && !resource::runtime_parameter(resolved, checked, f, p.ty)
         {
             continue;
         }
@@ -4244,11 +4247,11 @@ impl<'a> Lw<'a> {
             ));
         }
         for (argument, parameter) in written.into_iter().zip(&callee.params) {
-            if resource::runtime_parameter(self.checked, parameter.ty) {
+            if resource::runtime_parameter(self.resolved, self.checked, callee, parameter.ty) {
                 arguments.push(self.arg(argument, parameter.mode)?);
             }
         }
-        let place = if let Some((index, ty)) = shape.data {
+        let place = if let Some((index, _)) = shape.data {
             let patterns = if let Some(tuple) = statement.child(K::TuplePat) {
                 tuple
                     .children()
@@ -4274,6 +4277,18 @@ impl<'a> Lw<'a> {
                     "this runtime token result pattern",
                 ));
             }
+            let ty = self
+                .body
+                .locals
+                .get(&name.index())
+                .ok_or_else(|| {
+                    ny(
+                        name.span(),
+                        "this result",
+                        "a runtime token result without a checked type",
+                    )
+                })?
+                .ty;
             let core = self.core_ty(ty, name.span())?;
             let binding = self.declare(name.index(), name.text(self.text));
             self.emit(Stmt::Var(binding.clone(), core));

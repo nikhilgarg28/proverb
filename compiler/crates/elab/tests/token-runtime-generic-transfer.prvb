@@ -1,0 +1,19 @@
+use std::perm::{Loc, Token as Permission};
+
+fn relay_token<R: ?Discard + Resource, T>(
+    value: T, place: Loc<R>, contribution: R, share: Permission<R>(place, contribution)
+) -> (returned: Permission<R>(place, contribution), answer: T) {
+    (share, value)
+}
+
+fn worker<R: ?Discard + Resource, T>(value: T) -> T {
+    let (place, original) = Permission<R>::create(R::empty(), R::valid_empty());
+    let (carried, answer) = relay_token<R, T>(value, place, R::empty(), original);
+    let valid = Permission<R>::validate(&carried);
+    answer
+}
+
+fn main() -> u32 {
+    let wider = worker<Piece, u64>(7u64);
+    if wider == 7u64 { worker<Piece, u32>(42) } else { 1 }
+}

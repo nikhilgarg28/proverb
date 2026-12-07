@@ -11,16 +11,17 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
         .chain(program.generics.impls.iter().flat_map(|i| &i.members))
         .any(|f| f.definition.token_contract.is_some())
     {
-        return Err("typed token signatures currently require free resource steps".into());
+        return Err("typed token signatures currently require free functions".into());
     }
-    let ordinary = program.fns.iter().map(|f| (f, false));
-    let generic = program
-        .generics
-        .functions
-        .iter()
-        .map(|f| (&f.definition, true));
+    let functions = program.fns.iter().chain(
+        program
+            .generics
+            .functions
+            .iter()
+            .map(|function| &function.definition),
+    );
     let mut graph = FxMap::default();
-    for (f, generic) in ordinary.chain(generic) {
+    for f in functions {
         if let Some(signature) = &f.token_contract
             && (f.body.is_none()
                 || f.trusted.is_some()
@@ -41,7 +42,6 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
         if !f.resource_step {
             if let Some(contract) = &f.token_contract
                 && (f.name == "main"
-                    || generic
                     || f.linkage != Linkage::Internal
                     || f.ret_mode != Mode::Val
                     || f.intrinsic.is_some()
@@ -97,6 +97,7 @@ fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()
             }
             crate::TokenStep::CallInstance(..)
             | crate::TokenStep::RuntimeCall(..)
+            | crate::TokenStep::RuntimeCallInstance(..)
             | crate::TokenStep::Snapshot(..)
             | crate::TokenStep::CaptureSnapshot(..) => return Err(()),
             _ => {}

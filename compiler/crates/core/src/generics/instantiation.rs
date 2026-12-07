@@ -176,6 +176,10 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
         Stmt::StepInstance(call, ..) => target(call, out),
         Stmt::TokenStep(step) => match step.as_ref() {
             crate::TokenStep::CallInstance(call, ..) => target(call, out),
+            crate::TokenStep::RuntimeCallInstance(_, call, arguments, ..) => {
+                target(call, out);
+                args(arguments, out);
+            }
             crate::TokenStep::RuntimeCall(_, name, arguments, ..) => {
                 out.push(Query {
                     operation: Operation::Function(name.clone()),

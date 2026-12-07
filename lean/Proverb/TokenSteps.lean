@@ -167,11 +167,12 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   return out
 
 private def callInstance (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (s : State) (target : CallTarget) (args : List ProofKernel.Term) (tokens : List LArg)
+    (s : State) (runtime : Bool) (target : CallTarget) (args : List ProofKernel.Term) (tokens : List LArg)
     (results : List String) : Except String State := do
   let .function name types [] := target | throw "typed resource instance needs a free function and ordinary type arguments"
   let [callee] := p.genericFns.filter (·.definition.name == name) | throw "typed resource call needs a unique free function"
-  unless callee.definition.resourceStep do throw "an erased call needs an erased declaration"
+  if callee.definition.resourceStep == runtime then
+    throw "a typed call must match the callee's execution kind"
   let some contract := callee.definition.tokenContract | throw "typed resource call needs a typed token signature"
   discard <| Generics.instantiate p scope callee types []
   let types := (callee.parameters.map (·.name)).zip types
@@ -252,7 +253,9 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     if callee.resourceStep then throw "a runtime token call needs an ordinary declaration"
     let some contract := callee.tokenContract | throw "typed runtime call needs a typed token signature"
     call env p scope s contract [] [] args tokens results
-  | .callInstance target args tokens results => callInstance env p scope s target args tokens results
+  | .callInstance target args tokens results => callInstance env p scope s false target args tokens results
+  | .runtimeCallInstance _ target _ args tokens results =>
+    callInstance env p scope s true target args tokens results
   | .return_ .. => throw "typed token returns must end a resource step"
 
 private def returnTokens (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)

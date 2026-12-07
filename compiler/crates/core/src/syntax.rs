@@ -335,6 +335,15 @@ pub enum TokenStep {
         Vec<LArg>,
         Vec<String>,
     ),
+    /// The runtime and logical operands of a checked generic token call.
+    RuntimeCallInstance(
+        Place,
+        CallTarget,
+        Vec<Arg>,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
 }
 
 impl TokenStep {

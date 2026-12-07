@@ -408,7 +408,8 @@ impl Cleanup<'_> {
                 (s.clone(), true)
             }
             c::Stmt::TokenStep(step)
-                if let c::TokenStep::RuntimeCall(place, _, args, ..) = step.as_ref() =>
+                if let c::TokenStep::RuntimeCall(place, _, args, ..)
+                | c::TokenStep::RuntimeCallInstance(place, _, args, ..) = step.as_ref() =>
             {
                 self.arguments(args);
                 self.assigned(place);

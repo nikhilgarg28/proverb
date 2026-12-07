@@ -879,3 +879,24 @@ transferred token.
 Generic runtime callees, logical locals shared with ordinary proofs,
 and mixed calls in typed proof replay remain open. General permission
 transfer through fields and the lifetime migration also remain open.
+
+### 2026-12-07, generic runtime calls carrying tokens
+
+A runtime token call can instantiate an internal free generic function.
+The ledger applies the declared type parameters and the selected
+Resource witnesses to the logical ports. It checks the exact carrier,
+location and contribution independently of the runtime parameters.
+The location and contribution values erase. The ordinary data
+arguments go through dictionary dispatch in development and specialized
+calls in release.
+
+The source regression calls a generic worker at two data widths and
+checks both results while each call transfers its token. Rust and Lean
+check the emitted Core, including token ownership and the selected
+witness. The model rejects a different location, a moved token, a call
+without the required logical arguments, a missing witness and a runtime
+instance invoked as an erased step. The instantiation checker retains
+these call edges when detecting type growth.
+
+Mixed calls in typed proof replay, general permission and field
+transfer, and the lifetime migration remain open.

@@ -423,17 +423,10 @@ fn typed_source_token_helpers_borrow_and_forward() {
     );
 
     let legacy = source.replace("logic fn observe<R:", "fn observe<R:");
-    let (core, diagnostics) = elaborate(&legacy);
+    let (_, diagnostics) = elaborate(&legacy);
     assert!(
-        diagnostics.contains("P0300") && !diagnostics.contains("P0301"),
+        diagnostics.contains("a runtime call inside an erased resource step"),
         "{diagnostics}"
-    );
-    assert!(
-        core.program
-            .generics
-            .functions
-            .iter()
-            .all(|f| f.definition.name != "observe")
     );
 }
 
@@ -680,6 +673,45 @@ fn runtime_source_passes_a_token_alongside_data() {
         let (_, diagnostics) = elaborate(&invalid);
         assert!(diagnostics.contains(message), "{diagnostics}");
     }
+}
+
+#[test]
+fn runtime_source_instantiates_a_token_call_with_data() {
+    use proverb_core::{CallTarget, Stmt, TokenStep};
+
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-runtime-generic-transfer.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let worker = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "worker")
+        .unwrap();
+    let Some(Stmt::Block(body)) = &worker.definition.body else {
+        panic!("missing generic caller body");
+    };
+    assert!(body.iter().any(|statement| matches!(
+        statement,
+        Stmt::TokenStep(step) if matches!(
+            step.as_ref(),
+            TokenStep::RuntimeCallInstance(_, CallTarget::Function(name, types, _), ..)
+                if name == "relay_token" && types.len() == 2
+        )
+    )));
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let old = source.replace("validate(&carried)", "validate(&original)");
+    let (_, diagnostics) = elaborate(&old);
+    assert!(
+        diagnostics.contains("uses a token after transferring it"),
+        "{diagnostics}"
+    );
 }
 
 #[test]

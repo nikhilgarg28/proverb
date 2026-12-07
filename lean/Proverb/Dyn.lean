@@ -394,6 +394,8 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     match s with
     | .tokenStep (.runtimeCall p name args _ _ _) =>
         exec prog n (.assign p (.call name args [] [])) st
+    | .tokenStep (.runtimeCallInstance p target args _ _ _) =>
+        exec prog n (.assign p (.instance target args [] [])) st
     | .skip | .step _ _ _ | .stepInstance .. | .tokenStep _ | .take _ _ | .put _ _ | .unpack _ | .destruct _ | .pack _ | .let_ _ _ =>
         pure (.next, st)
     | .seq a b => do
