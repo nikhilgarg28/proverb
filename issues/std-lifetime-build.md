@@ -818,3 +818,22 @@ different scalar snapshot and a proof sought in a sibling arm.
 
 Certified loops, other resource-local values, and runtime signature
 and field transfer still need implementation.
+
+### 2026-12-07, token proofs in certified loops
+
+A certified loop can establish the proof for a primitive token step
+and use a validation result at its checked program point. Each read
+records the value for that iteration. An integer observation supplies
+the range of its place type, including when a primitive uses a proof
+term checked entirely by the ledger. The runtime certificate proves
+each input requirement before receiving the operation's result premise.
+
+The Rust and Lean loop derivations agree on the resource obligations,
+validation premises and snapshot range binders. The source regression
+takes a backedge and then exits. It rejects using an earlier proof
+with a later read, and a separate source probe rejects seeking a proof
+after leaving its loop scope. Removing the input-proof obligation in
+Lean makes the forged loop certificate accept.
+
+Arbitrary resource-local values shared with runtime proof code and
+token transfer through runtime signatures and fields remain open.

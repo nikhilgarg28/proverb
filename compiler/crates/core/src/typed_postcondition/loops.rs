@@ -442,18 +442,34 @@ fn walk<'a>(
                 }
                 continue;
             }
-            Stmt::TokenStep(step) if step.required_proof().is_some() => {
-                return Err(
-                    "runtime resource proof requirements in loop certificates are not represented"
-                        .into(),
-                );
+            Stmt::Skip => {}
+            Stmt::TokenStep(step) => {
+                let transition = d.token_transition(&state.locals, step)?;
+                if transition.unchanged() {
+                    continue;
+                }
+                let next = transition.next.as_ref().unwrap_or(d);
+                let goal = if let Some((_, domain)) = transition.binder {
+                    let frames = shifted_frames(frames, 1)?;
+                    pi(
+                        domain,
+                        walk(
+                            next,
+                            result_ty,
+                            state.shifted(1)?,
+                            shift_inputs(1)?,
+                            &frames,
+                            rest,
+                        )?,
+                    )
+                } else {
+                    walk(next, result_ty, state, inputs, frames, rest)?
+                };
+                return Ok(match transition.required {
+                    Some((_, premise)) => conjunction(premise, goal),
+                    None => goal,
+                });
             }
-            Stmt::TokenStep(step) if step.exported_proof().is_some() => {
-                return Err(
-                    "exported resource proofs in loop certificates are not represented".into(),
-                );
-            }
-            Stmt::Skip | Stmt::TokenStep(_) => {}
             Stmt::Var(name, ty) => {
                 d.declarations.model(&d.models, ty)?;
                 if state.locals.contains_key(name) {

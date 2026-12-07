@@ -265,6 +265,9 @@ impl Body<'_, '_> {
         } else {
             let name = format!("$resource snapshot {}", snapshot.source);
             self.captures.insert(position, name.clone());
+            if self.bridges.loop_snapshots.contains(&binding) {
+                self.used_captures.insert(name.clone());
+            }
             TokenStep::CaptureSnapshot(place, ty, name)
         };
         Ok(Stmt::TokenStep(Box::new(operation)))

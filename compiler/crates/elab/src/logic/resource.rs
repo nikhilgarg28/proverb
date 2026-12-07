@@ -17,11 +17,12 @@ pub(super) use runtime_body::mask_resource_markers;
 pub(super) struct ProofBridges {
     inputs: BTreeSet<u32>,
     outputs: BTreeSet<u32>,
+    loop_snapshots: BTreeSet<u32>,
 }
 
 impl ProofBridges {
     pub(super) fn is_empty(&self) -> bool {
-        self.inputs.is_empty() && self.outputs.is_empty()
+        self.inputs.is_empty() && self.outputs.is_empty() && self.loop_snapshots.is_empty()
     }
 
     pub(super) fn attach_input_sites(
@@ -91,9 +92,26 @@ pub(super) fn requested_proofs(
             bindings.contains(&local.decl).then_some(source.index())
         })
         .collect();
+    // Loop cutpoints abstract the current integer model. Retain the
+    // range at an explicitly written read even if the primitive takes a
+    // proof term entirely within the ledger.
+    let loop_snapshots = if proofs
+        .events
+        .iter()
+        .any(|(_, event)| matches!(event, ProofEvent::LoopEntry { .. }))
+    {
+        sites
+            .iter()
+            .filter_map(|site| site.snapshot_binding)
+            .filter(|binding| bindings.contains(binding))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     ProofBridges {
         inputs,
         outputs: requested_exports(cx, sites, proofs),
+        loop_snapshots,
     }
 }
 
