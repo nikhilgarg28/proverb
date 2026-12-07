@@ -1,0 +1,162 @@
+//! A local token record has ordinary data places and erased token fields.
+use super::{
+    CTy, Def, K, Kind, Lw, Node, Operand, Place, R, RVal, RuntimeTokenSite, Stmt, first_expr, ny,
+};
+use proverb_resolve::ItemId;
+
+impl<'a> Lw<'a> {
+    pub(super) fn token_record_type(&self, expression: Node<'a>) -> Option<ItemId> {
+        let ty = self.body.exprs.get(&expression.index()).copied()?;
+        if let Kind::Adt(item, _) = self.tys.kind(ty)
+            && self.tys.names.token_records.contains(&item)
+        {
+            Some(item)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn record_token_record_statement(&mut self, statement: Node<'a>) -> R<bool> {
+        if self.tys.names.token_records.is_empty() || statement.kind() != K::LetStmt {
+            return Ok(false);
+        }
+        let Some(init) = first_expr(statement) else {
+            return Ok(false);
+        };
+        let Some(item) = self.token_record_type(init) else {
+            return Ok(false);
+        };
+        if let Some(pattern) = statement.child(K::IdentPat)
+            && init.kind() == K::StructExpr
+        {
+            let binding = crate::pattern_binding(self.resolved, self.file, pattern)
+                .ok_or_else(|| ny(pattern.span(), "this binding", "this token record pattern"))?;
+            self.build_token_record(init, item, binding)?;
+            let marker = self.resource_site(
+                statement,
+                vec![],
+                None,
+                Some(RuntimeTokenSite::RecordConstruct(item, binding.index())),
+            );
+            self.emit(Stmt::Var(marker, CTy::Unit));
+        } else if let Some(pattern) = statement.child(K::StructPat)
+            && let Some(binding) = self.local_of(init)
+        {
+            self.destruct_token_record(init, pattern, item, binding)?;
+            let marker = self.resource_site(
+                statement,
+                vec![],
+                None,
+                Some(RuntimeTokenSite::RecordDestruct(binding)),
+            );
+            self.emit(Stmt::Var(marker, CTy::Unit));
+        } else {
+            return Err(ny(
+                statement.span(),
+                "this struct",
+                "a token record outside direct local construction or destructuring",
+            ));
+        }
+        Ok(true)
+    }
+
+    fn build_token_record(&mut self, init: Node<'a>, item: ItemId, binding: Node<'a>) -> R<()> {
+        let name = self.declare(binding.index(), binding.text(self.text));
+        self.emit(Stmt::Var(
+            name.clone(),
+            CTy::Named(self.tys.names.items[&item].clone()),
+        ));
+        self.scopes.last_mut().unwrap().push(name.clone());
+        self.emit(Stmt::Unpack(name.clone()));
+        let declaration = &self.checked.sigs.adts[&item];
+        for field in init.children().filter(|n| n.kind() == K::FieldInit) {
+            let label = field
+                .child(K::Ident)
+                .ok_or_else(|| ny(field.span(), "here", "this field"))?;
+            let id = label.text(self.text);
+            let signature = declaration
+                .fields
+                .iter()
+                .find(|f| f.name == id)
+                .ok_or_else(|| ny(label.span(), "here", "this field"))?;
+            if signature.logical {
+                continue;
+            }
+            let value = if let Some(value) = first_expr(field) {
+                self.operand(value)?
+            } else {
+                let Some(Def::Local(local)) = self.def(label) else {
+                    return Err(ny(label.span(), "here", "this field initializer"));
+                };
+                let source = self.name_of(local.decl, label.span())?;
+                self.place_operand(Place::Loc(source), signature.ty, label.span())?
+            };
+            self.emit(Stmt::Assign(
+                Place::Field(name.clone(), id.to_owned()),
+                RVal::Use(value),
+            ));
+        }
+        self.emit(Stmt::Pack(name));
+        Ok(())
+    }
+
+    fn destruct_token_record(
+        &mut self,
+        init: Node<'a>,
+        pattern: Node<'a>,
+        item: ItemId,
+        binding: u32,
+    ) -> R<()> {
+        let name = self.name_of(binding, init.span())?;
+        self.emit(Stmt::Destruct(name.clone()));
+        let declaration = &self.checked.sigs.adts[&item];
+        for field in pattern.children().filter(|n| n.kind() == K::FieldPat) {
+            let label = field
+                .child(K::Ident)
+                .ok_or_else(|| ny(field.span(), "here", "this field"))?;
+            let id = label.text(self.text);
+            let signature = declaration
+                .fields
+                .iter()
+                .find(|f| f.name == id)
+                .ok_or_else(|| ny(label.span(), "here", "this field"))?;
+            if signature.logical {
+                continue;
+            }
+            let binding = field_pattern_name(self.resolved, self.file, field)?;
+            let ty = self.core_ty(signature.ty, binding.span())?;
+            let local = self.declare(binding.index(), binding.text(self.text));
+            self.emit(Stmt::Var(local.clone(), ty));
+            self.scopes.last_mut().unwrap().push(local.clone());
+            let place = Place::Field(name.clone(), id.to_owned());
+            let value = if self.tys.copy(signature.ty) {
+                Operand::Copy(place)
+            } else {
+                Operand::Move(place)
+            };
+            self.emit(Stmt::Assign(Place::Loc(local), RVal::Use(value)));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn field_pattern_name<'source>(
+    resolved: &super::Resolved,
+    file: super::FileId,
+    field: Node<'source>,
+) -> R<Node<'source>> {
+    if let Some(pattern) = field.child(K::IdentPat) {
+        crate::pattern_binding(resolved, file, pattern)
+    } else if field.children().all(|part| part.is_token()) {
+        field.child(K::Ident)
+    } else {
+        None
+    }
+    .ok_or_else(|| {
+        ny(
+            field.span(),
+            "this field",
+            "a token record field without a name binding",
+        )
+    })
+}

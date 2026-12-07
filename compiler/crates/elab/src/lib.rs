@@ -102,6 +102,7 @@ pub(crate) struct Names {
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
     ordinary_permissions: HashMap<FnId, OrdinaryPermissions>,
     token_steps: std::collections::BTreeSet<u32>,
+    token_records: std::collections::HashSet<ItemId>,
     has_permission_fields: bool,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
@@ -330,6 +331,7 @@ fn run(
         lifetime_gives: HashMap::default(),
         ordinary_permissions: HashMap::default(),
         token_steps: Default::default(),
+        token_records: Default::default(),
         has_permission_fields: false,
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
@@ -368,6 +370,29 @@ fn run(
         }));
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
+    for (id, adt) in &adts {
+        use proverb_types::Kind;
+        if adt.kind == AdtKind::Struct
+            && !adt.foreign
+            && !adt.logical
+            && !adt.copy
+            && adt.not_discard
+            && adt.generics.is_empty()
+            && !unlowered_std(adt.file)
+            && adt
+                .fields
+                .iter()
+                .any(|f| logic::resource::token(checked, f.ty))
+            && adt.fields.iter().all(|f| {
+                !f.logical
+                    || logic::resource::token(checked, f.ty)
+                    || matches!(sigs.interner.global_kind(f.ty), Kind::Adt(item, _) if
+                    sigs.adts.get(&item).is_some_and(|a| a.logical && a.copy && !a.not_discard))
+            })
+        {
+            names.token_records.insert(**id);
+        }
+    }
     let mut logical_definitions = Vec::new();
     for (id, adt) in &adts {
         if unlowered_std(adt.file)
@@ -648,6 +673,9 @@ fn run(
                 let mut fields = Vec::new();
                 let mut ok = true;
                 for f in &adt.fields {
+                    if f.logical && names.token_records.contains(id) {
+                        continue;
+                    }
                     let ty = if sealed_reference {
                         lw.sealed_ref_field(f.ty)
                     } else {

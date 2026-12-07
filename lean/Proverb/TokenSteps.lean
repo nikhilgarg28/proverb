@@ -12,8 +12,20 @@ private structure Owned where
   depth : Nat
   borrowed : Bool := false
 
+private structure Field where
+  declared : TokenType
+  held : Option Owned := none
+
+private structure Record where
+  fields : List (String × Field)
+  depth : Nat
+  region : Nat
+  packed : Bool := false
+
 private structure State where
   tokens : List (String × Owned) := []
+  records : List (String × Record) := []
+  region : Nat := 0
   names : List String := []
   domains : List ProofKernel.Term := []
   captures : List (String × (Nat × ProofKernel.Term)) := []
@@ -101,11 +113,67 @@ private def sameLocation (env : Lean.Environment) (p : Program) (scope : Generic
     equality env p domains loc a.location b.location
 
 private def matchType (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (s : State) (actual expected : TokenType) : Except String Unit := do
-  sameLocation env p scope s actual expected
-  unless actual.contribution == expected.contribution do
-    let (domains,model,_) ← LogicalWitness.tokenDomains p scope s.domains actual.carrier
-    equality env p domains model actual.contribution expected.contribution
+    (s : State) (actual expected : TokenType) (proofs : TokenEquality := {}) : Except String Unit := do
+  unless actual.carrier == expected.carrier do throw "primitive token carriers differ"
+  if actual.location != expected.location || actual.contribution != expected.contribution ||
+      proofs.location.isSome || proofs.contribution.isSome then
+    let (domains,model,loc) ← LogicalWitness.tokenDomains p scope s.domains actual.carrier
+    if actual.location != expected.location || proofs.location.isSome then
+      equality env p domains loc actual.location expected.location proofs.location
+    if actual.contribution != expected.contribution || proofs.contribution.isSome then
+      equality env p domains model actual.contribution expected.contribution proofs.contribution
+
+private def recordAt (s : State) (name : String) : Except String Record := do
+  let some record := s.records.lookup name | throw "unknown token record"
+  unless s.region == record.region do throw "token record operations cannot cross a control-flow region"
+  pure record
+
+private def updateRecord (s : State) (name : String) (record : Record) : State :=
+  {s with records := s.records.map fun (n,r) => (n, if n == name then record else r)}
+
+private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) : TokenRecordStep → Except String State
+  | .declare name fields => do
+    unless !fields.isEmpty && (fields.map Prod.fst).eraseDups.length == fields.length do
+      throw "token record needs distinct fields"
+    let s ← declare s [name]
+    for (_,ty) in fields do checkType env p scope s ty
+    let fields := fields.map fun (field,ty) => (field, {declared := ty : Field})
+    return {s with records := (name, {fields, depth := s.domains.length, region := s.region}) :: s.records}
+  | .put name fieldName source => do
+    let record ← recordAt s name
+    if record.packed then throw "put needs an open token record"
+    let some field := record.fields.lookup fieldName | throw "unknown token field"
+    if field.held.isSome then throw "put needs an empty token field"
+    let some held := s.tokens.lookup source | throw "put needs a live resource token"
+    if held.borrowed then throw "put cannot consume a borrowed token"
+    let fields := record.fields.map fun (n,f) => (n, if n == fieldName then {f with held := some held} else f)
+    let s := {s with tokens := s.tokens.filter (·.1 != source)}
+    return updateRecord s name {record with fields}
+  | .take name fieldName destination => do
+    let record ← recordAt s name
+    if record.packed then throw "take needs an open token record"
+    let some field := record.fields.lookup fieldName | throw "unknown token field"
+    let some held := field.held | throw "take needs an occupied token field"
+    let s ← declare s [destination]
+    let fields := record.fields.map fun (n,f) => (n, if n == fieldName then {f with held := none} else f)
+    return updateRecord (bindToken s destination (typeIn s held)) name {record with fields}
+  | .pack name proofs => do
+    let record ← recordAt s name
+    if record.packed then throw "pack needs an open token record"
+    unless (proofs.map Prod.fst).eraseDups.length == proofs.length &&
+        proofs.all (fun (n,_) => (record.fields.lookup n).isSome) do
+      throw "pack proof names must identify distinct token fields"
+    let nextFields ← record.fields.mapM fun (fieldName,field) => do
+      let some held := field.held | throw "pack needs every token field to be occupied"
+      let expected := typeIn s {ty := field.declared, depth := record.depth}
+      matchType env p scope s (typeIn s held) expected ((proofs.lookup fieldName).getD {})
+      return (fieldName, {field with held := some {ty := expected, depth := s.domains.length}})
+    return updateRecord s name {record with fields := nextFields, packed := true}
+  | .unpack name => do
+    let record ← recordAt s name
+    unless record.packed do throw "unpack needs a packed token record"
+    return updateRecord s name {record with packed := false}
 
 private def validateTwo (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (first second : String) (distinct : TokenInput) (proof : String)
@@ -241,6 +309,7 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
         pure {current with location := location.value, contribution := contribution.value}
     let s ← declare s [destination]
     return bindToken {s with tokens := s.tokens.filter (·.1 != source)} destination next
+  | .record operation => recordStep env p scope s operation
   | .validate token proof => validate env p scope s token proof none
   | .validateProof token proof predicate => validate env p scope s token proof (some predicate)
   | .update token value frame result =>
@@ -334,7 +403,7 @@ mutual
       let rest ← visit env p scope contract next b
       return {rest with transfers := first.transfers ++ rest.transfers}
     | .loop label body => do
-      let flow ← visit env p scope contract s body
+      let flow ← visit env p scope contract {s with region := s.region + 1} body
       let (edges, outer) := flow.transfers.partition (·.label == label)
       let backedges := flow.next.toList ++ (edges.filter (·.back)).map (·.state)
       unless backedges.all (fun path => sameTokens s (surviving s path)) do
@@ -342,7 +411,7 @@ mutual
       let exits := (edges.filter fun edge => !edge.back).map (·.state)
       return {next := ← join s exits, transfers := outer}
     | .caseE _ arms | .casePlace _ _ arms => do
-      let (paths, transfers) ← visitArms env p scope contract s arms
+      let (paths, transfers) ← visitArms env p scope contract {s with region := s.region + 1} arms
       return {next := ← join s paths, transfers}
     | .brk label => pure {transfers := [{label, back := false, state := s}]}
     | .cont label => pure {transfers := [{label, back := true, state := s}]}

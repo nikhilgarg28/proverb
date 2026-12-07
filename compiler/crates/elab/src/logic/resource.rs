@@ -3,6 +3,7 @@
 use super::*;
 use crate::lower::{ResourceSite, RuntimeTokenSite};
 mod primitives;
+mod record;
 mod runtime_body;
 use primitives::Primitive;
 use proverb_core::generics::{calls::member_scope, environment::Scope};
@@ -237,7 +238,7 @@ pub(super) fn lower_for_certificate<'source>(
     (cx, result)
 }
 
-fn token_path(resolved: &Resolved, file: FileId, path: Node<'_>) -> bool {
+pub(crate) fn token_path(resolved: &Resolved, file: FileId, path: Node<'_>) -> bool {
     path.kind() == K::PathType
         && path.children().filter(|n| n.kind() == K::PathSeg).last()
             .and_then(|s| s.child(K::Ident))
@@ -524,11 +525,20 @@ fn argument<'a>(
         }
         value = one(value)?;
     }
-    let mut segments = value.children().filter(|n| n.kind() == K::PathSeg);
-    if value.kind() == K::PathExpr
-        && let Some(segment) = segments.next()
-        && segments.next().is_none()
-        && let Some(name) = segment.child(K::Ident)
+    let name = if value.kind() == K::Ident {
+        Some(value)
+    } else {
+        let mut segments = value.children().filter(|n| n.kind() == K::PathSeg);
+        if value.kind() == K::PathExpr
+            && let Some(segment) = segments.next()
+            && segments.next().is_none()
+        {
+            segment.child(K::Ident)
+        } else {
+            None
+        }
+    };
+    if let Some(name) = name
         && let Some(Def::Local(local)) = resolved_at(cx.resolved, cx.file, name.index())
         && let Some(name) = bound.get(&local.decl)
     {
@@ -1162,6 +1172,9 @@ fn statement(
             arguments: arguments.clone(),
         },
         Some(RuntimeTokenSite::Return) => unreachable!("a return is handled at its terminator"),
+        Some(RuntimeTokenSite::RecordConstruct(..) | RuntimeTokenSite::RecordDestruct(_)) => {
+            unreachable!("a record marker is handled separately")
+        }
         None => destination,
     };
     Ok(call(calls, cx, expr, tokens, destination, inputs)?.statement)
@@ -1189,42 +1202,15 @@ fn transfer(
         }
         let expected = token_type(cx, annotation)?;
         let actual = original.type_at(depth);
-        if actual.carrier != expected.carrier {
-            return Err(cx.mismatch(annotation));
-        }
-        let new_index = |cx: &mut Context<'_>, old: &Term, value: &Term, label| {
-            let equality = if old == value {
-                None
-            } else {
-                let domain = cx.infer(old.clone(), source)?;
-                let goal = apps(cu("Eq", vec![1]), [domain, old.clone(), value.clone()]);
-                Some(cx.proof(&goal).ok_or_else(|| {
-                    Box::new(
-                        Diagnostic::new(
-                            codes::PROOF_NOT_FOUND,
-                            format!("cannot prove the token {label} required by this binding"),
-                            annotation.span(),
-                            format!(
-                                "the {label} of `{}` must equal the annotated {label}",
-                                source.text(cx.text)
-                            ),
-                        )
-                        .help(format!("supply an equality proof for the token's {label}")),
-                    )
-                })?)
-            };
-            Ok::<_, Box<Diagnostic>>(TokenIndex {
-                value: value.clone(),
-                equality,
-            })
+        let proofs = prove_indices(cx, &actual, &expected, source, annotation)?;
+        let location = TokenIndex {
+            value: expected.location.clone(),
+            equality: proofs.location,
         };
-        let location = new_index(cx, &actual.location, &expected.location, "location")?;
-        let contribution = new_index(
-            cx,
-            &actual.contribution,
-            &expected.contribution,
-            "contribution",
-        )?;
+        let contribution = TokenIndex {
+            value: expected.contribution.clone(),
+            equality: proofs.contribution,
+        };
         binding_type.ty = Some(expected);
         binding_type.depth = depth;
         Some(Box::new((location, contribution)))
@@ -1238,6 +1224,48 @@ fn transfer(
         indices,
         destination,
     ))))
+}
+
+fn prove_indices(
+    cx: &mut Context<'_>,
+    actual: &TokenType,
+    expected: &TokenType,
+    source: Node<'_>,
+    annotation: Node<'_>,
+) -> Result<proverb_core::TokenEquality> {
+    if actual.carrier != expected.carrier {
+        return Err(cx.mismatch(annotation));
+    }
+    let proof = |cx: &mut Context<'_>, old: &Term, value: &Term, label| {
+        if old == value {
+            return Ok(None);
+        }
+        let domain = cx.infer(old.clone(), source)?;
+        let goal = apps(cu("Eq", vec![1]), [domain, old.clone(), value.clone()]);
+        cx.proof(&goal).map(Some).ok_or_else(|| {
+            Box::new(
+                Diagnostic::new(
+                    codes::PROOF_NOT_FOUND,
+                    format!("cannot prove the token {label} required here"),
+                    annotation.span(),
+                    format!(
+                        "the {label} of `{}` must equal the declared {label}",
+                        source.text(cx.text)
+                    ),
+                )
+                .help(format!("supply an equality proof for the token's {label}")),
+            )
+        })
+    };
+    Ok(proverb_core::TokenEquality {
+        location: proof(cx, &actual.location, &expected.location, "location")?,
+        contribution: proof(
+            cx,
+            &actual.contribution,
+            &expected.contribution,
+            "contribution",
+        )?,
+    })
 }
 
 fn returned_values(

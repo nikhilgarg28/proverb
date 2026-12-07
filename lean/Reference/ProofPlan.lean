@@ -191,6 +191,33 @@ private def tokenIndices (j : Json) : Except String (TokenIndex × TokenIndex) :
     return ⟨← fromJson? (← value.getObjVal? "value"), ← optional fromJson? (field value "equality")⟩
   return (← index pair[0]!, ← index pair[1]!)
 
+private def tokenType (j : Json) : Except String TokenType := do
+  fields j ["carrier","location","contribution"]
+  return {
+    carrier := ← ty (field j "carrier")
+    location := ← fromJson? (field j "location")
+    contribution := ← fromJson? (field j "contribution") }
+
+private def tokenRecord (j : Json) : Except String TokenRecordStep := do
+  match ← tag j with
+  | ("Declare",payload) =>
+    let a ← args payload 2
+    return .declare (← a[0]!.getStr?) (← list (pair Json.getStr? tokenType) a[1]!)
+  | ("Put",payload) =>
+    let a ← args payload 3
+    return .put (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("Take",payload) =>
+    let a ← args payload 3
+    return .take (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("Pack",payload) =>
+    let a ← args payload 2
+    let proof (v : Json) : Except String TokenEquality := do
+      fields v ["location", "contribution"]
+      return ⟨← optional fromJson? (field v "location"), ← optional fromJson? (field v "contribution")⟩
+    return .pack (← a[0]!.getStr?) (← list (pair Json.getStr? proof) a[1]!)
+  | ("Unpack",payload) => return .unpack (← payload.getStr?)
+  | (name,_) => throw s!"unsupported token record operation {name}"
+
 private partial def statement (j : Json) : Except String Stmt := do
   let cases (value : Json) : Except String Arms := do
     let arms ← (← value.getArr?).toList.mapM fun arm => do
@@ -242,6 +269,7 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("Transfer", payload) =>
       let a ← args payload 3
       return .tokenStep (.transfer (← a[0]!.getStr?) (← optional tokenIndices a[1]!) (← a[2]!.getStr?))
+    | ("Record", payload) => return .tokenStep (.record (← tokenRecord payload))
     | ("Update", payload) =>
       let a ← args payload 4
       return .tokenStep (.update (← a[0]!.getStr?) (← fromJson? a[1]!) (← tokenInput a[2]!) (← a[3]!.getStr?))
@@ -330,13 +358,6 @@ private def intrinsic (j : Json) : Except String Intrinsic := do
   | "EndMutableLifetime" => return .endMutableLifetime
   | "FreezeMutableRef" => return .freezeMutableRef
   | name => throw s!"unsupported: intrinsic {name}"
-
-private def tokenType (j : Json) : Except String TokenType := do
-  fields j ["carrier","location","contribution"]
-  return {
-    carrier := ← ty (field j "carrier")
-    location := ← fromJson? (field j "location")
-    contribution := ← fromJson? (field j "contribution") }
 
 private def tokenContract (j : Json) : Except String TokenContract := do
   fields j ["domains","needs","results","gives"]

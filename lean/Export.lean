@@ -156,6 +156,19 @@ private def tokenIndex (index : TokenIndex) : String :=
   jobj [("value", (Lean.toJson index.value).compress),
     ("equality", jopt (index.equality.map fun proof => (Lean.toJson proof).compress))]
 
+private def tokenType (t : TokenType) : String := jobj [("carrier",ty t.carrier),
+  ("location",(Lean.toJson t.location).compress), ("contribution",(Lean.toJson t.contribution).compress)]
+
+private def tokenRecord : TokenRecordStep → String
+  | .declare name fields => con "Declare" [jstr name,
+      jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
+  | .put name field token => con "Put" [jstr name,jstr field,jstr token]
+  | .take name field token => con "Take" [jstr name,jstr field,jstr token]
+  | .pack name proofs => con "Pack" [jstr name,jarr (proofs.map fun (field,p) => jarr [jstr field,
+      jobj [("location",jopt (p.location.map fun e => (Lean.toJson e).compress)),
+        ("contribution",jopt (p.contribution.map fun e => (Lean.toJson e).compress))]])]
+  | .unpack name => con "Unpack" [jstr name]
+
 mutual
 partial def stmt : Stmt → String
   | .skip => jstr "Skip"
@@ -178,6 +191,7 @@ partial def stmt : Stmt → String
       con "TokenStep" [con "Transfer" [jstr source,
         jopt (indices.map fun (location, contribution) => jarr [tokenIndex location, tokenIndex contribution]),
         jstr destination]]
+  | .tokenStep (.record operation) => con "TokenStep" [con "Record" [tokenRecord operation]]
   | .tokenStep (.validate token proof) => con "TokenStep" [con "Validate" [jstr token, jstr proof]]
   | .tokenStep (.validateProof token proof predicate) =>
       con "TokenStep" [con "ValidateProof" [jstr token, jstr proof, tokenProof predicate]]
@@ -272,12 +286,10 @@ def fnDecl (f : FnDecl) : String := jobj ([
   (f.intrinsic.toList.map fun binding => ("intrinsic",intrinsic binding)) ++
   (if f.resourceStep then [("resource_step","true")] else []) ++
   (f.tokenContract.toList.map fun c =>
-    let port (t : TokenType) := jobj [("carrier",ty t.carrier),
-      ("location",(Lean.toJson t.location).compress),("contribution",(Lean.toJson t.contribution).compress)]
     ("token_contract", jobj ([
       ("domains",jarr (c.domains.map fun d => (Lean.toJson d).compress)),
-      ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",port n.ty)])),
-      ("gives",jarr (c.gives.map port))] ++
+      ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",tokenType n.ty)])),
+      ("gives",jarr (c.gives.map tokenType))] ++
       (if c.results.isEmpty then [] else [("results",jarr (c.results.map fun t => (Lean.toJson t).compress))])))) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++

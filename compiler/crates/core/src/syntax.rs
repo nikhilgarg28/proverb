@@ -302,6 +302,8 @@ pub enum TokenStep {
     Join(String, String, String),
     /// Move a token, optionally checking equal new indices at the same carrier.
     Transfer(String, Option<Box<(TokenIndex, TokenIndex)>>, String),
+    /// Erased permission storage for the token fields of a local record.
+    Record(TokenRecordStep),
     /// Shared borrow of a live token and the result proof's name.
     Validate(String, String),
     /// Validate with a proof type exported over the generic witness telescope.
@@ -376,6 +378,21 @@ impl TokenStep {
 pub struct TokenIndex {
     pub value: crate::proof_kernel::Term,
     pub equality: Option<crate::proof_kernel::Term>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TokenEquality {
+    pub location: Option<crate::proof_kernel::Term>,
+    pub contribution: Option<crate::proof_kernel::Term>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TokenRecordStep {
+    Declare(String, Vec<(String, TokenType)>),
+    Put(String, String, String),
+    Take(String, String, String),
+    Pack(String, Vec<(String, TokenEquality)>),
+    Unpack(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

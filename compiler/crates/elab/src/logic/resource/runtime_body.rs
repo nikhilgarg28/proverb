@@ -119,6 +119,7 @@ pub(super) fn lower(
             .collect(),
         lexical: vec![],
         tokens: entry.map(|entry| entry.tokens.clone()).unwrap_or_default(),
+        records: BTreeMap::new(),
         entry,
         bridges,
         captures: BTreeMap::new(),
@@ -139,8 +140,9 @@ struct Body<'a, 'source> {
     calls: &'a Calls<'a>,
     tree: &'a Tree,
     sites: BTreeMap<&'a str, &'a ResourceSite>,
-    lexical: Vec<(u32, usize)>,
+    lexical: Vec<(u32, usize, usize)>,
     tokens: Bindings,
+    records: BTreeMap<u32, record::LocalRecord>,
     entry: Option<&'a Header>,
     bridges: &'a ProofBridges,
     captures: BTreeMap<usize, String>,
@@ -332,6 +334,35 @@ impl Body<'_, '_> {
             Stmt::Var(name, Ty::Unit) => {
                 if let Some(site) = self.sites.remove(name.as_str()) {
                     self.lexical_at(&site.scopes);
+                    match site.runtime {
+                        Some(RuntimeTokenSite::RecordConstruct(item, binding)) => {
+                            let (code, record) = record::construct(
+                                self.cx,
+                                &self.tokens,
+                                self.tree.node(site.source),
+                                item,
+                                binding,
+                            )?;
+                            self.records.insert(binding, record);
+                            *stmt = code;
+                            return Ok(());
+                        }
+                        Some(RuntimeTokenSite::RecordDestruct(binding)) => {
+                            let record = self
+                                .records
+                                .get(&binding)
+                                .ok_or_else(|| self.lost_position())?;
+                            *stmt = record::destruct(
+                                self.cx,
+                                &mut self.tokens,
+                                self.tree.node(site.source),
+                                binding,
+                                record,
+                            )?;
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
                     if let Some(binding) = site.snapshot_binding {
                         let [snapshot] = site.snapshots.as_slice() else {
                             return Err(self.lost_position());
@@ -425,6 +456,7 @@ impl Body<'_, '_> {
 
     fn branch(&mut self, body: &mut Stmt) -> Result<()> {
         let depth = self.cx.parameters.len();
+        let values = self.cx.local_values.len();
         let lexical = self.lexical.clone();
         let facts = self.cx.visible_facts.clone();
         let nested = self.tokens.branch.is_some();
@@ -432,6 +464,7 @@ impl Body<'_, '_> {
         self.visit(body)?;
         self.lexical = lexical;
         self.cx.parameters.truncate(depth);
+        self.cx.local_values.truncate(values);
         self.captures.split_off(&depth);
         self.cx.visible_facts = facts;
         for (binding, previous) in self.tokens.branch.as_mut().unwrap().drain(changes..).rev() {
@@ -452,21 +485,23 @@ impl Body<'_, '_> {
             .lexical
             .iter()
             .zip(scopes)
-            .take_while(|((actual, _), expected)| actual == *expected)
+            .take_while(|((actual, _, _), expected)| actual == *expected)
             .count();
         let depth = self.cx.parameters.len();
-        if let Some(&(_, entry)) = self.lexical.get(shared)
-            && entry < depth
-        {
-            // Keep the binder slots needed by token types. Only their
-            // visibility in source proof search ends with the block.
-            let hidden = (depth - entry) as u32;
-            let mut facts = self.cx.visible_proof_parameters();
-            facts.retain(|fact| matches!(fact, Term::Bound { index } if *index >= hidden));
-            self.cx.visible_facts = Some((depth, facts));
+        if let Some(&(_, entry, values)) = self.lexical.get(shared) {
+            self.cx.local_values.truncate(values);
+            if entry < depth {
+                // Keep the binder slots needed by token types. Only their
+                // visibility in source proof search ends with the block.
+                let hidden = (depth - entry) as u32;
+                let mut facts = self.cx.visible_proof_parameters();
+                facts.retain(|fact| matches!(fact, Term::Bound { index } if *index >= hidden));
+                self.cx.visible_facts = Some((depth, facts));
+            }
         }
+        let values = self.cx.local_values.len();
         self.lexical.truncate(shared);
         self.lexical
-            .extend(scopes[shared..].iter().map(|scope| (*scope, depth)));
+            .extend(scopes[shared..].iter().map(|scope| (*scope, depth, values)));
     }
 }

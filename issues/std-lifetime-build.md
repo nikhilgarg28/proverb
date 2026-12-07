@@ -965,3 +965,37 @@ the missing-proof case accept.
 This supplies the checked index transfer needed for dependent permission
 fields. Storage in aggregates and its integration with `take`, `put`,
 and `pack` remain open.
+
+### 2026-12-07, local records with typed primitive token fields
+
+A monomorphic runtime struct declared `!Discard` can store a primitive
+`Token<R>` alongside immutable logical fields and ordinary data. A direct
+local literal initializes the runtime fields in its destination and stores
+each token in the erased ledger. `put` records its actual type. `pack`
+checks the declared carrier and both indices after substituting the logical
+siblings. `take` from an open field recovers its actual type. A direct
+named destructuring consumes the enclosing struct and restores the token
+and its logical siblings to local bindings.
+
+The source example checks at both target widths and returns 42 on C,
+Cranelift and LLVM in both profiles. It rejects a missing location proof
+and use of the original token after storing it. Lean independently checks
+and runs the emitted Core. The model covers an uninitialized or already
+occupied field, a duplicate take, an unrelated equality proof, and
+branch-local records. Weakening Lean's `pack` equality check admits the
+wrong-location fixture. Removing the record's erased steps from the small
+Core example yields byte-identical runtime IR, and the source record's
+runtime layout contains only its data field.
+
+The Rust Core, elaboration and erasure suites pass 486 tests. The Core
+comparison agrees on 1,195 fixed programs and the sampled families.
+Across four matched controls, Callgrind instruction counts change by
+−0.016% to +0.007% against `dcdb32b9`. The newly accepted source uses
+1.05 billion elaboration instructions. The base emits four diagnostics
+for it, so there is no passing timing baseline for that case.
+
+The source path currently handles same-file declarations. Whole-record
+movement or passing, field mutation and borrows, generic aggregates, and
+general permission wrappers still need work. The storage operations on
+an enclosing record are currently unavailable inside a nested branch or
+loop in the ledger. This is an implementation limit.
