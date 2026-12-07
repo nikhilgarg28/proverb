@@ -377,18 +377,9 @@ impl Context<'_> {
         if !needs_computation(&compact) {
             return Some(compact);
         }
-        let term = self
-            .environment
-            .normalize_opaque(self.close(compact, true))
-            .ok()?;
-        let mut body = &term;
-        for _ in &self.parameters {
-            let Term::Lam { body: inner, .. } = body else {
-                return None;
-            };
-            body = inner;
-        }
-        Some(body.clone())
+        self.environment
+            .normalize_opaque_in_context(self.parameters.iter().map(|(_, ty)| ty), &compact)
+            .ok()
     }
     pub(super) fn add_rewrite(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
         let parts = children(statement);

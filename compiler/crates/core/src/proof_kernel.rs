@@ -814,6 +814,16 @@ impl CheckedLogicEnv {
     /// primitive reduction use the existing rules. This is a candidate-building
     /// convenience, not a change to kernel conversion or a proof certificate.
     pub fn normalize_opaque(&mut self, term: Term) -> Result<Term> {
+        self.normalize_opaque_in_context([], &term)
+    }
+
+    /// Preserve the caller's binders without normalizing or exporting their
+    /// types again as part of the returned candidate.
+    pub fn normalize_opaque_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
         fn go(k: &mut Kernel, context: &mut Vec<Id>, term: Id) -> Result<Id> {
             let term = k.whnf(context, term)?;
             let node = k.node(term).clone();
@@ -848,10 +858,11 @@ impl CheckedLogicEnv {
             };
             Ok(result)
         }
-        let term = self.kernel.input(&term)?;
-        self.kernel.infer(&mut vec![], term)?;
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        self.kernel.infer(&mut context, term)?;
         let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
-        let result = go(&mut self.kernel, &mut vec![], term);
+        let result = go(&mut self.kernel, &mut context, term);
         self.kernel.preserve_definitions = old;
         result.map(|result| self.kernel.output(result))
     }
@@ -886,13 +897,7 @@ impl CheckedLogicEnv {
         term: &Term,
         ty: &Term,
     ) -> Result<()> {
-        let domains = domains.into_iter();
-        let mut context = Vec::with_capacity(domains.size_hint().0);
-        for domain in domains {
-            let domain = self.kernel.input(domain)?;
-            self.kernel.sort_of(&mut context, domain)?;
-            context.push(domain);
-        }
+        let mut context = self.checked_context(domains)?;
         let expected = self.kernel.input(ty)?;
         self.kernel.sort_of(&mut context, expected)?;
         let value = self.kernel.input(term)?;
@@ -901,6 +906,20 @@ impl CheckedLogicEnv {
             return Err("inferred and claimed types differ".into());
         }
         Ok(())
+    }
+
+    fn checked_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+    ) -> Result<Vec<Id>> {
+        let domains = domains.into_iter();
+        let mut context = Vec::with_capacity(domains.size_hint().0);
+        for domain in domains {
+            let domain = self.kernel.input(domain)?;
+            self.kernel.sort_of(&mut context, domain)?;
+            context.push(domain);
+        }
+        Ok(context)
     }
 
     pub fn check_proof(&mut self, term: Term, proposition: Term) -> Result<CheckedProof> {
