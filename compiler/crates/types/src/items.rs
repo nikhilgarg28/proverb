@@ -927,12 +927,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if required != provided {
                 return self.error(Diagnostic::new(
                     codes::WRONG_COUNT,
-                    format!(
-                        "`{}` takes {required} logical indices, and {provided} were given",
-                        item.name
-                    ),
+                    format!("wrong number of logical indices for `{}`", item.name),
                     arguments.span(),
-                    "these are the logical indices",
+                    format!("expected {required}, found {provided}"),
                 ));
             }
             // Keep the declaration and ordinary type arguments here. The

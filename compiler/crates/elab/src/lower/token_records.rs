@@ -134,7 +134,15 @@ impl<'a> Lw<'a> {
         let Some(init) = first_expr(statement) else {
             return Ok(false);
         };
+        let indexed_move = init.kind() == K::PathExpr
+            && statement.child(K::IdentPat).is_some()
+            && statement
+                .child(K::PathType)
+                .is_some_and(|annotation| annotation.child(K::ValueArgs).is_some())
+            && self.token_record_type(init).is_some()
+            && self.local_of(init).is_some();
         if init.kind() != K::StructExpr
+            && !indexed_move
             && let Some(annotation) = statement
                 .children()
                 .find(|node| matches!(node.kind(), K::PathType | K::RefType | K::TupleType))

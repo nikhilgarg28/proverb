@@ -388,6 +388,30 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
 }
 
 impl Schema {
+    fn field_arguments(&self) -> Vec<Term> {
+        let mut arguments = Vec::with_capacity(self.outer_depth + self.domains.len());
+        arguments.extend(
+            (0..self.outer_depth as u32)
+                .rev()
+                .map(|index| Term::Bound { index }),
+        );
+        arguments
+    }
+
+    fn token_at(
+        cx: &Context<'_>,
+        at: Node<'_>,
+        declared: &TokenType,
+        arguments: &[Term],
+    ) -> Result<TokenType> {
+        Ok(TokenType {
+            carrier: declared.carrier.clone(),
+            location: substitute(arguments, &declared.location).map_err(|_| cx.mismatch(at))?,
+            contribution: substitute(arguments, &declared.contribution)
+                .map_err(|_| cx.mismatch(at))?,
+        })
+    }
+
     /// Replace the type models, evidence and stable indices. Logical siblings
     /// remain binders for later record initialization or transfer.
     fn instantiate(
@@ -817,12 +841,7 @@ pub(super) fn construct(
     let schema = schemas.for_type(cx, init, ty, true, indices)?;
     let mut fields = Vec::with_capacity(schema.fields.len());
     // Preserve the caller's models and evidence while replacing the sibling binders.
-    let mut arguments = Vec::with_capacity(schema.outer_depth + schema.domains.len());
-    arguments.extend(
-        (0..schema.outer_depth as u32)
-            .rev()
-            .map(|index| Term::Bound { index }),
-    );
+    let mut arguments = schema.field_arguments();
     for (label, field) in &schema.fields {
         let value = init
             .children()
@@ -862,13 +881,7 @@ pub(super) fn construct(
     let mut equalities = vec![];
     for (label, field, value, pure) in fields {
         let field = if let Field::Token(declared) = field {
-            let expected = TokenType {
-                carrier: declared.carrier.clone(),
-                location: substitute(&arguments, &declared.location)
-                    .map_err(|_| cx.mismatch(value))?,
-                contribution: substitute(&arguments, &declared.contribution)
-                    .map_err(|_| cx.mismatch(value))?,
-            };
+            let expected = Schema::token_at(cx, value, declared, &arguments)?;
             let original = argument(cx, value, Mode::Val, tokens)?;
             if original.ty.is_none() {
                 return Err(cx.mismatch(value));
@@ -896,6 +909,93 @@ pub(super) fn construct(
         Stmt::Block(code),
         LocalRecord {
             fields: logical,
+            depth,
+            mode: Mode::Val,
+            linear_logical: schema.linear_logical,
+        },
+    ))
+}
+
+pub(super) fn ascribe(
+    cx: &mut Context<'_>,
+    schemas: &Schemas,
+    annotation: Node<'_>,
+    statement: Node<'_>,
+    local: &LocalRecord,
+    source: u32,
+    destination: u32,
+) -> Result<(Stmt, LocalRecord)> {
+    let body = cx.checked.bodies[cx.function_id().0 as usize]
+        .as_ref()
+        .expect("checked record body");
+    let ty = body.locals[&destination].ty;
+    let schema = schemas.for_type(cx, annotation, ty, true, annotation.child(K::ValueArgs))?;
+    let depth = cx.parameters.len();
+    let mut transfer = Transfer::default();
+    local.extract(source, statement, depth, &mut transfer);
+    let mut arguments = schema.field_arguments();
+    if schema.domains.len() != transfer.logical.len() {
+        return Err(cx.mismatch(annotation));
+    }
+    for (domain, value) in schema.domains.iter().zip(&transfer.logical) {
+        let expected = substitute(&arguments, domain).map_err(|_| cx.mismatch(annotation))?;
+        if !cx.check(value.clone(), expected) {
+            return Err(cx.mismatch(annotation));
+        }
+        arguments.push(value.clone());
+    }
+    let record = name(destination);
+    let mut values = transfer.logical.into_iter();
+    let mut tokens = local.types(depth).zip(transfer.tokens);
+    let mut fields = Vec::with_capacity(schema.fields.len());
+    let mut declarations = vec![];
+    let mut stores = vec![];
+    let mut equalities = vec![];
+    let input = children(statement)
+        .last()
+        .copied()
+        .ok_or_else(|| cx.mismatch(statement))?;
+    for (label, field) in &schema.fields {
+        let field = match field {
+            Field::Value(_) => Field::Value(values.next().expect("checked logical field count")),
+            Field::Token(ty) => {
+                let ((was, actual), token) =
+                    tokens.next().ok_or_else(|| cx.mismatch(annotation))?;
+                if was != label {
+                    return Err(cx.mismatch(annotation));
+                }
+                let expected = Schema::token_at(cx, annotation, ty, &arguments)?;
+                let proof = prove_indices(cx, &actual, &expected, input, annotation)?;
+                if proof.location.is_some() || proof.contribution.is_some() {
+                    equalities.push((label.clone(), proof));
+                }
+                declarations.push((label.clone(), expected.clone()));
+                stores.push(operation(TokenRecordStep::Put(
+                    record.clone(),
+                    label.clone(),
+                    token,
+                )));
+                Field::Token(expected)
+            }
+        };
+        fields.push((label.clone(), field));
+    }
+    if tokens.next().is_some() {
+        return Err(cx.mismatch(annotation));
+    }
+    transfer.steps.push(declare_record(
+        record.clone(),
+        declarations,
+        schema.linear_logical,
+    ));
+    transfer.steps.extend(stores);
+    transfer
+        .steps
+        .push(operation(TokenRecordStep::Pack(record, equalities)));
+    Ok((
+        Stmt::Block(transfer.steps),
+        LocalRecord {
+            fields,
             depth,
             mode: Mode::Val,
             linear_logical: schema.linear_logical,

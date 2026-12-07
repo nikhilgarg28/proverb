@@ -491,10 +491,24 @@ impl Body<'_, '_> {
                             source,
                             destination,
                         }) => {
-                            let record = self
-                                .records
-                                .owned(source, self.tree.node(site.source))?
-                                .clone();
+                            let statement = self.tree.node(site.source);
+                            let record = self.records.owned(source, statement)?.clone();
+                            if let Some(annotation) = statement.child(K::PathType)
+                                && annotation.child(K::ValueArgs).is_some()
+                            {
+                                let (code, ascribed) = record::ascribe(
+                                    self.cx,
+                                    self.calls.schemas,
+                                    annotation,
+                                    statement,
+                                    &record,
+                                    source,
+                                    destination,
+                                )?;
+                                self.records.insert(destination, Rc::new(ascribed));
+                                *stmt = code;
+                                return Ok(());
+                            }
                             self.records.insert(destination, record);
                             *stmt = record::relocate(source, destination);
                             return Ok(());
