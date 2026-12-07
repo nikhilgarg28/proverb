@@ -60,7 +60,7 @@ impl Records {
     }
 }
 
-struct Schema {
+pub(in crate::logic) struct Schema {
     fields: Vec<(String, Field)>,
     domains: Vec<Term>,
     index_domains: Vec<(Term, bool)>,
@@ -68,6 +68,8 @@ struct Schema {
     outer_depth: usize,
     models: Vec<usize>,
     witnesses: Vec<(usize, ItemId)>,
+    snapshot_models: Vec<Term>,
+    snapshot_indices: Vec<(Term, Term)>,
     linear_logical: bool,
 }
 
@@ -393,11 +395,102 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
         outer_depth: 0,
         models,
         witnesses,
+        snapshot_models: vec![],
+        snapshot_indices: vec![],
         linear_logical: record.logical && record.not_discard,
     })
 }
 
 impl Schema {
+    pub(in crate::logic) fn snapshot(
+        &self,
+        cx: &mut Context<'_>,
+        at: Node<'_>,
+        item: ItemId,
+        record_depth: usize,
+    ) -> Result<Term> {
+        let declaration = &cx.checked.sigs.adts[&item];
+        if !declaration.logical
+            || declaration.fields.iter().any(|field| !field.logical)
+            || declaration.generics.len() != self.snapshot_models.len()
+        {
+            return Err(unsupported(
+                at,
+                "a snapshot without a complete logical record type",
+            ));
+        }
+        let mismatch = || unsupported(at, "this permission record snapshot");
+        let depth = cx.parameters.len();
+        let shift_outer = (depth - self.outer_depth) as u32;
+        let mut identity = self
+            .snapshot_models
+            .iter()
+            .map(|model| traits::shifted(model, shift_outer, 0))
+            .collect::<Vec<_>>();
+        for (domain, value) in &self.snapshot_indices {
+            let domain = traits::shifted(domain, shift_outer, 0);
+            let value = traits::shifted(value, shift_outer, 0);
+            let Term::Sort { level } = cx.infer(domain.clone(), at)? else {
+                return Err(mismatch());
+            };
+            identity.push(apps(cu("Eq", vec![level]), [domain, value.clone(), value]));
+        }
+        let origin = proverb_core::ModelOrigin {
+            name: format!("permission snapshot {}", cx.names.items[&item]),
+            arguments: identity,
+        };
+        let (tag_type, tag) =
+            proverb_core::runtime_model::marker(&origin).map_err(|_| mismatch())?;
+        let first_value = record_depth - self.domains.len() - self.indices.len() * 2;
+        let outer_images = (0..self.outer_depth).map(|position| Term::Bound {
+            index: (depth - 1 - position) as u32,
+        });
+        let mut abstract_images = outer_images.clone().collect::<Vec<_>>();
+        let mut value_images = outer_images.collect::<Vec<_>>();
+        let mut members = Vec::with_capacity(self.fields.len() + 1);
+        let mut values = Vec::with_capacity(self.fields.len() + 1);
+        let mut domains = self.domains.iter().enumerate();
+        for (label, field) in &self.fields {
+            let (ty, level, value) = match field {
+                Field::Token(_) => (cu("PUnit", vec![1]), 1, cu("PUnit.unit", vec![1])),
+                Field::Value(_) => {
+                    let (offset, domain) = domains.next().expect("one domain per logical field");
+                    let ty = substitute(&abstract_images, domain).map_err(|_| mismatch())?;
+                    let actual_ty = substitute(&value_images, domain).map_err(|_| mismatch())?;
+                    let Term::Sort { level } = cx.infer(actual_ty, at)? else {
+                        return Err(mismatch());
+                    };
+                    let value = Term::Bound {
+                        index: (depth - 1 - first_value - offset) as u32,
+                    };
+                    value_images.push(value.clone());
+                    (ty, level, value)
+                }
+            };
+            for image in &mut abstract_images {
+                *image = traits::shifted(image, 1, 0);
+            }
+            if matches!(field, Field::Value(_)) {
+                abstract_images.push(Term::Bound { index: 0 });
+            }
+            members.push(traits::Member {
+                function: None,
+                name: label.clone(),
+                ty,
+                level,
+            });
+            values.push(value);
+        }
+        members.push(traits::Member {
+            function: None,
+            name: String::new(),
+            ty: traits::shifted(&tag_type, members.len() as u32, 0),
+            level: 1,
+        });
+        values.push(tag);
+        Ok(traits::tuple_value(&members, &values))
+    }
+
     fn field_arguments(&self) -> Vec<Term> {
         let mut arguments = Vec::with_capacity(self.outer_depth + self.domains.len());
         arguments.extend(
@@ -441,6 +534,7 @@ impl Schema {
             );
             receivers.push(receiver);
         }
+        let snapshot_models = images.clone();
         for &(index, interface) in &self.witnesses {
             let position = self
                 .models
@@ -456,15 +550,17 @@ impl Schema {
             ));
         }
         let mut indices = vec![];
+        let mut snapshot_indices = Vec::with_capacity(written.len());
         for (value, (domain, needs_equality)) in written.into_iter().zip(&self.index_domains) {
             let expected = substitute(&images, domain).map_err(|_| cx.mismatch(value))?;
             let actual = cx.expr(value)?;
-            if !cx.check(actual.clone(), expected) {
+            if !cx.check(actual.clone(), expected.clone()) {
                 return Err(cx.mismatch(value));
             }
             if *needs_equality {
                 indices.push(actual.clone());
             }
+            snapshot_indices.push((expected, actual.clone()));
             images.push(actual);
         }
         let prefix = |siblings: usize| -> Vec<Term> {
@@ -506,6 +602,8 @@ impl Schema {
             outer_depth: cx.parameters.len(),
             models: vec![],
             witnesses: vec![],
+            snapshot_models,
+            snapshot_indices,
             linear_logical: self.linear_logical,
         })
     }
@@ -575,7 +673,7 @@ impl Schemas {
         at: Node<'_>,
         ty: proverb_types::Ty,
         mode: Mode,
-    ) -> Result<LocalRecord> {
+    ) -> Result<(LocalRecord, Rc<Schema>)> {
         let schema = self.for_type(cx, at, ty, false, at.child(K::ValueArgs))?;
         cx.parameters.extend(
             schema
@@ -617,17 +715,20 @@ impl Schemas {
                 }
             }
         }
-        Ok(LocalRecord {
-            fields,
-            indices: schema
-                .indices
-                .iter()
-                .map(|term| traits::shifted(term, (depth - schema.outer_depth) as u32, 0))
-                .collect(),
-            depth,
-            mode,
-            linear_logical: schema.linear_logical,
-        })
+        Ok((
+            LocalRecord {
+                fields,
+                indices: schema
+                    .indices
+                    .iter()
+                    .map(|term| traits::shifted(term, (depth - schema.outer_depth) as u32, 0))
+                    .collect(),
+                depth,
+                mode,
+                linear_logical: schema.linear_logical,
+            },
+            schema,
+        ))
     }
 
     fn for_type(
@@ -671,10 +772,11 @@ fn token_name(binding: u32, field: &str) -> String {
 }
 
 impl LocalRecord {
-    pub(super) fn shared_values(&self, item: ItemId) -> SharedRecordValues {
+    pub(super) fn shared_values(&self, item: ItemId, schema: Rc<Schema>) -> SharedRecordValues {
         SharedRecordValues {
             item,
             depth: self.depth,
+            schema,
             fields: self
                 .fields
                 .iter()

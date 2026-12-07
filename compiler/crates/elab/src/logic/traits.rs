@@ -155,7 +155,7 @@ pub(super) fn shifted(t: &Term, amount: u32, depth: u32) -> Term {
         _ => t.clone(),
     }
 }
-fn tuple_value(members: &[Member], values: &[Term]) -> Term {
+pub(super) fn tuple_value(members: &[Member], values: &[Term]) -> Term {
     fn closed(t: &Term, depth: u32) -> bool {
         match t {
             Term::Bound { index } => *index < depth,

@@ -2546,6 +2546,46 @@ fn main() -> u32 {"#,
 }
 
 #[test]
+fn an_erased_record_snapshot_keeps_checked_logical_fields() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-snapshot.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let unrelated = source
+        .replace("evidence: @(count === 42)", "evidence: @(count === count)")
+        .replace(
+            "snap!(value) === snap!(value)",
+            "snap!(value) === snap!(other)",
+        );
+    let (_, diagnostics) = elaborate(&unrelated);
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+
+    let other_index = source
+        .replace("key: Loc<R>>(", "key: Loc<R>, other_key: Loc<R>>(")
+        .replace(
+            "other: &CapturedRight<R>(key)",
+            "other: &CapturedRight<R>(other_key)",
+        )
+        .replace(
+            "snap!(value) === snap!(value)",
+            "snap!(value) === snap!(other)",
+        )
+        .replace(
+            "inspect<Piece, key>(&value, &value)",
+            "inspect<Piece, key, key>(&value, &value)",
+        );
+    let (_, diagnostics) = elaborate(&other_index);
+    assert!(
+        diagnostics.contains("does not have the required type"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_pure_fungible_implementation_proves_snapshot_equality() {
     let source = include_str!("pure-fungible.prvb");
     let aliased = source
