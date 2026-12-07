@@ -1174,7 +1174,9 @@ impl<'a> State<'a> {
                 }
                 return Ok(false);
             }
-            Stmt::ReturnPlace(..) | Stmt::Abort | Stmt::EliminateFalse => {
+            // Process abort has no continuation and runs no cleanup.
+            Stmt::Abort => return Ok(false),
+            Stmt::ReturnPlace(..) | Stmt::EliminateFalse => {
                 self.require_released(0)?;
                 return Ok(false);
             }

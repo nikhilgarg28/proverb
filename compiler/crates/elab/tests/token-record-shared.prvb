@@ -41,6 +41,7 @@ fn inspect_across_regions<R: ?Discard + Resource>(record: Wrapped<R>, repeat: bo
     loop {
         let held = &record.owned;
         let valid = Token<R>::validate(&held);
+        if !repeat { abort!(); }
         if again { again = false; continue; }
         break;
     }

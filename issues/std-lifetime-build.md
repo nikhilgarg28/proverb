@@ -1273,3 +1273,19 @@ cases and 20,000 random programs. The sampled differential checks agree.
 Across nine matched controls against `2af08413`, instruction counts changed
 by -0.000% to +0.010%. The named-field fixture runs through
 elaboration in 1.54 billion instructions. The base reports 3 diagnostics.
+
+### 2026-12-07, abort from a live token-record loan
+
+Both token ledger checkers treat `abort!()` as process termination. The
+loan and its owner have no continuation. Returns and loop edges still
+enforce their existing cleanup and ownership checks.
+
+The Lean case runs the abort edge. Rust's eight Core fixture tests and the
+focused source test pass. Lean and Rust agree on all 1,224 fixed cases and
+the samples from `diff-core --fuzz 32`. The source checks at both target
+widths and its surviving branch returns 42 on C, Cranelift and LLVM in
+development and release. The Cranelift development abort path terminates
+with SIGABRT.
+
+Across three matched controls against `14005aa8`, counts
+changed by -0.001% to +0.000%.
