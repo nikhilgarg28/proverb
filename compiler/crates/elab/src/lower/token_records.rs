@@ -1,7 +1,7 @@
 //! A local token record has ordinary data places and erased token fields.
 use super::{
-    CTy, Def, K, Kind, Lw, Node, Operand, Place, R, RVal, RuntimeTokenSite, Stmt, Ty, first_expr,
-    ny, resource,
+    CTy, Def, K, Kind, Lw, Node, Operand, Place, R, RVal, RuntimeTokenSite, Stmt, Ty, Use,
+    first_expr, ny, resource,
 };
 use proverb_resolve::ItemId;
 
@@ -78,7 +78,9 @@ impl<'a> Lw<'a> {
     }
 
     pub(super) fn token_record_operand(&self, value: Node<'a>) -> R<Operand> {
-        Ok(Operand::Move(self.token_record_place(value)?))
+        let place = self.token_record_place(value)?;
+        self.check_use(&place, Use::Change, value.span())?;
+        Ok(Operand::Move(place))
     }
 
     pub(super) fn token_record_place(&self, value: Node<'a>) -> R<Place> {
@@ -113,7 +115,7 @@ impl<'a> Lw<'a> {
         let Some(item) = self.token_record_type(init) else {
             return Ok(false);
         };
-        if matches!(init.kind(), K::CallExpr | K::WithPerms) {
+        if matches!(init.kind(), K::RefExpr | K::CallExpr | K::WithPerms) {
             // The typed runtime call creates the destination record.
             return Ok(false);
         }
@@ -124,13 +126,10 @@ impl<'a> Lw<'a> {
                 self.build_token_record(init, item, binding)?;
                 RuntimeTokenSite::RecordConstruct(binding.index())
             } else if let Some(source) = self.local_of(init) {
-                let source_name = self.name_of(source, init.span())?;
+                let operand = self.token_record_operand(init)?;
                 let core = self.runtime_token_ty(self.ty_of(init)?, init.span())?;
                 let name = self.declare_token_record(core, binding);
-                self.emit(Stmt::Assign(
-                    Place::Loc(name),
-                    RVal::Use(Operand::Move(Place::Loc(source_name))),
-                ));
+                self.emit(Stmt::Assign(Place::Loc(name), RVal::Use(operand)));
                 RuntimeTokenSite::RecordMove {
                     source,
                     destination: binding.index(),
@@ -216,6 +215,7 @@ impl<'a> Lw<'a> {
         binding: u32,
     ) -> R<()> {
         let name = self.name_of(binding, init.span())?;
+        self.check_use(&Place::Loc(name.clone()), Use::Change, init.span())?;
         self.emit(Stmt::Destruct(name.clone()));
         let declaration = &self.checked.sigs.adts[&item];
         for field in pattern.children().filter(|n| n.kind() == K::FieldPat) {

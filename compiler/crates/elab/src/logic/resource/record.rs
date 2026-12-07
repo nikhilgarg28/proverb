@@ -21,7 +21,42 @@ pub(super) struct LocalRecord {
     pub mode: Mode,
 }
 
-pub(super) type Records = BTreeMap<u32, Rc<LocalRecord>>;
+#[derive(Default)]
+pub(super) struct Records {
+    locals: BTreeMap<u32, Rc<LocalRecord>>,
+    aliases: BTreeMap<u32, u32>,
+}
+
+impl Records {
+    pub fn insert(&mut self, binding: u32, record: Rc<LocalRecord>) {
+        self.locals.insert(binding, record);
+    }
+
+    pub fn alias(&mut self, source: u32, destination: u32, at: Node<'_>) -> Result<()> {
+        let (root, _) = self
+            .read(source)
+            .ok_or_else(|| unsupported(at, "this token record alias"))?;
+        self.aliases.insert(destination, root);
+        Ok(())
+    }
+
+    pub fn read(&self, binding: u32) -> Option<(u32, &Rc<LocalRecord>)> {
+        let root = self.aliases.get(&binding).copied().unwrap_or(binding);
+        self.locals.get(&root).map(|record| (root, record))
+    }
+
+    pub fn owned(&self, binding: u32, at: Node<'_>) -> Result<&Rc<LocalRecord>> {
+        if self.aliases.contains_key(&binding) {
+            return Err(shared_record_move(at));
+        }
+        let record = self
+            .locals
+            .get(&binding)
+            .ok_or_else(|| unsupported(at, "this token record binding"))?;
+        record.require_owned(at)?;
+        Ok(record)
+    }
+}
 
 struct Schema {
     fields: Vec<(String, Field)>,
@@ -95,7 +130,7 @@ impl Loans {
         records: &Records,
         tokens: &mut Bindings,
     ) {
-        if records.is_empty() {
+        if records.locals.is_empty() {
             return;
         }
         let call = if expression.kind() == K::WithPerms {
@@ -125,7 +160,7 @@ impl Loans {
             let Ok(binding) = local_binding(cx, base) else {
                 continue;
             };
-            let Some(record) = records.get(&binding) else {
+            let Some((binding, record)) = records.read(binding) else {
                 continue;
             };
             let Some(label) = field
@@ -461,15 +496,7 @@ fn token_name(binding: u32, field: &str) -> String {
 impl LocalRecord {
     pub fn require_owned(&self, at: Node<'_>) -> Result<()> {
         if self.mode == Mode::Shr {
-            return Err(Box::new(
-                Diagnostic::new(
-                    proverb_types::codes::WRONG_MODE,
-                    "cannot move a shared token record",
-                    at.span(),
-                    "this record is available through a shared borrow",
-                )
-                .help("borrow the record or move it from its owner"),
-            ));
+            return Err(shared_record_move(at));
         }
         Ok(())
     }
@@ -512,14 +539,7 @@ impl LocalRecord {
 
     /// Move fields from a whole owned record to the checked call or return
     /// telescope. The runtime operand consumes the enclosing value.
-    pub fn extract(
-        &self,
-        source: u32,
-        at: Node<'_>,
-        depth: usize,
-        transfer: &mut Transfer,
-    ) -> Result<()> {
-        self.require_owned(at)?;
+    pub fn extract(&self, source: u32, at: Node<'_>, depth: usize, transfer: &mut Transfer) {
         let site = at.index();
         let record = name(source);
         transfer
@@ -543,7 +563,6 @@ impl LocalRecord {
                 }
             }
         }
-        Ok(())
     }
 
     pub fn borrow(
@@ -608,6 +627,18 @@ impl LocalRecord {
             },
         )
     }
+}
+
+fn shared_record_move(at: Node<'_>) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::new(
+            proverb_types::codes::WRONG_MODE,
+            "cannot move a shared token record",
+            at.span(),
+            "this record is available through a shared borrow",
+        )
+        .help("borrow the record or move it from its owner"),
+    )
 }
 
 pub(super) fn ports(parameter: &Parameter, depth: usize) -> impl Iterator<Item = TokenParam> {
@@ -773,7 +804,6 @@ pub(super) fn destruct(
     binding: u32,
     local: &LocalRecord,
 ) -> Result<Stmt> {
-    local.require_owned(statement)?;
     let pattern = statement
         .child(K::StructPat)
         .ok_or_else(|| unsupported(statement, "this token record pattern"))?;

@@ -128,6 +128,7 @@ pub(crate) enum RuntimeTokenSite {
     RecordConstruct(u32),
     RecordDestruct(u32),
     RecordMove { source: u32, destination: u32 },
+    RecordAlias { source: u32, destination: u32 },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1533,6 +1534,26 @@ impl<'a> Lw<'a> {
                 "an alias of an element, of a dereference or of a place an accessor yields",
             ));
         }
+        if requested == Mode::Shr
+            && !self.tys.names.token_records.is_empty()
+            && self.token_record_type(inner).is_some()
+            && let Some(source) = self.local_of(inner)
+        {
+            let core = self.declare(name_tok.index(), name_tok.text(self.text));
+            let place = self.token_record_place(inner)?;
+            self.hold_source_place(name_tok, init, inner, place, core)?;
+            let marker = self.resource_site(
+                init,
+                vec![],
+                None,
+                Some(RuntimeTokenSite::RecordAlias {
+                    source,
+                    destination: name_tok.index(),
+                }),
+            );
+            self.emit(Stmt::Var(marker, CTy::Unit));
+            return Ok(());
+        }
         let place = self.place(inner)?;
         let core = self.declare(name_tok.index(), name_tok.text(self.text));
         self.hold_source_place(name_tok, init, inner, place, core)
@@ -2348,12 +2369,18 @@ impl<'a> Lw<'a> {
         if !self.tys.names.token_records.is_empty()
             && self.token_record_type(base).is_some()
             && let Some(local) = self.local_of(base)
-            && self.checked.sigs.fns[self.current.0 as usize]
-                .params
-                .iter()
-                .any(|p| p.decl == local && p.mode == Mode::Shr)
         {
-            return self.name_of(local, base.span());
+            let name = self.name_of(local, base.span())?;
+            if self
+                .alias_of(&name)
+                .is_some_and(|alias| alias.mode == Mode::Shr)
+                || self.checked.sigs.fns[self.current.0 as usize]
+                    .params
+                    .iter()
+                    .any(|p| p.decl == local && p.mode == Mode::Shr)
+            {
+                return Ok(name);
+            }
         }
         let place = self.place(base)?;
         match place {

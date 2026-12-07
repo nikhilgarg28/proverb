@@ -2023,6 +2023,7 @@ private def recordCarrierCases : List Test :=
 
 private inductive RecordBorrowCase where
   | straight | badCallee | branch | loop | active | escapeArm | escapeLoop | consumeLoan
+  | named | heldMove
   deriving BEq, Inhabited
 
 private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeArm := true) : Except String Program := do
@@ -2048,8 +2049,8 @@ private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeAr
     .unpack "input", .assign (.field "input" "value") (.use (.nat number)), .pack "input",
     field (.declare "fields" [("permission",ty)]), field (.put "fields" "permission" token),
     field (.pack "fields" [])]
-  let read (loan : String) := Stmt.tokenStep (.runtimeCallInstance (.loc "output")
-    (.function inspect.definition.name [carrier] []) [.shr (.loc "input")] [.bound 0,value] [.shr loan] [])
+  let read (loan : String) (record := "input") := Stmt.tokenStep (.runtimeCallInstance (.loc "output")
+    (.function inspect.definition.name [carrier] []) [.shr (.loc record)] [.bound 0,value] [.shr loan] [])
   let borrow (loan : String) := field (.borrow "fields" "permission" loan)
   let release (loan : String) := field (.release loan)
   let validate (loan : String) := Stmt.tokenStep (.validate loan (loan ++ " validity"))
@@ -2069,8 +2070,14 @@ private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeAr
       field (.unpack "fields"), field (.pack "fields" []), release "second"]
     | .consumeLoan => [.var "output" u32, borrow "loan", read "loan",
       .tokenStep (.transfer "loan" none "stolen"), release "loan"]
-  let finish := [
-    .destruct "input", field (.unpack "fields"), field (.take "fields" "permission" "recovered"),
+    | .named | .heldMove =>
+      let moveOwner := if test == .heldMove then [.destruct "input"] else []
+      [.var "output" u32, choose true
+        (blk ([.hold "view" .shr (.loc "input"), borrow "loan", read "loan" "view", release "loan"] ++
+          moveOwner ++ [.release "view"]))
+        (blk ([.assign (.loc "output") (.use (.nat number))] ++ moveOwner))]
+  let finish := (if test == .heldMove then [] else [.destruct "input"]) ++ [
+    field (.unpack "fields"), field (.take "fields" "permission" "recovered"),
     .tokenStep (.validate "recovered" "still valid"), .ret (.copy (.loc "output")) []]
   return {base with genericFns := [inspect], fns := [{main with body := some (blk (start ++ readRecord ++ finish))}]}
 
@@ -2088,15 +2095,17 @@ private def sharedRecordCases : List Test :=
    fixture .active "releasing one shared field loan leaves the other in force" "values.alias.exclusive" false,
    fixture .escapeArm "a record loan cannot escape its case arm" "values.alias.extent" false,
    fixture .escapeLoop "a record loan cannot escape through a loop backedge" "values.alias.extent" false,
-   fixture .consumeLoan "a shared record loan cannot be consumed" "perm.value" false]
+   fixture .consumeLoan "a shared record loan cannot be consumed" "perm.value" false,
+   fixture .named "a named shared record alias can be passed with its token field" "values.alias" true,
+   fixture .heldMove "a named shared record alias prevents moving the owner" "values.alias.exclusive" false]
 
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
-    let test := ([.branch, .loop, .active, .escapeArm, .escapeLoop, .consumeLoan]
-      : List RecordBorrowCase)[sample % 6]!
-    let accept := test == .branch || test == .loop
-    match sharedRecordProgram test sample (sample / 6 % 2 == 0) with
+    let test := ([.branch, .loop, .active, .escapeArm, .escapeLoop, .consumeLoan, .named, .heldMove]
+      : List RecordBorrowCase)[sample % 8]!
+    let accept := test == .branch || test == .loop || test == .named
+    match sharedRecordProgram test sample (sample / 8 % 2 == 0) with
     | .error _ => false
     | .ok program => (checkProgram program (some env)).isOk == accept &&
         (!accept || runMain program == .returned (toString sample))

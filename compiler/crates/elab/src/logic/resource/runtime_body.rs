@@ -111,7 +111,7 @@ pub(super) fn lower(
         cx.model_values.clone_from(&entry.model_values);
     }
     let mut parameter_storage = Vec::new();
-    let mut records = record::Records::new();
+    let mut records = record::Records::default();
     if let Some(entry) = entry {
         for p in &entry.record_parameters {
             if p.layout.mode == Mode::Val {
@@ -344,16 +344,13 @@ impl Body<'_, '_> {
                         } else {
                             record::local_binding(self.cx, value)?
                         };
-                        let local = self
-                            .records
-                            .get(&binding)
-                            .ok_or_else(|| self.cx.mismatch(value))?;
+                        let local = self.records.owned(binding, value)?;
                         let mut transfer = record::Transfer {
                             logical,
                             tokens,
                             ..record::Transfer::default()
                         };
-                        local.extract(binding, value, self.cx.parameters.len(), &mut transfer)?;
+                        local.extract(binding, value, self.cx.parameters.len(), &mut transfer);
                         transfer
                             .steps
                             .push(Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(
@@ -392,14 +389,12 @@ impl Body<'_, '_> {
                             return Ok(());
                         }
                         Some(RuntimeTokenSite::RecordDestruct(binding)) => {
-                            let record = self
-                                .records
-                                .get(&binding)
-                                .ok_or_else(|| self.lost_position())?;
+                            let source = self.tree.node(site.source);
+                            let record = self.records.owned(binding, source)?;
                             *stmt = record::destruct(
                                 self.cx,
                                 &mut self.tokens,
-                                self.tree.node(site.source),
+                                source,
                                 binding,
                                 record,
                             )?;
@@ -411,12 +406,19 @@ impl Body<'_, '_> {
                         }) => {
                             let record = self
                                 .records
-                                .get(&source)
-                                .cloned()
-                                .ok_or_else(|| self.lost_position())?;
-                            record.require_owned(self.tree.node(site.source))?;
+                                .owned(source, self.tree.node(site.source))?
+                                .clone();
                             self.records.insert(destination, record);
                             *stmt = record::relocate(source, destination);
+                            return Ok(());
+                        }
+                        Some(RuntimeTokenSite::RecordAlias {
+                            source,
+                            destination,
+                        }) => {
+                            self.records
+                                .alias(source, destination, self.tree.node(site.source))?;
+                            *stmt = Stmt::Skip;
                             return Ok(());
                         }
                         _ => {}
