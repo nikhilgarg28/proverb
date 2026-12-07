@@ -1,0 +1,5 @@
+name = "anylean"
+defaultTargets = ["AnyLean"]
+
+[[lean_lib]]
+name = "AnyLean"
