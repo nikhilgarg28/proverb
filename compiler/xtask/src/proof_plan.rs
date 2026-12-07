@@ -78,6 +78,7 @@ pub(super) fn function(name: &str, ty: &Ty, body: Stmt, typed: bool) -> FnDecl {
         trusted: None,
         intrinsic: None,
         resource_step: false,
+        token_contract: None,
         name: name.into(),
         linkage: Default::default(),
         params: vec![Param {

@@ -1579,6 +1579,7 @@ impl<'p> Builder<'p> {
                     trusted: None,
                     intrinsic: None,
                     resource_step: false,
+                    token_contract: None,
                     name: self.layouts.fresh(),
                     linkage: c::Linkage::Internal,
                     params,

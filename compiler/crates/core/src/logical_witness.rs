@@ -518,24 +518,41 @@ pub(crate) fn check_create_result(
     validity: &Term,
 ) -> Result<Term> {
     let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
-    let location = program
+    let location =
+        location_type(program, &model).map_err(|_| "Create needs a checked Loc family")?;
+    let required = [model.clone(), witness, value.clone()]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    env.check_in_context(&domains, validity, &required)?;
+    Ok(location)
+}
+
+fn location_type(program: &Program, model: &Term) -> Result<Term> {
+    let name = program
         .generics
         .traits
         .iter()
         .find(|t| t.resource)
         .and_then(|t| t.resource_location.as_ref())
-        .ok_or("Create needs a checked Loc family")?;
-    let required = [model.clone(), witness, value.clone()]
-        .into_iter()
-        .fold(crate::proof_kernel::resource_validity(), app);
-    env.check_in_context(&domains, validity, &required)?;
+        .ok_or("a token needs a checked Loc family")?;
     Ok(app(
         Term::Constant {
-            name: location.clone(),
+            name: name.clone(),
             levels: vec![],
         },
-        model,
+        model.clone(),
     ))
+}
+
+pub(crate) fn token_domains(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, _) = resource_scope(program, scope, locals, carrier)?;
+    let location = location_type(program, &model)?;
+    Ok((domains, model, location))
 }
 
 /// The complete unchecked candidate type of an implementation's witness.

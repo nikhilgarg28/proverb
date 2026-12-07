@@ -273,6 +273,34 @@ pub enum TokenStep {
     ),
     /// Borrow two tokens at one location, with proof of distinct contributions.
     ValidateTwo(String, String, crate::proof_kernel::Term, String),
+    /// Call a checked resource function with logical and permission arguments.
+    Call(
+        String,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenType {
+    pub carrier: Ty,
+    pub location: crate::proof_kernel::Term,
+    pub contribution: crate::proof_kernel::Term,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenParam {
+    pub name: String,
+    pub mode: Mode,
+    pub ty: TokenType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenContract {
+    pub domains: Vec<crate::proof_kernel::Term>,
+    pub needs: Vec<TokenParam>,
+    pub gives: Vec<TokenType>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,6 +472,8 @@ pub struct FnDecl {
     pub intrinsic: Option<Intrinsic>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resource_step: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_contract: Option<TokenContract>,
     #[serde(default, skip_serializing_if = "Linkage::is_internal")]
     pub linkage: Linkage,
     pub params: Vec<Param>,

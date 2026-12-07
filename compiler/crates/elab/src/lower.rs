@@ -1042,6 +1042,7 @@ pub(crate) fn function(
         trusted,
         intrinsic,
         resource_step: f.resource_step,
+        token_contract: None,
         lresults: crate::logical_parameters(&f.logical_results),
         ret_mode: core_mode(f.ret_mode),
         typed_postcondition: None,

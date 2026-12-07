@@ -275,6 +275,7 @@ pub struct Lower<'a, 'p> {
     pub lists: &'a mut Lists,
     pub(crate) checked_token_steps: bool,
     pub(crate) unchecked_token_steps: bool,
+    pub(crate) typed_token_returns: bool,
 }
 
 impl<'p> Lower<'_, 'p> {
@@ -644,6 +645,11 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Cont(l) => IStmt::Cont(self.name(l)),
             Stmt::Ret(o, gives) => {
                 let o = self.operand(o);
+                let gives = if self.typed_token_returns {
+                    &[]
+                } else {
+                    gives.as_slice()
+                };
                 IStmt::Ret(o, self.names(gives))
             }
             Stmt::ReturnPlace(p, gives) => IStmt::ReturnPlace(self.place(p), self.names(gives)),

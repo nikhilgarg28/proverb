@@ -203,6 +203,7 @@ impl Substitution {
             trusted: f.trusted.clone(),
             intrinsic: f.intrinsic,
             resource_step: f.resource_step,
+            token_contract: f.token_contract.clone(),
             linkage: f.linkage.clone(),
             params: f.params.iter().map(param).collect(),
             lparams: f.lparams.clone(),
