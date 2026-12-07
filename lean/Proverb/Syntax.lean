@@ -738,6 +738,8 @@ inductive TokenRecordStep where
   | pack (record : String) (proofs : List (String × TokenEquality))
   | unpack (record : String)
   | move (source destination : String)
+  | borrow (record field destination : String)
+  | release (loan : String)
   deriving Repr, BEq, Inhabited
 
 inductive TokenStep where

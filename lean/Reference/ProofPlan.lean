@@ -219,6 +219,10 @@ private def tokenRecord (j : Json) : Except String TokenRecordStep := do
   | ("Move",payload) =>
     let a ← args payload 2
     return .move (← a[0]!.getStr?) (← a[1]!.getStr?)
+  | ("Borrow",payload) =>
+    let a ← args payload 3
+    return .borrow (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("Release",payload) => return .release (← payload.getStr?)
   | (name,_) => throw s!"unsupported token record operation {name}"
 
 private partial def statement (j : Json) : Except String Stmt := do

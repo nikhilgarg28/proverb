@@ -169,6 +169,8 @@ private def tokenRecord : TokenRecordStep → String
         ("contribution",jopt (p.contribution.map fun e => (Lean.toJson e).compress))]])]
   | .unpack name => con "Unpack" [jstr name]
   | .move source destination => con "Move" [jstr source, jstr destination]
+  | .borrow name field destination => con "Borrow" [jstr name, jstr field, jstr destination]
+  | .release loan => con "Release" [jstr loan]
 
 mutual
 partial def stmt : Stmt → String

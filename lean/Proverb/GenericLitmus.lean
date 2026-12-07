@@ -2021,7 +2021,11 @@ private def recordCarrierCases : List Test :=
     fixture .withProof "a runtime call returns a token record alongside a proof" "core.check.call" true,
     fixture .wrongProof "returning a token record still checks the accompanying proof" "core.check.call" false]
 
-private def sharedRecordProgram (consume : Bool) : Except String Program := do
+private inductive RecordBorrowCase where
+  | straight | badCallee | branch | loop | active | escapeArm | escapeLoop | consumeLoan
+  deriving BEq, Inhabited
+
+private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeArm := true) : Except String Program := do
   let base ← recordCarrierProgram .correct
   let original ← runtimeTokenInstanceProgram .correct
   let [main] := original.fns | throw "expected the runtime entry"
@@ -2031,35 +2035,71 @@ private def sharedRecordProgram (consume : Bool) : Except String Program := do
     | throw "expected the original token creation"
   let some contract := inspect.definition.tokenContract | throw "expected a token contract"
   let borrowed := {contract with needs := contract.needs.map fun p => {p with mode := .shr}, gives := []}
-  let read := if consume then TokenStep.transfer "owned" none "stolen" else .validate "owned" "valid"
+  let read := if test == .badCallee then TokenStep.transfer "owned" none "stolen" else .validate "owned" "valid"
   let inspect := {inspect with definition := {inspect.definition with
     name := "inspect", params := inspect.definition.params.map fun p => {p with mode := .shr},
     ret := u32, tokenContract := some borrowed,
     body := some (blk [.tokenStep read, .ret (.copy (.field "record" "value")) []])}}
   let field (step : TokenRecordStep) := Stmt.tokenStep (.record step)
   let ty : TokenType := {carrier, location := .bound 0, contribution := value}
-  let body := blk [
+  let start := [
     .tokenStep (.create carrier value validity location token),
     .var "input" (.apply shape.definition.name [carrier] []),
-    .unpack "input", .assign (.field "input" "value") (.use (.nat 42)), .pack "input",
+    .unpack "input", .assign (.field "input" "value") (.use (.nat number)), .pack "input",
     field (.declare "fields" [("permission",ty)]), field (.put "fields" "permission" token),
-    field (.pack "fields" []), field (.unpack "fields"), field (.take "fields" "permission" "loan"),
-    .var "output" u32,
-    .tokenStep (.runtimeCallInstance (.loc "output") (.function inspect.definition.name [carrier] [])
-      [.shr (.loc "input")] [.bound 0,value] [.shr "loan"] []),
-    field (.put "fields" "permission" "loan"), field (.pack "fields" []),
+    field (.pack "fields" [])]
+  let read (loan : String) := Stmt.tokenStep (.runtimeCallInstance (.loc "output")
+    (.function inspect.definition.name [carrier] []) [.shr (.loc "input")] [.bound 0,value] [.shr loan] [])
+  let borrow (loan : String) := field (.borrow "fields" "permission" loan)
+  let release (loan : String) := field (.release loan)
+  let validate (loan : String) := Stmt.tokenStep (.validate loan (loan ++ " validity"))
+  let choose (condition : Bool) (yes no : Stmt) :=
+    Stmt.caseE (.bool condition) (.cons "true" [] yes (.cons "false" [] no .nil))
+  let readRecord := match test with
+    | .straight | .badCallee => [field (.unpack "fields"), field (.take "fields" "permission" "loan"),
+      .var "output" u32, read "loan", field (.put "fields" "permission" "loan"), field (.pack "fields" [])]
+    | .branch | .escapeArm => [.var "output" u32,
+      choose takeArm (blk ([borrow "loan", read "loan"] ++ (if test == .branch then [release "loan"] else [])))
+        (.assign (.loc "output") (.use (.nat number)))]
+    | .loop | .escapeLoop => [.var "output" u32,
+      .loop "again" (choose true (blk [borrow "exit", validate "exit", release "exit", .brk "again"])
+        (blk ([borrow "next", validate "next"] ++ (if test == .loop then [release "next"] else []) ++ [.cont "again"]))),
+      .assign (.loc "output") (.use (.nat number))]
+    | .active => [.var "output" u32, borrow "first", borrow "second", read "first", release "first",
+      field (.unpack "fields"), field (.pack "fields" []), release "second"]
+    | .consumeLoan => [.var "output" u32, borrow "loan", read "loan",
+      .tokenStep (.transfer "loan" none "stolen"), release "loan"]
+  let finish := [
     .destruct "input", field (.unpack "fields"), field (.take "fields" "permission" "recovered"),
     .tokenStep (.validate "recovered" "still valid"), .ret (.copy (.loc "output")) []]
-  return {base with genericFns := [inspect], fns := [{main with body := some body}]}
+  return {base with genericFns := [inspect], fns := [{main with body := some (blk (start ++ readRecord ++ finish))}]}
 
 private def sharedRecordCases : List Test :=
-  [(false, "a shared call returns a record's token to the owner"),
-   (true, "a shared record parameter cannot consume its token")].map fun (consume,name) => {
-    name, rule := "perm.value", accept := !consume,
-    prog := match sharedRecordProgram consume with
+  let fixture test name rule accept : Test := {
+    name, rule, accept,
+    prog := match sharedRecordProgram test with
       | .ok program => program
       | .error message => panic! message,
-    run := if consume then none else some (.returned "42") }
+    run := if accept then some (.returned "42") else none }
+  [fixture .straight "a shared call returns a record's token to the owner" "perm.value" true,
+   fixture .badCallee "a shared record parameter cannot consume its token" "perm.value" false,
+   fixture .branch "a branch may borrow a token field of an outer record" "values.alias" true,
+   fixture .loop "a loop may release an outer record loan on every edge" "values.alias" true,
+   fixture .active "releasing one shared field loan leaves the other in force" "values.alias.exclusive" false,
+   fixture .escapeArm "a record loan cannot escape its case arm" "values.alias.extent" false,
+   fixture .escapeLoop "a record loan cannot escape through a loop backedge" "values.alias.extent" false,
+   fixture .consumeLoan "a shared record loan cannot be consumed" "perm.value" false]
+
+def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let test := ([.branch, .loop, .active, .escapeArm, .escapeLoop, .consumeLoan]
+      : List RecordBorrowCase)[sample % 6]!
+    let accept := test == .branch || test == .loop
+    match sharedRecordProgram test sample (sample / 6 % 2 == 0) with
+    | .error _ => false
+    | .ok program => (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
 
 inductive GenericTokenCallCase where
   | create | forward | missingResource | incorrectProof | wrongArity | untypedCall | cycle
