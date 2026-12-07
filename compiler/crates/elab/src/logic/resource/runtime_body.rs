@@ -27,6 +27,73 @@ pub(crate) fn mask_resource_markers(body: &mut Stmt, sites: &[ResourceSite]) {
     mask(body, &names);
 }
 
+/// Attach the source event to the actual primitive. Lowering may put scalar
+/// observations before it inside the original resource call's statement slot.
+pub(super) fn attach_input_sites(body: &Stmt, sites: &mut crate::lower::ProofSites) {
+    use crate::lower::ProofEvent;
+    use proverb_core::typed_postcondition::control::{Boundary, Phase};
+    use std::cmp::Ordering;
+
+    fn visit(stmt: &Stmt, path: &mut Vec<usize>, events: &mut Vec<(Boundary, ProofEvent)>) {
+        let mut child = |index, stmt| {
+            path.push(index);
+            visit(stmt, path, events);
+            path.pop();
+        };
+        match stmt {
+            Stmt::Block(code) => {
+                for (index, stmt) in code.iter().enumerate() {
+                    child(index, stmt);
+                }
+            }
+            Stmt::Ite(_, yes, no) => {
+                child(0, yes);
+                child(1, no);
+            }
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                for (index, arm) in arms.iter().enumerate() {
+                    child(index, &arm.body);
+                }
+            }
+            Stmt::Loop(_, body) => child(0, body),
+            Stmt::TokenStep(step) => {
+                if let Some((source, _)) = step.required_proof() {
+                    let node = source.parse().expect("source resource operand index");
+                    events.push((
+                        Boundary {
+                            path: path.clone(),
+                            phase: Phase::Before,
+                        },
+                        ProofEvent::ResourceRequirement(node),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn order(left: &Boundary, right: &Boundary) -> Ordering {
+        if left.path == right.path {
+            left.phase.cmp(&right.phase)
+        } else if right.path.starts_with(&left.path) {
+            match left.phase {
+                Phase::Before => Ordering::Less,
+                Phase::After => Ordering::Greater,
+            }
+        } else if left.path.starts_with(&right.path) {
+            order(right, left).reverse()
+        } else {
+            left.path.cmp(&right.path)
+        }
+    }
+
+    visit(body, &mut vec![], &mut sites.events);
+    // Keep the original order of source declarations at a shared boundary.
+    sites
+        .events
+        .sort_by(|(left, _), (right, _)| order(left, right));
+}
+
 pub(super) fn lower(
     cx: &mut Context<'_>,
     calls: &Calls<'_>,
