@@ -1488,35 +1488,6 @@ fn call(
             }
         }
     }
-    for (value, param) in explicit.iter().copied().zip(declared_needs) {
-        if param.kind != ContractInput::Proof {
-            continue;
-        }
-        let domain = proverb_core::token_call_argument_type(
-            calls.program,
-            &calls.scope,
-            declaration,
-            &ordinary,
-            &logical,
-            cx.parameters.len() - calls.witness_depth,
-        )
-        .map_err(|_| cx.mismatch(call))?;
-        let proof =
-            if let Some(value) = value {
-                cx.logical_value(value, &domain, value)?
-            } else {
-                cx.proof(&domain).ok_or_else(|| {
-                    Box::new(Diagnostic::new(
-                codes::PROOF_NOT_FOUND,
-                "cannot prove this resource call's requirement",
-                call.span(),
-                "the omitted proof is required by the callee",
-            )
-            .help("establish the proposition before the call or pass its proof explicitly"))
-                })?
-            };
-        logical.push(proof);
-    }
     let contract_start = tokens.len();
     let mut explicit_tokens = token_needs()
         .map(|(value, mode)| value.map(|value| supply(cx, value, mode)).transpose())
@@ -1562,6 +1533,35 @@ fn call(
                 logical.push(prove_index_equality(cx, value, &equality)?);
             }
         }
+    }
+    for (value, param) in explicit.iter().copied().zip(declared_needs) {
+        if param.kind != ContractInput::Proof {
+            continue;
+        }
+        let domain = proverb_core::token_call_argument_type(
+            calls.program,
+            &calls.scope,
+            declaration,
+            &ordinary,
+            &logical,
+            cx.parameters.len() - calls.witness_depth,
+        )
+        .map_err(|_| cx.mismatch(call))?;
+        let proof =
+            if let Some(value) = value {
+                cx.logical_value(value, &domain, value)?
+            } else {
+                cx.proof(&domain).ok_or_else(|| {
+                    Box::new(Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                "cannot prove this resource call's requirement",
+                call.span(),
+                "the omitted proof is required by the callee",
+            )
+            .help("establish the proposition before the call or pass its proof explicitly"))
+                })?
+            };
+        logical.push(proof);
     }
     if explicit_tokens.iter().any(Option::is_none) {
         let expected = proverb_core::token_call_needs(
@@ -1842,6 +1842,7 @@ struct Header {
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
     runtime_models: Vec<(Receiver, usize)>,
     model_values: BTreeMap<u32, Receiver>,
+    shared_record_values: BTreeMap<u32, SharedRecordValues>,
     witness_depth: usize,
     record_parameters: Vec<record::Parameter>,
     record_result: Option<RecordResult>,
@@ -2039,6 +2040,7 @@ fn header(
         }
     }
     let mut explicit_needs = Vec::new();
+    let mut proof_needs = Vec::new();
     for item in needs(decl) {
         let binding = item.child(K::Ident);
         if let Some(proof) = item.child(K::ProofType) {
@@ -2051,9 +2053,7 @@ fn header(
                     "a conditional proof requirement of an erased step",
                 ));
             }
-            let domain = cx.ty(proof)?;
-            cx.parameters
-                .push((binding.map_or(u32::MAX, |binding| binding.index()), domain));
+            proof_needs.push((binding, proof));
             explicit_needs.push(ContractNeed {
                 label: binding.map(|binding| binding.text(cx.text).to_owned()),
                 kind: ContractInput::Proof,
@@ -2088,11 +2088,25 @@ fn header(
             annotation
         };
         let layout = schemas.signature(cx, annotation, p.ty, mode(p.mode))?;
+        if runtime.is_none()
+            && layout.mode == Mode::Shr
+            && let Some(item) = record_item(cx.checked, cx.names, p.ty)
+        {
+            cx.shared_record_values
+                .insert(p.decl, layout.shared_values(item));
+        }
         record_parameters.push(record::Parameter {
             position,
             binding: p.decl,
             layout: std::rc::Rc::new(layout),
         });
+    }
+    // Proof requirements can read logical state from shared record
+    // parameters, so their telescope follows those record fields.
+    for (binding, proof) in proof_needs {
+        let domain = cx.ty(proof)?;
+        cx.parameters
+            .push((binding.map_or(u32::MAX, |binding| binding.index()), domain));
     }
     let mut needs = pending
         .into_iter()
@@ -2301,6 +2315,7 @@ fn header(
         witness_parameters: std::mem::take(&mut cx.witness_parameters),
         runtime_models: std::mem::take(&mut cx.runtime_models),
         model_values: std::mem::take(&mut cx.model_values),
+        shared_record_values: std::mem::take(&mut cx.shared_record_values),
         witness_depth: entry,
         record_parameters,
         record_result,
@@ -2813,6 +2828,7 @@ pub(super) fn elaborate(
         cx.witness_parameters = std::mem::take(&mut header.witness_parameters);
         cx.runtime_models = std::mem::take(&mut header.runtime_models);
         cx.model_values = std::mem::take(&mut header.model_values);
+        cx.shared_record_values = std::mem::take(&mut header.shared_record_values);
         let tokens = std::mem::take(&mut header.tokens);
         let header = &headers[&id];
         // A relay's signature carries its token types across calls. Within a

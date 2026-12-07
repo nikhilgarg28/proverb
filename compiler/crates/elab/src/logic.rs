@@ -541,6 +541,12 @@ pub(super) fn proof_assignment_value<'a>(
     children(expression).into_iter().nth(1)
 }
 
+struct SharedRecordValues {
+    item: proverb_resolve::ItemId,
+    depth: usize,
+    fields: Vec<(String, Term)>,
+}
+
 struct Context<'a> {
     traits: &'a Traits,
     current: Option<FnId>,
@@ -568,6 +574,9 @@ struct Context<'a> {
     /// it across scopes does not retain a value or a fact: expr still checks the
     /// live binding and every projection checks its actual kernel model.
     model_values: BTreeMap<u32, Receiver>,
+    /// Only erased, shared formals are represented here. The permission
+    /// fields stay in the token ledger and have no pure term.
+    shared_record_values: BTreeMap<u32, SharedRecordValues>,
     /// Snapshot projections use the declaration's snapshot field types.
     snapshot_values: BTreeMap<u32, Receiver>,
     snapshot_bindings: std::collections::BTreeSet<u32>,
@@ -625,6 +634,7 @@ impl<'a> Context<'a> {
             rewrites: vec![],
             local_values: vec![],
             model_values: BTreeMap::new(),
+            shared_record_values: BTreeMap::new(),
             snapshot_values: BTreeMap::new(),
             snapshot_bindings: std::collections::BTreeSet::new(),
             resource_snapshots: vec![],

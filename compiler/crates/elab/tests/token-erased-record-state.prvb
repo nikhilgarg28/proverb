@@ -1,0 +1,33 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct Right<R: ?Discard + Resource>(key: Loc<R>) {
+    count: Nat,
+    owned: Token<R>(key, R::empty()),
+}
+
+logic fn make<R: ?Discard + Resource>(count: Nat) -> (key: Loc<R>, right: Right<R>(key)) {
+    let (key, owned) = Token<R>::create(R::empty(), R::valid_empty());
+    let right: Right<R>(key) = Right { count, owned };
+    (key, right)
+}
+
+logic fn read<R: ?Discard + Resource, key: Loc<R>>(right: &Right<R>(key))
+    -> (value: Nat) gives(@(value === right.count))
+{
+    right.count
+}
+
+logic fn replay<R: ?Discard + Resource, key: Loc<R>>(
+    value: Nat, count: Nat, held: &Token<R>(key, R::empty())
+) needs(@(value === count)) {
+    let valid = Token<R>::validate(&held);
+}
+
+fn main() -> u32 {
+    let (key, right) = make<Piece>(42);
+    let observed = read<Piece, key>(&right);
+    let Right { count, owned } = right;
+    replay<Piece, key>(observed, count, &owned);
+    42
+}

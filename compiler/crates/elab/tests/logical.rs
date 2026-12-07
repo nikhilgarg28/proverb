@@ -2483,6 +2483,69 @@ fn main() -> u32 {"#,
 }
 
 #[test]
+fn erased_resource_steps_read_shared_permission_state() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-state.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_state = source.replace("    right.count\n", "    right.count + 1\n");
+    assert_ne!(wrong_state, source);
+    let (_, diagnostics) = elaborate(&wrong_state);
+    assert!(
+        diagnostics.contains("cannot prove this resource step's result contract"),
+        "{diagnostics}"
+    );
+
+    let needs_state = source
+        .replace("(right: &Right<R>(key))", "(right: &Right<R>(key), expected: Nat)")
+        .replace(
+            "-> (value: Nat) gives(",
+            "-> (value: Nat) needs(@(right.count === expected)) gives(",
+        )
+        .replace(
+            "    let (key, right) = make<Piece>(42);",
+            "    let (key, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right: Right<Piece>(key) = Right { count: 42, owned };",
+        )
+        .replace("read<Piece, key>(&right)", "read<Piece, key>(&right, 42)");
+    let (core, diagnostics) = elaborate(&needs_state);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_needs = needs_state.replace(
+        "read<Piece, key>(&right, 42)",
+        "read<Piece, key>(&right, 41)",
+    );
+    let (_, diagnostics) = elaborate(&wrong_needs);
+    assert!(
+        diagnostics.contains("cannot prove this resource call's requirement"),
+        "{diagnostics}"
+    );
+
+    let proof_field = source
+        .replace("    count: Nat,\n", "    count: Nat,\n    evidence: @(count === 42),\n")
+        .replace("(count: Nat) -> (key:", "(count: Nat, evidence: @(count === 42)) -> (key:")
+        .replace("Right { count, owned }", "Right { count, evidence, owned }")
+        .replace(
+            "fn main() -> u32 {",
+            r#"logic fn answer() -> @(42 === 42) { _ }
+
+logic fn certify<R: ?Discard + Resource, key: Loc<R>>(right: &Right<R>(key))
+    -> @(right.count === 42) { right.evidence }
+
+fn main() -> u32 {"#,
+        )
+        .replace("make<Piece>(42)", "make<Piece>(42, answer())")
+        .replace("    let observed = read<Piece, key>(&right);", "    let checked = certify<Piece, key>(&right);\n    let observed = read<Piece, key>(&right);");
+    let (core, diagnostics) = elaborate(&proof_field);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn shared_token_record_arguments_keep_their_owned_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

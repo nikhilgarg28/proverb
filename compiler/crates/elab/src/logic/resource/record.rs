@@ -298,6 +298,7 @@ fn fields<'a>(
         if slot.logical {
             let annotation = field
                 .child(K::PathType)
+                .or_else(|| field.child(K::ProofType))
                 .ok_or_else(|| unsupported(field, "this logical field type"))?;
             result.push((label, annotation, token(cx.checked, slot.ty)));
         }
@@ -670,6 +671,21 @@ fn token_name(binding: u32, field: &str) -> String {
 }
 
 impl LocalRecord {
+    pub(super) fn shared_values(&self, item: ItemId) -> SharedRecordValues {
+        SharedRecordValues {
+            item,
+            depth: self.depth,
+            fields: self
+                .fields
+                .iter()
+                .filter_map(|(name, field)| match field {
+                    Field::Value(value) => Some((name.clone(), value.clone())),
+                    Field::Token(_) => None,
+                })
+                .collect(),
+        }
+    }
+
     pub fn require_owned(&self, at: Node<'_>) -> Result<()> {
         if self.mode == Mode::Shr {
             return Err(shared_record_move(at));
