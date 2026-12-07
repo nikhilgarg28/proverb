@@ -161,7 +161,7 @@ proposes, and how should the choices it leaves open be settled?
 
     Blocks: nothing further; `gen.any.layout` and `gen.any.layout.marker` state it.
 
-11. **Several binders.** The rewritten RFC allows more than one binder, including opaque logical ones (`Any<|S: Show, a: AllocId| BoxIn<a, S>>`). The pattern names them in order. Recommendation: keep them. Logical binders cost nothing, and hiding an allocator identity with its arena is a real use.
+11. **Several binders.** The rewritten RFC allows more than one binder, including opaque logical ones (`Any<|S: Show, a: AllocId| BoxIn<a, S>>`). The pattern names them in order. **Decided by the owner, 2026-12-06: keep them.**
 
 12. **The `Durable` class.** Decision 2 rejects compound types around a hidden type. That has to hold in generic code as well. A generic function that wraps a value of its type parameter `C` cannot know, from its signature alone, whether a caller will pass `Pair<T>` for a destructured `T`. The rewrite therefore makes durability a class, which a bound requests (`C: Durable`) and which is checked where the function is instantiated:
     - a concrete type satisfies it;
@@ -231,3 +231,4 @@ Decisions 6 and 7 were added.
 - The RFC, its proposed chapter and its package cases were rewritten to the decided design. Rule identifiers changed from `gen.dyn.*` to `gen.any.*`, and the drafts' revisions of `ops.using` and `builtin.syntax` were withdrawn.
 - Writing it found that decision 2 also needs a way to state durability in generic signatures. That is decision 12.
 - Decision 11 records that the RFC allows several binders.
+- The owner decided to keep several binders (decision 11). He asked who would write, read and use `Durable` (decision 12).
