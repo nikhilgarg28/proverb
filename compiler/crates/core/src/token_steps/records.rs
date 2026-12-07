@@ -2,6 +2,9 @@
 use super::*;
 use crate::{TokenEquality, TokenRecordStep};
 
+const UNCONSUMED: &str =
+    "a linear token record must be consumed before leaving its control-flow region";
+
 struct Field<'a> {
     declared: &'a TokenType,
     held: Option<Owned<'a>>,
@@ -12,6 +15,7 @@ pub(super) struct Record<'a> {
     depth: usize,
     region: usize,
     packed: bool,
+    linear: bool,
     loans: usize,
 }
 
@@ -22,6 +26,10 @@ pub(super) struct Loan<'a> {
 }
 
 impl<'a> Record<'a> {
+    fn owns_linear_value(&self) -> bool {
+        self.linear && (self.packed || self.fields.iter().any(|(_, f)| f.held.is_some()))
+    }
+
     fn open(&self, operation: &str) -> Result<()> {
         if self.packed {
             Err(format!("{operation} needs an open token record"))
@@ -53,6 +61,19 @@ impl<'a> State<'a> {
             return Err(
                 "shared token record loan must end before leaving its control-flow region".into(),
             );
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_consumed(&self, region: usize) -> Result<()> {
+        self.require_released(region)?;
+        if self.has_linear_records
+            && self
+                .records
+                .values()
+                .any(|record| record.region >= region && record.owns_linear_value())
+        {
+            return Err(UNCONSUMED.into());
         }
         Ok(())
     }
@@ -139,7 +160,8 @@ impl<'a> State<'a> {
         operation: &'a TokenRecordStep,
     ) -> Result<()> {
         match operation {
-            TokenRecordStep::Declare(name, fields) => {
+            TokenRecordStep::Declare(name, fields)
+            | TokenRecordStep::DeclareLinear(name, fields) => {
                 let mut names = HashSet::with_capacity(fields.len());
                 if fields.is_empty() || !fields.iter().all(|(n, _)| names.insert(n)) {
                     return Err("token record needs distinct fields".into());
@@ -148,6 +170,8 @@ impl<'a> State<'a> {
                     self.check_type(cx, ty)?;
                 }
                 self.declare(name)?;
+                let linear = matches!(operation, TokenRecordStep::DeclareLinear(..));
+                self.has_linear_records |= linear;
                 let record = Record {
                     fields: fields
                         .iter()
@@ -164,11 +188,21 @@ impl<'a> State<'a> {
                     depth: self.domains.len(),
                     region: self.region,
                     packed: false,
+                    linear,
                     loans: 0,
                 };
                 self.records.insert(name, record);
                 if self.recording {
                     self.changes.push(Change::Record(name));
+                }
+            }
+            TokenRecordStep::End(name) => {
+                if self
+                    .records
+                    .get(name.as_str())
+                    .is_some_and(Record::owns_linear_value)
+                {
+                    return Err(UNCONSUMED.into());
                 }
             }
             TokenRecordStep::Put(name, field, source) => {

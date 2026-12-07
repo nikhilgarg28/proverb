@@ -735,6 +735,8 @@ structure TokenEquality where
 
 inductive TokenRecordStep where
   | declare (record : String) (fields : List (String × TokenType))
+  | declareLinear (record : String) (fields : List (String × TokenType))
+  | end_ (record : String)
   | put (record field source : String)
   | take (record field destination : String)
   | pack (record : String) (proofs : List (String × TokenEquality))

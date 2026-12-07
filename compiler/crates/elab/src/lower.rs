@@ -452,6 +452,8 @@ struct Lw<'a> {
     text_literals: FastMap<u32, proverb_core::StaticDecl>,
     /// the core names declared in each block, for `end`
     scopes: Vec<Vec<String>>,
+    /// Erased owners, paired with the index of their source scope.
+    logical_record_scopes: Vec<(usize, u32)>,
     /// each loop being written: its label and how many scopes are outside it
     loops: Vec<(String, usize)>,
     /// the core name of each local, by its declaring token
@@ -857,6 +859,7 @@ pub(crate) fn function(
         blocks: vec![Vec::new()],
         text_literals: FastMap::default(),
         scopes: vec![Vec::new()],
+        logical_record_scopes: Vec::new(),
         loops: Vec::new(),
         names: HashMap::default(),
         guard_bindings: HashMap::default(),
@@ -1378,6 +1381,16 @@ impl<'a> Lw<'a> {
             self.opened.remove(x);
         }
         let mut stmts = self.blocks.pop().unwrap_or_default();
+        while let Some(&(_, binding)) = self
+            .logical_record_scopes
+            .last()
+            .filter(|(scope, _)| *scope == depth)
+        {
+            self.logical_record_scopes.pop();
+            if !ended {
+                stmts.push(resource::end_record(binding));
+            }
+        }
         if !ended {
             for name in scope.into_iter().rev() {
                 if !self.ended_locals.remove(&name) {
@@ -1391,6 +1404,16 @@ impl<'a> Lw<'a> {
     /// `end` for the locals of every scope from `depth` in, before a jump
     /// out of them.
     fn end_from(&mut self, depth: usize) {
+        let records: Vec<_> = self
+            .logical_record_scopes
+            .iter()
+            .rev()
+            .take_while(|(scope, _)| *scope >= depth)
+            .map(|&(_, binding)| binding)
+            .collect();
+        for binding in records {
+            self.emit(resource::end_record(binding));
+        }
         let names: Vec<String> = self.scopes[depth..]
             .iter()
             .rev()
@@ -4498,15 +4521,28 @@ impl<'a> Lw<'a> {
     ) -> R<(Place, Vec<Arg>)> {
         let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
         let arguments = self.runtime_token_arguments(call, callee)?;
+        let patterns = if let Some(tuple) = statement.child(K::TuplePat) {
+            tuple
+                .children()
+                .filter(|child| !child.is_token())
+                .collect::<Vec<_>>()
+        } else {
+            statement.child(K::IdentPat).into_iter().collect()
+        };
+        for binding in patterns
+            .iter()
+            .filter_map(|pattern| crate::pattern_binding(self.resolved, self.file, *pattern))
+        {
+            if let Some(local) = self.body.locals.get(&binding.index())
+                && let Kind::Adt(item, _) = self.tys.kind(local.ty)
+                && self.tys.names.token_records.contains(&item)
+                && self.checked.sigs.adts[&item].logical
+            {
+                self.logical_record_scopes
+                    .push((self.scopes.len() - 1, binding.index()));
+            }
+        }
         let place = if let Some((index, _)) = shape.data {
-            let patterns = if let Some(tuple) = statement.child(K::TuplePat) {
-                tuple
-                    .children()
-                    .filter(|child| !child.is_token())
-                    .collect::<Vec<_>>()
-            } else {
-                statement.child(K::IdentPat).into_iter().collect()
-            };
             let Some(name) = patterns
                 .get(index)
                 .and_then(|pattern| pattern.child(K::Ident))

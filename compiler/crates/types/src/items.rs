@@ -1303,6 +1303,24 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
     }
 }
 
+fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> bool {
+    if node.kind() != K::PathType {
+        return false;
+    }
+    let Some(Def::Item(id)) = last_segment(node).and_then(|name| reader.def(file, name.index()))
+    else {
+        return false;
+    };
+    if !matches!(
+        reader.resolved.world.item(id).kind,
+        ItemKind::Struct | ItemKind::Enum
+    ) {
+        return false;
+    }
+    let (_, linear, logical, _) = declared_class(reader, id);
+    linear && logical
+}
+
 /// Read the signatures of every declaration of the packages: each file's
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
@@ -2216,7 +2234,9 @@ fn function(
                         returns_named_token |=
                             reader.resolved.world.is_std_item(id, "perm", "Token");
                     }
-                    if logical_type_node(lower.reader, file, tnode) {
+                    if logical_type_node(lower.reader, file, tnode)
+                        && !linear_logical_result(lower.reader, file, tnode)
+                    {
                         tys.push(lower.interner.mk(Kind::Unknown));
                         continue;
                     }

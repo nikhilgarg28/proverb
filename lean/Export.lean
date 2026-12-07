@@ -162,6 +162,9 @@ private def tokenType (t : TokenType) : String := jobj [("carrier",ty t.carrier)
 private def tokenRecord : TokenRecordStep → String
   | .declare name fields => con "Declare" [jstr name,
       jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
+  | .declareLinear name fields => con "DeclareLinear" [jstr name,
+      jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
+  | .end_ name => con "End" [jstr name]
   | .put name field token => con "Put" [jstr name,jstr field,jstr token]
   | .take name field token => con "Take" [jstr name,jstr field,jstr token]
   | .pack name proofs => con "Pack" [jstr name,jarr (proofs.map fun (field,p) => jarr [jstr field,

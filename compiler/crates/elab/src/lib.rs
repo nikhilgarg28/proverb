@@ -368,7 +368,6 @@ fn run(
         use proverb_types::Kind;
         if adt.kind == AdtKind::Struct
             && !adt.foreign
-            && !adt.logical
             && !adt.copy
             && adt.not_discard
             && adt
@@ -618,7 +617,7 @@ fn run(
         fns: Vec::new(),
     };
     for (id, adt) in adts {
-        if !names.items.contains_key(id) {
+        if !names.items.contains_key(id) || (adt.logical && names.token_records.contains(id)) {
             continue;
         }
         let lw = lower::Types {

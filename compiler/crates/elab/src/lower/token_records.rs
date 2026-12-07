@@ -119,17 +119,26 @@ impl<'a> Lw<'a> {
             // The typed runtime call creates the destination record.
             return Ok(false);
         }
+        let logical = self.checked.sigs.adts[&item].logical;
         let operation = if let Some(pattern) = statement.child(K::IdentPat) {
             let binding = crate::pattern_binding(self.resolved, self.file, pattern)
                 .ok_or_else(|| ny(pattern.span(), "this binding", "this token record pattern"))?;
+            if logical {
+                self.logical_record_scopes
+                    .push((self.scopes.len() - 1, binding.index()));
+            }
             if init.kind() == K::StructExpr {
-                self.build_token_record(init, item, binding)?;
+                if !logical {
+                    self.build_token_record(init, item, binding)?;
+                }
                 RuntimeTokenSite::RecordConstruct(binding.index())
             } else if let Some(source) = self.local_of(init) {
-                let operand = self.token_record_operand(init)?;
-                let core = self.runtime_token_ty(self.ty_of(init)?, init.span())?;
-                let name = self.declare_token_record(core, binding);
-                self.emit(Stmt::Assign(Place::Loc(name), RVal::Use(operand)));
+                if !logical {
+                    let operand = self.token_record_operand(init)?;
+                    let core = self.runtime_token_ty(self.ty_of(init)?, init.span())?;
+                    let name = self.declare_token_record(core, binding);
+                    self.emit(Stmt::Assign(Place::Loc(name), RVal::Use(operand)));
+                }
                 RuntimeTokenSite::RecordMove {
                     source,
                     destination: binding.index(),
@@ -144,7 +153,9 @@ impl<'a> Lw<'a> {
         } else if let Some(pattern) = statement.child(K::StructPat)
             && let Some(binding) = self.local_of(init)
         {
-            self.destruct_token_record(init, pattern, item, binding)?;
+            if !logical {
+                self.destruct_token_record(init, pattern, item, binding)?;
+            }
             RuntimeTokenSite::RecordDestruct(binding)
         } else {
             return Err(ny(

@@ -1072,6 +1072,69 @@ private def runtimeTokenCases : List Test :=
     prog := runtimeTokenProgram test, run := if test == .correct then some (.returned "42") else none
   }
 
+private def erasedTokenWrapperCases (number := 42) : List Test := Id.run do
+  let base := tokenStepProgram .accept
+  let [entry] := base.fns | panic! "expected one entry"
+  let some (.seq create _) := entry.body | panic! "expected token creation"
+  let .tokenStep (.create carrier value _ _ token) := create | panic! "expected token creation"
+  let .ok (_, _, locationType) := LogicalWitness.tokenDomains base {} [] carrier
+    | panic! "expected a location type"
+  let ty : TokenType := {carrier,location := .bound 0,contribution := value}
+  let holder (op : TokenRecordStep) := Stmt.tokenStep (.record op)
+  let establish : FnDecl := {
+    name := "establish", ret := u32, tokenContract := some {
+      domains := [],needs := [],results := [locationType],gives := [ty]}
+    body := some (blk [create,holder (.declareLinear "right" [("owned",ty)]),
+      holder (.put "right" "owned" token), holder (.pack "right" []),
+      holder (.unpack "right"), holder (.take "right" "owned" "payload"),
+      .tokenStep (.runtimeReturn (.nat number) [.bound 0] ["payload"])])}
+  let observe : FnDecl := {
+    name := "observe", ret := u32, tokenContract := some {
+      domains := [locationType],needs := [{name := "owned",mode := .val,ty}],
+      results := [],gives := []}
+    body := some (blk [holder (.declareLinear "right" [("owned",ty)]),
+      holder (.put "right" "owned" "owned"),holder (.pack "right" []),
+      holder (.unpack "right"),holder (.take "right" "owned" "payload"),
+      holder (.end_ "right"), .tokenStep (.validate "payload" "valid"),.ret (.nat number) []])}
+  let receive dest loc payload := Stmt.tokenStep (.runtimeCall (.loc dest) establish.name [] [] [] [loc,payload])
+  let inspect := Stmt.tokenStep (.runtimeCall (.loc "answer") observe.name [] [.bound 0] [.own "received"] [])
+  let test name accept (before after : List Stmt) : Test := {
+    name,rule := "perm.define",accept,prog := {base with fns := [
+      {entry with body := some (blk ([.var "data" u32,receive "data" "loc" "received",
+        .var "answer" u32] ++ before ++ [inspect] ++ after ++ [.ret (.copy (.loc "answer")) []]))},
+      establish,observe]}, run := if accept then some (.returned (toString number)) else none}
+  let keep := [create,holder (.declareLinear "right" [("owned",ty)]),
+    holder (.put "right" "owned" token),holder (.pack "right" [])]
+  let retained name accept (body : Stmt) : Test := {
+    name,rule := "perm.linear",accept,prog := {base with fns := [{entry with body := some body}]},
+    run := if accept then some .aborted else none}
+  return [
+    test "an erased token wrapper travels beside ordinary call data" true [] [],
+    test "a transferred wrapper keeps the original token location" false
+      [.var "other data" u32,receive "other data" "other loc" "other payload"] [],
+    test "an erased token wrapper cannot be used twice after transfer" false [] [inspect],
+    retained "a packed linear logical wrapper cannot be abandoned on return" false
+      (blk (keep ++ [.ret (.nat 42) []])),
+    retained "a packed linear logical wrapper cannot be abandoned at a branch join" false
+      (blk [.caseE (.bool true) (.cons "true" [] (blk keep) (.cons "false" [] .skip .nil)),
+        .ret (.nat 42) []]),
+    retained "a packed linear logical wrapper cannot be abandoned on a loop backedge" false
+      (.loop "again" (blk (keep ++ [.cont "again"]))),
+    retained "a linear logical wrapper must be consumed at the end of its scope" false
+      (blk (keep ++ [holder (.end_ "right"),.abort])),
+    retained "process abort does not consume a linear logical wrapper" true
+      (blk (keep ++ [.abort]))]
+
+def generatedErasedTokenWrapperChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let tests := erasedTokenWrapperCases sample
+    match tests[sample % tests.length]? with
+    | none => false
+    | some test =>
+      (checkProgram test.prog (some env)).isOk == test.accept &&
+        (test.run.isNone || test.run == some (runMain test.prog))
+
 private inductive RuntimeTokenInstanceCase where
   | correct | wrongLocation | useAfterMove | untyped | erased | missingWitness
   deriving BEq
@@ -2400,7 +2463,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ erasedTokenWrapperCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

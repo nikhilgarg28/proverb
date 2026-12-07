@@ -1,0 +1,24 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct Right<R: ?Discard + Resource> {
+    location: Loc<R>,
+    owned: Token<R>(location, R::empty()),
+}
+
+fn establish<R: ?Discard + Resource>() -> (data: u32, right: Right<R>) {
+    let (location, owned) = Token<R>::create(R::empty(), R::valid_empty());
+    let right = Right { location, owned };
+    (42, right)
+}
+
+fn observe<R: ?Discard + Resource>(right: Right<R>) -> u32 {
+    let Right { location, owned } = right;
+    let valid = Token<R>::validate(&owned);
+    42
+}
+
+fn main() -> u32 {
+    let (data, right) = establish<Piece>();
+    observe<Piece>(right)
+}

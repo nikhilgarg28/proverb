@@ -12,7 +12,7 @@ use proverb_core::{
     TokenCallResults, TokenContract, TokenInput, TokenParam, TokenProof, TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
-pub(crate) use record::item as record_item;
+pub(crate) use record::{end as end_record, item as record_item};
 pub(super) use runtime_body::mask_resource_markers;
 
 #[derive(Default)]
@@ -702,6 +702,7 @@ enum Output {
     Logical,
     Token,
     Runtime,
+    Record,
 }
 
 enum Destination<'a> {
@@ -780,7 +781,7 @@ fn bind_outputs(
     for (position, (kind, binding)) in shapes.iter().zip(output_bindings).enumerate() {
         let name = format!("$resource result {} {position}", call.index());
         match kind {
-            Output::Runtime => {}
+            Output::Runtime | Output::Record => {}
             Output::Logical => {
                 cx.parameters
                     .push((binding.unwrap_or(u32::MAX), domains.next().unwrap()));
@@ -944,6 +945,8 @@ fn call(
     for (value, p) in arguments.iter().copied().zip(&callee.params) {
         if token(cx.checked, p.ty) {
             tokens.push(supply(cx, value, mode(p.mode))?);
+        } else if !callee.resource_step && record_item(cx.checked, cx.names, p.ty).is_some() {
+            // Token record ports are supplied from their fields below.
         } else if callee.resource_step || !runtime_parameter(cx.resolved, cx.checked, callee, p.ty)
         {
             if let Some(inputs) = inputs
@@ -1298,9 +1301,12 @@ fn header(
                 annotation
             };
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
-        } else if runtime.is_some() && runtime_parameter(cx.resolved, cx.checked, f, p.ty) {
-            // Ordinary parameters are already represented by the function's
-            // runtime place signature.
+        } else if runtime.is_some()
+            && (runtime_parameter(cx.resolved, cx.checked, f, p.ty)
+                || record_item(cx.checked, cx.names, p.ty).is_some())
+        {
+            // Data ports are represented by the runtime place signature.
+            // Record fields are added together after explicit logical inputs.
         } else if mode(p.mode) == Mode::Val {
             let ty = cx.ty(annotation)?;
             cx.remember_model(p.decl, Some(annotation), None);
@@ -1395,9 +1401,24 @@ fn header(
         } else {
             vec![(result, None)]
         };
+        let types = match cx.checked.sigs.interner.global_kind(f.ret) {
+            Kind::Tuple(items) if parameters.len() != 1 => {
+                cx.checked.sigs.interner.global_list(items)
+            }
+            _ => std::slice::from_ref(&f.ret),
+        };
+        if types.len() != parameters.len() {
+            return Err(unsupported(result, "this token result signature"));
+        }
         let depth = cx.parameters.len();
-        for (index, (ty, binding)) in parameters.into_iter().enumerate() {
-            if runtime
+        let mut record_port = None;
+        for (index, ((ty, binding), &ty_id)) in parameters.into_iter().zip(types).enumerate() {
+            if runtime.is_some() && record_item(cx.checked, cx.names, ty_id).is_some() {
+                if record_port.replace((index, ty_id)).is_some() {
+                    return Err(unsupported(ty, "an additional token record result"));
+                }
+                outputs.push(Output::Record);
+            } else if runtime
                 .and_then(|shape| shape.data)
                 .is_some_and(|(data, _)| index == data)
             {
@@ -1421,7 +1442,7 @@ fn header(
         let mut tokens = gives.iter_mut();
         for output in &outputs {
             match output {
-                Output::Runtime => {}
+                Output::Runtime | Output::Record => {}
                 Output::Logical => remaining -= 1,
                 Output::Token => {
                     let token = tokens.next().unwrap();
@@ -1433,9 +1454,7 @@ fn header(
                 }
             }
         }
-        if let Some((position, ty)) = runtime.and_then(|shape| shape.data)
-            && record_item(cx.checked, cx.names, ty).is_some()
-        {
+        if let Some((position, ty)) = record_port {
             let logical_prefix = results.len();
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
@@ -1708,7 +1727,7 @@ fn returned_values(
                 logical.push(term);
             }
             Output::Token => tokens.push(argument(cx, value, Mode::Val, bound)?.name.clone()),
-            Output::Runtime => {}
+            Output::Runtime | Output::Record => {}
         }
     }
     Ok((logical, tokens))
@@ -1999,7 +2018,12 @@ pub(super) fn elaborate(
         let error = error.message;
         let f = &checked.sigs.fns[id.0 as usize];
         let moved = error.contains("live token") || error.contains("live resource token");
-        let (headline, hint) = if !f.resource_step && moved {
+        let (headline, hint) = if error.contains("a linear token record must be consumed") {
+            (
+                "this function leaves a linear permission unconsumed",
+                "transfer, return or take apart the permission on every path that leaves its scope",
+            )
+        } else if !f.resource_step && moved {
             (
                 "this function uses a token after transferring it",
                 "borrow the token if the later use still needs it",

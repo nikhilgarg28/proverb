@@ -203,6 +203,10 @@ private def tokenRecord (j : Json) : Except String TokenRecordStep := do
   | ("Declare",payload) =>
     let a ← args payload 2
     return .declare (← a[0]!.getStr?) (← list (pair Json.getStr? tokenType) a[1]!)
+  | ("DeclareLinear",payload) =>
+    let a ← args payload 2
+    return .declareLinear (← a[0]!.getStr?) (← list (pair Json.getStr? tokenType) a[1]!)
+  | ("End",payload) => return .end_ (← payload.getStr?)
   | ("Put",payload) =>
     let a ← args payload 3
     return .put (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
