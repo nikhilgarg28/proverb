@@ -1,14 +1,14 @@
 {
   "question": "May a trait value hold its hidden type behind a lifetime reference?",
   "spec": [
-    "gen.dyn.layout"
+    "gen.any.layout"
   ],
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\n\nfn make<k: Lifetime>(r: Ref<k, Point>) -> dyn<S: Show> Ref<k, S> { pack!(r) }\n\nfn first<k: Lifetime>(d: &dyn<S: Show> Ref<k, S>) -> u32 needs(&Alive(k)) {\n    using r = d.unpack<T>();\n    r.show()\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Show { fn show(&self) -> u32; }\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\n\nfn make<k: Lifetime>(r: Ref<k, Point>) -> Any<|S: Show| Ref<k, S>> { Any(r) }\n\nfn first<k: Lifetime>(d: &Any<|S: Show| Ref<k, S>>) -> u32 needs(&Alive(k)) {\n    let Any(r) = &d;\n    r.show()\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

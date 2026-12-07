@@ -1,14 +1,15 @@
 {
-  "question": "May an unpacked trait value be packed again under a supertrait of its bound?",
+  "question": "May a destructured hidden type be wrapped again under a supertrait of its bound?",
   "spec": [
-    "gen.dyn.pack"
+    "gen.any.construct",
+    "gen.any.durable"
   ],
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn widen(d: dyn<S: Ord> Box<S>) -> dyn<S: Eq> Box<S> {\n    using b = d.unpack_owned<T>();\n    pack!(b)\n}\n"
+    "app/main.prvb": "fn widen(d: Any<|S: Ord| Box<S>>) -> Any<|S: Eq| Box<S>> {\n    let Any(b) = d;\n    Any(b)\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

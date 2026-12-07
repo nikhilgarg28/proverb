@@ -1,0 +1,18 @@
+{
+  "question": "Is a generic function's address rejected when its type argument is a destructured type?",
+  "spec": [
+    "gen.any.fn-address"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn show_all<X: Show>(x: &X) -> u32 { x.show() }\n\nfn bad(d: &AnyShow) -> u32 {\n    let Any::<T>(b) = d;\n    let f: fn(&T) -> u32 = show_all::<T>;\n    f(&*b)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no single address can serve"
+  }
+}

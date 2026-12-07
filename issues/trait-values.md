@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0012; the parser, Lean model and compiler work for trait values
-- **Rules:** `gen.no-dyn`, `ops.using`, `core.syntax.none`, `builtin.syntax`, `gen.dyn.type`, `gen.dyn.pack`, `gen.dyn.pack.keys`, `gen.dyn.unpack`, `gen.dyn.model`, `gen.dyn.compile`
+- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.construct`, `gen.any.durable`, `gen.any.keys`, `gen.any.destructure`, `gen.any.scope`, `gen.any.model`, `gen.any.compile`
 
 ## Question
 
@@ -12,18 +12,17 @@ proposes, and how should the choices it leaves open be settled?
 
 ## Decisions
 
-1. **Accept RFC 0012.** It proposes:
-   - trait value types `dyn<S: B> F`, with `S` only as an argument of
-     `Ptr`, `Box`, `BoxIn`, `Ref` or `RefMut`;
-   - `pack!`;
-   - three unpack scopes admitted by a revised `ops.using`;
+1. **Accept RFC 0012**, as rewritten to the owner's decisions of 2026-12-06:
+   - trait value types `Any<|S: B| Body>`, with a body whose runtime layout does not depend on the hidden types (`LayoutIndependent`, decision 10);
+   - a constructor that is the type itself, as for a tuple struct;
+   - an irrefutable destructuring pattern in `let` and `match` (3h);
    - opaque snapshots, models and `Held`;
-   - keys of a hidden type kept in scope (`gen.dyn.pack.keys`);
-   - no implementation of the bound by the trait value;
-   - method calls through `&self` and `&mut self` receivers;
-   - dictionary compilation of code under an unpack in every profile.
+   - keys of hidden types visible in the trait value type (`gen.any.keys`);
+   - durable dictionaries (decision 2);
+   - no implementation of the bound and no method shorthand;
+   - dictionary compilation of code reached from a destructure, in every profile.
 
-   Recommendation: accept, after decision 2.
+   Recommendation: accept, after decisions 11 and 12.
 
 2. **Durable dictionaries.** A trait value keeps its dictionary addresses
    after the code that packed it returns. A dictionary for an
@@ -59,9 +58,9 @@ proposes, and how should the choices it leaves open be settled?
 
    A compound type around a hidden type, such as `Pair<T>` or a `move` closure capturing a value of type `T`, is rejected.
 
-   Development builds specialize every function that constructs an `Any`, so a dictionary passed into generic code is never stored. Decorating the trait value itself (`Logging { inner: AnyHandler }`) remains possible, at the cost of one more dispatch. Option (c) may be added later for owning bodies without breaking programs accepted under (b).
+   In generic code, durability is stated by a class on type parameters (decision 12), so a dictionary passed into generic code is never a temporary. Decorating the trait value itself (`Logging { inner: AnyHandler }`) remains possible, at the cost of one more dispatch. Option (c) may be added later for owning bodies without breaking programs accepted under (b).
 
-   The open cases follow from this. `pack-generic` becomes an accepted case (the function is specialized), and `pack-runtime-dictionary` becomes a rejected one.
+   The open cases follow from this. The generic wrapper is accepted when its parameter is `Durable` and rejected otherwise, and the `Pair<T>` case is rejected.
 
 3. **Spelling of the type.** Every option below is open. In conversation the owner said he likes the closure form (3d) best, with E4 (3c) next.
    - (3a) `Box<dyn Show>`: `dyn Bound` only as the pointee of a holder type.
@@ -158,9 +157,18 @@ proposes, and how should the choices it leaves open be settled?
     - `Vec` and `VecIn` declare it.
     - A type whose parameter appears only in erased fields may declare it.
 
-    The name is open. Candidates are `Indirect` and `Uniform`, among others. What it must say is that the type's runtime layout does not depend on the parameter.
+    The owner chose the name `LayoutIndependent(T)`. It is rarely written but read in diagnostics, so a name that explains itself was preferred over `Indirect`, `NonDirect` or `Uniform`.
 
-    Blocks: revision of `gen.dyn.layout`.
+    Blocks: nothing further; `gen.any.layout` and `gen.any.layout.marker` state it.
+
+11. **Several binders.** The rewritten RFC allows more than one binder, including opaque logical ones (`Any<|S: Show, a: AllocId| BoxIn<a, S>>`). The pattern names them in order. Recommendation: keep them. Logical binders cost nothing, and hiding an allocator identity with its arena is a real use.
+
+12. **The `Durable` class.** Decision 2 rejects compound types around a hidden type. That has to hold in generic code as well. A generic function that wraps a value of its type parameter `C` cannot know, from its signature alone, whether a caller will pass `Pair<T>` for a destructured `T`. The rewrite therefore makes durability a class, which a bound requests (`C: Durable`) and which is checked where the function is instantiated:
+    - a concrete type satisfies it;
+    - a destructured type itself satisfies it;
+    - a compound type around a destructured type does not.
+
+    A dictionary passed for a `Durable` parameter is therefore always one that may be stored. The alternative, inferring durability from function bodies, would make checking depend on bodies. Recommendation: the class as written. The name is open; candidates are `Durable`, `Closed` and `Storable`. Blocks: the implementation of `gen.any.durable`. This also changes what was recorded under decision 2: `wrap<C: Show>` is rejected unless `C: Durable`, instead of being accepted through specialization.
 
 ## Log
 
@@ -217,3 +225,9 @@ Decisions 6 and 7 were added.
 - The owner decided against a method shorthand: users destructure, or write a newtype with a forwarding implementation (3h). He agreed that `Any` is a prelude name rather than a keyword.
 - The owner chose option (b) for durable dictionaries: compound types around a hidden type are rejected, and development builds specialize functions that construct an `Any`. The language can widen this later.
 - The owner decided the `Indirect` details: the marker uses `derive`, `Vec` and `VecIn` declare it, and erased-only holders are allowed. He noted that a `#[mark(..)]` attribute could be useful later. The marker's name is still open.
+- The owner chose the name `LayoutIndependent` for the layout marker.
+
+### 2026-12-06, RFC 0012 rewrite
+- The RFC, its proposed chapter and its package cases were rewritten to the decided design. Rule identifiers changed from `gen.dyn.*` to `gen.any.*`, and the drafts' revisions of `ops.using` and `builtin.syntax` were withdrawn.
+- Writing it found that decision 2 also needs a way to state durability in generic signatures. That is decision 12.
+- Decision 11 records that the RFC allows several binders.
