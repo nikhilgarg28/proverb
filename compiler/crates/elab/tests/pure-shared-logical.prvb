@@ -1,0 +1,21 @@
+logic fn compare_shared<T: Logical + Copy>(a: &T, b: &T, known: @(a === b))
+    -> @(snap!(a) === snap!(b))
+{
+    known
+}
+
+#[derive(Logical, Copy)]
+enum Marker { Only }
+
+logic fn concrete(a: &Marker, b: &Marker) -> @(snap!(a) === snap!(b)) {
+    match a { Marker::Only => match b { Marker::Only => _ } }
+}
+
+logic fn reflexive(n: Nat) -> @(n === n) {
+    compare_shared<Nat>(&n, &n, _)
+}
+
+fn main() -> u32 {
+    prove(42 === 42) by reflexive(42);
+    42
+}

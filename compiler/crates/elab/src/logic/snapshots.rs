@@ -144,7 +144,9 @@ impl Context<'_> {
     // Use the declared source type. A runtime u32 also has Nat as its model,
     // but its snapshot requires a range proof.
     fn identity_snapshot_type(&self, annotation: Node<'_>) -> bool {
-        if annotation.kind() == K::ProofType {
+        if annotation.kind() == K::ProofType
+            || annotation.kind() == K::TupleType && children(annotation).is_empty()
+        {
             return true;
         }
         if annotation.kind() != K::PathType {
@@ -168,7 +170,22 @@ impl Context<'_> {
                     p.decl == local.decl && p.copy && logical_carrier(self.resolved, scope.file, p)
                 })
             }),
+            Some(Def::Item(item)) => self.checked.sigs.adts.get(&item).is_some_and(|adt| {
+                adt.logical && adt.copy && !self.names.token_records.contains(&item)
+            }),
             _ => false,
+        }
+    }
+
+    pub(super) fn logical_parameter_annotation<'s>(&self, annotation: Node<'s>) -> Node<'s> {
+        if annotation.kind() == K::RefType
+            && annotation.child(K::Mut).is_none()
+            && let Ok(value) = one(annotation)
+            && self.identity_snapshot_type(value)
+        {
+            value
+        } else {
+            annotation
         }
     }
 
@@ -254,7 +271,9 @@ impl Context<'_> {
                     .filter(|p| p.kind() == K::Param)
                     .find(|p| p.child(K::Ident).is_some_and(|n| n.index() == param.decl))
                     .and_then(|p| one(p).ok())
-                    .is_some_and(|annotation| self.identity_snapshot_type(annotation))
+                    .is_some_and(|annotation| {
+                        self.identity_snapshot_type(self.logical_parameter_annotation(annotation))
+                    })
             {
                 return Ok(SnapshotSource::LogicalValue);
             }
