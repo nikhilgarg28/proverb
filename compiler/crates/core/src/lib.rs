@@ -32,11 +32,12 @@ pub use token_steps::{TokenCallResults, token_call_results};
 
 /// Check the typed resource fragment before publishing a source elaboration.
 /// The ordinary Core entry point independently runs the same checks on input.
-pub fn check_token_helpers(
+pub fn check_source_token_steps(
     environment: &mut proof_kernel::CheckedLogicEnv,
     program: &Program,
+    runtime_callers: bool,
 ) -> Result<(), String> {
-    token_steps::check_helpers(environment, program)?;
+    token_steps::check_selected(environment, program, !runtime_callers)?;
     resource_steps::check(program)
 }
 

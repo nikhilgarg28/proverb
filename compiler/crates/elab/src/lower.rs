@@ -113,6 +113,8 @@ pub(crate) struct LoweredFunction {
     pub literals: Vec<proverb_core::StaticDecl>,
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
+    #[serde(default)]
+    pub resource_sites: Vec<(String, u32)>,
 }
 
 /// A construct not elaborated yet, as an error of this module.
@@ -447,6 +449,7 @@ struct Lw<'a> {
     proof_root: Option<u32>,
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
+    resource_sites: Option<Vec<(String, u32)>>,
     discard_evidence: HashMap<Ty, bool>,
     /// The logical context for source permission transfers.
     resource_permissions: Vec<Param>,
@@ -828,6 +831,12 @@ pub(crate) fn function(
         captured_arguments: Default::default(),
         pending_call_proofs: None,
         proof_origins: Vec::new(),
+        resource_sites: (!names.token_steps.is_empty()
+            && body
+                .calls
+                .values()
+                .any(|call| names.token_steps.contains(&call.function.0)))
+        .then(Vec::new),
         discard_evidence: HashMap::default(),
         resource_permissions: if tracks_permissions {
             names.lifetime_needs.get(&id).cloned().unwrap_or_default()
@@ -1083,6 +1092,7 @@ pub(crate) fn function(
         proofs,
         literals: literals.into_iter().map(|(_, literal)| literal).collect(),
         source_scopes,
+        resource_sites: lw.resource_sites.unwrap_or_default(),
     })
 }
 
@@ -3997,6 +4007,9 @@ impl<'a> Lw<'a> {
     }
 
     fn statement_inner(&mut self, s: Node<'a>) -> R<bool> {
+        if self.record_resource_statement(s)? {
+            return Ok(true);
+        }
         match s.kind() {
             _ if self.logical_rewrites.contains(&s.index()) => {
                 if let Some(block) =
@@ -4041,6 +4054,62 @@ impl<'a> Lw<'a> {
             },
             _ => Err(ny(s.span(), "here", "this statement")),
         }
+    }
+
+    /// Delay erased resource calls until the checked logical environment is
+    /// available. The private marker preserves their position among runtime
+    /// statements and is replaced before Core checking.
+    fn record_resource_statement(&mut self, statement: Node<'a>) -> R<bool> {
+        if self.resource_sites.is_none() || !matches!(statement.kind(), K::ExprStmt | K::LetStmt) {
+            return Ok(false);
+        }
+        let Some(mut call) = statement
+            .children()
+            .filter(|n| is_expr_kind(n.kind()))
+            .last()
+        else {
+            return Ok(false);
+        };
+        if call.kind() == K::WithPerms
+            && let Some(inner) = call.child(K::CallExpr)
+        {
+            call = inner;
+        }
+        if !self
+            .body
+            .calls
+            .get(&call.index())
+            .is_some_and(|applied| self.tys.names.token_steps.contains(&applied.function.0))
+        {
+            return Ok(false);
+        }
+        if self.blocks.len() != 1 || self.proof_scopes.len() != 1 || self.typed_proofs {
+            return Err(ny(
+                statement.span(),
+                "this resource call",
+                "a typed token call inside nested control flow or a runtime proof certificate",
+            ));
+        }
+        let signature = &self.checked.sigs.fns[self.current.0 as usize];
+        if signature.owner.is_some()
+            || signature.trait_owner.is_some()
+            || signature
+                .generics
+                .iter()
+                .any(|p| p.kind != GenericKind::Type)
+        {
+            return Err(ny(
+                statement.span(),
+                "this resource call",
+                "a typed token call in a method or a runtime function with logical parameters",
+            ));
+        }
+        let sites = self.resource_sites.as_mut().expect("resource caller");
+        let name = format!("$token call {}", sites.len());
+        assert!(self.taken.insert(name.clone()));
+        sites.push((name.clone(), statement.index()));
+        self.emit(Stmt::Var(name, CTy::Unit));
+        Ok(true)
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<bool> {

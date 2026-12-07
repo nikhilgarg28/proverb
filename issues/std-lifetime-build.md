@@ -613,3 +613,28 @@ logical call result, and runtime permission transfer remain open.
 With the source declaration installed, the existing `Token::create`
 litmus reaches member lookup. Its recorded progress message reflects
 that boundary. The required P0230 rejection remains unchanged.
+
+### 2026-12-07, primitive token operations from source
+
+Source resource helpers can call all six primitive operations. The
+selected Resource witness supplies proof types for validity, distinct
+contributions and updates. The ledger checks carrier and location
+identity, ownership and the exact contribution before erasure. The
+source regression exercises bindings and transfers between helpers, and
+both checkers reject altered proofs, frames, locations and ownership.
+
+### 2026-12-07, straight-line runtime source token calls
+
+A free runtime function can call a primitive or resource helper in a
+statement or binding in its outer body. Elaboration preserves the exact
+position of the call among the runtime statements. Later resource calls
+can use its checked logical values and proofs and move or borrow its
+tokens. Rust and Lean accepted the emitted program and rejected the
+mutated location and move cases. Both build profiles and all three
+backends returned 42 with byte-identical code after removing the ghost
+operations.
+
+The runtime proof and resource telescopes still need a shared path for
+runtime snapshots and typed runtime certificates. Token calls inside
+nested control flow, typed token ports on runtime signatures and
+general permission storage remain open.
