@@ -7,14 +7,19 @@ open Proverb
 structure Candidate (α : Type) where
   name : String
   ty : α
-  owned : Bool
+  placeMode : Mode
+  mutable : Bool
   unnamed : Bool
 
 /-- Primitive token candidates are listed from newest to oldest. Their types
 have already been fixed by the signature. Core checks the resulting arguments. -/
 def select [BEq α] (scope : List (Candidate α)) (taken : List (String × Mode))
     (mode : Mode) (ty : α) : Option String :=
-  let available c := c.ty == ty && mode != .mut && (mode != .val || c.owned) &&
+  let allows c := match mode with
+    | .val => c.placeMode == .val
+    | .shr => true
+    | .mut => c.placeMode == .mut || (c.placeMode == .val && c.mutable)
+  let available c := c.ty == ty && allows c &&
     !(taken.any fun (name, useMode) =>
       name == c.name && (mode != .shr || useMode != .shr))
   let eligible := scope.filter available
@@ -78,10 +83,10 @@ example : directIndex 0 (some 5) [(0, 4)] = none := by decide
 example : directIndex 0 none [(0, 5), (0, 4)] = none := by decide
 
 def cases : Bool :=
-  let newest : Candidate Nat := ⟨"new", 0, true, false⟩
-  let earlier : Candidate Nat := ⟨"unnamed", 0, true, true⟩
-  let oldest : Candidate Nat := ⟨"old", 0, false, false⟩
-  let other : Candidate Nat := ⟨"other", 1, true, true⟩
+  let newest : Candidate Nat := ⟨"new", 0, .val, false, false⟩
+  let earlier : Candidate Nat := ⟨"unnamed", 0, .val, false, true⟩
+  let oldest : Candidate Nat := ⟨"old", 0, .shr, false, false⟩
+  let other : Candidate Nat := ⟨"other", 1, .val, false, true⟩
   discharge [newest, earlier, oldest, other] [] [(.val, 0), (.val, 0), (.shr, 0)] ==
     some ["unnamed", "new", "old"] &&
   discharge [newest, earlier, oldest] [("unnamed", .shr)] [(.val, 0), (.shr, 0)] ==
@@ -96,5 +101,19 @@ example : labels ["read", "take"] [("take", "new")] = some [none, some "new"] :=
 
 example : labels ["read", "take"] [("take", "new"), ("take", "old")] =
     (none : Option (List (Option String))) := by decide
+
+private def exclusiveCases : Bool :=
+  let immutable : Candidate Nat := ⟨"immutable", 0, .val, false, true⟩
+  let owned : Candidate Nat := ⟨"owned", 0, .val, true, false⟩
+  let shared : Candidate Nat := ⟨"shared", 0, .shr, false, true⟩
+  let held : Candidate Nat := ⟨"held", 0, .mut, false, false⟩
+  let scope := [immutable, shared, owned, held]
+  discharge scope [] [(.mut, 0), (.mut, 0), (.shr, 0)] == some ["owned", "held", "immutable"] &&
+  discharge scope [("owned", .shr)] [(.mut, 0)] == some ["held"] &&
+  (discharge [immutable, shared] [] [(.mut, 0)]).isNone &&
+  (discharge [held] [] [(.val, 0)]).isNone &&
+  (discharge [owned] [] [(.shr, 0), (.mut, 0)]).isNone
+
+example : exclusiveCases = true := by decide
 
 end Reference.ContractLookup

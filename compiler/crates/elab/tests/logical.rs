@@ -1264,6 +1264,47 @@ fn competing<k: Loc<Piece>>(data: u32) -> u32
 }
 
 #[test]
+fn mutable_primitive_requirements_respect_mutability_and_reserve_explicit_places() {
+    let base = include_str!("resource-laws.prvb");
+    let relay = base.replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-mutable-contract-reborrow.prvb"),
+    );
+    let reserved = base.replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-mutable-contract-reserved.prvb"),
+    );
+    let runtime = base.replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-mutable-runtime-contract.prvb"),
+    );
+    for source in [&relay, &reserved, &runtime] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    for unavailable in [
+        relay.replace("let (key, mut token)", "let (key, token)"),
+        runtime.replace("let (key, mut token)", "let (key, token)"),
+        reserved.replace(" # { write: &mut later }", ""),
+    ] {
+        let (_, diagnostics) = elaborate(&unavailable);
+        assert!(
+            diagnostics.contains("no live token matches this call's required permission"),
+            "{diagnostics}"
+        );
+    }
+
+    let immutable = reserved.replace("let (older, mut later)", "let (older, later)");
+    let (_, diagnostics) = elaborate(&immutable);
+    assert!(
+        diagnostics.contains("P0210") && diagnostics.contains("borrowed exclusively"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn primitive_contracts_use_sparse_named_inputs_and_outputs() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
