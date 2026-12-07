@@ -729,11 +729,17 @@ All are in [issues/trait-values.md](../../issues/trait-values.md).
    `Static` is left unclaimed for later uses.
 2. **Several binders** (decided). A trait value type may have more than one
    binder, including logical ones, and the pattern names them in order.
-3. **`Held` and `abandon`.** With an opaque `Held`, an arena that holds a
-   linear trait value cannot be dissolved by its erased walk. The likely
-   answer: when the bound includes `Dissolve`, the dictionary carries it,
-   and `abandon` discharges the trait value through it. To be settled with
-   the first Lean slice.
+3. **`Held` and `abandon`.** With an opaque `Held`, an arena cannot
+   release a trait value by its erased walk. That holds even for
+   `Any<|S: Show| BoxIn<a, S>>`, whose box block makes the `Held` linear.
+   The Lean spike ([spikes/any-lean](../../spikes/any-lean/README.md)) compared three rules:
+   - opaque `Held`;
+   - dissolving through the dictionary when the bound includes `Dissolve`;
+   - a transparent `Held`, `Held<Any<|S: B| Body>> = Any<|S: B| Held<Body>>`.
+
+   All three are sound. Only the transparent rule accepts both the `Show` case
+   and the `Dissolve` case, and it rejects only bodies that cannot be released.
+   It is recommended, with freshness worded as "not known to equal". Not yet decided.
 4. **Dictionaries local to a frame.** A trait value whose type mentions a
    key from a block in the current function cannot outlive that frame, so
    it could use dictionaries built on the stack. That would let short-lived

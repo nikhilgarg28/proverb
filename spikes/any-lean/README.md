@@ -17,6 +17,8 @@ claim? In particular:
 4. `gen.any.layout` / `gen.any.layout.marker`: when every `LayoutIndependent`
    marker is checked against its declaration's fields, is the size of the body
    independent of the hidden type?
+5. Decision 13: what must `Held` of a trait value be for an arena to release
+   trait values by its erased walk (`mem.containers.release`)?
 
 ## What was tried
 
@@ -30,6 +32,7 @@ import or change `lean/`, and nothing depends on it. Build with
 | `AnyLean/Gen.lean` | Types the generic checker sees: parameters, destructured types, keys, `Ptr`, `Pair`. | How `HasP` / `HasS` / `HasK` behave under instantiation. |
 | `AnyLean/Prebuilt.lean` | The witness rule and the closed class, checked at instantiation. | `witness_subst`, `prebuilt_subst`, `keys_subst` (the keys check at a generic declaration survives instantiation), `mono_witness` (fully instantiated, every witness is an exact destructured type or needs only constant dictionaries). |
 | `AnyLean/Keys.lean` | Runtime trait values as (static type, hidden type), with the invariant *the hidden type's keys ⊆ the static type's keys*. | `construct_inv` (construction and re-hiding preserve the invariant), `block_end` (when `using k` ends, a value whose type does not mention `k` does not depend on it), `upcast_dropping_key_rejected`. |
+| `AnyLean/Held.lean` | Runtime `Held` values (block tokens, undischargeable obligations, packed witnesses) and the static release check under three rules for a trait value's `Held`: `opaque` (current text), `dictDissolve` (through the dictionary when the bound has `Dissolve`), `transparent` (`Held<Any<\|S: B\| Body>>` is `Any<\|S: B\| Held<Body>>`). | `rel_sound` and `release_ok`: under each rule an accepted release never gets stuck and returns exactly the value's blocks. `dict_le_transparent`. The three arena cases below. |
 | `AnyLean/Layout.lean` | Declarations with fields, `Ptr`, erased fields and markers. Sizes computed with fuel. | `size_indep`, `body_layout_independent`, `marker_sound`. `Vec`, `Handle` and a `Wrap<T> { v: Vec<T> }` check; a false marker on `Inline<T> { x: T }` is rejected. |
 
 Every counterexample to an earlier draft that the reviews found is a theorem here:
@@ -45,6 +48,14 @@ Every counterexample to an earlier draft that the reviews found is a theorem her
 - In `Layout.lean`, an unchecked marker on `Inline<T>` lets one trait value type
   hold values of 1 word and of 3 words.
 
+For decision 13, three arena element types:
+
+| Element | `opaque` | `dictDissolve` | `transparent` | Runtime |
+|---|---|---|---|---|
+| `Any<\|S: Show\| BoxIn<a, S>>` | rejected | rejected | accepted | every value releases, returning one block (`showBox_values_release`) |
+| `Any<\|S: Job + ?Discard + Dissolve<a>\| BoxIn<a, S>>` | rejected | accepted | accepted | releases through `S`'s `Dissolve` |
+| `Any<\|S: Job + ?Discard\| BoxIn<a, S>>` | rejected | rejected | rejected | a stuck value exists (`lostBox_stuck`), so rejecting is required |
+
 There is no `sorry`. The axioms used are `propext`, `Quot.sound` and, in
 `Layout.lean`, `Classical.choice`.
 
@@ -55,12 +66,22 @@ The model found no new problem. It confirms the three fixes made after review:
 the closed `Prebuilt` class, keys taken from the source type on a re-hide, and
 the checked marker. Each of the earlier forms is refuted by a concrete counterexample.
 
+For decision 13 the model points to `transparent`. `opaque` is sound but
+rejects the commonest case: a trait value whose body holds an arena block
+(`BoxIn<a, S>`) has a linear `Held` even when `S` is `Discard`, because the
+block is linear. `dictDissolve` is sound but covers only bounds that name
+`Dissolve`, and accepts nothing `transparent` rejects. `transparent` walks
+the visible body and stops at `S` with what the bound gives: `Held<S>` is
+dropped when `S` is `Discard`, and dissolved through the bound when it
+includes `Dissolve<a>`.
+
 ## Limits
 
 These parts are not modelled. A result above says nothing about them.
 
 - **Not modelled:**
-  - permissions, holds and `Held` (decision 13 is still open);
+  - permissions and holds other than block tokens. `Held.lean` checks the release walk only. It does not model the object logic's
+    `count` invariant (`outstanding === count(list)`) or the facts a construction must give for it;
   - snapshots, models and facts (`gen.any.model`, the fact part of `gen.any.scope`);
   - logical binders, `using` blocks as scopes, and linearity.
 - **Simplified:**
