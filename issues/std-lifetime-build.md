@@ -1445,3 +1445,36 @@ reports five elaboration diagnostics on it.
 Stable type indices on logical wrappers, general contract passing and
 Fungible evidence remain open. A wrapper whose location is held in an
 ordinary field cannot use its type alone to identify that location.
+
+### 2026-12-07, explicit logical generic arguments on token calls
+
+A free resource helper or runtime token function can bind a logical
+value parameter such as `k: Loc<R>` and use it in primitive token
+inputs and results. Calls supply the logical argument separately from
+their ordinary type and data arguments. The ledger checks the domain
+under the selected Resource witness and preserves the exact location
+at every transfer. No runtime argument or generic layout entry is
+needed for the key.
+
+The source fixture passes a location through a runtime function and
+two erased helpers, then validates the returned token. Supplying a
+different location of the same type fails. Three independent Lean
+fixtures cover a wrapper crossing a call at its declared location
+and wrong-location substitutions at entry and return. Removing the
+model's location comparison admits both malformed cases. All 1,256
+fixed cases, 20,000 random checks and the generated suites passed.
+The 64 generated wrapper cases also passed with indexed cases included.
+The eight Rust Core fixture tests and 24 resource-focused source
+tests passed.
+
+The source checks at both target widths. Lean independently checks
+and runs the emitted Core. C, Cranelift and LLVM return 42 in both
+profiles. Passing the location as an equivalent ordinary logical
+parameter emits byte-identical backend output in all six combinations.
+Four elaboration instruction controls against `71286de8` changed by
++0.000% to +0.055%. The new fixture takes 1.27 billion elaboration
+instructions. The base reports six diagnostics for it.
+
+The next source slice transfers the type index on a library-defined
+permission wrapper. General contract transfer, inferred logical call
+arguments and Fungible evidence remain open.

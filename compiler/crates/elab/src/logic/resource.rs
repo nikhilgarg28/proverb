@@ -358,6 +358,10 @@ pub(super) fn token_need(resolved: &Resolved, file: FileId, item: Node<'_>) -> b
     path(item).is_some_and(|path| token_path(resolved, file, path))
 }
 
+pub(crate) fn ledger_generic(parameter: &proverb_types::Generic) -> bool {
+    parameter.kind == GenericKind::Logical && parameter.opaque_index.is_none()
+}
+
 pub(crate) fn has_token_signature(
     resolved: &Resolved,
     checked: &Checked,
@@ -918,7 +922,9 @@ fn call(
         target
             .arguments
             .iter()
-            .map(|ty| {
+            .zip(&callee.generics)
+            .filter(|(_, parameter)| parameter.kind == GenericKind::Type)
+            .map(|(ty, _)| {
                 types
                     .core_ty(*ty)
                     .ok_or_else(|| unsupported(call, "this resource call's type argument"))
@@ -929,6 +935,29 @@ fn call(
     };
     let mut transfer = record::Transfer::default();
     let mut logical = vec![];
+    if callee
+        .generics
+        .iter()
+        .any(|p| p.kind == GenericKind::Logical)
+    {
+        let written = children(call)
+            .first()
+            .and_then(|path| path.children().filter(|n| n.kind() == K::PathSeg).last())
+            .and_then(|segment| segment.child(K::GenericArgs))
+            .map(children)
+            .unwrap_or_default();
+        if written.len() != callee.generics.len() {
+            return Err(unsupported(
+                call,
+                "inferred logical arguments of a token helper",
+            ));
+        }
+        for (value, parameter) in written.into_iter().zip(&callee.generics) {
+            if parameter.kind == GenericKind::Logical {
+                logical.push(cx.expr(value)?);
+            }
+        }
+    }
     let mut tokens = vec![];
     let supply = |cx: &Context<'_>, value, mode| {
         let name = argument(cx, value, mode, bound)?.name.clone();
@@ -1203,7 +1232,7 @@ fn bind_signature_witnesses(
         never_type_used: &cx.names.never_type_used,
     };
     // Core binds all model types before any witnesses.
-    for parameter in &f.generics {
+    for parameter in f.generics.iter().filter(|p| p.kind == GenericKind::Type) {
         cx.bind_model(Receiver::Local(parameter.decl));
     }
     let mut bounds = vec![];
@@ -1274,7 +1303,10 @@ fn header(
         })
         || decl.child(K::WhereClause).is_some()
         || decl.child(K::TrustedNote).is_some()
-        || f.generics.iter().any(|p| p.kind != GenericKind::Type)
+        || f.generics.iter().any(|p| {
+            p.kind == GenericKind::Const
+                || p.kind == GenericKind::Logical && !f.resource_step && !ledger_generic(p)
+        })
     {
         return Err(unsupported(decl, "this signature of a token helper"));
     }
@@ -1285,6 +1317,25 @@ fn header(
     };
     let bounds = bind_signature_witnesses(cx, f, decl)?;
     let entry = cx.parameters.len();
+    if f.generics.iter().any(|p| p.kind == GenericKind::Logical) {
+        for generic in decl.child(K::Generics).into_iter().flat_map(children) {
+            let token = generic
+                .child(K::Ident)
+                .ok_or_else(|| unsupported(generic, "this logical generic parameter"))?;
+            if f.generics
+                .iter()
+                .any(|p| p.decl == token.index() && p.kind == GenericKind::Logical)
+            {
+                if generic.child(K::Eq).is_some() {
+                    return Err(unsupported(
+                        generic,
+                        "a default on this logical value parameter",
+                    ));
+                }
+                bind_logical_generic(cx, generic, token)?;
+            }
+        }
+    }
     let mut pending = vec![];
     let mut bound = Bindings::new();
     for (node, p) in decl
