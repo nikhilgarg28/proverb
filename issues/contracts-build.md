@@ -888,3 +888,36 @@ Adding the checked generic relay used 72.616M to 81.633M Core
 instructions (+12.417%) and 1,340.493M to 1,379.731M elaboration
 instructions (+2.927%) against the direct call. Three wall-time samples
 per case and instruction counts are in the performance log.
+
+### 2026-12-07, typed runtime resource members
+
+An explicitly qualified static runtime member can take a typed token
+borrow and return an ordinary value alongside a checked logical
+result. The source checks an override, an inherited default and
+dispatch through a generic bound. The caller uses the returned proof
+to create another token. A differently indexed argument and a failed
+typed data precondition each reject.
+
+Rust and Lean check both the ordinary call and the token contract.
+An override must carry the declared token contract as well as its
+ordinary signature. Removing that check in Lean made a body that
+omitted the contract pass, even though its caller used the declared
+proof. The checks also reject a mismatched result proof, a different
+token location, a wrong runtime argument type and an erased call to
+the runtime member.
+
+All 1,351 fixed Lean Core cases, its generated checks, 54 Rust Core
+unit tests, eight fixture tests and Clippy pass. The source and raw
+Core cases return 42 on C, Cranelift and LLVM in both profiles. Lean
+independently checks the source's emitted Core at 32 and 64 bits.
+The source path currently uses explicit static qualification. Method
+receivers, indexed trait and implementation parents and general
+permission-backed Fungible evidence remain build work.
+
+Against `e78a0398` on the same host, the 5,000-call Core control
+used 100.916M to 100.943M instructions (+0.026%) and 15.849 to
+14.445 ms median. The typed erased Core and free runtime resource
+controls used -0.043% and -0.006% instructions. The equivalent
+free-to-member source pair used 1,313.929M to 1,347.543M elaboration
+instructions (+2.558%) and 226.281 to 258.228 ms median across three
+interleaved timing samples.

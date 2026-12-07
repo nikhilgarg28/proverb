@@ -257,11 +257,16 @@ fn check_member<'a>(
     let Some(signature) = &f.token_contract else {
         return Ok(None);
     };
-    if !(member.logical
-        && f.resource_step
+    let execution_kind = if f.resource_step {
+        member.logical
+            && f.params.is_empty()
+            && f.ret == Ty::Unit
+            && f.typed_postcondition.is_none()
+    } else {
+        !member.logical
+    };
+    if !(execution_kind
         && f.linkage == Linkage::Internal
-        && f.params.is_empty()
-        && f.ret == Ty::Unit
         && f.ret_mode == Mode::Val
         && f.trusted.is_none()
         && f.needs.is_empty()
@@ -271,7 +276,6 @@ fn check_member<'a>(
         && f.intrinsic.is_none()
         && f.lparams.is_empty()
         && f.lresults.is_empty()
-        && f.typed_postcondition.is_none()
         && without_indices
         && has_resource
         && (declared || f.body.is_some()))
@@ -281,7 +285,9 @@ fn check_member<'a>(
     {
         return Err(format!("{}: invalid typed resource member", f.name));
     }
-    if let Some(body) = &f.body {
+    if f.resource_step
+        && let Some(body) = &f.body
+    {
         let mut dependencies = Vec::new();
         callees(body, &mut dependencies).map_err(|()| {
             format!(

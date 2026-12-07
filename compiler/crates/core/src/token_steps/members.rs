@@ -36,6 +36,7 @@ pub(super) fn resolve_call<'a>(
     scope: &Scope,
     target: &CallTarget,
     depth: usize,
+    runtime: bool,
 ) -> Result<(&'a TokenContract, Vec<Term>, Substitution)> {
     let CallTarget::Member(application, name, arguments, _) = target else {
         unreachable!("the token caller selected a member target");
@@ -58,8 +59,8 @@ pub(super) fn resolve_call<'a>(
         .ok_or("typed token member needs a contract")?;
     let mut environment = Environment::new(program);
     let resolved = calls::resolve(&mut environment, scope, target)?;
-    if !resolved.logical || !resolved.signature.resource_step {
-        return Err("typed token member needs the erased resource signature".into());
+    if resolved.logical == runtime || resolved.signature.resource_step == runtime {
+        return Err("a typed call must match the callee's execution kind".into());
     }
     let declaration = member_scope(&trait_scope(interface), member);
     let substitution = member_types(interface, application, member, arguments.iter().cloned());
@@ -131,26 +132,12 @@ fn shape(
 fn check_contract(
     environment: &mut Environment<'_>,
     implementation: &ImplDecl,
+    interface: &TraitDecl,
+    declared: &GenericFnDecl,
     member: &GenericFnDecl,
+    expected: &TokenContract,
     actual: &TokenContract,
 ) -> Result<()> {
-    let interface = environment
-        .program
-        .generics
-        .traits
-        .iter()
-        .find(|t| t.name == implementation.application.name)
-        .ok_or("typed token member needs a declared trait")?;
-    let declared = interface
-        .members
-        .iter()
-        .find(|m| m.definition.name == member.definition.name)
-        .ok_or("typed token member needs a declared signature")?;
-    let expected = declared
-        .definition
-        .token_contract
-        .as_ref()
-        .ok_or("typed token member cannot change the declared contract")?;
     let declaration = member_scope(&trait_scope(interface), declared);
     let scope = member_scope(&impl_scope(implementation), member);
     let arguments = member.parameters.iter().map(|p| Ty::Param(p.name.clone()));
@@ -187,10 +174,40 @@ pub(super) fn check_contracts(program: &Program) -> Result<()> {
     crate::generics::matching::check_coherence(&program.generics.impls)?;
     crate::generics::termination::check(program)?;
     let mut environment = Environment::new(program);
+    let contracts: crate::intern::FxMap<_, _> = program
+        .generics
+        .traits
+        .iter()
+        .flat_map(|interface| {
+            interface.members.iter().filter_map(move |member| {
+                let contract = member.definition.token_contract.as_ref()?;
+                Some((
+                    (interface.name.as_str(), member.definition.name.as_str()),
+                    (interface, member, contract),
+                ))
+            })
+        })
+        .collect();
     for implementation in &program.generics.impls {
         for member in &implementation.members {
-            if let Some(contract) = &member.definition.token_contract {
-                check_contract(&mut environment, implementation, member, contract)?;
+            let expected = contracts.get(&(
+                implementation.application.name.as_str(),
+                member.definition.name.as_str(),
+            ));
+            match (expected.copied(), member.definition.token_contract.as_ref()) {
+                (Some((interface, declared, expected)), Some(actual)) => {
+                    check_contract(
+                        &mut environment,
+                        implementation,
+                        interface,
+                        declared,
+                        member,
+                        expected,
+                        actual,
+                    )?;
+                }
+                (None, None) => (),
+                _ => return Err("a typed token member must preserve the declared contract".into()),
             }
         }
     }
