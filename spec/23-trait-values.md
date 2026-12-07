@@ -170,19 +170,13 @@ value type. Its bound's methods are reached only by destructuring.
 ## Compilation
 
 r[gen.any.compile]
-A trait value is represented by the erased value of its body and one
-dictionary address for each trait of each binder's bound. A dictionary holds
-the members of its trait, with every generic method compiled with
-dictionaries, the addresses of its supertraits' dictionaries, the
-dictionaries that the trait's associated-type bounds require, the layout and
-drop of the hidden type, and the layout and drop of each associated type the
-bound does not fix. Every dictionary a trait value refers to is a constant
-or a dictionary another trait value already refers to. The layout of a
-dictionary is implementation-defined. Code checked with a
-type introduced by a destructure, and every generic function reached from it
-with that type among its arguments, directly or through other generic
-functions, is compiled with dictionaries in every build profile. A
-dictionary passed for a parameter bounded by `Prebuilt` is a constant. A
-generic function that constructs a trait value whose witness mentions a type
-parameter is specialized in every build profile, so the witness's dictionary
-is a constant.
+A trait value is represented by the erased value of its body and the
+identity of its witnesses. How the identity is represented is
+implementation-defined. Each destructure is compiled once for each witness
+list that trait values of its type can hold in the program, in every build
+profile. A program constructs finitely many witness lists: each witness is
+exactly a destructured type, whose witness lists are already counted, or a
+`Prebuilt` type, which is closed once the program is specialized
+(`gen.any.prebuilt`). A generic function that constructs a trait value, or
+that is reached with a destructured type among its arguments, directly or
+through other generic functions, is specialized in every build profile.

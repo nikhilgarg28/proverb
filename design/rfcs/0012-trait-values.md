@@ -79,7 +79,7 @@ column of one hidden element type, dispatched once per column.
 
 ```
 trait Column { fn sum(xs: &[Self]) -> u64; }
-type AnyColumn = Any<|S: Column| Vec<S>>;      // one contiguous Vec; one dictionary for all its elements
+type AnyColumn = Any<|S: Column| Vec<S>>;      // one contiguous Vec; one hidden type for all its elements
 ```
 
 ## Design
@@ -104,7 +104,7 @@ names the hidden types, and the body uses them.
 ```
 type AnyShow = Any<|S: Show| Box<S>>;                          // owned, on the heap
 Any<|S: Show| Ref<k, S>>                                       // borrowed
-Any<|S: Read + Write| Box<S>>                                  // two traits: one dictionary each
+Any<|S: Read + Write| Box<S>>                                  // two traits
 Any<|S: Handler<Needs = Alive(k)>| Box<S>>                     // associated types fixed
 Any<|S: Job + ?Discard| Box<S>>                                // a hidden type that may be linear
 Any<|S: Column| Vec<S>>                                        // a column of one hidden element type
@@ -344,11 +344,11 @@ what its callers pass in:
 A destructured value can still be re-wrapped directly where it was opened:
 `AnyShow(b)`.
 
-**Compilation follows from closedness.** A dictionary passed for a
-`Prebuilt` parameter is a constant. A generic function that builds a trait
-value whose witness mentions a type parameter, such as `logged` above, is
-specialized in every profile. Its witness is then a closed concrete type
-with a constant dictionary.
+**Compilation follows from closedness.** A generic function that builds a
+trait value whose witness mentions a type parameter, such as `logged` above,
+is specialized in every profile. Its witness is then a closed concrete type,
+so every program constructs finitely many witness lists, and each
+destructure can be compiled once for each of them (`gen.any.compile`).
 
 **Decorators.** In generic code, a decorator wraps a `Prebuilt` parameter
 (`Logged<H>`). Around an opened value, it wraps the trait value instead
@@ -535,41 +535,39 @@ impl Show for Shows {
 
 ### Compilation
 
-**Representation.** A trait value is the erased value of its body plus one
-dictionary address for each trait of each binder's bound. A boxed trait
-value with one trait is two words. A dictionary holds:
-- the members of its trait, with every generic method compiled with
-  dictionaries;
-- the addresses of its supertraits' dictionaries;
-- the dictionaries its associated-type bounds require;
-- the layout and drop of the hidden type;
-- the layout and drop of each associated type the bound leaves unfixed.
+**Decided strategy: specialization per witness.** A trait value is the
+erased value of its body plus the identity of its witnesses, and each
+destructure is compiled once for each witness list its type can hold. The
+owner chose this over dictionaries for now (decision 14 in the issue). It
+needs no runtime-sized storage, which the existing development compiler
+never uses, and it reuses the release specializer in both profiles. The
+witness lists are finite: each witness is an exact destructured type or a
+`Prebuilt` type, which is closed after specialization (`mono_witness` in
+the Lean spike). The cost is code size, one copy of each destructure per
+witness, and the need to see the whole program.
 
-**Upcasting.** With one address per trait, upcasting to a subset or a
-supertrait reads an existing dictionary and never builds one.
+**Dictionaries later.** The dictionary representation first proposed here
+is recorded as planned work
+([issues/trait-value-dictionaries.md](../../issues/trait-value-dictionaries.md)):
+- one dictionary address for each trait of each binder's bound, so a boxed
+  trait value with one trait is two words;
+- a dictionary holding the trait's members, its supertraits' dictionaries,
+  the dictionaries its associated-type bounds require, and the layout and
+  drop of the hidden type and of each associated type the bound leaves
+  unfixed;
+- upcasting that reads an existing dictionary and never builds one;
+- code checked with a destructured type compiled once, with dictionaries.
 
-**Layout of a dictionary.** It is implementation-defined. A later
-interoperability specification may fix it: member order, how generic
-methods receive their arguments' dictionaries, the layout, drop and
-supertrait slots, and the identity word that downcasting will add.
-
-**Relation to development builds.** These dictionaries extend the ones that
-development builds pass to generic code (`elab.dictionary`). The erased form
-there uses layout callbacks per instance, and drop comes from a type's
-class, so drop and the supertrait links are additions.
+It needs runtime-sized stack slots and a mode of the generic compiler with
+no per-instance adapter. The rules on witnesses (`gen.any.prebuilt`) already
+make every such dictionary a constant or one another trait value refers to,
+so the change would accept and reject the same programs.
 
 **Profiles.**
-- Code checked with a destructured type is compiled with dictionaries in
-  every profile. So is every generic function reached from it with that type
-  among its arguments, directly or through other generic functions. No
-  single type can replace it.
-- A specialized instance of a function that contains a destructure keeps
-  that scope in dictionary form.
-- Other code is specialized in a release build as `elab.specialize` says.
-- A dictionary passed for a `Prebuilt` parameter is a constant.
-- A generic function that builds a trait value whose witness mentions a type
-  parameter is specialized in every profile, so the witness's dictionary is
-  a constant.
+- Every destructure is specialized for each witness list, in every profile.
+- A generic function that builds a trait value, or that is reached with a
+  destructured type among its arguments, is specialized in every profile.
+- Other code is compiled as `elab.dictionary` and `elab.specialize` say.
 
 **The core** gains three things:
 - an existential type;
@@ -655,7 +653,7 @@ by a path, so that the type checker can say what to write instead.
 | Patterns | One new pattern, `Any::<T..>(p)`: irrefutable, and the only pattern that binds types and hidden logical values. It works in `let`, `match` and nested patterns, with the scrutinee's mode. |
 | Contracts, logic and proofs | Inside a destructure, contracts and laws apply to the hidden type as to a type parameter. Facts mentioning it end with its scope, with no projection. Snapshots and models of trait values are opaque. A trait value's `Held` is a logical trait value (`gen.any.held`). |
 | Ownership and permissions | A hidden type may hold permissions and borrows. What it must be given is in `Needs`. Every dependency of a witness must be mentioned by the trait value type; a witness that is exactly a destructured type carries the dependencies of the trait value it came from. A `using` key cannot itself be hidden. The class follows the body, and construction requires `Discard` unless the bound says `?Discard`. |
-| Erasure and runtime behavior | A boxed trait value with one trait is two words, and each further trait adds one. Dispatch is an indirect call. Every dictionary is a constant or an existing one, so there is no runtime cache and no allocation of dictionaries. |
+| Erasure and runtime behavior | A trait value is its body and the identity of its witnesses. Each destructure is compiled once per witness list, so dispatch is a branch on that identity and there is no runtime cache or allocation (`gen.any.compile`, decision 14). Dictionaries are planned work. |
 | Modules, compilation and caching | Release builds keep dictionary-compiled code for what is reached from a destructure, and specialize the rest. Generic functions that build a trait value from a witness mentioning a type parameter are specialized in every profile. Constant dictionaries are emitted once per implementation instance across the build. |
 | C interoperability | No rule here admits a trait value into an `extern` signature, and `trust.abi` admits only the types it lists. An interoperability bridge would need a rule of its own, and a fixed dictionary layout. Because `gen.any.no-impl` forbids implementations naming a trait value type, a bridge's conversion traits for trait values must be derived traits with one blanket implementation, unless implementations on `Any` types are allowed later. |
 | Diagnostics | Errors name the hidden type the programmer wrote, or "the hidden type of `d`" when unnamed, and the scope that introduced it. A layout error names the field or the type without the marker. A `Prebuilt` error names the destructured type or the key that makes a type not closed, and suggests decorating the trait value instead. A method call on a trait value suggests destructuring. |
