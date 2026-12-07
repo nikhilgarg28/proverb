@@ -807,10 +807,13 @@ impl<'p> Builder<'p> {
     }
     /// Give each trait value enum its variants and each destructure its arms.
     fn finish_exists(&mut self) -> Result<()> {
-        for e in 0..self.exists.len() {
+        // The contents are specialized types, declared in the output. A
+        // trait value nested in a body is made after it: finish it first.
+        for e in (0..self.exists.len()).rev() {
             let mut plain = true;
+            let mut out = Environment::new(&self.out);
             for (_, _, content) in &self.exists[e].witnesses {
-                plain &= self.env.classes(&Scope::default(), content)?.plain;
+                plain &= out.classes(&Scope::default(), content)?.plain;
             }
             let variants = self.exists[e]
                 .witnesses

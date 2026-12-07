@@ -203,6 +203,15 @@ impl Types<'_> {
     }
 
     fn arguments(&self, parameters: &[Generic], args: &[Ty]) -> Option<(Vec<CTy>, Vec<Term>)> {
+        self.arguments_in(parameters, args, &[])
+    }
+
+    fn arguments_in(
+        &self,
+        parameters: &[Generic],
+        args: &[Ty],
+        binders: &[Vec<String>],
+    ) -> Option<(Vec<CTy>, Vec<Term>)> {
         if parameters.len() != args.len() {
             return None;
         }
@@ -210,7 +219,7 @@ impl Types<'_> {
         let mut indices = Vec::new();
         for (parameter, &arg) in parameters.iter().zip(args) {
             if parameter.kind == GenericKind::Type {
-                ordinary.push(self.core_ty(arg)?);
+                ordinary.push(self.core_ty_in(arg, binders)?);
             } else {
                 let key = match self.kind(arg) {
                     Kind::Param(index) => {
@@ -246,7 +255,75 @@ impl Types<'_> {
 
     /// The core's type for a type, if the slice covers it.
     pub fn core_ty(&self, t: Ty) -> Option<CTy> {
+        self.core_ty_in(t, &[])
+    }
+
+    /// How many trait value types are nested in `t`, itself included.
+    fn exist_height(&self, t: Ty) -> u32 {
+        let most = |l: proverb_types::List| {
+            self.list(l).into_iter().map(|t| self.exist_height(t)).max().unwrap_or(0)
+        };
         match self.kind(t) {
+            Kind::Exist(body, binders) => 1 + self.exist_height(body).max(most(binders)),
+            Kind::Tuple(l)
+            | Kind::Adt(_, l)
+            | Kind::Std(_, l)
+            | Kind::Associated(_, _, l)
+            | Kind::ExistBinder(l, _)
+            | Kind::BoundSpec(_, l) => most(l),
+            Kind::Array(e, _) | Kind::Slice(e) => self.exist_height(e),
+            _ => 0,
+        }
+    }
+
+    /// A trait value type in the core (gen.any.type). The core compares
+    /// types syntactically, so a binder's name is chosen from the type
+    /// alone: by how many trait value types are nested in it, which opening
+    /// an enclosing one leaves unchanged, and by its position.
+    fn exist_ty(&self, body: Ty, binders: proverb_types::List, outer: &[Vec<String>]) -> Option<CTy> {
+        let height = self.exist_height(body);
+        let specs = self.list(binders);
+        let names: Vec<String> = (0..specs.len()).map(|i| format!("$any {height} {i}")).collect();
+        let mut inner = outer.to_vec();
+        inner.push(names.clone());
+        let mut parameters = Vec::new();
+        let mut bounds = Vec::new();
+        for (name, spec) in names.iter().zip(specs) {
+            let Kind::ExistBinder(specs, discard) = self.kind(spec) else {
+                return None;
+            };
+            parameters.push(proverb_core::TypeParameter {
+                name: name.clone(),
+                copy: false,
+                discard,
+            });
+            for b in self.list(specs) {
+                let Kind::BoundSpec(interface, parts) = self.kind(b) else {
+                    return None;
+                };
+                let parts = self.list(parts);
+                bounds.push(proverb_core::ExistBound {
+                    name: self.names.items.get(&interface)?.clone(),
+                    receiver: self.core_ty_in(*parts.first()?, &inner)?,
+                    types: parts[1..]
+                        .iter()
+                        .map(|t| self.core_ty_in(*t, &inner))
+                        .collect::<Option<_>>()?,
+                });
+            }
+        }
+        let body = self.core_ty_in(body, &inner)?;
+        Some(CTy::Exist(parameters, bounds, Box::new(body)))
+    }
+
+    fn core_ty_in(&self, t: Ty, binders: &[Vec<String>]) -> Option<CTy> {
+        match self.kind(t) {
+            Kind::Exist(body, l) => self.exist_ty(body, l, binders),
+            Kind::Bound(depth, index) => binders
+                .len()
+                .checked_sub(1 + depth as usize)
+                .and_then(|level| binders[level].get(index as usize))
+                .map(|name| CTy::Param(name.clone())),
             Kind::Int(t @ (IntTy::Usize | IntTy::Isize)) => {
                 Some(CTy::TargetInt(t.bits(self.sigs.target), t.signed()))
             }
@@ -258,9 +335,9 @@ impl Types<'_> {
             Kind::Bool => Some(CTy::Bool),
             Kind::Str => Some(CTy::Str),
             Kind::Array(elem, Some(len)) if len <= u64::from(u32::MAX) => {
-                Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
+                Some(CTy::Array(Box::new(self.core_ty_in(elem, binders)?), len))
             }
-            Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty(elem)?))),
+            Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty_in(elem, binders)?))),
             Kind::Char => Some(CTy::Char),
             Kind::Float(w) => Some(CTy::Float(u32::from(w))),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
@@ -287,10 +364,10 @@ impl Types<'_> {
                 let parts = self.list(l);
                 Some(CTy::Assoc(
                     self.names.items.get(&id)?.clone(),
-                    Box::new(self.core_ty(*parts.first()?)?),
+                    Box::new(self.core_ty_in(*parts.first()?, binders)?),
                     parts[1..]
                         .iter()
-                        .map(|t| self.core_ty(*t))
+                        .map(|t| self.core_ty_in(*t, binders))
                         .collect::<Option<_>>()?,
                     vec![],
                     associated.name.clone(),
@@ -303,7 +380,7 @@ impl Types<'_> {
                 if parameters.is_empty() {
                     Some(CTy::Named(name))
                 } else {
-                    let (ordinary, indices) = self.arguments(parameters, &self.list(l))?;
+                    let (ordinary, indices) = self.arguments_in(parameters, &self.list(l), binders)?;
                     Some(CTy::Apply(name, ordinary, indices))
                 }
             }
@@ -426,6 +503,9 @@ struct Lw<'a> {
     proof_markers: proof_sites::Markers,
     captured_arguments: std::collections::BTreeSet<u32>,
     pending_call_proofs: Option<(u32, CallWitnesses)>,
+    /// Destructures of trait values emitted with an empty body: the rest
+    /// of their block becomes the body when the block closes.
+    pending_opens: Vec<String>,
     proof_scopes: Vec<u32>,
     proof_loops: Vec<u32>,
     proof_root: Option<u32>,
@@ -633,11 +713,33 @@ pub(crate) fn function(
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
     let decl = tree.node(f.node);
+    if !body.hidden.is_empty() && !f.logical_results.is_empty() {
+        return Err(ny(
+            f.name_span,
+            "this function",
+            "a function with logical results that takes a trait value apart",
+        ));
+    }
     let extended;
-    let parameters = if f.logical_results.is_empty() {
+    let parameters = if f.logical_results.is_empty() && body.hidden.is_empty() {
         &f.generics
     } else {
-        extended = [f.generics.as_slice(), &f.logical_results].concat();
+        // gen.any.destructure: each destructured type is a new parameter of
+        // the body, with a name of its own in the core
+        let mut hidden = body.hidden.clone();
+        let mut used: FastSet<String> = f.generics.iter().map(|g| g.name.clone()).collect();
+        for g in &mut hidden {
+            let base = if g.name == "_" { "H".to_string() } else { g.name.clone() };
+            let mut name = base.clone();
+            let mut n = 1;
+            while used.contains(&name) {
+                name = format!("{base}'{n}");
+                n += 1;
+            }
+            used.insert(name.clone());
+            g.name = name;
+        }
+        extended = [f.generics.as_slice(), &f.logical_results, &hidden].concat();
         &extended
     };
     let never_type_used = std::sync::OnceLock::new();
@@ -767,6 +869,7 @@ pub(crate) fn function(
         proof_markers: proof_sites::Markers::default(),
         captured_arguments: Default::default(),
         pending_call_proofs: None,
+        pending_opens: Vec::new(),
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
     };
@@ -912,6 +1015,7 @@ pub(crate) fn function(
         ));
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
+    let stmts = lw.fold_opens(stmts);
     if let Some(node) = lw
         .logical_rewrites
         .iter()
@@ -1203,7 +1307,46 @@ impl<'a> Lw<'a> {
                 }
             }
         }
-        Stmt::Block(stmts)
+        Stmt::Block(self.fold_opens(stmts))
+    }
+
+    /// Each destructure emitted in this block takes the statements after it
+    /// as its body, the last one first.
+    fn fold_opens(&mut self, mut stmts: Vec<Stmt>) -> Vec<Stmt> {
+        for at in (0..stmts.len()).rev() {
+            let Stmt::ExistOpen(_, _, x, _, body) = &stmts[at] else {
+                continue;
+            };
+            let Some(k) = self.pending_opens.iter().position(|p| p == x) else {
+                continue;
+            };
+            if !matches!(&**body, Stmt::Block(b) if b.is_empty()) {
+                continue;
+            }
+            self.pending_opens.remove(k);
+            let rest = stmts.split_off(at + 1);
+            // A source scope or location entered before the destructure is
+            // left after its body, so that markers stay nested.
+            let mut opened = Vec::new();
+            let (mut inside, mut after) = (Vec::new(), Vec::new());
+            for s in rest {
+                match self.proof_markers.bracket(&s) {
+                    Some((true, id, location)) => {
+                        opened.push((id, location));
+                        inside.push(s);
+                    }
+                    Some((false, id, location)) if !opened.contains(&(id, location)) => {
+                        after.push(s)
+                    }
+                    _ => inside.push(s),
+                }
+            }
+            if let Stmt::ExistOpen(_, _, _, _, body) = &mut stmts[at] {
+                **body = Stmt::Block(inside);
+            }
+            stmts.extend(after);
+        }
+        stmts
     }
 
     /// `end` for the locals of every scope from `depth` in, before a jump
@@ -2353,6 +2496,9 @@ impl<'a> Lw<'a> {
 
     /// A right-hand side: what can be assigned to a place in one statement.
     fn rval(&mut self, e: Node<'a>) -> R<RVal> {
+        if let Some((ty, witnesses)) = self.body.constructions.get(&e.index()) {
+            return self.exist_intro(e, *ty, witnesses);
+        }
         match e.kind() {
             K::ArrayExpr => self.array(e),
             K::RepeatExpr => self.repeat(e),
@@ -3835,6 +3981,62 @@ impl<'a> Lw<'a> {
         }
     }
 
+    /// `Any(v)` and `Alias(v)` (gen.any.construct).
+    fn exist_intro(&mut self, e: Node<'a>, ty: Ty, witnesses: &[Ty]) -> R<RVal> {
+        let ty = self.core_ty(ty, e.span())?;
+        let witnesses = witnesses
+            .iter()
+            .map(|w| self.core_ty(*w, e.span()))
+            .collect::<R<Vec<_>>>()?;
+        let [arg] = e.child(K::Args).map(exprs).unwrap_or_default()[..] else {
+            return Err(ny(e.span(), "here", "this trait value construction"));
+        };
+        let value = self.operand(arg)?;
+        Ok(RVal::ExistIntro(ty, witnesses, value))
+    }
+
+    /// `let Any::<T>(x) = d;` (gen.any.destructure): the rest of the block
+    /// is the destructure's body, with `T` in scope.
+    fn let_exist(&mut self, s: Node<'a>, pat: Node<'a>, init: Option<Node<'a>>) -> R<bool> {
+        let params = &self.body.destructures[&pat.index()];
+        let init = init.ok_or_else(|| ny(s.span(), "here", "a trait value pattern with no value"))?;
+        let sub = pat
+            .children()
+            .find(|c| matches!(c.kind(), K::IdentPat | K::WildPat | K::TuplePat | K::StructPat | K::TupleStructPat))
+            .filter(|c| c.kind() == K::IdentPat && c.child(K::Mut).is_none())
+            .ok_or_else(|| ny(pat.span(), "here", "a trait value pattern other than a name for its body"))?;
+        let names = params
+            .iter()
+            .map(|&i| {
+                self.tys
+                    .parameters
+                    .get(i as usize)
+                    .map(|g| g.name.clone())
+                    .ok_or_else(|| ny(pat.span(), "here", "this destructured type"))
+            })
+            .collect::<R<Vec<_>>>()?;
+        let ty = self.ty_of(init)?;
+        let ty = self.core_ty(ty, init.span())?;
+        let src = self.operand(init)?;
+        let tok = sub
+            .child(K::Ident)
+            .ok_or_else(|| ny(sub.span(), "here", "this pattern"))?;
+        let x = self.declare(tok.index(), tok.text(self.text));
+        self.emit(Stmt::ExistOpen(
+            ty,
+            names,
+            x.clone(),
+            src,
+            Box::new(Stmt::Block(Vec::new())),
+        ));
+        self.pending_opens.push(x.clone());
+        self.scopes
+            .last_mut()
+            .expect("a scope is open")
+            .push(x);
+        Ok(true)
+    }
+
     fn let_stmt(&mut self, s: Node<'a>) -> R<bool> {
         let pat = s.children().find(|c| {
             matches!(
@@ -3851,6 +4053,12 @@ impl<'a> Lw<'a> {
         {
             self.effect(init)?;
             return Ok(false);
+        }
+        if let Some(pat) = pat
+            && pat.kind() == K::TupleStructPat
+            && self.body.destructures.contains_key(&pat.index())
+        {
+            return self.let_exist(s, pat, init);
         }
         if let (Some(pat), Some(init)) = (pat, init)
             && pat.kind() == K::StructPat

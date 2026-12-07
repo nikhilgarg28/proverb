@@ -208,7 +208,9 @@ pub(crate) fn pending_bounds(
                 }
                 let represented = traits
                     && matches!(def,Some(Def::Item(id)) if resolved.world.item(id).kind==proverb_resolve::ItemKind::Interface);
-                if !matches!(named, Some("Copy" | "Discard")) && !represented {
+                // gen.any.prebuilt is a source rule: the core specializes
+                // every program with trait values, so the class is not said
+                if !matches!(named, Some("Copy" | "Discard" | "Prebuilt")) && !represented {
                     return Some(b.span());
                 }
             }
@@ -756,6 +758,10 @@ fn run(
                     .is_std_item(ItemId(i as u32), "test", "TestResult") =>
             {
                 // Signatures already contain the expanded alias.
+                continue;
+            }
+            proverb_resolve::ItemKind::Type if names_trait_value(resolved, item) => {
+                // gen.any.type: expanded where it is used, as every alias
                 continue;
             }
             proverb_resolve::ItemKind::Type => "a type alias",
@@ -1815,4 +1821,26 @@ pub fn check_core_with_memo(
         None => (FileId(0), proverb_syntax::Span::at(0)),
     };
     Some((file, codes::core_rejected(span, &err)))
+}
+
+/// Whether an alias is of a trait value type: `type N<..> = Any<|..| ..>;`.
+fn names_trait_value(resolved: &Resolved, item: &proverb_resolve::Item) -> bool {
+    let file = resolved.world.file(item.file);
+    let decl = file.parsed.tree.node(item.node);
+    decl.children()
+        .find(|c| c.kind() == SyntaxKind::PathType)
+        .and_then(|p| {
+            p.children()
+                .filter(|s| s.kind() == SyntaxKind::PathSeg)
+                .last()
+                .and_then(|s| s.child(SyntaxKind::Ident))
+        })
+        .and_then(|t| {
+            let uses = &resolved.files[item.file.0 as usize].uses;
+            uses.binary_search_by_key(&t.index(), |u| u.at)
+                .ok()
+                .map(|i| uses[i].def)
+        })
+        .is_some_and(|d| matches!(d, proverb_resolve::Def::Builtin(i)
+            if proverb_resolve::names::BUILTIN[i as usize].0 == "Any"))
 }

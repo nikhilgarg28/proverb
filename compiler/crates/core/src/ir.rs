@@ -321,6 +321,24 @@ impl<'p> Lower<'_, 'p> {
                 let label = self.name(label);
                 IStmt::Loop(label, placed(self, body))
             }
+            Code::Open(header, body) => match self.stmt(header) {
+                IStmt::ExistOpened {
+                    exist,
+                    content,
+                    names,
+                    x,
+                    src,
+                    ..
+                } => IStmt::ExistOpened {
+                    exist,
+                    content,
+                    names,
+                    x,
+                    src,
+                    body: placed(self, body),
+                },
+                other => other,
+            },
             Code::Case(o, arms) => {
                 IStmt::Case(ICaseInput::Value(self.operand(o)), self.source_arms(arms))
             }

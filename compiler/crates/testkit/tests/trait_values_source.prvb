@@ -1,0 +1,50 @@
+trait Shape {
+    fn sides() -> u32;
+}
+
+struct Tri {}
+struct Quad {}
+
+impl Shape for Tri {
+    fn sides() -> u32 { 3 }
+}
+impl Shape for Quad {
+    fn sides() -> u32 { 4 }
+}
+
+#[derive(LayoutIndependent(T))]
+struct Tag<T> { scale: u32 }
+
+type AnyShape = Any<|S: Shape| Tag<S>>;
+
+fn area_of(d: AnyShape) -> u32 {
+    let Any::<T>(s) = d;
+    s.scale * T::sides()
+}
+
+fn wrap<T: Shape + Prebuilt>(x: Tag<T>) -> AnyShape {
+    Any(x)
+}
+
+fn twice(d: AnyShape) -> u32 {
+    let n = {
+        let Any::<_>(s) = d;
+        let a = s.scale;
+        a + a
+    };
+    n + 1
+}
+
+fn rehide(d: AnyShape) -> AnyShape {
+    let Any::<T>(s) = d;
+    let again: AnyShape = Any(s);
+    again
+}
+
+fn main() -> u32 {
+    let t: Tag<Tri> = Tag { scale: 2 };
+    let q: Tag<Quad> = Tag { scale: 5 };
+    let a = area_of(wrap(t));
+    let b = twice(rehide(AnyShape(q)));
+    a * 100 + b
+}

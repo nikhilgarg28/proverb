@@ -100,6 +100,13 @@ fn tail_returns(s: &c::Stmt) -> c::Stmt {
         c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(o.clone(), tail_arms(arms)),
         c::Stmt::CasePlace(m, p, arms) => c::Stmt::CasePlace(*m, p.clone(), tail_arms(arms)),
         c::Stmt::Loop(n, b) => c::Stmt::Loop(n.clone(), Box::new(tail_returns(b))),
+        c::Stmt::ExistOpen(t, names, x, src, b) => c::Stmt::ExistOpen(
+            t.clone(),
+            names.clone(),
+            x.clone(),
+            src.clone(),
+            Box::new(tail_returns(b)),
+        ),
         _ => s.clone(),
     }
 }
@@ -545,6 +552,16 @@ impl Cleanup<'_> {
                 self.rollback(mark);
                 self.merge(&exits);
                 (c::Stmt::Loop(n.clone(), Box::new(b)), !exits.is_empty())
+            }
+            c::Stmt::ExistOpen(t, names, x, src, b) => {
+                // The content's type mentions the destructured types, which
+                // this scope does not know: its value is not tracked.
+                self.operand(src);
+                let (b, reaches) = self.statement(b, ret);
+                (
+                    c::Stmt::ExistOpen(t.clone(), names.clone(), x.clone(), src.clone(), Box::new(b)),
+                    reaches,
+                )
             }
             c::Stmt::Brk(n) => {
                 if let Some(l) = self.loops.iter_mut().rev().find(|l| &l.name == n) {

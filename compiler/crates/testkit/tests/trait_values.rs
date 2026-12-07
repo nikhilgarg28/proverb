@@ -58,3 +58,43 @@ fn each_witness_gets_one_variant_and_each_destructure_one_arm_per_witness() {
     assert_eq!(tagged.len(), 1);
     assert_eq!(tagged[0].variants.len(), 2);
 }
+
+/// From source: aliases, `Any(..)` and `Alias(..)` constructions, a generic
+/// constructor bounded by `Prebuilt`, destructures at a function's top
+/// level and in a nested block, and a destructured type hidden again.
+#[test]
+fn source_trait_values_build_and_run() {
+    for (name, text, expected) in [
+        ("static", include_str!("trait_values_static.prvb"), "returns 12"),
+        ("source", include_str!("trait_values_source.prvb"), "returns 611"),
+    ] {
+        let resolved = proverb_resolve::resolve(vec![proverb_resolve::PackageSource {
+            name: name.into(),
+            standard: false,
+            shown_under: name.into(),
+            files: vec![("main.prvb".into(), text.into())],
+        }]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let output = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(output.diags.is_empty(), "{}", output.render(&resolved));
+        for optimized in [false, true] {
+            assert_eq!(
+                run_program(&output.program, optimized, true).as_deref(),
+                Ok(expected),
+                "{name} (C, optimized={optimized})"
+            );
+            assert_eq!(
+                run_cranelift(&output.program, optimized).as_deref(),
+                Ok(expected),
+                "{name} (Cranelift, optimized={optimized})"
+            );
+            assert_eq!(
+                run_llvm(&output.program, optimized).as_deref(),
+                Ok(expected),
+                "{name} (LLVM, optimized={optimized})"
+            );
+        }
+    }
+}

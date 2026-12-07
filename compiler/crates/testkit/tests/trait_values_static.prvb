@@ -1,0 +1,33 @@
+trait Named {
+    fn id() -> u32;
+}
+
+struct A {}
+struct B {}
+
+impl Named for A {
+    fn id() -> u32 { 1 }
+}
+impl Named for B {
+    fn id() -> u32 { 2 }
+}
+
+#[derive(LayoutIndependent(T))]
+struct Tag<T> {
+    n: u32,
+}
+
+type AnyNamed = Any<|S: Named| Tag<S>>;
+
+fn read(d: AnyNamed) -> u32 {
+    let Any::<T>(t) = d;
+    T::id()
+}
+
+fn main() -> u32 {
+    let ta: Tag<A> = Tag { n: 5 };
+    let tb: Tag<B> = Tag { n: 6 };
+    let a: AnyNamed = Any(ta);
+    let b = AnyNamed(tb);
+    read(a) * 10 + read(b)
+}

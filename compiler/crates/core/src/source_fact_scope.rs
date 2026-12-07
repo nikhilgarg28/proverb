@@ -116,6 +116,9 @@ pub enum Code {
     Case(Operand, Vec<Case>),
     CasePlace(CaseAccess, Place, Vec<Case>),
     Loop(String, Box<Code>),
+    /// A destructure of a trait value (`ExistOpen` or, prepared,
+    /// `ExistOpened`) with an empty body, and its body.
+    Open(Stmt, Box<Code>),
     Scope(u32, Box<Code>),
     Located(u32, Box<Code>),
 }
@@ -178,7 +181,7 @@ impl Code {
                 Code::Case(_, arms) | Code::CasePlace(_, _, arms) => {
                     arms.iter().all(|a| plain(&a.body))
                 }
-                Code::Loop(_, body) => plain(body),
+                Code::Loop(_, body) | Code::Open(_, body) => plain(body),
                 Code::Leaf(_) => true,
             }
         }
@@ -194,7 +197,7 @@ impl Code {
     pub fn has_scopes(&self) -> bool {
         match self {
             Self::Scope(..) => true,
-            Self::Located(_, b) | Self::Loop(_, b) => b.has_scopes(),
+            Self::Located(_, b) | Self::Loop(_, b) | Self::Open(_, b) => b.has_scopes(),
             Self::Block(ss) => ss.iter().any(Self::has_scopes),
             Self::Ite(_, a, b) => a.has_scopes() || b.has_scopes(),
             Self::Case(_, arms) | Self::CasePlace(_, _, arms) => {
@@ -206,15 +209,9 @@ impl Code {
     pub fn agrees(&self, stmt: &Stmt) -> bool {
         match (self, stmt) {
             (Self::Scope(_, body) | Self::Located(_, body), stmt) => body.agrees(stmt),
-            (Self::Leaf(a), b) => {
-                !matches!(
-                    a,
-                    Stmt::Block(_)
-                        | Stmt::Ite(..)
-                        | Stmt::CaseE(..)
-                        | Stmt::CasePlace(..)
-                        | Stmt::Loop(..)
-                ) && a == b
+            (Self::Leaf(a), b) => !nested(a) && a == b,
+            (Self::Open(h, a), b) => {
+                open_parts(b).is_some_and(|(header, body)| *h == header && a.agrees(body))
             }
             (Self::Block(a), Stmt::Block(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.agrees(b))
@@ -231,13 +228,7 @@ impl Code {
     pub fn validate(&self) -> Result<(), String> {
         fn go(code: &Code, active: &mut Vec<u32>) -> Result<(), String> {
             match code {
-                Code::Leaf(
-                    Stmt::Block(_)
-                    | Stmt::Ite(..)
-                    | Stmt::CaseE(..)
-                    | Stmt::CasePlace(..)
-                    | Stmt::Loop(..),
-                ) => {
+                Code::Leaf(stmt) if nested(stmt) => {
                     return Err("source fact scope: a leaf hides nested control".into());
                 }
                 Code::Leaf(_) => {}
@@ -255,7 +246,9 @@ impl Code {
                         go(&arm.body, active)?;
                     }
                 }
-                Code::Loop(_, body) | Code::Located(_, body) => go(body, active)?,
+                Code::Loop(_, body) | Code::Located(_, body) | Code::Open(_, body) => {
+                    go(body, active)?
+                }
                 Code::Scope(id, body) => {
                     if active.contains(id) {
                         return Err("source fact scope: duplicate active scope".into());
@@ -277,17 +270,10 @@ impl Code {
         Ok(match (self, body) {
             (Self::Scope(id, inner), body) => Self::Scope(*id, Box::new(inner.prepared(body)?)),
             (Self::Located(id, inner), body) => Self::Located(*id, Box::new(inner.prepared(body)?)),
-            (Self::Leaf(_), body)
-                if !matches!(
-                    body,
-                    Stmt::Block(_)
-                        | Stmt::Ite(..)
-                        | Stmt::CaseE(..)
-                        | Stmt::CasePlace(..)
-                        | Stmt::Loop(..)
-                ) =>
-            {
-                Self::Leaf(body.clone())
+            (Self::Leaf(_), body) if !nested(body) => Self::Leaf(body.clone()),
+            (Self::Open(_, inner), body) if open_parts(body).is_some() => {
+                let (header, body) = open_parts(body).unwrap();
+                Self::Open(header, Box::new(inner.prepared(body)?))
             }
             (Self::Block(a), Stmt::Block(b)) if a.len() == b.len() => Self::Block(
                 a.iter()
@@ -318,6 +304,7 @@ impl Code {
             Self::Case(o, arms) => Stmt::CaseE(o.clone(), Case::erase(arms)),
             Self::CasePlace(m, p, arms) => Stmt::CasePlace(*m, p.clone(), Case::erase(arms)),
             Self::Loop(l, b) => Stmt::Loop(l.clone(), Box::new(b.erase())),
+            Self::Open(h, b) => open_with(h, b.erase()),
             Self::Scope(_, b) | Self::Located(_, b) => b.erase(),
         }
     }
@@ -428,4 +415,42 @@ impl State {
             origins,
         })
     }
+}
+
+/// A destructure with its body taken out, and the body.
+pub fn open_parts(stmt: &Stmt) -> Option<(Stmt, &Stmt)> {
+    let empty = || Box::new(Stmt::Block(vec![]));
+    match stmt {
+        Stmt::ExistOpen(t, names, x, src, body) => Some((
+            Stmt::ExistOpen(t.clone(), names.clone(), x.clone(), src.clone(), empty()),
+            body,
+        )),
+        Stmt::ExistOpened(t, c, names, x, src, body) => Some((
+            Stmt::ExistOpened(t.clone(), c.clone(), names.clone(), x.clone(), src.clone(), empty()),
+            body,
+        )),
+        _ => None,
+    }
+}
+
+/// A destructure's header with this body put back.
+pub fn open_with(header: &Stmt, body: Stmt) -> Stmt {
+    let mut out = header.clone();
+    if let Stmt::ExistOpen(.., b) | Stmt::ExistOpened(.., b) = &mut out {
+        **b = body;
+    }
+    out
+}
+
+fn nested(stmt: &Stmt) -> bool {
+    matches!(
+        stmt,
+        Stmt::Block(_)
+            | Stmt::Ite(..)
+            | Stmt::CaseE(..)
+            | Stmt::CasePlace(..)
+            | Stmt::Loop(..)
+            | Stmt::ExistOpen(..)
+            | Stmt::ExistOpened(..)
+    )
 }

@@ -66,6 +66,7 @@ fn wire(code: &Code) -> Value {
         Code::Located(_, b) => wire(b),
         Code::Scope(id, b) => json!({"Scope":[id,wire(b)]}),
         Code::Loop(label, b) => json!({"Loop":[label,wire(b)]}),
+        Code::Open(..) => unreachable!("the generator makes no destructure"),
         Code::Block(children) => match children.as_slice() {
             [] => json!({"Leaf":"Skip"}),
             [one] => wire(one),

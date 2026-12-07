@@ -29,7 +29,7 @@ pub(super) fn boundary(
                 _ => None,
             },
             Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => arms.get(*index).map(|a| &a.body),
-            Stmt::Loop(_, body) if *index == 0 => Some(&**body),
+            Stmt::Loop(_, body) | Stmt::ExistOpen(.., body) if *index == 0 => Some(&**body),
             _ => None,
         }
         .ok_or("a source proof boundary has no exact core statement")?;
@@ -71,6 +71,21 @@ pub(super) struct Stripped {
 }
 
 impl Markers {
+    /// The scope or location a marker opens (`Some(true, id)`) or closes
+    /// (`Some(false, id)`).
+    pub(crate) fn bracket(&self, stmt: &Stmt) -> Option<(bool, u32, bool)> {
+        let Stmt::Var(name, _) = stmt else {
+            return None;
+        };
+        match self.owned.get(name)? {
+            ProofEvent::Enter { scope, .. } => Some((true, *scope, false)),
+            ProofEvent::Leave(scope) => Some((false, *scope, false)),
+            ProofEvent::Locate(node) => Some((true, *node, true)),
+            ProofEvent::EndLocation(node) => Some((false, *node, true)),
+            _ => None,
+        }
+    }
+
     /// Scope and branch IDs are private to the lowered body. Only diagnostic
     /// locations point back into the source tree.
     pub(crate) fn relocate_locations(&mut self, old: u32, new: u32, end: u32) -> Option<()> {
@@ -314,6 +329,10 @@ impl Markers {
                     Stmt::Loop(label, body) => {
                         Code::Loop(label, Box::new(self.statement(*body, parent)?))
                     }
+                    Stmt::ExistOpen(t, names, x, src, body) => Code::Open(
+                        Stmt::ExistOpen(t, names, x, src, Box::new(Stmt::Block(vec![]))),
+                        Box::new(self.statement(*body, parent)?),
+                    ),
                     Stmt::Var(ref name, _) if self.owned.contains_key(name) => {
                         return Err("a private source marker escaped its block".into());
                     }
@@ -405,6 +424,9 @@ impl Markers {
                     }
                     Stmt::Loop(label, body) => {
                         Stmt::Loop(label, Box::new(child(self, 0, *body, path)?))
+                    }
+                    Stmt::ExistOpen(t, names, x, src, body) => {
+                        Stmt::ExistOpen(t, names, x, src, Box::new(child(self, 0, *body, path)?))
                     }
                     Stmt::Var(ref name, _) if self.owned.contains_key(name) => {
                         return Err("a private proof marker escaped its containing block".into());

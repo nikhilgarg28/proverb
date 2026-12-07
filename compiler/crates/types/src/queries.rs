@@ -286,6 +286,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .ok_or("unrepresented source bound")?;
         let last = last_segment(path).ok_or("unnamed source bound")?;
         let def = self.reader.def(file, last.index());
+        if matches!(def, Some(Def::Builtin(i))
+            if proverb_resolve::names::BUILTIN[i as usize].0 == "Prebuilt")
+        {
+            // gen.any.prebuilt: checked by the type checker, not a requirement
+            return Ok(());
+        }
         let class = matches!(std_name(def), Some(("Copy" | "Discard", _, _)));
         if class {
             if path
