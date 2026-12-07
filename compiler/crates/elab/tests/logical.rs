@@ -1261,6 +1261,49 @@ fn primitive_contracts_use_sparse_named_inputs_and_outputs() {
 }
 
 #[test]
+fn primitive_contract_indices_come_from_written_tokens() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-contract-named.prvb"),
+    );
+    let inferred = source
+        .replace("retain<k>(data)", "retain(data)")
+        .replace("pair<key>(value)", "pair(value)")
+        .replace(
+            "fn main() -> u32 {",
+            r#"
+logic fn inspect<k: Loc<Piece>, v: Piece>(t: &Token<Piece>(k, v))
+    -> @(Piece::valid(v)) { Token<Piece>::validate(&t) }
+
+fn main() -> u32 {"#,
+        )
+        .replace("Token<Piece>::validate(&kept)", "inspect(&kept)");
+    assert_ne!(source, inferred);
+    let (core, diagnostics) = elaborate(&inferred);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let omitted = inferred.replace("retain(data) # {take: newer}", "retain(data)");
+    let (_, diagnostics) = elaborate(&omitted);
+    assert!(
+        diagnostics.contains("does not determine logical parameter `k`"),
+        "{diagnostics}"
+    );
+
+    let disagreement = inferred.replace(
+        "    let result # {second: kept} = pair(value) # {right: older, left: returned};",
+        r#"    let (other_key, other) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let result # {second: kept} = pair(value) # {right: other, left: returned};"#,
+    );
+    assert_ne!(disagreement, inferred);
+    let (_, diagnostics) = elaborate(&disagreement);
+    assert!(
+        diagnostics.contains("written token arguments disagree on a logical parameter"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn erased_token_helpers_select_and_return_primitive_permissions() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

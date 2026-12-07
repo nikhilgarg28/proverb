@@ -36,6 +36,22 @@ def labels (declaration : List String) (written : List (String × α)) :
     some (declaration.map fun label => (written.find? (·.1 == label)).map Prod.snd)
   else none
 
+/-- A direct parameter occurrence in a written token type fixes that
+parameter. Candidates in the ambient scope cannot contribute evidence. -/
+def directIndex [BEq α] (parameter : Nat) (written : Option α)
+    (arguments : List (Nat × α)) : Option α := do
+  let claims := (arguments.filter fun entry => entry.1 == parameter).map Prod.snd
+  let value ← written.orElse fun _ => claims.head?
+  if claims.all (· == value) then some value else none
+
+example : directIndex 0 none [(1, 9), (0, 4)] = some 4 := by decide
+
+example : directIndex 0 none [(1, 9)] = none := by decide
+
+example : directIndex 0 (some 5) [(0, 4)] = none := by decide
+
+example : directIndex 0 none [(0, 5), (0, 4)] = none := by decide
+
 def cases : Bool :=
   let newest : Candidate Nat := ⟨"new", 0, true, false⟩
   let earlier : Candidate Nat := ⟨"unnamed", 0, true, true⟩
