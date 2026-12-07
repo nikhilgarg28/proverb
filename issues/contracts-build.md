@@ -561,3 +561,29 @@ more type-checking instructions and 0.071% more elaboration instructions.
 On the unit fixture, elaboration rose from 800,001 to 904,907
 instructions and median stage time from 0.097 ms to 0.115 ms compared
 with the equivalent runtime program without unit contract entries.
+
+### 2026-12-07, sparse named unit inputs
+
+An ordinary call whose `needs` entries are all written unit types can
+supply any subset by label, in any order. Omitted entries still use the
+value or fresh temporary required by their modes. The label matcher is
+shared with existing primitive token calls. The type checker checks each
+explicit unit against its selected entry, and Core checks the complete
+argument list, including borrowed places supplied by the caller.
+
+The independent Lean contract-lookup model covers sparse unit slots,
+duplicate and unknown names, and distinct omitted borrow positions.
+Rust's two sparse contract tests passed. Suppressing the duplicate-name
+check made the unit test fail. Exact Core was accepted and returned 42
+in Lean at both widths. Both widths reject duplicate and unknown names
+and overlapping explicit mutable unit borrows. The native program
+returned 42 with all six backend and profile combinations. Its object
+instructions matched an equivalent program without unit contracts.
+
+In the unchanged 800-function control, type checking changed by
++0.012% and elaboration by −0.163% in instructions. The sparse unit
+fixture took 829,077 elaboration instructions versus 838,606 with the
+equivalent full positional call on the preceding compiler. Median
+elaboration times were 0.102 ms and 0.099 ms, respectively. Mixed
+sparse lists, typed proof and resource signatures, and generated
+calls still need their unit paths connected.

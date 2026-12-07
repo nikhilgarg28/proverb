@@ -3588,8 +3588,10 @@ impl<'a> Lw<'a> {
         let ordinary_needs = self.ordinary_needs_at_call(fid, e)?;
         let (mut args, ordinary_permissions) = self.args(e, f, &ordinary_needs)?;
         let unit_temporaries = self.unit_arguments(f, permission_arguments, &mut args)?;
-        let permission_arguments = permission_arguments
-            .filter(|list| f.unit_needs.is_empty() || exprs(*list).len() != f.unit_needs.len());
+        let permission_arguments = permission_arguments.filter(|list| {
+            list.kind() != K::NamedPerms
+                && (f.unit_needs.is_empty() || exprs(*list).len() != f.unit_needs.len())
+        });
         let (permissions, outputs) = self.call_permissions(
             fid,
             e,
@@ -3637,17 +3639,36 @@ impl<'a> Lw<'a> {
         if f.unit_needs.is_empty() {
             return Ok(Vec::new());
         }
-        let written = written.map(exprs);
+        let supplied: Option<Vec<Option<Node<'_>>>> = match written {
+            Some(list) if list.kind() == K::NamedPerms => {
+                let file = self.resolved.world.file(f.file);
+                let decl = file.parsed.tree.node(f.node);
+                let labels = proverb_types::items::contract_entries(decl, K::Needs)
+                    .map(|entry| entry.child(K::Ident).map(|name| name.text(&file.text)))
+                    .collect::<Vec<_>>();
+                Some(
+                    crate::permissions::contract_labels(list, self.text, &labels)?
+                        .into_iter()
+                        .map(|entry| entry.and_then(first_expr))
+                        .collect(),
+                )
+            }
+            Some(list) => Some(exprs(list).into_iter().map(Some).collect()),
+            None => None,
+        };
         let mut temporaries = Vec::new();
         for need in &f.unit_needs {
-            let arg = if let Some(written) = &written {
-                let expression = written.get(need.position).copied().ok_or_else(|| {
+            let expression = match &supplied {
+                Some(supplied) => supplied.get(need.position).copied().ok_or_else(|| {
                     ny(
                         f.name_span,
                         "this contract",
                         "an incomplete positional contract list",
                     )
-                })?;
+                })?,
+                None => None,
+            };
+            let arg = if let Some(expression) = expression {
                 let arg = self.arg(expression, need.mode)?;
                 let conflict = |a: &Arg, b: &Arg| match (a, b) {
                     (Arg::Mut(a), Arg::Mut(b) | Arg::Shr(b)) | (Arg::Shr(a), Arg::Mut(b)) => a == b,

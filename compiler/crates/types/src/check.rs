@@ -3216,45 +3216,61 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn check_unit_arguments(&mut self, call: Node<'r>, target: FnId) {
-        let Some(list) = call.child(K::Args) else {
-            return;
-        };
         let f = &self.cx.sigs.fns[target.0 as usize];
         let tree = self.cx.reader.tree(f.file);
-        let expected = tree
-            .node(f.node)
-            .child(K::Needs)
-            .into_iter()
-            .flat_map(|clause| clause.children())
-            .filter(|entry| entry.kind() == K::ContractItem)
-            .count();
-        let arguments = exprs(list);
-        if arguments.len() != expected {
-            let count = if expected == 2 {
-                "two".to_owned()
-            } else {
-                expected.to_string()
+        let entries = crate::items::contract_entries(tree.node(f.node), K::Needs);
+        let declaration_text = self.cx.reader.text(f.file);
+        let arguments = if let Some(list) = call.child(K::Args) {
+            let expected = entries.count();
+            let arguments = exprs(list);
+            if arguments.len() != expected {
+                let count = if expected == 2 {
+                    "two".to_owned()
+                } else {
+                    expected.to_string()
+                };
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("`{}` expects {count} contract arguments", f.name),
+                        list.span(),
+                        format!(
+                            "expected {count} contract arguments, got {}",
+                            arguments.len()
+                        ),
+                    )
+                    .help("supply every entry in declaration order in a positional list"),
+                );
+                return;
+            }
+            arguments.into_iter().map(Some).collect::<Vec<_>>()
+        } else if let Some(list) = call.child(K::NamedPerms) {
+            let labels = entries
+                .map(|entry| {
+                    entry
+                        .child(K::Ident)
+                        .map(|name| name.text(declaration_text))
+                })
+                .collect::<Vec<_>>();
+            let Ok(slots) = crate::items::contract_labels(list, self.text, &labels) else {
+                // The common contract elaborator reports the invalid label.
+                return;
             };
-            self.report(
-                Diagnostic::new(
-                    codes::WRONG_COUNT,
-                    format!("`{}` expects {count} contract arguments", f.name),
-                    list.span(),
-                    format!(
-                        "expected {count} contract arguments, got {}",
-                        arguments.len()
-                    ),
-                )
-                .help("supply every entry in declaration order in a positional list"),
-            );
+            slots
+                .into_iter()
+                .map(|slot| slot.and_then(first_expr))
+                .collect()
+        } else {
             return;
-        }
+        };
         for need in &f.unit_needs {
-            let arg = arguments[need.position];
+            let Some(arg) = arguments[need.position] else {
+                continue;
+            };
             let entry = tree.node(need.node);
             let label = entry
                 .child(K::Ident)
-                .map(|n| n.text(self.cx.reader.text(f.file)))
+                .map(|n| n.text(declaration_text))
                 .unwrap_or("()");
             self.check_parameter_argument(
                 arg,

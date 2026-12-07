@@ -204,6 +204,41 @@ pub fn unit_need(entry: Node<'_>) -> Option<Mode> {
     })
 }
 
+pub fn contract_entries(declaration: Node<'_>, clause: K) -> impl Iterator<Item = Node<'_>> {
+    declaration
+        .child(clause)
+        .into_iter()
+        .flat_map(|clause| clause.children())
+        .filter(|entry| entry.kind() == K::ContractItem)
+}
+
+pub enum ContractLabelError<'a> {
+    Missing(Node<'a>),
+    Unknown(Node<'a>),
+    Repeated(Node<'a>),
+}
+
+pub fn contract_labels<'a>(
+    list: Node<'a>,
+    text: &str,
+    declared: &[Option<&str>],
+) -> Result<Vec<Option<Node<'a>>>, ContractLabelError<'a>> {
+    let mut slots = vec![None; declared.len()];
+    for entry in list.children().filter(|entry| entry.kind() == K::PermEntry) {
+        let label = entry
+            .child(K::Ident)
+            .ok_or(ContractLabelError::Missing(entry))?;
+        let index = declared
+            .iter()
+            .position(|slot| *slot == Some(label.text(text)))
+            .ok_or(ContractLabelError::Unknown(label))?;
+        if slots[index].replace(entry).is_some() {
+            return Err(ContractLabelError::Repeated(label));
+        }
+    }
+    Ok(slots)
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImplSig {
     pub file: FileId,
@@ -2353,11 +2388,7 @@ fn function(
                     )
                 }));
     let bounds = lower.bounds();
-    let unit_needs = n
-        .child(K::Needs)
-        .into_iter()
-        .flat_map(|clause| clause.children())
-        .filter(|entry| entry.kind() == K::ContractItem)
+    let unit_needs = contract_entries(n, K::Needs)
         .enumerate()
         .filter_map(|(position, entry)| {
             Some(UnitNeed {
