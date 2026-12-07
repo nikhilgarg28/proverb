@@ -105,6 +105,15 @@ theorem validate {led : Ledger R} (h : Inv led) {l : Nat} {a : R} {rest : List R
   rw [sum_perm hp] at hv
   exact valid_part a (sum rest) hv
 
+/-- Affine weakening uses a Resource law to forget one owned contribution. -/
+theorem discard_inv {led : Ledger R} (h : Inv led) {l : Nat} {a : R} {rest : List R}
+    (hp : (led l).Perm (a :: rest)) : Inv (led.set l rest) := by
+  have hv := h l
+  rw [sum_perm hp] at hv
+  change valid (join a (sum rest)) at hv
+  rw [comm] at hv
+  exact inv_set h l rest (valid_part _ _ hv)
+
 /-- Validate-two: two different tokens for one location have a valid join. -/
 theorem validate_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R} {rest : List R}
     (hp : (led l).Perm (a :: b :: rest)) : valid (join a b) := by

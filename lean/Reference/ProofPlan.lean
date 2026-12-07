@@ -195,6 +195,23 @@ private partial def statement (j : Json) : Except String Stmt := do
   | ("StepInstance",v) =>
     let a ← args v 3
     return .stepInstance (← target a[0]!) (← list larg a[1]!) (← list Json.getStr? a[2]!)
+  | ("TokenStep", v) =>
+    match ← tag v with
+    | ("Create", payload) =>
+      let a ← args payload 5
+      return .tokenStep (.create (← ty a[0]!) (← fromJson? a[1]!) (← fromJson? a[2]!)
+        (← a[3]!.getStr?) (← a[4]!.getStr?))
+    | ("Validate", payload) =>
+      let a ← args payload 2
+      return .tokenStep (.validate (← a[0]!.getStr?) (← a[1]!.getStr?))
+    | ("Split", payload) =>
+      let a ← args payload 5
+      return .tokenStep (.split (← a[0]!.getStr?) (← fromJson? a[1]!) (← fromJson? a[2]!)
+        (← a[3]!.getStr?) (← a[4]!.getStr?))
+    | ("Join", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.join (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?))
+    | (name, _) => throw s!"unsupported token step {name}"
   | ("Hold",v) => let a ← args v 3; return .hold (← a[0]!.getStr?) (← mode a[1]!) (← place a[2]!)
   | ("HoldCall",v) =>
     let a ← args v 5

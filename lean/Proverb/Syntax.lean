@@ -703,6 +703,13 @@ inductive RVal where
   | callPtr (o : Operand) (args : List Arg)
   deriving Repr, Inhabited
 
+inductive TokenStep where
+  | create (carrier : Ty) (value validity : ProofKernel.Term) (location token : String)
+  | split (token : String) (left right : ProofKernel.Term) (first second : String)
+  | join (first second token : String)
+  | validate (token proof : String)
+  deriving Repr, BEq, Inhabited
+
 mutual
 inductive Stmt where
   | skip
@@ -711,6 +718,7 @@ inductive Stmt where
   | assign (p : Place) (r : RVal)
   | step (g : String) (largs : List LArg) (binds : List String)
   | stepInstance (target : CallTarget) (largs : List LArg) (binds : List String)
+  | tokenStep (operation : TokenStep)
   | take (k : String) (p : Place)
   | put (p : Place) (k : String)
   | unpack (x : String)

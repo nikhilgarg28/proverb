@@ -151,6 +151,14 @@ partial def stmt : Stmt → String
   | .assign p r => con "Assign" [place p, rval r]
   | .step g largs binds => con "Step" [jstr g, jarr (largs.map larg), strs binds]
   | .stepInstance f largs binds => con "StepInstance" [target f, jarr (largs.map larg), strs binds]
+  | .tokenStep (.create carrier value validity location token) =>
+      con "TokenStep" [con "Create" [ty carrier, (Lean.toJson value).compress,
+        (Lean.toJson validity).compress, jstr location, jstr token]]
+  | .tokenStep (.split token left right first second) =>
+      con "TokenStep" [con "Split" [jstr token, (Lean.toJson left).compress,
+        (Lean.toJson right).compress, jstr first, jstr second]]
+  | .tokenStep (.join first second token) => con "TokenStep" [con "Join" [jstr first, jstr second, jstr token]]
+  | .tokenStep (.validate token proof) => con "TokenStep" [con "Validate" [jstr token, jstr proof]]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]

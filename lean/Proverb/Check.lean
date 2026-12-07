@@ -10,7 +10,7 @@ import Proverb.Foreign
 import Proverb.GenericInstantiation
 import Proverb.TypedPostcondition
 import Proverb.ProofLoop
-import Proverb.LogicalWitness
+import Proverb.TokenSteps
 
 namespace Proverb
 
@@ -1180,6 +1180,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let signature := {call.signature with lparams := []}
       let (_, _, s1, a1, _) ← checkCall env s a call.implementation [] largs binds .resourceStep (some signature)
       pure (some s1, a1)
+  | .tokenStep _, s, a => pure (some s, a)
   | .take k p, s, a => do
       holdCheck s p false
       match ← ownFC env.prog s p with
@@ -1496,7 +1497,8 @@ mutual
 end
 
 /-- A function definition (core.syntax.functions). -/
-def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) : Chk Unit := do
+def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
+    (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
   let f ← Generics.normalizeSignature prog genericScope f
   checkForeign prog f
   for p in f.params do
@@ -1505,6 +1507,7 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   match f.body with
   | none => pure ()
   | some body => do
+      TokenSteps.check kernelEnvironment prog genericScope body
       let direct := match f.retMode, f.params with
         | .mut, params => match params.filter (·.mode != .val) with
           | [param] => param.mode == .mut && exclusiveProjection param.name body &&
@@ -1661,7 +1664,7 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
 
 /-- Runtime operations cannot be hidden in a body erased at its call. -/
 private def resourceCallees : Stmt → Option (List String)
-  | .skip | .let_ .. | .ret .unit _ => some []
+  | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]
   | .seq left right => (· ++ ·) <$> resourceCallees left <*> resourceCallees right
@@ -1764,24 +1767,24 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   Generics.checkDeclarations prog
   checkStatics prog
   for f in prog.fns do
-    match checkFn prog f with
+    match checkFn prog f {} kernelEnvironment with
     | .ok _ => pure ()
     | .error e => err s!"{f.name}: {e}"
   for f in prog.genericFns do
     let scope : Generics.Scope := {parameters := f.parameters,bounds := f.bounds,equalities := f.equalities}
-    match checkFn prog f.definition scope with
+    match checkFn prog f.definition scope kernelEnvironment with
     | .ok _ => pure ()
     | .error e => err s!"{f.definition.name}: {e}"
   for t in prog.traits do
     for m in t.members do
       match checkFn prog {m.definition with name := t.name ++ "::" ++ m.definition.name}
-          (Generics.memberScope (Generics.traitScope t) m) with
+          (Generics.memberScope (Generics.traitScope t) m) kernelEnvironment with
       | .ok _ => pure ()
       | .error e => err s!"{t.name}::{m.definition.name}: {e}"
   for d in prog.impls do
     for m in d.members do
       match checkFn prog {m.definition with name := d.name ++ "::" ++ m.definition.name}
-          (Generics.memberScope (Generics.implScope d) m) with
+          (Generics.memberScope (Generics.implScope d) m) kernelEnvironment with
       | .ok _ => pure ()
       | .error e => err s!"{d.name}::{m.definition.name}: {e}"
 
