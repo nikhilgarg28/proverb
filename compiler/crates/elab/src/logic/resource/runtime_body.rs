@@ -438,6 +438,13 @@ impl Body<'_, '_> {
                             ..record::Transfer::default()
                         };
                         local.extract(binding, value, self.cx.parameters.len(), &mut transfer);
+                        record::append_return_indices(
+                            self.cx,
+                            entry,
+                            value,
+                            local,
+                            &mut transfer.logical,
+                        )?;
                         transfer
                             .steps
                             .push(Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(

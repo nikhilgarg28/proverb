@@ -1029,6 +1029,52 @@ fn reindex<k: Loc<Piece>, j: Loc<Piece>>(right: Right(k), same: @(k === j)) -> R
 }
 
 #[test]
+fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-separate-index.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    for wrong in [
+        source.replace("forward<7>(right)", "forward<8>(right)"),
+        source.replace("observe<7>(right)", "observe<8>(right)"),
+        source.replace("check_borrow<7>(&right)", "check_borrow<8>(&right)"),
+        source.replace("-> Right(k) {", "-> Right(k + 1) {"),
+    ] {
+        assert_ne!(wrong, source);
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(
+            diagnostics.contains("cannot prove the permission index required here"),
+            "{diagnostics}"
+        );
+    }
+
+    let generic = source
+        .replace(
+            "struct Right(key: Nat)",
+            "struct Right<R: ?Discard + Resource>(key: Nat)",
+        )
+        .replace("location: Loc<Piece>", "location: Loc<R>")
+        .replace(
+            "owned: Token<Piece>(location, Piece::empty())",
+            "owned: Token<R>(location, R::empty())",
+        )
+        .replace("<k: Nat>", "<R: ?Discard + Resource, k: Nat>")
+        .replace("Right(k)", "Right<R>(k)")
+        .replace("let right: Right(7)", "let right: Right<Piece>(7)")
+        .replace("Token<Piece>::validate", "Token<R>::validate")
+        .replace("<7>(", "<Piece, 7>(");
+    let (core, diagnostics) = elaborate(&generic);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+}
+
+#[test]
 fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

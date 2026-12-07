@@ -1029,7 +1029,7 @@ fn call(
                 value
             };
             let binding = record::local_binding(cx, place)?;
-            if parameter.layout.mode == Mode::Shr {
+            let local = if parameter.layout.mode == Mode::Shr {
                 let (binding, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
                 local.borrow(
                     binding,
@@ -1039,15 +1039,26 @@ fn call(
                     &mut logical,
                     &mut tokens,
                 );
+                local
             } else {
-                records.owned(binding, value)?.extract(
-                    binding,
-                    value,
-                    cx.parameters.len(),
-                    &mut transfer,
-                );
+                let local = records.owned(binding, value)?;
+                local.extract(binding, value, cx.parameters.len(), &mut transfer);
                 logical.append(&mut transfer.logical);
                 tokens.extend(transfer.tokens.drain(..).map(LArg::Own));
+                local
+            };
+            for index in local.indices_at(cx.parameters.len()) {
+                logical.push(index);
+                let equality = proverb_core::token_call_argument_type(
+                    calls.program,
+                    &calls.scope,
+                    declaration,
+                    &ordinary,
+                    &logical,
+                    cx.parameters.len() - calls.witness_depth,
+                )
+                .map_err(|_| cx.mismatch(value))?;
+                logical.push(prove_index_equality(cx, value, &equality)?);
             }
         }
     }
@@ -1727,6 +1738,20 @@ fn prove_indices(
             &expected.contribution,
             "contribution",
         )?,
+    })
+}
+
+fn prove_index_equality(cx: &mut Context<'_>, at: Node<'_>, goal: &Term) -> Result<Term> {
+    cx.proof(goal).ok_or_else(|| {
+        Box::new(
+            Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                "cannot prove the permission index required here",
+                at.span(),
+                "this permission's index must equal the declared index",
+            )
+            .help("supply a proof that the two logical indices are equal"),
+        )
     })
 }
 
