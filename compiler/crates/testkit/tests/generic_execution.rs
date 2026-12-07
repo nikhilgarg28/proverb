@@ -96,6 +96,24 @@ fn owned_permission_transfers_execute_in_all_profiles() {
 }
 
 #[test]
+fn token_helpers_with_logical_results_have_no_runtime_entries() {
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, f)| f.name == "typed resource call returns a value and its validity proof")
+        .unwrap();
+    for (program, release) in ExecutionProfiles::new(&fixture.program).cases() {
+        let checked = proverb_erase::Checked::new(program).unwrap();
+        let runtime = proverb_erase::erase(&checked, 1).unwrap();
+        let [main] = runtime.functions.as_slice() else {
+            panic!("erased resource helpers emitted runtime functions");
+        };
+        assert_eq!(main.name, "main");
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
 fn source_permission_transfer_survives_erasure() {
     use proverb_core::{Arg, CallTarget, LArg, Operand, Place, RVal, Stmt, Term, Ty};
     let source = String::from(include_str!("../../elab/tests/resource-laws.prvb"))
