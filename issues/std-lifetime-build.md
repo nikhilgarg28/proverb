@@ -707,3 +707,13 @@ resource action only. A source probe that names the result and supplies
 it with `prove(R::valid(R::empty())) by valid` fails in the ordinary
 runtime proof translation. That translation needs the proof binder
 derived from the ledger's checked result at the call site.
+
+### 2026-12-07, proof search cost for scalar snapshots
+
+The call-site snapshot probe spent 22.54 billion instructions
+elaborating a small source file. Proof search built dependent Resource
+law projections before checking local proof parameters. It now tries
+the existing local and primitive candidates first, in the same order,
+and forms law candidates only if those checks fail. The scalar probe
+uses 1.50 billion instructions after the change. The direct and named
+snapshot probes emit identical checked Core before and after it.
