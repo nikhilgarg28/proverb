@@ -17,65 +17,40 @@ use std::collections::HashSet;
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Clone)]
 struct Owned {
     location: usize,
     value: Term,
     proof_depth: usize,
+    introduced_at: usize,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct State<'a> {
     locations: Vec<&'a Ty>,
     tokens: FxMap<&'a str, Owned>,
     names: HashSet<&'a str>,
     proofs: Vec<Term>,
+    changes: Vec<Change<'a>>,
+    recording: bool,
+}
+
+enum Change<'a> {
+    Declare(&'a str),
+    Consume(&'a str, Owned),
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    locations: usize,
+    proofs: usize,
+    changes: usize,
+    was_recording: bool,
 }
 
 struct LoopEdges<'a> {
     label: &'a str,
-    entry: State<'a>,
-    exit: Option<State<'a>>,
-}
-
-impl<'a> LoopEdges<'a> {
-    fn check_backedge(&self, state: &State<'a>) -> Result<()> {
-        if self
-            .entry
-            .tokens
-            .keys()
-            .all(|name| state.tokens.contains_key(name))
-        {
-            Ok(())
-        } else {
-            Err("loop backedge changes live primitive tokens".into())
-        }
-    }
-}
-
-fn merge_edge<'a>(
-    entry: &State<'a>,
-    joined: &mut Option<State<'a>>,
-    incoming: &State<'a>,
-) -> Result<()> {
-    let live = |name: &&str| incoming.tokens.contains_key(name);
-    if let Some(previous) = joined {
-        if entry
-            .tokens
-            .keys()
-            .any(|name| live(name) != previous.tokens.contains_key(name))
-        {
-            return Err("paths disagree on live primitive tokens".into());
-        }
-    } else {
-        // Incoming token values cannot have changed in place. Declarations
-        // reserve their names even after consumption, so an edge can only
-        // remove these bindings. New tokens and proofs belong to the region.
-        let mut projected = entry.clone();
-        projected.tokens.retain(|name, _| live(name));
-        *joined = Some(projected);
-    }
-    Ok(())
+    entry: Entry,
+    exit: Option<Vec<&'a str>>,
 }
 
 fn contains_step(statement: &Stmt) -> bool {
@@ -94,6 +69,9 @@ fn contains_step(statement: &Stmt) -> bool {
 impl<'a> State<'a> {
     fn declare(&mut self, name: &'a str) -> Result<()> {
         if self.names.insert(name) {
+            if self.recording {
+                self.changes.push(Change::Declare(name));
+            }
             Ok(())
         } else {
             Err("token step result name is already bound".into())
@@ -107,8 +85,84 @@ impl<'a> State<'a> {
                 location,
                 value,
                 proof_depth: self.proofs.len(),
+                // This binding's declaration has already been logged if a
+                // region is active. A later entry at this position sees it.
+                introduced_at: self.changes.len(),
             },
         );
+    }
+
+    fn consume(&mut self, name: &'a str) {
+        let owned = self.tokens.remove(name).expect("checked live token");
+        if self.recording {
+            self.changes.push(Change::Consume(name, owned));
+        }
+    }
+
+    fn enter_region(&mut self) -> Entry {
+        Entry {
+            locations: self.locations.len(),
+            proofs: self.proofs.len(),
+            changes: self.changes.len(),
+            was_recording: std::mem::replace(&mut self.recording, true),
+        }
+    }
+
+    fn rollback(&mut self, entry: Entry) {
+        while self.changes.len() > entry.changes {
+            match self.changes.pop().expect("an outstanding change") {
+                Change::Declare(name) => {
+                    self.tokens.remove(name);
+                    self.names.remove(name);
+                }
+                Change::Consume(name, owned) => {
+                    self.tokens.insert(name, owned);
+                }
+            }
+        }
+        self.proofs.truncate(entry.proofs);
+        self.locations.truncate(entry.locations);
+    }
+
+    fn leave_region(&mut self, entry: Entry, joined: Option<Vec<&'a str>>) -> bool {
+        self.recording = entry.was_recording;
+        let Some(consumed) = joined else { return false };
+        for name in consumed {
+            self.consume(name);
+        }
+        true
+    }
+
+    /// Entry tokens are immutable while live. An edge is described by the
+    /// entry tokens it consumed, independent of its new local bindings.
+    fn consumed(&self, entry: Entry) -> impl Iterator<Item = &'a str> + '_ {
+        self.changes[entry.changes..]
+            .iter()
+            .filter_map(move |change| match change {
+                Change::Consume(name, owned) if owned.introduced_at <= entry.changes => Some(*name),
+                _ => None,
+            })
+    }
+
+    fn merge_edge(&self, entry: Entry, joined: &mut Option<Vec<&'a str>>) -> Result<()> {
+        let mut consumed: Vec<_> = self.consumed(entry).collect();
+        consumed.sort_unstable();
+        if let Some(previous) = joined {
+            if *previous != consumed {
+                return Err("paths disagree on live primitive tokens".into());
+            }
+        } else {
+            *joined = Some(consumed);
+        }
+        Ok(())
+    }
+
+    fn check_backedge(&self, entry: Entry) -> Result<()> {
+        if self.consumed(entry).next().is_some() {
+            Err("loop backedge changes live primitive tokens".into())
+        } else {
+            Ok(())
+        }
     }
 
     fn value(&self, owned: &Owned) -> Result<Term> {
@@ -163,7 +217,7 @@ impl<'a> State<'a> {
                 env.check_in_context(&domains, &refl, &equality)?;
                 self.declare(first)?;
                 self.declare(second)?;
-                self.tokens.remove(token.as_str());
+                self.consume(token);
                 self.bind(first, location, left.clone());
                 self.bind(second, location, right.clone());
             }
@@ -187,8 +241,8 @@ impl<'a> State<'a> {
                     self.value(b)?,
                 )?;
                 self.declare(result)?;
-                self.tokens.remove(first.as_str());
-                self.tokens.remove(second.as_str());
+                self.consume(first);
+                self.consume(second);
                 self.bind(result, location, joined);
             }
             TokenStep::Validate(token, proof) => {
@@ -219,7 +273,7 @@ impl<'a> State<'a> {
                 )?;
                 env.check_in_context(&domains, frame, &required)?;
                 self.declare(result)?;
-                self.tokens.remove(token.as_str());
+                self.consume(token);
                 self.bind(result, location, value.clone());
             }
             TokenStep::ValidateTwo(first, second, distinct, proof) => {
@@ -253,18 +307,15 @@ impl<'a> State<'a> {
         loops: &mut Vec<LoopEdges<'a>>,
         arms: impl IntoIterator<Item = &'a Stmt>,
     ) -> Result<bool> {
+        let entry = self.enter_region();
         let mut merged = None;
         for arm in arms {
-            let mut path = self.clone();
-            if path.visit(env, program, scope, loops, arm)? {
-                merge_edge(self, &mut merged, &path)?;
+            if self.visit(env, program, scope, loops, arm)? {
+                self.merge_edge(entry, &mut merged)?;
             }
+            self.rollback(entry);
         }
-        let Some(continuation) = merged else {
-            return Ok(false);
-        };
-        *self = continuation;
-        Ok(true)
+        Ok(self.leave_region(entry, merged))
     }
 
     /// True if control reaches the statement following this one. Labelled
@@ -293,21 +344,18 @@ impl<'a> State<'a> {
                 return self.case(env, program, scope, loops, arms.iter().map(|arm| &arm.body));
             }
             Stmt::Loop(label, body) => {
+                let entry = self.enter_region();
                 loops.push(LoopEdges {
                     label,
-                    entry: self.clone(),
+                    entry,
                     exit: None,
                 });
-                let mut path = self.clone();
-                let continues = path.visit(env, program, scope, loops, body)?;
-                let frame = loops.pop().expect("just checked the innermost loop");
-                if continues {
-                    frame.check_backedge(&path)?;
+                if self.visit(env, program, scope, loops, body)? {
+                    self.check_backedge(entry)?;
                 }
-                let Some(exit) = frame.exit else {
-                    return Ok(false);
-                };
-                *self = exit;
+                let frame = loops.pop().expect("just checked the innermost loop");
+                self.rollback(entry);
+                return Ok(self.leave_region(entry, frame.exit));
             }
             Stmt::Brk(label) | Stmt::Cont(label) => {
                 let is_continue = matches!(statement, Stmt::Cont(_));
@@ -316,9 +364,9 @@ impl<'a> State<'a> {
                     .rfind(|frame| frame.label == label)
                     .ok_or_else(|| format!("no enclosing loop {label}"))?;
                 if is_continue {
-                    frame.check_backedge(self)?;
+                    self.check_backedge(frame.entry)?;
                 } else {
-                    merge_edge(&frame.entry, &mut frame.exit, self)?;
+                    self.merge_edge(frame.entry, &mut frame.exit)?;
                 }
                 return Ok(false);
             }
