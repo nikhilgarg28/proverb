@@ -141,7 +141,13 @@ impl<'p> Builder<'p> {
             shapes: vec![],
             recheck_bodies: bodies,
             pending: if bodies {
-                original.fns.clone().into()
+                // Checked typed-resource calls erase with their logical operands.
+                original
+                    .fns
+                    .iter()
+                    .filter(|f| f.token_contract.is_none())
+                    .cloned()
+                    .collect()
             } else {
                 VecDeque::new()
             },

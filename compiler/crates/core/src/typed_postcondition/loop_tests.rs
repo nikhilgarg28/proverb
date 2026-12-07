@@ -172,6 +172,7 @@ fn fixture(generic: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
         trusted: None,
         intrinsic: None,
         resource_step: false,
+        token_contract: None,
         linkage: Default::default(),
         params: inputs,
         lparams: vec![],

@@ -14,6 +14,7 @@ fn redeclaration(second: c::Ty, end_first: bool) -> (c::Program, c::FnDecl) {
         trusted: None,
         intrinsic: None,
         resource_step: false,
+        token_contract: None,
         name: "reuse".into(),
         linkage: Default::default(),
         params: vec![],

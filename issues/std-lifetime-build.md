@@ -500,3 +500,33 @@ instead of traversing a term once per binder. Against the preceding PR
 head, counted instructions increased 1.39% for generic Update, 3.09% for
 the unit round trip and 4.37% for the loop fixture. The unchanged branch
 control stayed within 0.05%. The matched results are in the performance log.
+
+### 2026-12-07, typed resource calls transfer primitive tokens
+
+The Core resource-call checker now admits checked free monomorphic helpers
+with a dependent logical argument telescope and typed token inputs and
+results. A call checks logical arguments in order, instantiates the token
+ports, checks their carrier, location and contribution, and moves or
+borrows the actual token. Returns check the promised types and consume
+distinct owned tokens. Borrowed tokens remain available for validation.
+A helper cannot use an untyped call, an address, a bodyless declaration
+or a recursive erased call to bypass these checks.
+
+The returned token in the forwarding fixture rejoins a piece kept by the
+caller. The independent checkers also test a dependent proof argument,
+shared aliases, a shared borrow followed by a conflicting move, mismatched
+locations and contributions, duplicate transfers, and consuming or
+returning a borrow. Development erases the typed call. Release erases the
+call and omits its checked ghost helper from the specialized program.
+
+Generic typed signatures, source elaboration, typed logical results,
+ordinary runtime signatures, and fields remain open.
+
+The four positive fixtures returned 42 in C, Cranelift, and LLVM in both
+profiles. Their emitted code was byte-identical after removing the
+runtime caller's ghost steps while retaining the checked declarations.
+Against the preceding PR head, counted Core instructions stayed within
+0.12% on the ordinary resource call and three primitive token controls.
+The 8,000-branch control used 1.59% fewer instructions. The new forwarding
+and dependent-proof fixtures took 8.21 ms and 5.00 ms respectively on the
+same machine. Matched measurements are in the performance log.

@@ -17,6 +17,7 @@ fn program() -> Program {
             trusted: None,
             intrinsic: None,
             resource_step: false,
+            token_contract: None,
             lresults: vec![],
             ret_mode: Mode::Val,
             typed_postcondition: None,

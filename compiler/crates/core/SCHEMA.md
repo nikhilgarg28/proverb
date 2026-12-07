@@ -44,9 +44,23 @@ tokens at one location and checks that their exact contributions differ
 before binding a proof of validity of their join. Continuing case arms and
 loop exits agree on which incoming tokens remain live. Every backedge
 preserves the live tokens on loop entry. Proof, location, and token names
-created inside an arm or iteration belong to that region. Locations and
-tokens in this fragment cannot pass through ordinary Core signatures or
-places. An erased step needs no runtime dictionary entry.
+created inside an arm or iteration belong to that region. An erased step
+needs no runtime dictionary entry.
+
+`TokenStep.Call` is `[function, logical_arguments, permission_arguments,
+result_names]`. It calls a checked free resource step with a
+`token_contract`. This contract has `domains` for the dependent telescope
+of logical inputs, `needs` entries with `name`, `mode` and `ty`, and a
+`gives` list of types. Each token type records the ordinary `carrier` and
+typed `location` and `contribution` terms in that telescope. `Ret` names
+the owned tokens returned in signature order. The caller checks the
+logical arguments, token types and passing modes before consuming inputs
+and binding results. Multiple shared borrows may use one token. A move
+conflicts with any other use of that token in the call. The typed call is
+included in the erased call graph. This fragment represents monomorphic
+signatures, by-value and shared permission inputs, and token returns.
+Ordinary runtime signatures, stored tokens and logical result binders
+remain outside this fragment.
 
 A trait declaration may set `resource` to mark the program's `Resource`
 interface. The checker requires the single carrier model binder `Self`

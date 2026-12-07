@@ -84,6 +84,7 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
         trusted: None,
         intrinsic: None,
         resource_step: false,
+        token_contract: None,
         name: "branchAgain".into(),
         linkage: Default::default(),
         params: ["choice", "other"]

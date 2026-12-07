@@ -1448,8 +1448,19 @@ impl<'a, 'p> Cx<'a, 'p> {
         if callee.requires_certificate && !self.sig.checks_requirements {
             return Err("call requires a checked typed requirement certificate".into());
         }
-        if callee.resource_step != (kind == CallKind::ResourceStep) {
-            return Err("an erased resource step must call a resource-step declaration".into());
+        let expected = if kind == CallKind::ResourceStep {
+            crate::decls::ResourceCall::Legacy
+        } else {
+            crate::decls::ResourceCall::Ordinary
+        };
+        if callee.resource_call != expected {
+            return Err(
+                if callee.resource_call == crate::decls::ResourceCall::Typed {
+                    "a typed token signature needs typed call arguments".into()
+                } else {
+                    "an erased resource step must call a resource-step declaration".into()
+                },
+            );
         }
         if callee.exit.is_some() && kind != CallKind::Enter {
             return Err(format!(
@@ -3671,6 +3682,7 @@ impl<'p> Worker<'p> {
             lists: &mut self.lists,
             checked_token_steps,
             unchecked_token_steps: false,
+            typed_token_returns: f.token_contract.is_some(),
         };
         let body = match source {
             Some(code) => lower.source_stmt(code),
