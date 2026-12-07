@@ -408,3 +408,26 @@ Six matched elaboration workloads changed by -0.262% to +0.004%
 in instructions against `e9b492fd`. The new source uses 1.387 billion
 instructions, 3.0% more than checking only the scalar state in the
 same function on the new compiler. The base rejects the snapshot.
+
+### 2026-12-07, logical bindings inside erased resource bodies
+
+An erased resource helper can bind snapshots, models, proofs and the
+results of pure logical calls. It can check explicit proof statements
+and rewrites in the same body as resource actions. Core checks the
+type of each expression even when its value is unused, without adding
+a premise to the ledger. The source regression captures a record
+snapshot, validates the borrowed token and proves the capture is
+unchanged. It also rejects an unused false proof.
+
+Lean independently rejects a forged type for an unused logical
+binding. Source and emitted Core check at both widths and run in
+Lean. The 64-bit native fixture returns 42 with C, Cranelift and LLVM
+in both profiles. The C text, Cranelift IR and LLVM IR of the same
+fixture without the new erased statements are byte-identical in
+both profiles.
+
+Lean passed 1,296 fixed cases and 20,000 generated programs. Core
+comparison, Clippy and the focused Rust checks passed. Six matched
+elaboration controls were within 0.021% in instructions against
+`87e5e772`. The new fixture uses 1.425 billion instructions. The
+base rejects the named snapshot in the erased resource body.

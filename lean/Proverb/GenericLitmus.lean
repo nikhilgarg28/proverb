@@ -2871,6 +2871,28 @@ def erasedRecordSnapshotCases : List Test :=
         | .error message => panic! message,
       run := if changed then none else some (.returned "42") }
 
+private def erasedLogicalBinding (forged : Bool) : Except String Program := do
+  let base ← erasedRecordState false
+  let [inspect] := base.genericFns | throw "expected the record reader"
+  let some body := inspect.definition.body | throw "expected the record reader body"
+  let scope ← LogicalWitness.scope base inspect.parameters inspect.bounds
+  let predicate := scope.domains.foldr ProofKernel.Term.lam (.constant "True" [])
+  let claimed := ProofKernel.Term.constant "Nat" []
+  let value : LT := if forged then .constant "Bool.true" [] else .bound 1
+  let checked := ProofKernel.Term.letE claimed value (.constant "True.intro" [])
+  let step := Stmt.tokenStep (.exportProof "checked local" checked ⟨predicate,[]⟩)
+  return {base with genericFns := [{inspect with definition := {inspect.definition with
+    body := some (.seq step body)}}]}
+
+def erasedLogicalBindingCases : List Test :=
+  [(false, "an erased resource body checks an unused local logical binding"),
+    (true, "an unused logical binding in an erased helper cannot forge its type")].map fun (forged, name) => {
+      name, rule := "logic.fn.step.calls", accept := !forged,
+      prog := match erasedLogicalBinding forged with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if forged then none else some (.returned "42") }
+
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -2966,7 +2988,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

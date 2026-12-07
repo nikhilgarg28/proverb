@@ -2614,6 +2614,37 @@ fn prove_contract_outputs(
     Ok(())
 }
 
+fn erased_logical_statement(cx: &Context<'_>, statement: Node<'_>) -> bool {
+    let mut expression = match statement.kind() {
+        K::RewriteStmt => return true,
+        K::ExprStmt => one(statement).ok(),
+        K::LetStmt
+            if statement.child(K::IdentPat).is_some()
+                && statement.child(K::PermBinds).is_none() =>
+        {
+            statement.children().filter(|part| !part.is_token()).last()
+        }
+        _ => None,
+    };
+    while let Some(paren) = expression.filter(|expression| expression.kind() == K::ParenExpr) {
+        expression = one(paren).ok();
+    }
+    let Some(expression) = expression else {
+        return false;
+    };
+    match expression.kind() {
+        K::ProveExpr | K::SnapExpr | K::ModelExpr | K::UnfoldExpr => true,
+        K::CallExpr => cx.checked.bodies[cx.function_id().0 as usize]
+            .as_ref()
+            .and_then(|body| body.calls.get(&expression.index()))
+            .is_some_and(|target| {
+                let signature = &cx.checked.sigs.fns[target.function.0 as usize];
+                signature.logic && !signature.resource_step
+            }),
+        _ => false,
+    }
+}
+
 fn body(
     cx: &mut Context<'_>,
     decl: Node<'_>,
@@ -2663,6 +2694,22 @@ fn body(
         records.insert(parameter.binding, parameter.layout.clone());
     }
     for node in statements {
+        if erased_logical_statement(cx, *node) {
+            let (ty, value) = cx.logical_statement(*node)?;
+            // An unused local still has a checked type. Keep it in the
+            // ordinary proof-kernel term without adding a ledger assumption.
+            let evidence = sequence::checked_let(ty, value, c("True.intro"));
+            let predicate = cx.parameters[..calls.witness_depth]
+                .iter()
+                .rev()
+                .fold(c("True"), |body, (_, ty)| lam(ty.clone(), body));
+            steps.push(Stmt::TokenStep(Box::new(TokenStep::ExportProof(
+                format!("$erased logical check {}", node.index()),
+                evidence,
+                TokenProof::Closed(predicate),
+            ))));
+            continue;
+        }
         let mut loans = record::Loans::default();
         let statement = statement(
             cx,
