@@ -171,3 +171,27 @@ comparison found zero disagreements. Four matched elaboration workloads
 were within 0.003% in instruction count against `9ffcb27b`. The new
 fixture uses 1.30 billion instructions. The base reports two
 unsupported-snapshot diagnostics before checking those contracts.
+
+### 2026-12-07, shared borrows of pure logical values
+
+A pure logical helper can take a shared borrow of a logical value whose
+type is known Copy. Its snapshot is the logical value. A written
+argument must use `&` and name a place. Elaboration checks that mode
+before passing the value to the proof kernel. A false equality still
+requires evidence. Primitive token borrows continue to use the ledger.
+
+The source regression checks an abstract Copy logical type and a
+concrete logical enum. It rejects a missing equality witness, missing
+`&`, a mutable borrow, and a borrow of a computed value. The independent
+Lean case admits a function which uses the supplied equality witness
+and rejects returning one of its inputs as a proof.
+
+Lean checked 1,276 fixed cases and 20,000 generated programs. The Core
+comparison found zero disagreements. Both widths check from source and
+the emitted Core runs in Lean. C, Cranelift and LLVM return 42 in both
+profiles on the 64-bit host. Clippy and the 17 snapshot regressions
+passed. Five matched elaboration workloads were within 0.021% in
+instruction count against `0fa384e6`. The new source uses 202 million
+instructions. The base reports two diagnostics for it. This enables
+pure snapshot comparisons and leaves checked `Fungible` evidence and
+resource-step dispatch open.

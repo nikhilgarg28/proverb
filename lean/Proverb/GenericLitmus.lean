@@ -1215,6 +1215,21 @@ def primitivePermissionSnapshotCases : List Test :=
       name, rule := "types.logical.snapshot.perm", accept := !consume,
       run := if consume then none else some (.returned "42"), prog := primitivePermissionSnapshot consume }
 
+private def pureSharedView (valid : Bool) : Program :=
+  let equality (shift : Nat) : LT := .app (.app (.app (.constant "Eq" [1])
+    (.bound (2 + shift))) (.bound (1 + shift))) (.bound shift)
+  let ty : LT := .pi (.sort 1) (.pi (.bound 0) (.pi (.bound 1) (.pi (equality 0) (equality 1))))
+  let value : LT := .lam (.sort 1) (.lam (.bound 0)
+    (.lam (.bound 1) (.lam (equality 0) (if valid then .bound 0 else .bound 1))))
+  {logicalDefinitions := [{name := "shared logical view", type := ty, value}],
+    fns := [{name := "main", ret := u32, body := some (.ret (.nat 42) [])}]}
+
+def pureSharedViewCases : List Test :=
+  [(true, "an equality witness relates two shared pure logical views"),
+    (false, "a shared pure logical view is not an equality witness")].map fun (valid, name) => {
+      name, rule := "types.logical.snapshot", accept := valid,
+      run := if valid then some (.returned "42") else none, prog := pureSharedView valid }
+
 private def erasedTokenWrapperCases (number := 42) : List Test := Id.run do
   let base := tokenStepProgram .accept
   let [entry] := base.fns | panic! "expected one entry"
@@ -2691,7 +2706,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

@@ -1317,6 +1317,30 @@ fn an_erased_helper_can_compare_shared_primitive_token_snapshots() {
 }
 
 #[test]
+fn pure_logic_can_read_shared_copy_logical_inputs() {
+    let source = include_str!("pure-shared-logical.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let missing = format!(
+        "{source}\nlogic fn missing<T: Logical + Copy>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {{ _ }}\n"
+    );
+    let (_, diagnostics) = elaborate(&missing);
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+
+    for (call, error) in [
+        ("compare_shared<Nat>(n, n, _)", "P0202"),
+        ("compare_shared<Nat>(&mut n, &n, _)", "P0202"),
+        ("compare_shared<Nat>(&(n + 0), &n, _)", "P0220"),
+    ] {
+        let source = source.replace("compare_shared<Nat>(&n, &n, _)", call);
+        let (_, diagnostics) = elaborate(&source);
+        assert!(diagnostics.contains(error), "{diagnostics}");
+    }
+}
+
+#[test]
 fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

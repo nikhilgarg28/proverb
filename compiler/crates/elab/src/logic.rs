@@ -261,16 +261,35 @@ pub(super) fn model_argument(call: Node<'_>) -> Result<Node<'_>> {
     Ok(arg)
 }
 
-pub(super) fn model_place(resolved: &Resolved, file: FileId, place: Node<'_>) -> Result<()> {
+fn names_logical_local(resolved: &Resolved, file: FileId, place: Node<'_>) -> bool {
     use proverb_resolve::LocalKind::{Field, Held, Let, Param, Result, SelfValue};
-    if place.kind() == K::PathExpr
-        && let Some(segment) = place.children().filter(|n| n.kind() == K::PathSeg).last()
-        && let Some(token) = segment
+    place.kind() == K::PathExpr
+        && place
             .children()
-            .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
-        && let Some(Def::Local(local)) = resolved_at(resolved, file, token.index())
-        && matches!(local.kind, Let | Param | Field | Held | Result | SelfValue)
-    {
+            .filter(|n| n.kind() == K::PathSeg)
+            .last()
+            .and_then(|segment| {
+                segment
+                    .children()
+                    .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
+            })
+            .is_some_and(|token| {
+                matches!(resolved_at(resolved, file, token.index()), Some(Def::Local(local))
+                    if matches!(local.kind, Let | Param | Field | Held | Result | SelfValue))
+            })
+}
+
+fn logical_local_place(resolved: &Resolved, file: FileId, place: Node<'_>) -> bool {
+    match place.kind() {
+        K::FieldExpr | K::ParenExpr => {
+            one(place).is_ok_and(|base| logical_local_place(resolved, file, base))
+        }
+        _ => names_logical_local(resolved, file, place),
+    }
+}
+
+pub(super) fn model_place(resolved: &Resolved, file: FileId, place: Node<'_>) -> Result<()> {
+    if names_logical_local(resolved, file, place) {
         return Ok(());
     }
     match place.kind() {
@@ -1223,6 +1242,36 @@ impl<'a> Context<'a> {
         ))
     }
 
+    fn logical_call_signature(
+        &self,
+        call: Node<'_>,
+        target: Node<'_>,
+    ) -> Option<&'a proverb_types::FnSig> {
+        let id = self
+            .current
+            .and_then(|id| self.checked.bodies[id.0 as usize].as_ref())
+            .and_then(|body| body.calls.get(&call.index()))
+            .map(|actual| actual.function)
+            .or_else(|| {
+                let token = target
+                    .children()
+                    .filter(|node| node.kind() == K::PathSeg)
+                    .last()?
+                    .child(K::Ident)?;
+                match resolved_at(self.resolved, self.file, token.index())? {
+                    Def::Item(item) => self.checked.sigs.fn_of_item.get(&item).copied(),
+                    Def::Local(local) => self
+                        .checked
+                        .sigs
+                        .local_fns
+                        .get(&(self.file, local.decl))
+                        .copied(),
+                    _ => None,
+                }
+            })?;
+        Some(&self.checked.sigs.fns[id.0 as usize])
+    }
+
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::PathExpr | K::PathType => self.path(n),
@@ -1307,13 +1356,40 @@ impl<'a> Context<'a> {
                     return Ok(value);
                 }
                 let mut f = self.expr(target)?;
-                let args = n.child(K::Args).map(children).unwrap_or_default();
-                for argument in args {
+                let signature = (!args.is_empty())
+                    .then(|| self.logical_call_signature(n, target))
+                    .flatten();
+                for (position, argument) in args.into_iter().enumerate() {
                     let ty = self.infer(f.clone(), target)?;
                     let Term::Pi { domain, .. } = ty else {
                         return Err(self.mismatch(argument));
                     };
-                    let value = self.logical_value(argument, &domain, argument)?;
+                    let source = if signature
+                        .and_then(|signature| signature.params.get(position))
+                        .is_some_and(|param| param.mode == proverb_types::Mode::Shr)
+                    {
+                        if argument.kind() != K::RefExpr || argument.child(K::Mut).is_some() {
+                            return Err(Box::new(Diagnostic::new(
+                                proverb_types::codes::WRONG_MODE,
+                                "this logical argument must be passed by `&`",
+                                argument.span(),
+                                "expected a shared borrow",
+                            )));
+                        }
+                        let place = one(argument)?;
+                        if !logical_local_place(self.resolved, self.file, place) {
+                            return Err(Box::new(Diagnostic::new(
+                                proverb_types::codes::NOT_A_PLACE,
+                                "only a place can be borrowed",
+                                place.span(),
+                                "bind this value before borrowing it",
+                            )));
+                        }
+                        place
+                    } else {
+                        argument
+                    };
+                    let value = self.logical_value(source, &domain, argument)?;
                     f = app(f, value);
                 }
                 Ok(f)
@@ -2740,7 +2816,7 @@ fn signature<'s>(
         let token = param
             .child(K::Ident)
             .ok_or_else(|| unsupported(param, "this logical parameter"))?;
-        let annotation = one(param)?;
+        let annotation = cx.logical_parameter_annotation(one(param)?);
         let ty = cx.ty(annotation)?;
         cx.remember_model(token.index(), Some(annotation), None);
         cx.parameters.push((token.index(), ty));
