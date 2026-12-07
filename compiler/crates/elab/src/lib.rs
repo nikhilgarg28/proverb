@@ -362,12 +362,6 @@ fn run(
         (!unlowered_std(sigs.fns[i].file) || source_std.functions[i])
             && !unused_imports.contains(&FnId(i as u32))
     };
-    names
-        .token_steps
-        .extend(sigs.fns.iter().enumerate().filter_map(|(i, f)| {
-            (emit_function(i) && logic::resource::has_token_signature(resolved, checked, f))
-                .then_some(i as u32)
-        }));
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     for (id, adt) in &adts {
@@ -393,6 +387,15 @@ fn run(
             names.token_records.insert(**id);
         }
     }
+    names.token_steps = sigs
+        .fns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            (emit_function(i) && logic::resource::has_token_signature(resolved, checked, &names, f))
+                .then_some(i as u32)
+        })
+        .collect();
     let mut logical_definitions = Vec::new();
     for (id, adt) in &adts {
         if unlowered_std(adt.file)
@@ -896,7 +899,8 @@ fn run(
     }
     // each function on its own, on whichever thread takes it
     let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
-        emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
+        emit_function(i)
+            .then(|| logic::typed_postcondition(resolved, checked, &names, FnId(i as u32)))
     });
     // Every call must satisfy a typed requirement. A caller proving its own
     // guarantee can also need the typed guarantee of a callee. Propagation is

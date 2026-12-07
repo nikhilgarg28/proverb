@@ -1319,6 +1319,37 @@ fn owned_token_records_move_with_their_fields() {
 }
 
 #[test]
+fn ordinary_calls_pass_and_return_owned_token_records() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-record-call.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let reused = source.replace(
+        "    let replaced = replace_record(forwarded, 42);",
+        "    let stale = forward_record(wrapped);\n    let replaced = replace_record(forwarded, 42);",
+    );
+    let (_, diagnostics) = elaborate(&reused);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("unavailable token record"),
+        "{diagnostics}"
+    );
+
+    let wrong_location = source.replace(
+        "location: fresh, owned: new_token",
+        "location: fresh, owned: old_token",
+    );
+    let (_, diagnostics) = elaborate(&wrong_location);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("location of `old_token`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

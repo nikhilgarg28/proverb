@@ -110,6 +110,14 @@ pub(super) fn lower(
         cx.runtime_models.clone_from(&entry.runtime_models);
         cx.model_values.clone_from(&entry.model_values);
     }
+    let mut parameter_storage = Vec::new();
+    let mut records = record::Records::new();
+    if let Some(entry) = entry {
+        for p in &entry.record_parameters {
+            parameter_storage.extend(p.layout.store(p.binding, cx.parameters.len()));
+            records.insert(p.binding, p.layout.clone());
+        }
+    }
     let mut lowering = Body {
         cx,
         calls,
@@ -120,7 +128,7 @@ pub(super) fn lower(
             .collect(),
         lexical: vec![],
         tokens: entry.map(|entry| entry.tokens.clone()).unwrap_or_default(),
-        records: BTreeMap::new(),
+        records,
         entry,
         bridges,
         captures: BTreeMap::new(),
@@ -133,6 +141,10 @@ pub(super) fn lower(
     if !bridges.is_empty() && sites.iter().any(|site| !site.snapshots.is_empty()) {
         discard_unused_captures(body, &lowering.used_captures);
     }
+    if !parameter_storage.is_empty() {
+        parameter_storage.push(std::mem::replace(body, Stmt::Skip));
+        *body = Stmt::Block(parameter_storage);
+    }
     Ok(())
 }
 
@@ -143,7 +155,7 @@ struct Body<'a, 'source> {
     sites: BTreeMap<&'a str, &'a ResourceSite>,
     lexical: Vec<(u32, usize, usize)>,
     tokens: Bindings,
-    records: BTreeMap<u32, Rc<record::LocalRecord>>,
+    records: record::Records,
     entry: Option<&'a Header>,
     bridges: &'a ProofBridges,
     captures: BTreeMap<usize, String>,
@@ -314,6 +326,34 @@ impl Body<'_, '_> {
                         return Err(self.lost_position());
                     };
                     self.lexical_at(&site.scopes);
+                    if entry.record_result.is_some() {
+                        let value = self.tree.node(site.source);
+                        let binding = if matches!(value.kind(), K::CallExpr | K::WithPerms) {
+                            value.index()
+                        } else {
+                            record::local_binding(self.cx, value)?
+                        };
+                        let local = self
+                            .records
+                            .get(&binding)
+                            .ok_or_else(|| self.cx.mismatch(value))?;
+                        let mut transfer = record::Transfer::default();
+                        local.extract(
+                            binding,
+                            value.index(),
+                            self.cx.parameters.len(),
+                            &mut transfer,
+                        );
+                        transfer
+                            .steps
+                            .push(Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(
+                                operand.clone(),
+                                transfer.logical,
+                                transfer.tokens,
+                            ))));
+                        *stmt = Stmt::Block(transfer.steps);
+                        return Ok(());
+                    }
                     let (logical, tokens) = returned_values(
                         self.cx,
                         entry,
@@ -406,7 +446,7 @@ impl Body<'_, '_> {
                             requested: &self.bridges.inputs,
                             captures: &self.captures,
                         }),
-                        site.runtime.as_ref(),
+                        site.runtime.as_ref().map(|site| (site, &mut self.records)),
                     );
                     self.cx.resource_snapshots.clear();
                     let mut action = action?;
