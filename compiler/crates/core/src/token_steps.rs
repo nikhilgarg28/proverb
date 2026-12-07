@@ -289,6 +289,41 @@ fn contains_step(statement: &Stmt) -> bool {
 }
 
 impl<'a> State<'a> {
+    fn check_export(
+        &self,
+        cx: &mut Context<'a, '_>,
+        domains: &[Term],
+        proposition: &Term,
+        step: &TokenStep,
+    ) -> Result<()> {
+        let Some((_, predicate)) = step.exported_proof() else {
+            return Ok(());
+        };
+        let witnesses = cx.witnesses()?;
+        // A closed predicate cannot capture a different local when the
+        // runtime certificate uses it in its own binder scope.
+        cx.env.check_in_context(
+            &[],
+            predicate,
+            &witnesses.close(Term::Sort { level: 0 }, false),
+        )?;
+        let mut exported = predicate.clone();
+        for index in (0..witnesses.domains.len()).rev() {
+            exported = Term::App {
+                r#fn: Box::new(exported),
+                arg: Box::new(bound(self.domains.len() + index)?),
+            };
+        }
+        equality(
+            cx.env,
+            domains,
+            Term::Sort { level: 0 },
+            proposition.clone(),
+            exported,
+        )
+        .map_err(|_| "exported token proof does not match the current contribution".into())
+    }
+
     fn declare(&mut self, name: &'a str) -> Result<()> {
         if self.names.insert(name) {
             if self.recording {
@@ -812,31 +847,7 @@ impl<'a> State<'a> {
                     owned.ty.carrier.as_ref(),
                     &value,
                 )?;
-                if let TokenStep::ValidateProof(_, _, predicate) = step {
-                    let witnesses = cx.witnesses()?;
-                    // The annotation is closed. A free index here could
-                    // select different binders in the two proof contexts.
-                    cx.env.check_in_context(
-                        &[],
-                        predicate,
-                        &witnesses.close(Term::Sort { level: 0 }, false),
-                    )?;
-                    let mut exported = predicate.clone();
-                    for index in (0..witnesses.domains.len()).rev() {
-                        exported = Term::App {
-                            r#fn: Box::new(exported),
-                            arg: Box::new(bound(self.domains.len() + index)?),
-                        };
-                    }
-                    equality(
-                        cx.env,
-                        &domains,
-                        Term::Sort { level: 0 },
-                        required.clone(),
-                        exported,
-                    )
-                    .map_err(|_| "exported token proof does not match the current contribution")?;
-                }
+                self.check_export(cx, &domains, &required, step)?;
                 self.domains.push(required);
             }
             TokenStep::Update(token, value, frame, result) => {
@@ -868,7 +879,8 @@ impl<'a> State<'a> {
                     false,
                 );
             }
-            TokenStep::ValidateTwo(first, second, distinct, proof) => {
+            TokenStep::ValidateTwo(first, second, distinct, proof)
+            | TokenStep::ValidateTwoProof(first, second, distinct, proof, _) => {
                 let missing = "Validate-two needs two live resource tokens";
                 let a = self.type_in(self.tokens.get(first.as_str()).ok_or(missing)?)?;
                 let b = self.type_in(self.tokens.get(second.as_str()).ok_or(missing)?)?;
@@ -884,6 +896,7 @@ impl<'a> State<'a> {
                 )?;
                 cx.env.check_in_context(&domains, distinct, &required)?;
                 self.declare(proof)?;
+                self.check_export(cx, &domains, &conclusion, step)?;
                 self.domains.push(conclusion);
             }
             TokenStep::Call(name, arguments, tokens, results) => {

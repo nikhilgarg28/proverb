@@ -277,6 +277,14 @@ pub enum TokenStep {
     ),
     /// Borrow two tokens at one location, with proof of distinct contributions.
     ValidateTwo(String, String, crate::proof_kernel::Term, String),
+    /// ValidateTwo with a proof type exported over the generic witness telescope.
+    ValidateTwoProof(
+        String,
+        String,
+        crate::proof_kernel::Term,
+        String,
+        crate::proof_kernel::Term,
+    ),
     /// Call a checked resource function with logical and permission arguments.
     Call(
         String,
@@ -293,6 +301,16 @@ pub enum TokenStep {
     ),
     /// Return typed logical results and owned tokens from a checked resource function.
     Return(Vec<crate::proof_kernel::Term>, Vec<String>),
+}
+
+impl TokenStep {
+    pub(crate) fn exported_proof(&self) -> Option<(&str, &crate::proof_kernel::Term)> {
+        match self {
+            Self::ValidateProof(_, name, predicate)
+            | Self::ValidateTwoProof(_, _, _, name, predicate) => Some((name, predicate)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

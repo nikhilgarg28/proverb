@@ -1176,6 +1176,31 @@ private def tokenProofCases : List Test := Id.run do
     test "an exported proof still needs a live resource token" "perm.rules" false
       (.tokenStep (.validateProof "missing" "valid" premise))]
 
+private def tokenPairProofCases : List Test := Id.run do
+  let resource := tokenPairProgram .pair
+  let premise := boolEqual tokenTrue tokenTrue
+  let create value location name :=
+    Stmt.tokenStep (.create .bool value (boolRefl value) location name)
+  let split := [create tokenTrue "at" "whole",
+    .tokenStep (.split "whole" tokenFalse tokenTrue "left" "right")]
+  let test (name : String) (accept : Bool) (setup : List Stmt)
+      (distinct claimed : ProofKernel.Term) : Test :=
+    let validate := Stmt.tokenStep (.validateTwoProof "left" "right" distinct "valid" claimed)
+    {name, rule := "perm.rules", accept, prog := {resource with fns := [{
+      name := "main", ret := u32, body := some (blk (setup ++ [validate,.ret (.nat 42) []]))
+      typedPostcondition := some {
+        condition := .lam (.constant "Nat" []) claimed
+        proof := .lam claimed (.bound 0) }}]},
+      run := if accept then some (.returned "42") else none}
+  return [
+    test "combined resource validity supplies an ordinary proof premise" true split falseNotTrue premise,
+    test "combined resource validity cannot export a forged proposition" false split falseNotTrue
+      (boolEqual tokenTrue tokenFalse),
+    test "combined proof export still needs distinct contributions" false split
+      (.constant "True.intro" []) premise,
+    test "combined proof export still needs the same location" false
+      [create tokenFalse "at" "left",create tokenTrue "other" "right"] falseNotTrue premise]
+
 def tokenFlowCases : List Test := Id.run do
   let resource := tokenStepProgram .accept
   let validity := proofApps "Eq.refl" [1] [resourceUnit,unitPiece]
@@ -1462,7 +1487,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

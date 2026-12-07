@@ -386,12 +386,13 @@ statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (holds : HoldModels) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   let edit := code.head?.bind (RecordEdit.extractionState edit)
-  if let .tokenStep (.validateProof _ _ predicate) :: rest := code then
-    let premise ← resourcePremise context models evidence predicate
-    let goal ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence)
-      types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) rest
-      (edit.map (RecordEdit.OpenRecord.underBinders 1))
-    return .pi premise goal
+  if let .tokenStep action :: rest := code then
+    if let some (_,predicate) := action.exportedProof then
+      let premise ← resourcePremise context models evidence predicate
+      let goal ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence)
+        types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) rest
+        (edit.map (RecordEdit.OpenRecord.underBinders 1))
+      return .pi premise goal
   if let stmt :: rest := code then
     unless stmt matches .seq .. do
       if let some action := RecordEdit.transition p models types edit stmt (fun o => operandType types o p models) (fun o => value locals o p models types) then
@@ -826,11 +827,12 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
     let before := Plan.point {path,phase := .before} s
     let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
       return .point {path,phase := .after} state (← planBody finalNames control p context state condition rest nextEdit)
-    if let .tokenStep (.validateProof _ name predicate) := code then
-      let premise ← resourcePremise context s.models s.evidence predicate
-      let binder : PlanBinder := ⟨.resourceProof path name, premise⟩
-      return before (.intro binder (← after (s.enter binder) (shift 1 post)
-        (edit.map (RecordEdit.OpenRecord.underBinders 1))))
+    if let .tokenStep action := code then
+      if let some (name,predicate) := action.exportedProof then
+        let premise ← resourcePremise context s.models s.evidence predicate
+        let binder : PlanBinder := ⟨.resourceProof path name, premise⟩
+        return before (.intro binder (← after (s.enter binder) (shift 1 post)
+          (edit.map (RecordEdit.OpenRecord.underBinders 1))))
     let read (o : Operand) := match o with
       | .copy (.loc x) | .move (.loc x) => s.capture x
       | _ => value s.symbols o p s.models s.types

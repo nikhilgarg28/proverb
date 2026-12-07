@@ -712,10 +712,16 @@ inductive TokenStep where
   | validateProof (token proof : String) (predicate : ProofKernel.Term)
   | update (token : String) (value frame : ProofKernel.Term) (result : String)
   | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
+  | validateTwoProof (first second : String) (distinct : ProofKernel.Term) (proof : String)
+    (predicate : ProofKernel.Term)
   | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | callInstance (target : CallTarget) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | return_ (values : List ProofKernel.Term) (tokens : List String)
   deriving Repr, BEq, Inhabited
+
+def TokenStep.exportedProof : TokenStep → Option (String × ProofKernel.Term)
+  | .validateProof _ proof predicate | .validateTwoProof _ _ _ proof predicate => some (proof,predicate)
+  | _ => none
 
 mutual
 inductive Stmt where

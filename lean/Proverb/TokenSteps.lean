@@ -42,12 +42,9 @@ private def equality (env : Lean.Environment) (p : Program)
   let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
   prove env p domains refl eq
 
-private def validate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (s : State) (token proof : String) (exported : Option ProofKernel.Term) : Except String State := do
-  let some owned := s.tokens.lookup token | throw "Validate needs a live resource token"
-  let s ← declare s [proof]
-  let current := typeIn s owned
-  let (domains, required) ← LogicalWitness.createRequirement p scope s.domains current.carrier current.contribution
+private def checkExport (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (domains : List ProofKernel.Term) (required : ProofKernel.Term)
+    (exported : Option ProofKernel.Term) : Except String Unit := do
   if let some predicate := exported then
     let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
     -- The predicate is closed over the declaration's generic witnesses.
@@ -58,6 +55,14 @@ private def validate (env : Lean.Environment) (p : Program) (scope : Generics.Sc
     let exported := args.foldl ProofKernel.Term.app predicate
     (equality env p domains (.sort 0) required exported).mapError fun _ =>
       "exported token proof does not match the current contribution"
+
+private def validate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (token proof : String) (exported : Option ProofKernel.Term) : Except String State := do
+  let some owned := s.tokens.lookup token | throw "Validate needs a live resource token"
+  let s ← declare s [proof]
+  let current := typeIn s owned
+  let (domains, required) ← LogicalWitness.createRequirement p scope s.domains current.carrier current.contribution
+  checkExport env p scope s domains required exported
   return {s with domains := s.domains ++ [required]}
 
 private def checkType (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
@@ -79,6 +84,21 @@ private def matchType (env : Lean.Environment) (p : Program) (scope : Generics.S
   unless actual.contribution == expected.contribution do
     let (domains,model,_) ← LogicalWitness.tokenDomains p scope s.domains actual.carrier
     equality env p domains model actual.contribution expected.contribution
+
+private def validateTwo (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (first second : String) (distinct : ProofKernel.Term) (proof : String)
+    (exported : Option ProofKernel.Term) : Except String State := do
+  let some a := s.tokens.lookup first | throw "Validate-two needs two live resource tokens"
+  let some b := s.tokens.lookup second | throw "Validate-two needs two live resource tokens"
+  let a := typeIn s a
+  let b := typeIn s b
+  (sameLocation env p scope s a b).mapError fun _ => "Validate-two needs tokens of the same location"
+  let (domains, required, conclusion) ←
+    LogicalWitness.borrowedValidation p scope s.domains a.carrier a.contribution b.contribution
+  prove env p domains distinct required
+  let s ← declare s [proof]
+  checkExport env p scope s domains conclusion exported
+  return {s with domains := s.domains ++ [conclusion]}
 
 private def substitute (args : List ProofKernel.Term) (ty : TokenType) : Except String TokenType := do
   return {ty with
@@ -190,15 +210,9 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s := {s with tokens := s.tokens.filter (·.1 != token)}
     return bindToken s result {current with contribution := value}
   | .validateTwo first second distinct proof =>
-    let some a := s.tokens.lookup first | throw "Validate-two needs two live resource tokens"
-    let some b := s.tokens.lookup second | throw "Validate-two needs two live resource tokens"
-    let a := typeIn s a
-    let b := typeIn s b
-    (sameLocation env p scope s a b).mapError fun _ => "Validate-two needs tokens of the same location"
-    let (domains, required, conclusion) ← LogicalWitness.borrowedValidation p scope s.domains a.carrier a.contribution b.contribution
-    prove env p domains distinct required
-    let s ← declare s [proof]
-    return {s with domains := s.domains ++ [conclusion]}
+    validateTwo env p scope s first second distinct proof none
+  | .validateTwoProof first second distinct proof predicate =>
+    validateTwo env p scope s first second distinct proof (some predicate)
 
   | .call name args tokens results => do
     let [callee] := p.fns.filter (·.name == name) | throw "typed resource call needs a unique free function"

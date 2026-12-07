@@ -628,7 +628,7 @@ impl<'p> Builder<'p> {
             }
             // Only the result premise participates in the recheck. Every
             // ledger action was checked in the original generic body.
-            Stmt::TokenStep(step) if matches!(step.as_ref(), TokenStep::ValidateProof(..)) => {
+            Stmt::TokenStep(step) if step.exported_proof().is_some() => {
                 self.resource_proofs = true;
                 s.clone()
             }
@@ -792,7 +792,9 @@ fn instantiate_resource_proofs(
         }
         Stmt::Loop(_, body) => instantiate_resource_proofs(body, args, arguments)?,
         Stmt::TokenStep(step) => {
-            if let TokenStep::ValidateProof(_, _, predicate) = step.as_mut() {
+            if let TokenStep::ValidateProof(_, _, predicate)
+            | TokenStep::ValidateTwoProof(_, _, _, _, predicate) = step.as_mut()
+            {
                 let args = match args {
                     Some(args) => args,
                     None => args.insert(arguments()?),

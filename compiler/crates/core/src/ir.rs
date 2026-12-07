@@ -632,9 +632,7 @@ impl<'p> Lower<'_, 'p> {
                 self.unchecked_token_steps |= match self.resource_checks {
                     ResourceChecks::Absent => true,
                     ResourceChecks::Ledger => false,
-                    ResourceChecks::Specialized => {
-                        !matches!(step.as_ref(), crate::TokenStep::ValidateProof(..))
-                    }
+                    ResourceChecks::Specialized => step.exported_proof().is_none(),
                 };
                 match step.as_ref() {
                     crate::TokenStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),

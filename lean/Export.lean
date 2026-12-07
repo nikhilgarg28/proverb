@@ -167,6 +167,9 @@ partial def stmt : Stmt → String
         (Lean.toJson frame).compress, jstr result]]
   | .tokenStep (.validateTwo first second distinct proof) =>
       con "TokenStep" [con "ValidateTwo" [jstr first, jstr second, (Lean.toJson distinct).compress, jstr proof]]
+  | .tokenStep (.validateTwoProof first second distinct proof predicate) =>
+      con "TokenStep" [con "ValidateTwoProof" [jstr first, jstr second, (Lean.toJson distinct).compress,
+        jstr proof, (Lean.toJson predicate).compress]]
   | .tokenStep (.call name arguments tokens results) =>
       con "TokenStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
         jarr (tokens.map larg), strs results]]
