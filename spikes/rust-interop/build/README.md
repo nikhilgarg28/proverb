@@ -108,6 +108,29 @@ terms (the bound, the type argument, the use site).
   tool needs an offline path: use an installed toolchain whose rustdoc format
   it supports, and say exactly what is missing otherwise.
 
+## R7. What the Proverb linker would face
+
+The development linker (PR #91) links static PIE executables from plain
+relocatable objects and sends archives, dynamic imports, TLS, unwind/debug
+records and BSS to the system linker. The shim archive has all of them: 373
+objects; 67 symbols from libc and libgcc_s (`malloc`, `pthread_key_create`,
+`dl_iterate_phdr`, `_Unwind_*`, `__tls_get_addr`); TLS relocations (GD, LD,
+DTPOFF); `.eh_frame` and `.gcc_except_table`; 22 COMDAT groups; 221 weak or
+IFUNC symbols; GOT and absolute relocations. A program that uses any Rust
+crate falls back on every link: about 80 ms with GNU ld (47 ms with lld after
+stripping debug info from the archive), against single-digit ms for the
+native path.
+
+Built as a shared library instead (`cdylib`), the shim is linked by the system
+linker only when the shim changes, and keeps all of that inside it. It exports
+only the shim's `#[no_mangle]` functions (3 here). A program with a
+freestanding `_start` (as Proverb's startup object: no `__libc_start_main`)
+linked against it runs, panics abort as before, and needs only `PT_INTERP`,
+one `DT_NEEDED`, and one `R_X86_64_JUMP_SLOT` per shim function. Linking
+the program against the `.so` takes ~20 ms through `cc` (mostly driver
+overhead); run time is unchanged within noise. Release builds can still link
+the shim statically.
+
 ## Not tested
 
 - Cargo resolution recorded in `Proverb.lock` and restored with `--locked`

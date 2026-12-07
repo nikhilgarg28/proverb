@@ -28,3 +28,10 @@ echo "== R6 costs"
 echo '#[no_mangle] pub extern "C" fn pv_touch() -> u32 { 1 }' >> link/shim_a/src/lib.rs
 echo "shim rebuild, deps cached, thin LTO: $(cd link/shim_a && t cargo build --release)"
 sed -i '/pv_touch/d' link/shim_a/src/lib.rs
+
+echo "== R7 shim as a shared library, freestanding entry (as Proverb's startup object)"
+(cd link/shim_a && cargo rustc -q --release --crate-type cdylib)
+L=$PWD/link/shim_a/target/release
+gcc -O2 -nostdlib -nostartfiles -fno-stack-protector -fPIE -pie link/freestanding.c -L$L -lshim_a -Wl,-rpath,$L -o link/app_dyn
+link/app_dyn; set +e; RUST_BACKTRACE=0 link/app_dyn panic >/dev/null 2>&1; echo "panic -> exit $?"; set -e
+echo "dynamic relocations in the program: $(readelf -rW link/app_dyn | awk '$3 ~ /R_X86/{print $3}' | sort | uniq -c | tr -s ' ')"
