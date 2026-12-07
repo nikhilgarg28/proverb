@@ -455,7 +455,7 @@ impl Body<'_, '_> {
         for expected in &contract.gives[contract.gives.len() - entry.contract_gives..] {
             let expected = record::instantiate_token_type(self.cx, at, expected, &images)?;
             let mut found = None;
-            for token in self.tokens.tokens.values() {
+            for token in self.tokens.tokens.values().chain(&self.tokens.unnamed) {
                 if !live.contains_key(&token.name)
                     || names.contains(&token.name)
                     || token.ty.is_none()
@@ -978,6 +978,7 @@ impl Body<'_, '_> {
         let facts = self.cx.visible_facts.clone();
         let live = self.live_owned.clone();
         let nested = self.tokens.branch.is_some();
+        let unnamed = self.tokens.unnamed.len();
         let changes = self.tokens.branch.get_or_insert_with(Vec::new).len();
         let reaches_join = self.visit(body)?;
         self.lexical = lexical;
@@ -985,6 +986,7 @@ impl Body<'_, '_> {
         self.cx.local_values.truncate(values);
         self.captures.split_off(&depth);
         self.cx.visible_facts = facts;
+        self.tokens.unnamed.truncate(unnamed);
         for (binding, previous) in self.tokens.branch.as_mut().unwrap().drain(changes..).rev() {
             if let Some(token) = previous {
                 self.tokens.tokens.insert(binding, token);

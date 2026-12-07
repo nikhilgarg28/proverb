@@ -1628,3 +1628,28 @@ against `b9aadd24`. The new fixture uses 1.64 billion instructions.
 The base rejects that fixture before elaborating its loops. Unnamed
 contract outputs, omitted inputs and general Fungible evidence still
 need work.
+
+### 2026-12-07, unnamed primitive token results
+
+A runtime call's unbound primitive token results participate in exact
+permission selection in the enclosing function. A result left unbound,
+including one written with `# _`, can satisfy the caller's `gives` on
+return from that scope. The unnamed result has its own ledger identity.
+The consumed input cannot satisfy the return and an unnamed result
+inside a nested block is unavailable after that block ends.
+
+The accepting source calls a generic helper, retains its unnamed
+permission result and forwards it to the outer caller. A second source
+check uses `# _`, and a block-scope probe rejects. The independent
+Lean model accepts the forwarded token and rejects returning the
+argument already consumed by the call. Removing call consumption in
+Lean makes the negative case accept.
+
+All three token-contract source regressions passed. Lean passed 1,268
+fixed cases, 20,000 generated programs and the generated certificate
+suites. The exact emitted Core checks and returns 42 at both widths in
+Lean. C, Cranelift and LLVM dev and release builds return 42 on the
+64-bit host. The Core comparison found zero disagreements.
+Four matched elaboration workloads changed by +0.002% to +0.019%
+in instructions against `aa758a31`. The new source uses 1.31 billion
+instructions. The base rejects it. Omitted input selection remains open.

@@ -1116,6 +1116,37 @@ fn runtime_token_contracts_preserve_owned_permissions_across_loops() {
 }
 
 #[test]
+fn an_unnamed_token_contract_output_can_satisfy_the_callers_gives() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-contract-unnamed.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let placeholder = source.replace(
+        "let value = relay<R, k>(data) # (held);",
+        "let value # _ = relay<R, k>(data) # (held);",
+    );
+    assert_ne!(placeholder, source);
+    let (_, diagnostics) = elaborate(&placeholder);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let escaped = source.replace(
+        "    let value = relay<R, k>(data) # (held);",
+        "    let value = { let inner = relay<R, k>(data) # (held); inner };",
+    );
+    assert_ne!(escaped, source);
+    let (_, diagnostics) = elaborate(&escaped);
+    assert!(
+        diagnostics.contains("this return needs a live owned token"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

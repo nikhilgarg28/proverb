@@ -1074,6 +1074,7 @@ private def runtimeTokenCases : List Test :=
 
 private inductive TokenContractOutputCase where
   | valid | borrowed | consumed | differentKey | loop | loopBackedge | loopExits
+  | forward | reuseForwarded
   deriving BEq
 
 private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.run do
@@ -1108,7 +1109,15 @@ private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.r
     body := some (blk ([.tokenStep (.validate "permission" "validity")] ++
       loops ++ (if test == .consumed then [split] else []) ++
       [.ret (.copy (.loc "input")) ["permission"]]))}
-  let call := Stmt.tokenStep (.runtimeCall (.loc "answer") relay.name [.val (.nat 42)]
+  let forwards := test == .forward || test == .reuseForwarded
+  let forwarding := {relay with name := "forward", body := some (blk [
+    .var "answer" u32,
+    .tokenStep (.runtimeCall (.loc "answer") relay.name [.val (.copy (.loc "input"))]
+      [.bound 0] [.own "permission"] ["unnamed output"]),
+    .ret (.copy (.loc "answer"))
+      [if test == .reuseForwarded then "permission" else "unnamed output"]])}
+  let callee := if forwards then forwarding.name else relay.name
+  let call := Stmt.tokenStep (.runtimeCall (.loc "answer") callee [.val (.nat 42)]
     (if test == .differentKey then [.bound 0, .bound 1] else [.bound 0])
     [if test == .borrowed then .shr token else .own token] ["returned"])
   let main := {main with body := some (blk (
@@ -1116,7 +1125,7 @@ private def permissionOutputs (test : TokenContractOutputCase) : Program := Id.r
       .tokenStep (.create carrier piece validity "other location" "other token")] else []) ++
     [.var "answer" u32, call, .tokenStep (.validate "returned" "returned validity"),
       .ret (.copy (.loc "answer")) []]))}
-  return {base with fns := [main, relay]}
+  return {base with fns := if forwards then [main, relay, forwarding] else [main, relay]}
 
 
 def tokenContractOutputCases : List Test :=
@@ -1127,9 +1136,11 @@ def tokenContractOutputCases : List Test :=
     (.differentKey, "an output slot requires the declared resource location"),
     (.loop, "nested loop edges preserve a returned primitive permission"),
     (.loopBackedge, "a backedge cannot consume a returned primitive permission"),
-    (.loopExits, "breaks must agree on ownership of a returned primitive permission")]
+    (.loopExits, "breaks must agree on ownership of a returned primitive permission"),
+    (.forward, "a relay forwards an unbound primitive permission output"),
+    (.reuseForwarded, "a relay cannot return the permission consumed by its call")]
   cases.map fun (which, name) =>
-    let accept := which == .valid || which == .loop
+    let accept := which == .valid || which == .loop || which == .forward
     { name, rule := "fn.contract.return", accept,
       run := if accept then some (.returned "42") else none,
       prog := permissionOutputs which }

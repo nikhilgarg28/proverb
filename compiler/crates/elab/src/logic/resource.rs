@@ -624,6 +624,7 @@ impl BoundToken {
 #[derive(Clone, Default)]
 struct Bindings {
     tokens: BTreeMap<u32, BoundToken>,
+    unnamed: Vec<BoundToken>,
     field_arguments: BTreeMap<u32, BoundToken>,
     branch: Option<Vec<(u32, Option<BoundToken>)>>,
 }
@@ -1180,22 +1181,25 @@ fn call(
         .flat_map(|binds| binds.children())
         .filter(|binding| matches!(binding.kind(), K::Ident | K::Underscore))
         .collect();
-    if bindings.len() != contract_results.len() || bindings.iter().any(|b| b.kind() != K::Ident) {
-        return Err(unsupported(
-            call,
-            "a token contract result without an explicit name",
-        ));
+    if bindings.len() > contract_results.len() {
+        return Err(unsupported(call, "this token contract result binding list"));
     }
-    for (binding, ty) in bindings.into_iter().zip(contract_results) {
-        let name = format!("$resource contract result {}", binding.index());
-        bound.insert(
-            binding.index(),
-            BoundToken {
-                name: name.clone(),
-                ty: Some(ty),
-                depth: cx.parameters.len(),
-            },
+    for (i, ty) in contract_results.into_iter().enumerate() {
+        let binding = bindings.get(i).filter(|binding| binding.kind() == K::Ident);
+        let name = binding.map_or_else(
+            || format!("$unnamed resource contract result {} {i}", call.index()),
+            |binding| format!("$resource contract result {}", binding.index()),
         );
+        let token = BoundToken {
+            name: name.clone(),
+            ty: Some(ty),
+            depth: cx.parameters.len(),
+        };
+        if let Some(binding) = binding {
+            bound.insert(binding.index(), token);
+        } else {
+            bound.unnamed.push(token);
+        }
         results.push(name);
     }
     let operation = if let Destination::Runtime {
