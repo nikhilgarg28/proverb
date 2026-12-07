@@ -129,10 +129,11 @@ def substStmt (types : Types) (indices : Indices) : Stmt → Stmt
   | .holdCallInstance x f as ls bs => .holdCallInstance x (substTarget types indices f) (as.map (substArg types indices)) ls bs
   | .enterInstance v enter exit x bs =>
     .enterInstance v (substTarget types indices enter) (substTarget types indices exit) x bs
-  | .existOpen names x o b =>
+  | .existOpen t names x o b =>
     -- the opened names shadow; the checker rejects names already in scope
+    let t := subst types indices t
     let types := types.filter fun (n,_) => !names.contains n
-    .existOpen names x (substOperand types indices o) (substStmt types indices b)
+    .existOpen t names x (substOperand types indices o) (substStmt types indices b)
   | s => s
 def substArms (types : Types) (indices : Indices) : Arms → Arms
   | .nil => .nil

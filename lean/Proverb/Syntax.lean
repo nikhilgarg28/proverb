@@ -757,8 +757,9 @@ inductive Stmt where
   | enter (v : String) (f : String) (x : String) (binds : List String)
   | enterInstance (v : String) (enter exit : CallTarget) (x : String) (binds : List String)
   /-- `{ let Any::<names>(x) = src; body }` by value (gen.any.destructure):
-  the names are new type parameters with the bounds, in scope in `body` only. -/
-  | existOpen (names : List String) (x : String) (src : Operand) (body : Stmt)
+  `src` has the trait value type `ty`; the names are new type parameters
+  with its bounds, in scope in `body` only. -/
+  | existOpen (ty : Ty) (names : List String) (x : String) (src : Operand) (body : Stmt)
 inductive Arms where
   | nil
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)

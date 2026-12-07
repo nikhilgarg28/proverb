@@ -1690,6 +1690,16 @@ impl<'a, 'p> Cx<'a, 'p> {
         match r {
             IRVal::UnpreparedGeneric => Err("generic operation has no checked instance".into()),
             IRVal::Use(o) => self.eval_op(s, *o),
+            IRVal::ExistPacked(exist, content, o) => {
+                // gen.any.construct: preparation checked the witnesses and bounds
+                let (_, actual) = self.eval_op(s, *o)?;
+                if actual != *content {
+                    return Err(
+                        "the content does not have the body's type at these witnesses".into(),
+                    );
+                }
+                Ok((self.fresh()?, *exist))
+            }
             IRVal::Unary(op, value) => {
                 let (tx, tyx) = self.eval_op(s, *value)?;
                 if matches!(
@@ -2407,9 +2417,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 .stmts(*code)
                 .iter()
                 .any(|s| self.contains_source_proof(s)),
-            IStmt::SourceScope(_, body) | IStmt::SourceLocation(_, body) | IStmt::Loop(_, body) => {
-                self.contains_source_proof(self.lists.stmt(*body))
-            }
+            IStmt::SourceScope(_, body)
+            | IStmt::SourceLocation(_, body)
+            | IStmt::Loop(_, body)
+            | IStmt::ExistOpened { body, .. } => self.contains_source_proof(self.lists.stmt(*body)),
             IStmt::Ite(_, a, b) => {
                 self.contains_source_proof(self.lists.stmt(*a))
                     || self.contains_source_proof(self.lists.stmt(*b))
@@ -2957,6 +2968,63 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.join_all("case", outs, s)
             }
             IStmt::Loop(l, body) => self.check_loop(*l, lists.stmt(*body), s),
+            IStmt::ExistOpened {
+                exist,
+                content,
+                names,
+                x,
+                src,
+                body,
+            } => {
+                // gen.any.destructure, gen.any.scope
+                let (_, actual) = self.eval_op(s, *src)?;
+                if actual != *exist {
+                    return Err(
+                        "the destructured value does not have the declared trait value type".into(),
+                    );
+                }
+                if s.has_local(*x) {
+                    return Err(format!("{} is already declared", self.n(*x)));
+                }
+                let v = self.fresh()?;
+                s.g.push(Local {
+                    name: *x,
+                    ty: *content,
+                    c: Content::Flat(FC::Whole(v)),
+                });
+                let scoped = lists.names(*names);
+                let (breaks, conts) = (self.breaks.len(), self.conts.len());
+                let continuing = self.stmt(lists.stmt(*body), s)?;
+                let in_scope = |cx: &Self, state: &Sym| -> Chk<()> {
+                    for local in &state.g {
+                        if cx.st.ty_scoped(local.ty, scoped) {
+                            return Err(format!(
+                                "{}: its type mentions a type introduced by the destructure, whose scope has ended (gen.any.scope)",
+                                cx.n(local.name)
+                            ));
+                        }
+                    }
+                    for &(k, t) in &state.l {
+                        if cx.st.ty_scoped(t, scoped) {
+                            return Err(format!(
+                                "{}: its type mentions a type introduced by the destructure, whose scope has ended (gen.any.scope)",
+                                cx.n(k)
+                            ));
+                        }
+                    }
+                    Ok(())
+                };
+                for (_, state) in self.breaks[breaks.min(self.breaks.len())..]
+                    .iter()
+                    .chain(&self.conts[conts.min(self.conts.len())..])
+                {
+                    in_scope(self, state)?;
+                }
+                if continuing {
+                    in_scope(self, s)?;
+                }
+                Ok(continuing)
+            }
             IStmt::Brk(l) => {
                 if !self.heads.contains(l) {
                     return Err(format!("break {}: no such loop", self.n(*l)));
@@ -3958,7 +4026,7 @@ fn check_program_impl(
         ));
     }
 
-    if prog.generics.is_empty() {
+    if prog.generics.is_empty() && !has_trait_values(prog) {
         let scoped = sources
             .iter()
             .map(|s| match s.declaration {
@@ -3997,6 +4065,12 @@ fn check_program_impl(
         }
         Ok(())
     }
+}
+
+/// Whether a program builds, takes apart or names a trait value type: those
+/// are prepared even in a program with no generic declaration.
+fn has_trait_values(prog: &Program) -> bool {
+    serde_json::to_string(prog).is_ok_and(|text| text.contains("\"Exist"))
 }
 
 fn check_prepared(

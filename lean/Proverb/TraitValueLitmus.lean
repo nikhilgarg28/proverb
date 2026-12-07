@@ -51,7 +51,7 @@ def mainU32 (body : Stmt) : FnDecl := {name := "main",ret := u32,body := some bo
 /-- Build, take apart, call the bound's method on the hidden type. -/
 def openAndShow : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 42)),
-  .existOpen ["T"] "x" (mv "d") (blk [
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
     showOf (.param "T") "x" "r",
     .drop (.loc "x"), .end_ "x",
     .ret (mv "r") []])])]
@@ -59,7 +59,7 @@ def openAndShow : Program := base [mainU32 (blk [
 /-- One type, two hidden types, one function that does not know which. -/
 def heterogeneous : Program := base [
   {name := "show_any",params := [{name := "d",mode := .val,ty := anyShow}],ret := u32
-   body := some (.existOpen ["T"] "x" (mv "d") (blk [
+   body := some (.existOpen anyShow ["T"] "x" (mv "d") (blk [
      showOf (.param "T") "x" "r",
      .drop (.loc "x"), .end_ "x",
      .ret (mv "r") []]))},
@@ -82,7 +82,7 @@ def showGeneric : GenericFnDecl := {
 def genericUnderOpen : Program := base (extra := [showGeneric]) [mainU32 (blk [
   letv "p" (.named "Point") (.struct "Point" [("x",.nat 9)]),
   letv "d" anyShow (.existIntro anyShow [.named "Point"] (mv "p")),
-  .existOpen ["T"] "x" (mv "d") (blk [
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
     letv "r" u32 (.instance (.function "show_generic" [.param "T"] []) [.shr (.loc "x")] [] []),
     .drop (.loc "x"), .end_ "x",
     .ret (mv "r") []])])]
@@ -92,10 +92,10 @@ may leave the block (gen.any.construct with an exact destructured witness). -/
 def rehide : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 42)),
   .var "again" anyShow,
-  .existOpen ["T"] "x" (mv "d") (blk [
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
     .assign (.loc "again") (.existIntro anyShow [.param "T"] (mv "x")),
     .end_ "x"]),
-  .existOpen ["V"] "y" (mv "again") (blk [
+  .existOpen anyShow ["V"] "y" (mv "again") (blk [
     showOf (.param "V") "y" "r",
     .drop (.loc "y"), .end_ "y",
     .ret (mv "r") []])])]
@@ -126,13 +126,13 @@ def linearIntoDiscard : Program := base [mainU32 (blk [
 /-- The content outlives the block. -/
 def contentEscapes : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 42)),
-  .existOpen ["T"] "x" (mv "d") .skip,
+  .existOpen anyShow ["T"] "x" (mv "d") .skip,
   .ret (.nat 0) []])]
 
 /-- A local of the hidden type declared in the block outlives it. -/
 def localEscapes : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 42)),
-  .existOpen ["T"] "x" (mv "d") (blk [
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
     .var "copy" (.param "T"),
     .drop (.loc "x"), .end_ "x"]),
   .ret (.nat 0) []])]
@@ -140,7 +140,7 @@ def localEscapes : Program := base [mainU32 (blk [
 /-- The hidden value leaves the block through a `break`. -/
 def escapesThroughBreak : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 42)),
-  .loop "l" (.existOpen ["T"] "x" (mv "d") (.brk "l")),
+  .loop "l" (.existOpen anyShow ["T"] "x" (mv "d") (.brk "l")),
   .ret (.nat 0) []])]
 
 def sameGeneric : GenericFnDecl := {
@@ -153,7 +153,7 @@ def sameGeneric : GenericFnDecl := {
 def twoDestructuresDiffer : Program := base (extra := [sameGeneric]) [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
   letv "e" anyShow (.existIntro anyShow [u32] (.nat 2)),
-  .existOpen ["A"] "a" (mv "d") (.existOpen ["B"] "b" (mv "e") (blk [
+  .existOpen anyShow ["A"] "a" (mv "d") (.existOpen anyShow ["B"] "b" (mv "e") (blk [
     letv "u" .unit (.instance (.function "same" [.param "A"] []) [.shr (.loc "a"),.shr (.loc "b")] [] []),
     .drop (.loc "a"), .end_ "a",.drop (.loc "b"), .end_ "b",
     .ret (.nat 0) []]))])]
@@ -162,25 +162,30 @@ def twoDestructuresDiffer : Program := base (extra := [sameGeneric]) [mainU32 (b
 def nameInScope : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
   letv "e" anyShow (.existIntro anyShow [u32] (.nat 2)),
-  .existOpen ["T"] "a" (mv "d") (.existOpen ["T"] "b" (mv "e") (blk [
+  .existOpen anyShow ["T"] "a" (mv "d") (.existOpen anyShow ["T"] "b" (mv "e") (blk [
     .drop (.loc "a"), .end_ "a",.drop (.loc "b"), .end_ "b",
     .ret (.nat 0) []]))])]
 
 def binderCount : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
-  .existOpen ["T","U"] "a" (mv "d") (blk [.drop (.loc "a"), .end_ "a",.ret (.nat 0) []])])]
+  .existOpen anyShow ["T","U"] "a" (mv "d") (blk [.drop (.loc "a"), .end_ "a",.ret (.nat 0) []])])]
 
 /-- The hidden type has only what its bound gives. -/
 def notTheWitness : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
-  .existOpen ["T"] "x" (mv "d") (blk [
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
     letv "n" u32 (.use (mv "x")),
     .ret (mv "n") []])])]
+
+/-- The declared type of a destructure is the value's type. -/
+def declaredMismatch : Program := base [mainU32 (blk [
+  letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
+  .existOpen anyShowLinear ["T"] "x" (mv "d") (blk [.drop (.loc "x"), .end_ "x",.ret (.nat 0) []])])]
 
 /-- A hidden type that may be linear cannot be dropped. -/
 def linearEnded : Program := base [mainU32 (blk [
   letv "d" anyShowLinear (.existIntro anyShowLinear [u32] (.nat 1)),
-  .existOpen ["T"] "x" (mv "d") (blk [.drop (.loc "x"), .end_ "x",.ret (.nat 0) []])])]
+  .existOpen anyShowLinear ["T"] "x" (mv "d") (blk [.drop (.loc "x"), .end_ "x",.ret (.nat 0) []])])]
 
 /-- A trait value whose bound may be linear is itself linear (gen.any.class). -/
 def linearValueDropped : Program := base [mainU32 (blk [
@@ -191,7 +196,7 @@ def linearValueDropped : Program := base [mainU32 (blk [
 /-- A bound that does not hold on a type given by a destructure. -/
 def unboundTrait : Program := base [mainU32 (blk [
   letv "d" anyShow (.existIntro anyShow [u32] (.nat 1)),
-  .existOpen ["T"] "x" (mv "d") (blk [
+  .existOpen anyShow ["T"] "x" (mv "d") (blk [
     .var "e" (.exist [{name := "S"}] [("Missing",.param "S",[])] (.param "S")),
     .drop (.loc "x"), .end_ "x",
     .ret (.nat 0) []])])]
@@ -213,6 +218,7 @@ def cases : List (String × String × Program × Bool × String) := [
   ("two destructures introduce different types", "gen.any.destructure.fresh", twoDestructuresDiffer, false, "wrong type"),
   ("a destructure reuses a type name in scope", "gen.any.destructure.fresh", nameInScope, false, "already a type in scope"),
   ("a destructure names the wrong number of types", "gen.any.destructure", binderCount, false, "one type for each binder"),
+  ("a destructure declares another trait value type", "gen.any.destructure", declaredMismatch, false, "declared trait value type"),
   ("a destructured type is not its witness", "gen.any.destructure", notTheWitness, false, "wrong type"),
   ("a hidden type that may be linear is not dropped", "gen.any.class", linearEnded, false, "Discard evidence"),
   ("a trait value with a possibly linear hidden type is not dropped", "gen.any.class", linearValueDropped, false, "Discard evidence"),

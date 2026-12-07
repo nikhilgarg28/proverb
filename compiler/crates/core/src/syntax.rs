@@ -63,6 +63,18 @@ pub enum Ty {
     Perm(String, Term),
     /// `Ref<k, T>`, or with `true`, `RefMut<k, T>`.
     Ref(Term, bool, Box<Ty>),
+    /// A trait value type `Any<|S: B| Body>` (gen.any.type): its binders,
+    /// the bounds on them, and its body. Equality is syntactic; elaboration
+    /// chooses the binder names.
+    Exist(Vec<TypeParameter>, Vec<ExistBound>, Box<Ty>),
+}
+
+/// One bound of a trait value type: `receiver: name<types>`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExistBound {
+    pub name: String,
+    pub receiver: Ty,
+    pub types: Vec<Ty>,
 }
 
 impl Ty {
@@ -231,6 +243,13 @@ pub enum RVal {
     ArrayRepeat(Operand, u64),
     Len(Place),
     CallPtr(Operand, Vec<Arg>),
+    /// `Ty(o)` for a trait value type, with each binder's witness (gen.any.construct).
+    ExistIntro(Ty, Vec<Ty>, Operand),
+    /// What preparation leaves of `ExistIntro` for the body checker: the
+    /// trait value type and the content type, both prepared. Checker state;
+    /// it has no serialized form.
+    #[serde(skip)]
+    ExistPacked(Ty, Ty, Operand),
     /// read through a reference; the second name is the lifetime's token
     Deref(String, String),
 }
@@ -282,6 +301,13 @@ pub enum Stmt {
     Enter(String, String, String, Vec<String>),
     /// Value, checked enter and exit instances, held place, and result names.
     EnterInstance(String, CallTarget, CallTarget, String, Vec<String>),
+    /// `{ let Ty::<names>(x) = src; body }` by value (gen.any.destructure).
+    ExistOpen(Ty, Vec<String>, String, Operand, Box<Stmt>),
+    /// What preparation leaves of `ExistOpen`: the prepared trait value type,
+    /// the prepared content type, and the abstract types standing for the
+    /// names. Checker state; it has no serialized form.
+    #[serde(skip)]
+    ExistOpened(Ty, Ty, Vec<String>, String, Operand, Box<Stmt>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,7 +520,7 @@ pub struct StaticDecl {
     pub is_mut: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeParameter {
     pub name: String,
     #[serde(default)]

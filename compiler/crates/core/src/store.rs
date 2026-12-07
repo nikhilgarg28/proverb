@@ -536,7 +536,7 @@ impl Store {
     pub fn lower_ty<'p>(&mut self, t: &'p Ty, name: &mut impl FnMut(&'p str) -> Name) -> TyId {
         let node = match t {
             Ty::Param(n) => TyNode::Param(name(n)),
-            Ty::Apply(..) | Ty::Assoc(..) => return self.generic_ty(t.clone()),
+            Ty::Apply(..) | Ty::Assoc(..) | Ty::Exist(..) => return self.generic_ty(t.clone()),
             Ty::Int(w) => TyNode::Int(*w),
             Ty::SInt(w) => TyNode::SInt(*w),
             Ty::TargetInt(w, signed) => TyNode::TargetInt(*w, *signed),
@@ -788,6 +788,25 @@ impl Store {
             }
             TyNode::ExternFn(ps, r) => {
                 self.ty_mentions(r, x) || self.tys(ps).any(|t| self.ty_mentions(t, x))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a type mentions one of `names`, as a type parameter or as the
+    /// name of a declaration: preparation names every abstract type and
+    /// prepared shape that mentions a destructured type.
+    pub fn ty_scoped(&self, t: TyId, names: &[Name]) -> bool {
+        match self.ty_node(t) {
+            TyNode::Param(n) | TyNode::Named(n) | TyNode::Indexed(n, _) => names.contains(&n),
+            TyNode::Ptr(u) | TyNode::Array(u, _) | TyNode::Slice(u) | TyNode::Ref(_, _, u) => {
+                self.ty_scoped(u, names)
+            }
+            TyNode::FnPtr(ps, r) => {
+                self.ty_scoped(r, names) || self.modes_tys(ps).any(|(_, t)| self.ty_scoped(t, names))
+            }
+            TyNode::ExternFn(ps, r) => {
+                self.ty_scoped(r, names) || self.tys(ps).any(|t| self.ty_scoped(t, names))
             }
             _ => false,
         }

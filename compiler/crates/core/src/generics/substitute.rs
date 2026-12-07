@@ -48,8 +48,68 @@ impl Substitution {
             Ty::Indexed(n, is) => Ty::Indexed(n.clone(), is.iter().map(|t| self.term(t)).collect()),
             Ty::Perm(n, i) => Ty::Perm(n.clone(), self.term(i)),
             Ty::Ref(i, m, t) => Ty::Ref(self.term(i), *m, Box::new(self.ty(t))),
+            Ty::Exist(binders, bounds, body) => self.exist(binders, bounds, body),
             _ => t.clone(),
         }
+    }
+    /// Binders shadow; a binder that a substituted type mentions is renamed,
+    /// as in the Lean model.
+    fn exist(&self, binders: &[TypeParameter], bounds: &[ExistBound], body: &Ty) -> Ty {
+        let bound = |n: &str| binders.iter().any(|b| b.name == n);
+        let mut inner = Substitution {
+            types: self
+                .types
+                .iter()
+                .filter(|(n, _)| !bound(n))
+                .map(|(n, t)| (n.clone(), t.clone()))
+                .collect(),
+            indices: self.indices.clone(),
+        };
+        let mut incoming = BTreeSet::new();
+        for t in inner.types.values() {
+            type_variables(t, &mut incoming);
+        }
+        let mut used: BTreeSet<String> = incoming.clone();
+        used.extend(inner.types.keys().cloned());
+        used.extend(binders.iter().map(|b| b.name.clone()));
+        let mut all_free = BTreeSet::new();
+        type_variables(body, &mut all_free);
+        for b in bounds {
+            type_variables(&b.receiver, &mut all_free);
+            for t in &b.types {
+                type_variables(t, &mut all_free);
+            }
+        }
+        used.extend(all_free);
+        let mut renamed = Vec::with_capacity(binders.len());
+        for b in binders {
+            if incoming.contains(&b.name) {
+                let mut n = format!("{}'", b.name);
+                while used.contains(&n) {
+                    n.push('\'');
+                }
+                used.insert(n.clone());
+                inner.types.insert(b.name.clone(), Ty::Param(n.clone()));
+                renamed.push(TypeParameter {
+                    name: n,
+                    ..b.clone()
+                });
+            } else {
+                renamed.push(b.clone());
+            }
+        }
+        Ty::Exist(
+            renamed,
+            bounds
+                .iter()
+                .map(|b| ExistBound {
+                    name: b.name.clone(),
+                    receiver: inner.ty(&b.receiver),
+                    types: b.types.iter().map(|t| inner.ty(t)).collect(),
+                })
+                .collect(),
+            Box::new(inner.ty(body)),
+        )
     }
     pub fn application(&self, a: &TraitApplication) -> TraitApplication {
         TraitApplication {
@@ -131,6 +191,12 @@ impl Substitution {
             }
             RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(t)),
             RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(o), *n),
+            RVal::ExistIntro(t, ws, o) => RVal::ExistIntro(
+                self.ty(t),
+                ws.iter().map(|w| self.ty(w)).collect(),
+                self.operand(o),
+            ),
+            RVal::ExistPacked(t, c, o) => RVal::ExistPacked(self.ty(t), self.ty(c), self.operand(o)),
             RVal::Len(_) | RVal::Deref(..) => r.clone(),
         }
     }
@@ -184,6 +250,26 @@ impl Substitution {
                 self.target(exit),
                 place.clone(),
                 binds.clone(),
+            ),
+            Stmt::ExistOpen(t, names, x, o, body) => {
+                // the opened names shadow; the checker rejects names already in scope
+                let mut inner = self.clone();
+                inner.types.retain(|n, _| !names.contains(n));
+                Stmt::ExistOpen(
+                    self.ty(t),
+                    names.clone(),
+                    x.clone(),
+                    self.operand(o),
+                    Box::new(inner.statement(body)),
+                )
+            }
+            Stmt::ExistOpened(t, c, names, x, o, body) => Stmt::ExistOpened(
+                self.ty(t),
+                self.ty(c),
+                names.clone(),
+                x.clone(),
+                self.operand(o),
+                Box::new(self.statement(body)),
             ),
             _ => s.clone(),
         }
@@ -279,6 +365,21 @@ pub fn type_variables(t: &Ty, out: &mut BTreeSet<String>) {
                 type_variables(t, out);
             }
         }
+        Ty::Exist(binders, bounds, body) => {
+            let mut inner = BTreeSet::new();
+            type_variables(body, &mut inner);
+            for b in bounds {
+                type_variables(&b.receiver, &mut inner);
+                for t in &b.types {
+                    type_variables(t, &mut inner);
+                }
+            }
+            out.extend(
+                inner
+                    .into_iter()
+                    .filter(|n| !binders.iter().any(|b| b.name == *n)),
+            );
+        }
         _ => {}
     }
 }
@@ -334,6 +435,15 @@ pub fn index_variables(t: &Ty, out: &mut BTreeSet<String>) {
             index_variables(r, out);
             for t in ps {
                 index_variables(t, out);
+            }
+        }
+        Ty::Exist(_, bounds, body) => {
+            index_variables(body, out);
+            for b in bounds {
+                index_variables(&b.receiver, out);
+                for t in &b.types {
+                    index_variables(t, out);
+                }
             }
         }
         _ => {}

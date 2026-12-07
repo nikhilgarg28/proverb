@@ -44,7 +44,7 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
             "extern".into(),
             std::iter::once(r.as_ref()).chain(ps).collect(),
         ),
-        Ty::Assoc(..) => return None,
+        Ty::Assoc(..) | Ty::Exist(..) => return None,
     };
     Some(Pattern::Constructor(
         key,

@@ -179,7 +179,7 @@ partial def stmt : Stmt → String
   | .enter v f x binds => con "Enter" [jstr v, jstr f, jstr x, strs binds]
   | .enterInstance v enter exit x binds =>
       con "EnterInstance" [jstr v, target enter, target exit, jstr x, strs binds]
-  | .existOpen names x src body => con "ExistOpen" [strs names, jstr x, operand src, stmt body]
+  | .existOpen t names x src body => con "ExistOpen" [ty t, strs names, jstr x, operand src, stmt body]
 /-- A chain of `seq` as a list. -/
 partial def flat : Stmt → List String
   | .seq a b => flat a ++ flat b
@@ -441,7 +441,7 @@ def main (args : List String) : IO UInt32 := do
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ EnumModelLitmus.tests ++ EnumMatchLitmus.tests ++ EnumLoopLitmus.tests ++ TypedPostconditionLitmus.tests ++ TypedRequirementLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
+      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ EnumModelLitmus.tests ++ EnumMatchLitmus.tests ++ EnumLoopLitmus.tests ++ TypedPostconditionLitmus.tests ++ TypedRequirementLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests ++ TraitValueLitmus.tests
       for t in tests do
         let kind := if t.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")

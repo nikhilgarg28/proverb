@@ -15,6 +15,32 @@ pub struct Scope {
     pub rewrites: Vec<(Term, Term)>,
 }
 
+impl Scope {
+    /// The scope inside a trait value type, or inside a destructure: its
+    /// binders are type parameters with its bounds. A binder shadows an outer
+    /// parameter of the same name, and an outer bound on it does not apply.
+    pub fn enter_exist(&self, binders: &[TypeParameter], bounds: &[ExistBound]) -> Scope {
+        let shadowed = |n: &str| binders.iter().any(|b| b.name == n);
+        let mut s = self.clone();
+        s.parameters.retain(|p| !shadowed(&p.name));
+        s.parameters.extend(binders.iter().cloned());
+        s.bounds
+            .retain(|b| !matches!(&b.receiver, Ty::Param(n) if shadowed(n)));
+        s.bounds.extend(exist_bounds(bounds));
+        s
+    }
+}
+
+/// The bounds of a trait value type as trait applications.
+pub fn exist_bounds(bounds: &[ExistBound]) -> impl Iterator<Item = TraitApplication> + '_ {
+    bounds.iter().map(|b| TraitApplication {
+        name: b.name.clone(),
+        receiver: b.receiver.clone(),
+        types: b.types.clone(),
+        indices: vec![],
+    })
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Classes {
     pub copy: bool,
@@ -458,6 +484,27 @@ impl<'p> Environment<'p> {
                 Box::new(self.normalize(scope, r)?),
             ),
             Ty::Ref(i, m, u) => Ty::Ref(i.clone(), *m, Box::new(self.normalize(scope, u)?)),
+            Ty::Exist(binders, bounds, body) => {
+                let inner = scope.enter_exist(binders, bounds);
+                Ty::Exist(
+                    binders.clone(),
+                    bounds
+                        .iter()
+                        .map(|b| {
+                            Ok(ExistBound {
+                                name: b.name.clone(),
+                                receiver: self.normalize(&inner, &b.receiver)?,
+                                types: b
+                                    .types
+                                    .iter()
+                                    .map(|t| self.normalize(&inner, t))
+                                    .collect::<Result<_>>()?,
+                            })
+                        })
+                        .collect::<Result<_>>()?,
+                    Box::new(self.normalize(&inner, body)?),
+                )
+            }
             _ => t.clone(),
         })
     }
@@ -474,6 +521,23 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: p.copy,
                         discard: p.discard,
+                        plain: false,
+                    }
+                }
+                Ty::Exist(binders, bounds, body) => {
+                    // gen.any.class: the classes of the body, each binder a
+                    // parameter so bounded
+                    let binders: Vec<_> = binders
+                        .iter()
+                        .map(|b| TypeParameter {
+                            copy: false,
+                            ..b.clone()
+                        })
+                        .collect();
+                    let c = this.classes(&scope.enter_exist(&binders, bounds), body)?;
+                    Classes {
+                        copy: false,
+                        discard: c.discard,
                         plain: false,
                     }
                 }
@@ -734,6 +798,20 @@ impl<'p> Environment<'p> {
                 }
             }
             Ty::Bool | Ty::Unit | Ty::Str | Ty::Char => {}
+            Ty::Exist(binders, bounds, body) => {
+                if binders.is_empty() {
+                    return Err("a trait value type has at least one binder".into());
+                }
+                let mut seen = std::collections::BTreeSet::new();
+                if !binders.iter().all(|b| seen.insert(&b.name)) {
+                    return Err("a trait value type names a binder twice".into());
+                }
+                let inner = scope.enter_exist(binders, bounds);
+                for a in exist_bounds(bounds) {
+                    self.application_well_formed(&inner, &a)?;
+                }
+                self.well_formed(&inner, body)?;
+            }
             Ty::Float(w) => {
                 if !matches!(w, 32 | 64) {
                     return Err("unsupported floating-point width".into());

@@ -201,6 +201,8 @@ pub enum IRVal {
     CallPtr(IOperand, Run),
     /// read through a reference; the second name is the lifetime's token
     Deref(Name, Name),
+    /// a trait value of the first type built from content of the second
+    ExistPacked(TyId, TyId, IOperand),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +266,17 @@ pub enum IStmt {
         f: Name,
         x: Name,
         binds: Run,
+    },
+    /// A prepared by-value destructure: the value's trait value type, the
+    /// content type, the abstract types standing for the names, the local,
+    /// the source and the block.
+    ExistOpened {
+        exist: TyId,
+        content: TyId,
+        names: Run,
+        x: Name,
+        src: IOperand,
+        body: StmtId,
     },
 }
 
@@ -529,8 +542,14 @@ impl<'p> Lower<'_, 'p> {
                 let t = self.ty(t);
                 IRVal::Enum(t, self.name(v), self.operands(operands))
             }
-            RVal::Instance(..) | RVal::Construct(..) | RVal::Variant(..) => {
+            RVal::Instance(..) | RVal::Construct(..) | RVal::Variant(..) | RVal::ExistIntro(..) => {
                 IRVal::UnpreparedGeneric
+            }
+            RVal::ExistPacked(t, c, o) => {
+                let (names, scope) = (self.names, &mut *self.scope);
+                let t = self.store.lower_ty(t, &mut |s| scope.resolve(names, s));
+                let c = self.store.lower_ty(c, &mut |s| scope.resolve(names, s));
+                IRVal::ExistPacked(t, c, self.operand(o))
             }
             RVal::Use(o) => IRVal::Use(self.operand(o)),
             RVal::Unary(op, o) => IRVal::Unary(*op, self.operand(o)),
@@ -677,7 +696,25 @@ impl<'p> Lower<'_, 'p> {
                 x: self.name(x),
                 binds: self.names(binds),
             },
-            Stmt::EnterInstance(..) | Stmt::HoldCallInstance(..) => IStmt::UnpreparedInstance,
+            Stmt::EnterInstance(..) | Stmt::HoldCallInstance(..) | Stmt::ExistOpen(..) => {
+                IStmt::UnpreparedInstance
+            }
+            Stmt::ExistOpened(t, c, abstracts, x, src, body) => {
+                let (names, scope) = (self.names, &mut *self.scope);
+                let exist = self.store.lower_ty(t, &mut |s| scope.resolve(names, s));
+                let content = self.store.lower_ty(c, &mut |s| scope.resolve(names, s));
+                let abstracts = self.names(abstracts);
+                let x = self.name(x);
+                let src = self.operand(src);
+                IStmt::ExistOpened {
+                    exist,
+                    content,
+                    names: abstracts,
+                    x,
+                    src,
+                    body: self.place_stmt(body),
+                }
+            }
         }
     }
 }

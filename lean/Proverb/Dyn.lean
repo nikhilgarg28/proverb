@@ -404,7 +404,7 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
         | (.next, st1) => exec prog n b st1
         | r => pure r
     | .var x _ => pure (.next, st.bind x (.own .empty))
-    | .existOpen names x src body => do
+    | .existOpen _ names x src body => do
         let .pack ws v ← evalOperand st src | stuck "a destructure of a value that is not a trait value"
         unless ws.length == names.length do stuck "a destructure with the wrong number of names"
         exec prog n (Generics.substStmt (names.zip ws) [] body) (st.bind x (.own v))

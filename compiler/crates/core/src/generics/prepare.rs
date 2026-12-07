@@ -1,7 +1,7 @@
 //! Private decomposition of generic core checking. Template bodies are checked
 //! once under opaque parameters; call signatures come only from validated
 //! declarations. This is not the representation used for runtime compilation.
-use super::environment::{Environment, Scope};
+use super::environment::{Environment, Scope, exist_bounds};
 use super::substitute::{Substitution, abstract_indices, index_variables};
 use super::{calls, declarations, matching, termination};
 use crate::intern::FxMap;
@@ -29,6 +29,8 @@ struct Builder<'p> {
     serial: usize,
     shapes: Vec<(Ty, String)>,
     projections: Vec<(Ty, String)>,
+    /// Trait value types: each prepared identity is one abstract type.
+    exists: Vec<(Ty, String)>,
     /// A private unit sees ordinary callees through their declarations.
     ordinary: Option<&'p FxMap<&'p str, &'p FnDecl>>,
     imported: BTreeSet<&'p str>,
@@ -209,6 +211,23 @@ impl Builder<'_> {
                 });
                 Ty::Param(name)
             }
+            Ty::Exist(..) => {
+                // A trait value type is an abstract type to the body checker:
+                // construction and destructuring are prepared below.
+                let identity = rename.ty(&t);
+                if let Some((_, name)) = self.exists.iter().find(|(u, _)| *u == identity) {
+                    return Ok(Ty::Param(name.clone()));
+                }
+                let classes = self.env.classes(scope, &t)?;
+                let name = self.fresh();
+                self.exists.push((identity, name.clone()));
+                self.out.abstract_types.push(TypeParameter {
+                    name: name.clone(),
+                    copy: false,
+                    discard: classes.discard,
+                });
+                Ty::Param(name)
+            }
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(scope, rename, u)?)),
             Ty::Array(u, n) => Ty::Array(Box::new(self.ty(scope, rename, u)?), *n),
             Ty::Slice(u) => Ty::Slice(Box::new(self.ty(scope, rename, u)?)),
@@ -264,7 +283,8 @@ impl Builder<'_> {
         rename: &Substitution,
         target: &CallTarget,
     ) -> Result<String> {
-        if let Some(name) = self.instances.get(target) {
+        // Keyed by the renamed target: two destructures may reuse a name.
+        if let Some(name) = self.instances.get(&rename.target(target)) {
             return Ok(name.clone());
         }
         let resolved = calls::resolve(&mut self.env, scope, target)?;
@@ -289,7 +309,7 @@ impl Builder<'_> {
         self.preserve_scope_role(&original, &name);
         self.out.program.fns.push(f);
         self.out.calls.push((name.clone(), identity, resolved));
-        self.instances.insert(target.clone(), name.clone());
+        self.instances.insert(rename.target(target), name.clone());
         Ok(name)
     }
     fn operand(&mut self, scope: &Scope, rename: &Substitution, o: &Operand) -> Result<Operand> {
@@ -345,6 +365,35 @@ impl Builder<'_> {
                 }
             }
             RVal::Use(o) => RVal::Use(self.operand(scope, rename, o)?),
+            RVal::ExistIntro(t, ws, o) => {
+                // gen.any.construct
+                self.env.well_formed(scope, t)?;
+                let t = self.env.normalize(scope, t)?;
+                let Ty::Exist(binders, bounds, body) = &t else {
+                    return Err("the constructor of a trait value needs a trait value type".into());
+                };
+                if ws.len() != binders.len() {
+                    return Err("a trait value is built with one witness for each binder".into());
+                }
+                for w in ws {
+                    self.env.well_formed(scope, w)?;
+                }
+                let ws = ws
+                    .iter()
+                    .map(|w| self.env.normalize(scope, w))
+                    .collect::<Result<Vec<_>>>()?;
+                let witnesses = self.env.arguments(scope, binders, &ws)?;
+                for b in exist_bounds(bounds) {
+                    self.env.evidence(scope, &witnesses.application(&b))?;
+                }
+                let content = self.env.normalize(scope, &witnesses.ty(body))?;
+                RVal::ExistPacked(
+                    self.ty(scope, rename, &t)?,
+                    self.ty(scope, rename, &content)?,
+                    self.operand(scope, rename, o)?,
+                )
+            }
+            RVal::ExistPacked(..) => return Err("a prepared trait value in unprepared core".into()),
             RVal::Unary(op, o) => RVal::Unary(*op, self.operand(scope, rename, o)?),
             RVal::Prim(n, a, b) => RVal::Prim(
                 n.clone(),
@@ -483,8 +532,112 @@ impl Builder<'_> {
                 self.out.program.scopes.push((local_begin.clone(), finish));
                 Stmt::Enter(value.clone(), local_begin, place.clone(), binds.clone())
             }
+            Stmt::ExistOpen(t, names, x, src, body) => {
+                self.exist_open(scope, rename, t, names, x, src, body)?
+            }
+            Stmt::ExistOpened(..) => return Err("a prepared destructure in unprepared core".into()),
             _ => s.clone(),
         })
+    }
+    /// gen.any.destructure, gen.any.destructure.fresh: the names become new
+    /// abstract types bounded as the binders, for the block only. The body
+    /// checker is told every prepared type that mentions them (gen.any.scope).
+    #[allow(clippy::too_many_arguments)]
+    fn exist_open(
+        &mut self,
+        scope: &Scope,
+        rename: &Substitution,
+        t: &Ty,
+        names: &[String],
+        x: &str,
+        src: &Operand,
+        body: &Stmt,
+    ) -> Result<Stmt> {
+        self.env.well_formed(scope, t)?;
+        let t = self.env.normalize(scope, t)?;
+        let Ty::Exist(binders, bounds, content) = &t else {
+            return Err("a destructure needs a trait value".into());
+        };
+        if names.len() != binders.len() {
+            return Err("a destructure names one type for each binder".into());
+        }
+        let mut seen = BTreeSet::new();
+        if !names.iter().all(|n| seen.insert(n)) {
+            return Err("a destructure introduces each name once".into());
+        }
+        for n in names {
+            if scope.parameters.iter().any(|p| p.name == *n) {
+                return Err(format!(
+                    "{n} is already a type in scope; a destructure introduces new names"
+                ));
+            }
+        }
+        let opened = Substitution {
+            types: binders
+                .iter()
+                .zip(names)
+                .map(|(b, n)| (b.name.clone(), Ty::Param(n.clone())))
+                .collect(),
+            ..Default::default()
+        };
+        let parameters: Vec<_> = binders
+            .iter()
+            .zip(names)
+            .map(|(b, n)| TypeParameter {
+                name: n.clone(),
+                ..b.clone()
+            })
+            .collect();
+        let bounds: Vec<_> = bounds
+            .iter()
+            .map(|b| ExistBound {
+                name: b.name.clone(),
+                receiver: opened.ty(&b.receiver),
+                types: b.types.iter().map(|t| opened.ty(t)).collect(),
+            })
+            .collect();
+        let inner = scope.enter_exist(&parameters, &bounds);
+        let mut inner_rename = rename.clone();
+        let mut abstracts = Vec::with_capacity(parameters.len());
+        for p in &parameters {
+            let name = self.fresh();
+            inner_rename
+                .types
+                .insert(p.name.clone(), Ty::Param(name.clone()));
+            self.out.abstract_types.push(TypeParameter {
+                name: name.clone(),
+                ..p.clone()
+            });
+            abstracts.push(name);
+        }
+        let exist = self.ty(scope, rename, &t)?;
+        let content = self.ty(&inner, &inner_rename, &opened.ty(content))?;
+        let src = self.operand(scope, rename, src)?;
+        let body = self.statement(&inner, &inner_rename, body)?;
+        let mentions = |identity: &Ty| {
+            let mut vs = BTreeSet::new();
+            super::substitute::type_variables(identity, &mut vs);
+            abstracts.iter().any(|a| vs.contains(a))
+        };
+        let mut scoped = abstracts.clone();
+        for (identity, name) in self
+            .shapes
+            .iter()
+            .chain(&self.projections)
+            .chain(&self.exists)
+        {
+            if mentions(identity) {
+                scoped.push(name.clone());
+            }
+        }
+        Ok(Stmt::ExistOpened(
+            exist,
+            content,
+            scoped,
+            x.to_string(),
+            src,
+            Box::new(body),
+        ))
     }
     fn body(&mut self, parent: &Scope, m: &GenericFnDecl, original: &str) -> Result<()> {
         if m.definition.body.is_none() {
@@ -583,6 +736,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
         serial: 0,
         shapes: vec![],
         projections: vec![],
+        exists: vec![],
         ordinary: None,
         imported: BTreeSet::new(),
         instances: FxMap::default(),
@@ -614,6 +768,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
         serial: base.serial,
         shapes: base.shapes.clone(),
         projections: base.projections.clone(),
+        exists: base.exists.clone(),
         ordinary,
         imported: BTreeSet::new(),
         instances: FxMap::default(),

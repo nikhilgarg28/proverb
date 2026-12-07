@@ -1153,11 +1153,15 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       match ← checkStmt env heads x s a with
       | (some s1, a1) => checkStmt env heads y s1 a1
       | (none, a1) => pure (none, a1)
-  | .existOpen names x src body, s, a => do
+  | .existOpen declared names x src body, s, a => do
       -- gen.any.destructure, gen.any.destructure.fresh, gen.any.scope
+      let declared := declared.substIdx (scopedLogical s)
+      Generics.wellFormed env.prog env.genericScope declared
+      let declared ← Generics.normalize env.prog env.genericScope declared
       let (_, ty, s1) ← evalOp env s src
       let ty ← Generics.normalize env.prog env.genericScope ty
       let .exist bs bounds bodyTy := ty | err "a destructure needs a trait value"
+      if ty != declared then err "the destructured value does not have the declared trait value type"
       if names.length != bs.length then err "a destructure names one type for each binder"
       if !names.Nodup then err "a destructure introduces each name once"
       for n in names do
