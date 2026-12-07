@@ -1,0 +1,42 @@
+trait Shape {
+    fn sides() -> u32;
+}
+
+struct Tri {}
+struct Quad {}
+
+impl Shape for Tri {
+    fn sides() -> u32 { 3 }
+}
+impl Shape for Quad {
+    fn sides() -> u32 { 4 }
+}
+
+#[derive(LayoutIndependent(T))]
+struct Tag<T> { scale: u32 }
+
+type AnyShape = Any<|S: Shape| Tag<S>>;
+
+fn peek(d: &AnyShape) -> u32 {
+    let Any::<T>(s) = d;
+    s.scale * T::sides()
+}
+
+fn bump(d: &mut AnyShape) {
+    let Any::<T>(s) = d;
+    s.scale = s.scale + T::sides();
+}
+
+fn main() -> u32 {
+    let q: Tag<Quad> = Tag { scale: 5 };
+    let mut d = AnyShape(q);
+    bump(&mut d);
+    let a = peek(&d);
+    {
+        let Any::<V>(w) = &mut d;
+        w.scale = 1;
+    }
+    let Any::<U>(t) = &d;
+    let b = t.scale + U::sides();
+    a + b
+}

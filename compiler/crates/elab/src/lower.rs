@@ -506,6 +506,9 @@ struct Lw<'a> {
     /// Destructures of trait values emitted with an empty body: the rest
     /// of their block becomes the body when the block closes.
     pending_opens: Vec<String>,
+    /// Destructures under `&` or `&mut`: their local is a hold, released
+    /// where another local would end.
+    held_opens: FastSet<String>,
     proof_scopes: Vec<u32>,
     proof_loops: Vec<u32>,
     proof_root: Option<u32>,
@@ -870,6 +873,7 @@ pub(crate) fn function(
         captured_arguments: Default::default(),
         pending_call_proofs: None,
         pending_opens: Vec::new(),
+        held_opens: FastSet::default(),
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
     };
@@ -1260,6 +1264,19 @@ impl<'a> Lw<'a> {
                 )));
             }
         }
+        // a destructure under `&` or `&mut` releases its hold before the
+        // function returns
+        let held: Vec<String> = self
+            .scopes
+            .iter()
+            .rev()
+            .flat_map(|s| s.iter().rev())
+            .filter(|n| self.held_opens.contains(*n))
+            .cloned()
+            .collect();
+        for n in held {
+            self.emit(Stmt::Release(n));
+        }
         Ok(())
     }
 
@@ -1293,6 +1310,22 @@ impl<'a> Lw<'a> {
 
     /// Close a block: its locals leave scope, newest first.
     fn close(&mut self, ended: bool) -> Stmt {
+        // an exclusive destructure's content is whole again at its release
+        if !ended {
+            let reopened: Vec<String> = self
+                .scopes
+                .last()
+                .into_iter()
+                .flatten()
+                .filter(|x| self.held_opens.contains(*x))
+                .filter(|x| self.opened.get(*x).is_some_and(|moved| moved.is_empty()))
+                .cloned()
+                .collect();
+            for x in reopened {
+                self.opened.remove(&x);
+                self.emit(Stmt::Pack(x));
+            }
+        }
         let scope = self.scopes.pop().unwrap_or_default();
         let depth = self.scopes.len();
         self.aliases.retain(|a| a.depth <= depth);
@@ -1302,7 +1335,9 @@ impl<'a> Lw<'a> {
         let mut stmts = self.blocks.pop().unwrap_or_default();
         if !ended {
             for name in scope.into_iter().rev() {
-                if !self.ended_locals.remove(&name) {
+                if self.held_opens.remove(&name) {
+                    stmts.push(Stmt::Release(name));
+                } else if !self.ended_locals.remove(&name) {
                     stmts.push(Stmt::End(name));
                 }
             }
@@ -1314,7 +1349,9 @@ impl<'a> Lw<'a> {
     /// as its body, the last one first.
     fn fold_opens(&mut self, mut stmts: Vec<Stmt>) -> Vec<Stmt> {
         for at in (0..stmts.len()).rev() {
-            let Stmt::ExistOpen(_, _, x, _, body) = &stmts[at] else {
+            let (Stmt::ExistOpen(_, _, x, _, body) | Stmt::ExistOpenAt(_, _, x, _, _, body)) =
+                &stmts[at]
+            else {
                 continue;
             };
             let Some(k) = self.pending_opens.iter().position(|p| p == x) else {
@@ -1341,7 +1378,7 @@ impl<'a> Lw<'a> {
                     _ => inside.push(s),
                 }
             }
-            if let Stmt::ExistOpen(_, _, _, _, body) = &mut stmts[at] {
+            if let Stmt::ExistOpen(.., body) | Stmt::ExistOpenAt(.., body) = &mut stmts[at] {
                 **body = Stmt::Block(inside);
             }
             stmts.extend(after);
@@ -1365,7 +1402,11 @@ impl<'a> Lw<'a> {
             }) {
                 continue;
             }
-            self.emit(Stmt::End(n));
+            if self.held_opens.contains(&n) {
+                self.emit(Stmt::Release(n));
+            } else {
+                self.emit(Stmt::End(n));
+            }
         }
     }
 
@@ -4015,20 +4056,55 @@ impl<'a> Lw<'a> {
                     .ok_or_else(|| ny(pat.span(), "here", "this destructured type"))
             })
             .collect::<R<Vec<_>>>()?;
-        let ty = self.ty_of(init)?;
-        let ty = self.core_ty(ty, init.span())?;
-        let src = self.operand(init)?;
+        // the mode of the scrutinee: `&d`, `&mut d`, or a place reached
+        // through a parameter taken by `&` or `&mut`
+        let (subject, mode) = if init.kind() == K::RefExpr {
+            let inner = first_expr(init)
+                .ok_or_else(|| ny(init.span(), "here", "this borrowed trait value"))?;
+            let mode = if init.child(K::Mut).is_some() { Mode::Mut } else { Mode::Shr };
+            (inner, mode)
+        } else if self.is_place(init) {
+            let root = self.place(init)?.root().to_string();
+            let mode = if self.shared.contains(&root) {
+                Mode::Shr
+            } else if self.borrowed.contains(&root) {
+                Mode::Mut
+            } else {
+                Mode::Val
+            };
+            (init, mode)
+        } else {
+            (init, Mode::Val)
+        };
+        let ty = self.ty_of(subject)?;
+        let ty = self.core_ty(ty, subject.span())?;
         let tok = sub
             .child(K::Ident)
             .ok_or_else(|| ny(sub.span(), "here", "this pattern"))?;
-        let x = self.declare(tok.index(), tok.text(self.text));
-        self.emit(Stmt::ExistOpen(
-            ty,
-            names,
-            x.clone(),
-            src,
-            Box::new(Stmt::Block(Vec::new())),
-        ));
+        let open = if mode == Mode::Val {
+            let src = self.operand(init)?;
+            let x = self.declare(tok.index(), tok.text(self.text));
+            Stmt::ExistOpen(ty, names, x, src, Box::new(Stmt::Block(Vec::new())))
+        } else {
+            let place = self.borrowed_argument_place(subject, mode)?;
+            let x = self.declare(tok.index(), tok.text(self.text));
+            self.held_opens.insert(x.clone());
+            match mode {
+                Mode::Mut => self.borrowed.push(x.clone()),
+                _ => self.shared.push(x.clone()),
+            }
+            let core_mode = if mode == Mode::Mut {
+                proverb_core::Mode::Mut
+            } else {
+                proverb_core::Mode::Shr
+            };
+            Stmt::ExistOpenAt(ty, names, x, core_mode, place, Box::new(Stmt::Block(Vec::new())))
+        };
+        let (Stmt::ExistOpen(_, _, x, ..) | Stmt::ExistOpenAt(_, _, x, ..)) = &open else {
+            unreachable!()
+        };
+        let x = x.clone();
+        self.emit(open);
         self.pending_opens.push(x.clone());
         self.scopes
             .last_mut()

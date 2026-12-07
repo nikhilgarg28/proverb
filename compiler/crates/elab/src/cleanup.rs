@@ -107,6 +107,14 @@ fn tail_returns(s: &c::Stmt) -> c::Stmt {
             src.clone(),
             Box::new(tail_returns(b)),
         ),
+        c::Stmt::ExistOpenAt(t, names, x, m, p, b) => c::Stmt::ExistOpenAt(
+            t.clone(),
+            names.clone(),
+            x.clone(),
+            *m,
+            p.clone(),
+            Box::new(tail_returns(b)),
+        ),
         _ => s.clone(),
     }
 }
@@ -322,7 +330,8 @@ impl Cleanup<'_> {
             return vec![];
         }
         let (name, ty) = (slot.name.clone(), slot.ty.clone());
-        let Ok(class) = self.env.classes(&self.scope, &ty) else {
+        let class = self.env.classes(&self.scope, &ty);
+        let Ok(class) = class else {
             return vec![];
         };
         if (!class.discard
@@ -333,7 +342,9 @@ impl Cleanup<'_> {
                     ..
                 }
             ))
-            || (!include_plain && class.plain)
+            // a trait value is never plain to the checker (core.check):
+            // its content is dropped explicitly, as a type parameter's is
+            || (!include_plain && class.plain && !matches!(ty, c::Ty::Exist(..)))
         {
             return vec![];
         }
@@ -560,6 +571,13 @@ impl Cleanup<'_> {
                 let (b, reaches) = self.statement(b, ret);
                 (
                     c::Stmt::ExistOpen(t.clone(), names.clone(), x.clone(), src.clone(), Box::new(b)),
+                    reaches,
+                )
+            }
+            c::Stmt::ExistOpenAt(t, names, x, m, p, b) => {
+                let (b, reaches) = self.statement(b, ret);
+                (
+                    c::Stmt::ExistOpenAt(t.clone(), names.clone(), x.clone(), *m, p.clone(), Box::new(b)),
                     reaches,
                 )
             }

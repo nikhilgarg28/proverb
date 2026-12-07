@@ -1322,6 +1322,34 @@ fn run(
     for (f, body) in program.generics.functions.iter_mut().zip(bodies) {
         f.definition = body;
     }
+    // A trait value is not plain: an ordinary function that holds one drops
+    // it explicitly, as a generic function drops a value of a parameter type.
+    let mentions_exist = |f: &proverb_core::FnDecl| {
+        serde_json::to_string(f).is_ok_and(|json| json.contains("\"Exist\""))
+    };
+    let bodies: Vec<_> = program
+        .fns
+        .iter()
+        .map(|f| {
+            mentions_exist(f).then(|| {
+                cleanup::function(
+                    &program,
+                    &proverb_core::GenericFnDecl {
+                        parameters: vec![],
+                        bounds: vec![],
+                        equalities: vec![],
+                        definition: f.clone(),
+                        logical: false,
+                    },
+                )
+            })
+        })
+        .collect();
+    for (f, body) in program.fns.iter_mut().zip(bodies) {
+        if let Some(body) = body {
+            *f = body;
+        }
+    }
     let traits: Vec<_> = program
         .generics
         .traits

@@ -29,7 +29,11 @@ pub(super) fn boundary(
                 _ => None,
             },
             Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => arms.get(*index).map(|a| &a.body),
-            Stmt::Loop(_, body) | Stmt::ExistOpen(.., body) if *index == 0 => Some(&**body),
+            Stmt::Loop(_, body) | Stmt::ExistOpen(.., body) | Stmt::ExistOpenAt(.., body)
+                if *index == 0 =>
+            {
+                Some(&**body)
+            }
             _ => None,
         }
         .ok_or("a source proof boundary has no exact core statement")?;
@@ -333,6 +337,10 @@ impl Markers {
                         Stmt::ExistOpen(t, names, x, src, Box::new(Stmt::Block(vec![]))),
                         Box::new(self.statement(*body, parent)?),
                     ),
+                    Stmt::ExistOpenAt(t, names, x, m, p, body) => Code::Open(
+                        Stmt::ExistOpenAt(t, names, x, m, p, Box::new(Stmt::Block(vec![]))),
+                        Box::new(self.statement(*body, parent)?),
+                    ),
                     Stmt::Var(ref name, _) if self.owned.contains_key(name) => {
                         return Err("a private source marker escaped its block".into());
                     }
@@ -428,6 +436,14 @@ impl Markers {
                     Stmt::ExistOpen(t, names, x, src, body) => {
                         Stmt::ExistOpen(t, names, x, src, Box::new(child(self, 0, *body, path)?))
                     }
+                    Stmt::ExistOpenAt(t, names, x, m, p, body) => Stmt::ExistOpenAt(
+                        t,
+                        names,
+                        x,
+                        m,
+                        p,
+                        Box::new(child(self, 0, *body, path)?),
+                    ),
                     Stmt::Var(ref name, _) if self.owned.contains_key(name) => {
                         return Err("a private proof marker escaped its containing block".into());
                     }

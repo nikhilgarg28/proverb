@@ -61,12 +61,14 @@ fn each_witness_gets_one_variant_and_each_destructure_one_arm_per_witness() {
 
 /// From source: aliases, `Any(..)` and `Alias(..)` constructions, a generic
 /// constructor bounded by `Prebuilt`, destructures at a function's top
-/// level and in a nested block, and a destructured type hidden again.
+/// level and in a nested block, a destructured type hidden again, and
+/// destructures under `&` and `&mut`, of parameters and of `&d`.
 #[test]
 fn source_trait_values_build_and_run() {
     for (name, text, expected) in [
         ("static", include_str!("trait_values_static.prvb"), "returns 12"),
         ("source", include_str!("trait_values_source.prvb"), "returns 611"),
+        ("borrowed", include_str!("trait_values_borrowed.prvb"), "returns 41"),
     ] {
         let resolved = proverb_resolve::resolve(vec![proverb_resolve::PackageSource {
             name: name.into(),

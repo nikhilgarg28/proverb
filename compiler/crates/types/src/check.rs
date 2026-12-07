@@ -1681,7 +1681,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
         let ty = exp.as_ref().map_or(ty, |e| e.ty);
         if let Some(p) = pat {
-            self.pattern(p, ty, Mode::Val);
+            // gen.any.destructure: the mode of the scrutinee applies, and a
+            // local held by `&` or `&mut` is taken apart by that mode
+            let mode = match init {
+                Some(e) if p.kind() == K::TupleStructPat && e.kind() == K::PathExpr => {
+                    last_segment(e)
+                        .and_then(|t| match self.cx.reader.def(self.file, t.index()) {
+                            Some(Def::Local(l)) => self.locals.get(&l.decl).map(|l| l.mode),
+                            _ => None,
+                        })
+                        .unwrap_or(Mode::Val)
+                }
+                _ => Mode::Val,
+            };
+            self.pattern(p, ty, mode);
             if init.is_none()
                 && p.kind() == K::IdentPat
                 && let Some(name) = p.child(K::Ident)
@@ -2278,15 +2291,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return true;
         };
-        if mode != Mode::Val {
-            self.report(Diagnostic::new(
-                codes::WRONG_MODE,
-                "a trait value is taken apart by value here; through `&` or `&mut` is not implemented yet",
-                p.span(),
-                "taken apart through a borrow",
-            ));
-            return true;
-        }
         let binder_tys = self.tys.list(binders).to_vec();
         let written: Vec<Node<'r>> = p
             .child(K::GenericArgs)
