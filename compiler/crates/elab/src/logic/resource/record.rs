@@ -23,7 +23,7 @@ pub(super) struct LocalRecord {
     linear_logical: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Records {
     locals: BTreeMap<u32, Rc<LocalRecord>>,
     aliases: BTreeMap<u32, u32>,

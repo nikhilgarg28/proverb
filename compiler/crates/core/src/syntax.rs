@@ -445,6 +445,8 @@ pub enum Stmt {
     Step(String, Vec<LArg>, Vec<String>),
     StepInstance(CallTarget, Vec<LArg>, Vec<String>),
     TokenStep(Box<TokenStep>),
+    /// A terminal Boolean case split in a typed erased resource body.
+    LogicalIf(crate::proof_kernel::Term, Box<Stmt>, Box<Stmt>),
     Take(String, Place),
     Put(Place, String),
     Unpack(String),

@@ -610,6 +610,11 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 _ => empty(),
             },
+            c::Stmt::LogicalIf(..) => {
+                return Err(Error::new(
+                    "an erased logical condition has no runtime lowering",
+                ));
+            }
             c::Stmt::Skip
             | c::Stmt::Step(..)
             | c::Stmt::Take(..)

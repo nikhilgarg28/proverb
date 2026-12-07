@@ -794,6 +794,8 @@ inductive Stmt where
   | step (g : String) (largs : List LArg) (binds : List String)
   | stepInstance (target : CallTarget) (largs : List LArg) (binds : List String)
   | tokenStep (operation : TokenStep)
+  /-- A terminal Boolean case split in a typed erased resource body. -/
+  | logicalIf (condition : ProofKernel.Term) (yes no : Stmt)
   | take (k : String) (p : Place)
   | put (p : Place) (k : String)
   | unpack (x : String)

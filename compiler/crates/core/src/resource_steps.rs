@@ -110,6 +110,10 @@ fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()
                 callees(statement, dependencies)?;
             }
         }
+        Stmt::LogicalIf(_, yes, no) => {
+            callees(yes, dependencies)?;
+            callees(no, dependencies)?;
+        }
         _ => return Err(()),
     }
     Ok(())

@@ -235,6 +235,7 @@ pub enum IStmt {
     Destruct(Name),
     Pack(Name),
     Ite(IOperand, StmtId, StmtId),
+    LogicalIf(StmtId, StmtId),
     Case(ICaseInput, Run),
     Loop(Name, StmtId),
     Brk(Name),
@@ -680,6 +681,9 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Ite(o, t, e) => {
                 let o = self.operand(o);
                 IStmt::Ite(o, self.place_stmt(t), self.place_stmt(e))
+            }
+            Stmt::LogicalIf(_, yes, no) => {
+                IStmt::LogicalIf(self.place_stmt(yes), self.place_stmt(no))
             }
             Stmt::CaseE(o, arms) => {
                 IStmt::Case(ICaseInput::Value(self.operand(o)), self.case_arms(arms))

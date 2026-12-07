@@ -56,6 +56,7 @@ private def rvalQueries : RVal → List Query
 mutual
 private def stmtQueries : Stmt → List Query
   | .seq a b => stmtQueries a ++ stmtQueries b
+  | .logicalIf _ a b => stmtQueries a ++ stmtQueries b
   | .var _ t => typeQueries t
   | .assign _ r => rvalQueries r
   | .caseE o arms => operandQueries o ++ armQueries arms

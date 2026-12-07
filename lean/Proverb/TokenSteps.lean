@@ -482,6 +482,19 @@ mutual
       return {}
     | .tokenStep operation => do
       return {next := some (← step env p scope s operation)}
+    | .logicalIf condition yes no => do
+      let some env := env | throw "a logical resource condition needs the proof kernel"
+      let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
+      let boolTy := ProofKernel.Term.constant "Bool" []
+      prove env p (witnesses.domains ++ s.domains) condition boolTy
+      let under (tag : String) :=
+        let fact := [boolTy,condition,.constant tag []].foldl ProofKernel.Term.app (.constant "Eq" [1])
+        {s with domains := s.domains ++ [fact]}
+      let yes ← visit (some env) p scope contract (under "Bool.true") yes
+      let no ← visit (some env) p scope contract (under "Bool.false") no
+      unless yes.next.isNone && no.next.isNone && yes.transfers.isEmpty && no.transfers.isEmpty do
+        throw "a terminal logical resource condition must return on both branches"
+      return {}
     | .seq a b => do
       let first ← visit env p scope contract s a
       let some next := first.next | return first
@@ -525,7 +538,7 @@ end
 
 mutual
   private def containsStep : Stmt → Bool
-    | .tokenStep .. => true
+    | .tokenStep .. | .logicalIf .. => true
     | .seq first rest => containsStep first || containsStep rest
     | .loop _ body => containsStep body
     | .caseE _ arms | .casePlace _ _ arms => armsContainStep arms
