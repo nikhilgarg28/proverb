@@ -3212,6 +3212,35 @@ fn sparse_unit_arguments_use_the_selected_declaration_labels() {
 }
 
 #[test]
+fn unit_arguments_and_typed_requirements_are_checked_together() {
+    let source = r#"
+        fn amount(flag: bool) -> (value: u32)
+            needs(mark: &(), write: &mut (), @(snap!(flag) === true))
+            gives(@(model!(value) === 42), @(snap!(final!(write)) === snap!(mark)))
+        {
+            write = mark;
+            42
+        }
+        fn main() -> (answer: u32) gives(@(model!(answer) === 42)) { amount(true) }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let amount = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "amount")
+        .unwrap();
+    let contract = amount.typed_postcondition.as_ref().unwrap();
+    assert!(contract.requirement.is_some());
+    assert_eq!(amount.params.len(), 3);
+
+    let (_, diagnostics) = elaborate(&source.replace("amount(true)", "amount(false)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
     let source = include_str!("shared-permission-tuples.prvb");
     let (core, diagnostics) = elaborate(source);

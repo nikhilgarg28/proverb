@@ -112,6 +112,34 @@ private def sharedRequirement (argument : Nat) (certified := true) : Program :=
       .release "view", .ret (.copy (.loc "r")) []])}
   {fns := [f,main]}
 
+private def unitCall (argument : Nat) (samePlace := false) : Program := Id.run do
+  let u : T := .constant "PUnit" [1]
+  let entry (term : T) : T := .lam n (.lam u (.lam u term))
+  let read : FnDecl := {
+    name := "read",
+    params := [⟨"x", .val, .int 32⟩, ⟨"shared", .shr, .unit⟩, ⟨"exclusive", .mut, .unit⟩],
+    ret := .int 32, body := some (blk [
+      .drop (.loc "exclusive"), .assign (.loc "exclusive") (.use (.copy (.loc "shared"))),
+      .ret (.copy (.loc "x")) []]),
+    typedPostcondition := some {
+      requirement := some (entry (eq7 (.bound 2))),
+      condition := entry (.lam u (.lam n (eq7 (.bound 0)))),
+      proof := entry (.lam (eq7 (.bound 2)) (.bound 0))}}
+  let first := [n,seven].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+  let rest : T := .lam u (.lam n (.lam (eq7 (.bound 0)) (.bound 0)))
+  let remaining : T := .pi u (.pi n (.pi (eq7 (.bound 0)) (eq7 (.bound 1))))
+  let certificate := [eq7 (.nat (toString argument)),remaining,first,rest].foldl ProofKernel.Term.app
+    (.constant "And.intro" [])
+  let input := if samePlace then "s" else "m"
+  let client : FnDecl := {
+    name := "main", ret := .int 32,
+    body := some (blk [
+      Litmus.letv "s" .unit (.use .unit), Litmus.letv "m" .unit (.use .unit),
+      Litmus.letv "r" (.int 32) (Litmus.call "read" [.val (.nat argument),.shr (.loc "s"),.mut (.loc input)]),
+      .end_ "m", .end_ "s", .ret (.copy (.loc "r")) []]),
+    typedPostcondition := some {condition := .lam n (eq7 (.bound 0)), proof := certificate}}
+  return {fns := [read,client]}
+
 def tests : List Litmus.Test := Id.run do
   let checked := {reader with typedPostcondition := reader.typedPostcondition.map fun p => {p with requirement := some pre}}
   let altered := {checked with body := some (.seq (.assign (.loc "x") (.use (.nat 8))) (.ret (.copy (.loc "x")) []))}
@@ -121,6 +149,12 @@ def tests : List Litmus.Test := Id.run do
   let badInterface := reader.typedPostcondition.map fun p => {p with requirement := some n}
   let badMember := {reader with body := none,typedPostcondition := badInterface}
   return [
+    {name := "unit borrow coexists with typed requirement", rule := "core.check.call", accept := true,
+      prog := unitCall 7, run := some (.returned "7")},
+    {name := "unit borrow cannot discharge typed requirement", rule := "core.check.call", accept := false,
+      prog := unitCall 8},
+    {name := "typed requirement cannot justify overlapping unit borrows", rule := "core.check.call", accept := false,
+      prog := unitCall 7 true},
     {name := "a shared accessor checks its requirement and supplies its guarantee",rule := "core.check.call",accept := true,
       prog := sharedRequirement 7,run := some (.returned "7")},
     {name := "a shared accessor rejects a requirement at a different argument",rule := "core.check.call",accept := false,
