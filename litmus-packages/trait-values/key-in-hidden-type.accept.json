@@ -1,12 +1,12 @@
 {
-  "question": "May a value whose type mentions a `using` key be packed and used inside that key's block?",
+  "question": "May a value whose type mentions a `using` key be packed when the trait value type mentions that key through its bound?",
   "spec": [
     "gen.dyn.pack.keys"
   ],
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::lifetime::{Lifetime, Ref};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Keep<k: Lifetime> { r: Ref<k, Set<u32>>, n: u32 }\nimpl<k: Lifetime> Show for Keep<k> { fn show(&self) -> u32 { self.n } }\n\nfn ok(set: &Set<u32>) -> u32 {\n    using r = set.lend();\n    let d: dyn<S: Show> Box<S> = pack!(Box::new(Keep { r, n: 7 }));\n    d.show()\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\n\nfn ok(x: &u32) {\n    using (k, r) = x.lend();\n    let d: dyn<S: Handler<Needs = Alive(k)>> Box<S> = pack!(Box::new(Peek { r }));\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
