@@ -1690,8 +1690,32 @@ impl<'w> R<'w> {
                     .collect();
                 let old = self.type_namespace;
                 self.type_namespace = p.kind() == Kind::StructPat;
-                self.path(&names, absolute_path(p));
+                let def = self.path(&names, absolute_path(p));
                 self.type_namespace = old;
+                // gen.any.destructure: `Any::<T>(b)` and `Alias::<T>(b)`
+                // introduce `T` for the rest of the block
+                let destructure = match def {
+                    Def::Builtin(i) => BUILTIN[i as usize].0 == "Any",
+                    Def::Item(id) => self.w.item(id).kind == ItemKind::Type,
+                    _ => false,
+                };
+                for args in p.children().filter(|c| c.kind() == Kind::GenericArgs) {
+                    for arg in args.children().filter(|c| !c.is_token()) {
+                        let name = (arg.kind() == Kind::PathType)
+                            .then(|| arg.children().filter(|s| s.kind() == Kind::PathSeg).collect::<Vec<_>>())
+                            .filter(|segs| segs.len() == 1 && segs[0].child(Kind::GenericArgs).is_none())
+                            .and_then(|segs| segs[0].child(Kind::Ident));
+                        match name {
+                            Some(name) if destructure => {
+                                let old = self.type_namespace;
+                                self.type_namespace = true;
+                                self.bind_group(group, name, LocalKind::Generic);
+                                self.type_namespace = old;
+                            }
+                            _ => self.walk(arg),
+                        }
+                    }
+                }
                 for c in p.children() {
                     if is_pattern(c.kind()) {
                         self.pattern(c, group);
@@ -2735,6 +2759,27 @@ impl<'w> R<'w> {
                 for c in n.children() {
                     if is_pattern(c.kind()) {
                         self.pattern(c, scope);
+                    } else {
+                        self.walk(c);
+                    }
+                }
+                self.leave(scope);
+            }
+            Kind::ExistType => {
+                // gen.any.type: the binders are type names for the bounds
+                // and the body only
+                let scope = self.locals.len();
+                for b in n.children().filter(|c| c.kind() == Kind::ExistBinder) {
+                    if let Some(name) = b.child(Kind::Ident) {
+                        let old = self.type_namespace;
+                        self.type_namespace = true;
+                        self.bind_group(scope, name, LocalKind::Generic);
+                        self.type_namespace = old;
+                    }
+                }
+                for c in n.children() {
+                    if c.kind() == Kind::ExistBinder {
+                        self.children(c);
                     } else {
                         self.walk(c);
                     }

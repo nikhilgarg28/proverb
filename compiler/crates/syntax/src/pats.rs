@@ -96,6 +96,11 @@ impl P<'_> {
                 } else {
                     while self.at(ColonColon) {
                         self.bump();
+                        // `Any::<T>(b)`: the names a destructure introduces
+                        if self.at(Lt) {
+                            self.pattern_type_args();
+                            continue;
+                        }
                         if !self.expect(Ident, "a name") {
                             break;
                         }
@@ -141,5 +146,26 @@ impl P<'_> {
             }
         };
         self.close(m, kind)
+    }
+}
+
+impl P<'_> {
+    /// `<T, _>` after a pattern path: types, or `_` for a name left unsaid.
+    fn pattern_type_args(&mut self) {
+        self.list(
+            Gt,
+            GenericArgs,
+            "the type arguments",
+            |p| p.at_type_start() || p.at(Underscore),
+            |p| {
+                if p.at(Underscore) {
+                    let m = p.open();
+                    p.bump();
+                    p.close(m, WildPat);
+                } else {
+                    p.ty();
+                }
+            },
+        );
     }
 }

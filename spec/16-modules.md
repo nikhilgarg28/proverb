@@ -274,7 +274,7 @@ the inventory remains checked against the existing compiler, not the proposal.
 | `String` | `std::text` |
 | `Box` | `std::boxed` |
 | `Ptr`, `size_of`, `align_of` | `std::mem` |
-| `Copy`, `Discard`, `Drop`, `Logical` | `std::class` |
+| `Copy`, `Discard`, `Drop`, `Logical`, `Any`, `Prebuilt`, `LayoutIndependent` | `std::class` |
 | `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
 | `Clone` | `std::clone` |
 | `Hash` | `std::hash` |
@@ -413,7 +413,8 @@ r[mod.std.builtin]
 Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
-`Discard` and `Logical`, in `std::class`; and `Nat`,
+`Discard`, `Logical`, `Any`, `Prebuilt` and `LayoutIndependent`, in
+`std::class` ([gen.any.type](23-trait-values.md)); and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one

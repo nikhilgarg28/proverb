@@ -426,6 +426,23 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         }
         Kind::Param(p) => format!("param {p}"),
         Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
+        Kind::Exist(body, l) => format!("Any<|{}| {}>", list(l).join(", "), ty_text(v, w, body)),
+        Kind::ExistBinder(l, discard) => {
+            let mut parts = list(l);
+            if !discard {
+                parts.push("?Discard".into());
+            }
+            parts.join(" + ")
+        }
+        Kind::BoundSpec(id, l) => {
+            let parts = list(l);
+            if parts.len() <= 1 {
+                item_key(w, id)
+            } else {
+                format!("{}<{}>", item_key(w, id), parts[1..].join(", "))
+            }
+        }
+        Kind::Bound(depth, index) => format!("bound {depth}.{index}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
         Kind::Unknown => "unknown".to_string(),

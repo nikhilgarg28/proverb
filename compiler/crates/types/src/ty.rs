@@ -182,6 +182,17 @@ pub enum Kind {
     ScopedIndex(u32, ItemId),
     /// `!`
     Never,
+    /// A trait value type `Any<|S: B| Body>` (gen.any.type): its body and its
+    /// binders, each an `ExistBinder`. In the body a binder is `Bound`.
+    Exist(Ty, List),
+    /// A binder of a trait value type: its bounds, each a `BoundSpec`, and
+    /// whether it is `Discard` (no `?Discard` in its bound).
+    ExistBinder(List, bool),
+    /// One bound of a binder: the trait, and [receiver, trait arguments].
+    BoundSpec(ItemId, List),
+    /// The binder at this index of the trait value type this many levels
+    /// out from the outermost one written (a de Bruijn level).
+    Bound(u32, u32),
     /// an inference variable of the body being checked
     Var(u32),
     /// A type this stage does not know: a standard type with no
@@ -444,6 +455,9 @@ pub(crate) fn import_type(
         Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
         Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
+        Kind::Exist(body, l) => Kind::Exist(import_type(into, from, body, memo), list(into, from, l, memo)),
+        Kind::ExistBinder(l, d) => Kind::ExistBinder(list(into, from, l, memo), d),
+        Kind::BoundSpec(id, l) => Kind::BoundSpec(id, list(into, from, l, memo)),
         k => k,
     };
     let moved = into.mk(kind);
@@ -507,6 +521,19 @@ pub trait Store {
             Kind::Associated(id, m, l) => {
                 let l = each(self, l);
                 self.mk(Kind::Associated(id, m, l))
+            }
+            Kind::Exist(body, l) => {
+                let body = self.subst(body, args);
+                let l = each(self, l);
+                self.mk(Kind::Exist(body, l))
+            }
+            Kind::ExistBinder(l, d) => {
+                let l = each(self, l);
+                self.mk(Kind::ExistBinder(l, d))
+            }
+            Kind::BoundSpec(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::BoundSpec(id, l))
             }
             _ => ty,
         }

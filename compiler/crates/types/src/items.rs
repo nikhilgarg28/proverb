@@ -366,6 +366,9 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub aliases: &'a FastMap<ItemId, (FileId, u32)>,
     /// aliases being expanded, against a cycle
     pub expanding: Vec<ItemId>,
+    /// The binders of the trait value types being lowered, outermost first:
+    /// the tokens that declare them (gen.any.type).
+    pub exist_binders: Vec<Vec<u32>>,
 }
 
 impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
@@ -860,6 +863,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 };
                 self.mk(k)
             }
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Any" => self.exist_type(n, last),
             Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Ptr" => {
                 let s = Std::Ptr;
                 let mut args = self.args(n);
@@ -936,6 +940,27 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     }
                 }
             }
+            Some(Def::Local(local))
+                if local.kind == LocalKind::Generic
+                    && let Some((level, index)) = self
+                        .exist_binders
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find_map(|(level, frame)| {
+                            frame
+                                .iter()
+                                .position(|d| *d == local.decl)
+                                .map(|index| (level, index))
+                        }) =>
+            {
+                if last_args(n).is_some() {
+                    self.args(n);
+                }
+                // a de Bruijn index: 0 is the innermost trait value type
+                let depth = self.exist_binders.len() - 1 - level;
+                self.mk(Kind::Bound(depth as u32, index as u32))
+            }
             Some(Def::Local(local)) if local.kind == LocalKind::Generic => {
                 match self.generics.iter().position(|g| g.decl == local.decl) {
                     Some(i) if self.generics[i].kind == GenericKind::Type => {
@@ -955,6 +980,107 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.unknown()
             }
         }
+    }
+
+    /// `Any<|S: B, ..| Body>` (gen.any.type).
+    fn exist_type(&mut self, n: Node<'r>, last: Node<'r>) -> Ty {
+        let args: Vec<Node<'r>> = last_args(n)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|c| !c.is_token())
+            .collect();
+        let [exist] = args.as_slice() else {
+            return self.error(Diagnostic::new(
+                codes::WRONG_COUNT,
+                "`Any` takes one argument, its binders and body: `Any<|S: Bound| Body>`",
+                last_args(n).map_or(last.span(), |a| a.span()),
+                "not one binder list and body",
+            ));
+        };
+        if exist.kind() != K::ExistType {
+            self.ty(*exist);
+            return self.error(Diagnostic::new(
+                codes::MISMATCH,
+                "the argument of `Any` is a binder list and a body: `Any<|S: Bound| Body>`",
+                exist.span(),
+                "no binder list",
+            ));
+        }
+        let binders: Vec<Node<'r>> = exist
+            .children()
+            .filter(|c| c.kind() == K::ExistBinder)
+            .collect();
+        let decls: Vec<u32> = binders
+            .iter()
+            .filter_map(|b| b.child(K::Ident).map(|t| t.index()))
+            .collect();
+        self.exist_binders.push(decls);
+        let mut specs = Vec::new();
+        for (index, b) in binders.iter().enumerate() {
+            let receiver = self.mk(Kind::Bound(0, index as u32));
+            let mut discard = true;
+            let mut bounds = Vec::new();
+            for bound in b
+                .child(K::Bounds)
+                .into_iter()
+                .flat_map(|bs| bs.children())
+                .filter(|c| c.kind() == K::Bound)
+            {
+                let Some(path) = bound.child(K::PathType) else {
+                    continue;
+                };
+                let def = last_segment(path).and_then(|t| self.reader.def(self.file, t.index()));
+                if bound.child(K::Question).is_some() {
+                    if matches!(def, Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Discard") {
+                        discard = false;
+                    }
+                    continue;
+                }
+                match def {
+                    Some(Def::Item(interface))
+                        if self.reader.resolved.world.item(interface).kind
+                            == ItemKind::Interface =>
+                    {
+                        let mut parts = vec![receiver];
+                        parts.extend(self.args(path));
+                        let l = self.interner.mk_list(&parts);
+                        bounds.push(self.mk(Kind::BoundSpec(interface, l)));
+                    }
+                    // classes written as bounds: `Discard`, `Copy`
+                    Some(Def::Builtin(_)) => {}
+                    _ => {
+                        self.ty(path);
+                    }
+                }
+            }
+            // gen.any.type: equal when the bounds are equal in any order
+            bounds.sort();
+            bounds.dedup();
+            let l = self.interner.mk_list(&bounds);
+            specs.push(self.mk(Kind::ExistBinder(l, discard)));
+        }
+        let body = exist
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != K::ExistBinder)
+            .last()
+            .map(|b| self.ty(b));
+        self.exist_binders.pop();
+        let Some(body) = body else {
+            return self.unknown();
+        };
+        for (index, b) in binders.iter().enumerate() {
+            if !mentions_bound(self.interner, body, 0, index as u32) {
+                let name = b.child(K::Ident).map_or(b.span(), |t| t.span());
+                return self.error(Diagnostic::new(
+                    codes::MISMATCH,
+                    "a binder of a trait value type must occur in its body (gen.any.type)",
+                    name,
+                    "not in the body",
+                ));
+            }
+        }
+        let l = self.interner.mk_list(&specs);
+        self.mk(Kind::Exist(body, l))
     }
 
     /// `type Name<..> = T;`, expanded where it is used.
@@ -994,6 +1120,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             expanding: std::mem::take(&mut self.expanding),
             trait_context: None,
             short_queries: vec![],
+            exist_binders: Vec::new(),
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
@@ -1333,6 +1460,7 @@ pub(crate) fn collect_with_cache(
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
             expanding: Vec::new(),
+            exist_binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
         };
@@ -1422,6 +1550,7 @@ fn collect_file(
             diags: &mut sigs.diags,
             aliases,
             expanding: Vec::new(),
+            exist_binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
         };
@@ -1579,6 +1708,7 @@ fn collect_file(
             diags: &mut sigs.diags,
             aliases,
             expanding: vec![],
+            exist_binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
         };
@@ -1632,6 +1762,7 @@ fn collect_file(
             diags: &mut sigs.diags,
             aliases,
             expanding: Vec::new(),
+            exist_binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
         };
@@ -1865,6 +1996,7 @@ fn implementation(
         diags: &mut sigs.diags,
         aliases,
         expanding: Vec::new(),
+        exist_binders: Vec::new(),
         trait_context: None,
         short_queries: vec![],
     };
@@ -2050,6 +2182,7 @@ fn function(
         diags: &mut sigs.diags,
         aliases,
         expanding: Vec::new(),
+        exist_binders: Vec::new(),
         trait_context,
         short_queries: vec![],
     };
@@ -2180,4 +2313,74 @@ fn function(
         bounds,
     });
     id
+}
+
+/// Whether the binder `index` of the trait value type `depth` levels out
+/// occurs in a type outside a projection.
+pub(crate) fn mentions_bound(store: &impl Store, t: Ty, depth: u32, index: u32) -> bool {
+    match store.kind(t) {
+        Kind::Bound(d, i) => d == depth && i == index,
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+            (0..store.len(l)).any(|k| mentions_bound(store, store.at(l, k), depth, index))
+        }
+        Kind::Array(e, _) | Kind::Slice(e) => mentions_bound(store, e, depth, index),
+        Kind::Exist(body, _) => mentions_bound(store, body, depth + 1, index),
+        _ => false,
+    }
+}
+
+/// The body of a trait value type with its own binders (index 0) replaced
+/// by `witnesses`, and the binders of enclosing ones moved one level in.
+pub(crate) fn open_exist(store: &mut impl Store, t: Ty, witnesses: &[Ty], depth: u32) -> Ty {
+    match store.kind(t) {
+        Kind::Bound(d, i) if d == depth => witnesses.get(i as usize).copied().unwrap_or(t),
+        Kind::Bound(d, i) if d > depth => store.mk(Kind::Bound(d - 1, i)),
+        Kind::Tuple(l) => {
+            let l = open_list(store, l, witnesses, depth);
+            store.mk(Kind::Tuple(l))
+        }
+        Kind::Adt(id, l) => {
+            let l = open_list(store, l, witnesses, depth);
+            store.mk(Kind::Adt(id, l))
+        }
+        Kind::Std(s, l) => {
+            let l = open_list(store, l, witnesses, depth);
+            store.mk(Kind::Std(s, l))
+        }
+        Kind::Associated(id, m, l) => {
+            let l = open_list(store, l, witnesses, depth);
+            store.mk(Kind::Associated(id, m, l))
+        }
+        Kind::Array(e, n) => {
+            let e = open_exist(store, e, witnesses, depth);
+            store.mk(Kind::Array(e, n))
+        }
+        Kind::Slice(e) => {
+            let e = open_exist(store, e, witnesses, depth);
+            store.mk(Kind::Slice(e))
+        }
+        Kind::Exist(body, l) => {
+            let body = open_exist(store, body, witnesses, depth + 1);
+            let l = open_list(store, l, witnesses, depth + 1);
+            store.mk(Kind::Exist(body, l))
+        }
+        Kind::ExistBinder(l, d) => {
+            let l = open_list(store, l, witnesses, depth);
+            store.mk(Kind::ExistBinder(l, d))
+        }
+        Kind::BoundSpec(id, l) => {
+            let l = open_list(store, l, witnesses, depth);
+            store.mk(Kind::BoundSpec(id, l))
+        }
+        _ => t,
+    }
+}
+
+fn open_list(store: &mut impl Store, l: crate::List, witnesses: &[Ty], depth: u32) -> crate::List {
+    let parts: Vec<Ty> = (0..store.len(l)).map(|k| store.at(l, k)).collect();
+    let parts: Vec<Ty> = parts
+        .into_iter()
+        .map(|t| open_exist(store, t, witnesses, depth))
+        .collect();
+    store.mk_list(&parts)
 }

@@ -488,3 +488,11 @@ fn trait_value_types_parse_apart_from_closure_types() {
     assert_eq!(count(root, Kind::ExistBinder), 3);
     assert_eq!(count(root, Kind::ClosureType), 3);
 }
+
+/// gen.any.destructure: `Any::<T>(b)` and `Alias::<T, _>(b)` are patterns.
+#[test]
+fn destructuring_patterns_name_their_types() {
+    let text = "fn f(d: AnyShow) { let Any::<T>(b) = d; let AnyPair::<A, _>(p) = e; }\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+}

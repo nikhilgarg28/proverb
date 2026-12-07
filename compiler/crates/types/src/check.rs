@@ -238,7 +238,8 @@ struct Fcx<'c, 'r> {
     cx: &'c Cx<'r>,
     file: FileId,
     text: &'r str,
-    f: &'r FnSig,
+    /// The signature, extended by the types a destructure introduces.
+    f: std::borrow::Cow<'r, FnSig>,
     tys: Types<'r>,
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
@@ -274,6 +275,14 @@ struct Common {
     unknown: Ty,
     error: Ty,
     never: Ty,
+}
+
+/// The name a trait value type's binder is shown with.
+fn binder_name(index: usize) -> String {
+    const NAMES: [&str; 4] = ["S", "T", "U", "V"];
+    NAMES
+        .get(index)
+        .map_or_else(|| format!("S{index}"), |n| (*n).to_string())
 }
 
 fn is_expr(k: K) -> bool {
@@ -379,7 +388,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         cx,
         file: f.file,
         text: cx.reader.text(f.file),
-        f,
+        f: std::borrow::Cow::Borrowed(f),
         tys: Types::new(&sigs.interner),
         vars: Vec::new(),
         locals: FastMap::default(),
@@ -502,6 +511,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let l = each(self, l);
                 self.mk(Kind::Associated(id, m, l))
             }
+            Kind::Exist(body, l) => {
+                let body = self.zonk(body);
+                let l = each(self, l);
+                self.mk(Kind::Exist(body, l))
+            }
+            Kind::ExistBinder(l, d) => {
+                let l = each(self, l);
+                self.mk(Kind::ExistBinder(l, d))
+            }
+            Kind::BoundSpec(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::BoundSpec(id, l))
+            }
             _ => t,
         }
     }
@@ -510,8 +532,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let t = self.shallow(t);
         match self.tys.kind(t) {
             Kind::Var(w) => w == v,
-            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
-                self.tys.list(l).iter().any(|t| self.occurs(v, *t))
+            Kind::Tuple(l)
+            | Kind::Adt(_, l)
+            | Kind::Std(_, l)
+            | Kind::Associated(_, _, l)
+            | Kind::ExistBinder(l, _)
+            | Kind::BoundSpec(_, l) => self.tys.list(l).iter().any(|t| self.occurs(v, *t)),
+            Kind::Exist(body, l) => {
+                self.occurs(v, body) || self.tys.list(l).iter().any(|t| self.occurs(v, *t))
             }
             Kind::Array(e, _) | Kind::Slice(e) => self.occurs(v, e),
             _ => false,
@@ -546,7 +574,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(result) = self.normalizations.get(&t) {
             return *result;
         }
-        match crate::queries::normalize(&self.cx.reader, self.cx.sigs, &mut self.tys, self.f, t) {
+        match crate::queries::normalize(&self.cx.reader, self.cx.sigs, &mut self.tys, &self.f, t) {
             Ok(result) => {
                 self.normalizations.insert(t, result);
                 result
@@ -617,6 +645,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // argument by unifying two associated results backwards.
                 self.zonk(a) == self.zonk(b)
             }
+            (Kind::Exist(x, l), Kind::Exist(y, m)) => self.unify(x, y) && self.unify_lists(l, m),
+            (Kind::ExistBinder(l, d), Kind::ExistBinder(m, e)) if d == e => self.unify_lists(l, m),
+            (Kind::BoundSpec(i, l), Kind::BoundSpec(j, m)) if i == j => self.unify_lists(l, m),
             _ => false,
         }
     }
@@ -695,6 +726,50 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(i as usize)
                 .map_or_else(|| "_".to_string(), |g| g.name.clone()),
             Kind::ScopedIndex(..) => "the scope's lifetime".into(),
+            Kind::Exist(body, l) => {
+                let binders: Vec<String> = self
+                    .tys
+                    .list(l)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| {
+                        let name = binder_name(i);
+                        match self.tys.kind(*b) {
+                            Kind::ExistBinder(bounds, discard) => {
+                                let mut parts: Vec<String> =
+                                    self.tys.list(bounds).iter().map(|b| self.show_zonked(*b)).collect();
+                                if !discard {
+                                    parts.push("?Discard".into());
+                                }
+                                if parts.is_empty() {
+                                    name
+                                } else {
+                                    format!("{name}: {}", parts.join(" + "))
+                                }
+                            }
+                            _ => name,
+                        }
+                    })
+                    .collect();
+                format!("Any<|{}| {}>", binders.join(", "), self.show_zonked(body))
+            }
+            Kind::BoundSpec(id, l) => {
+                let name = self.cx.reader.resolved.world.item(id).name.clone();
+                let parts = list(self, l);
+                if parts.len() <= 1 {
+                    name
+                } else {
+                    format!("{name}<{}>", parts[1..].join(", "))
+                }
+            }
+            Kind::ExistBinder(..) => "_".into(),
+            Kind::Bound(level, index) => {
+                if level == 0 {
+                    binder_name(index as usize)
+                } else {
+                    format!("{}{level}", binder_name(index as usize))
+                }
+            }
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -860,7 +935,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     // ---- the signature ---------------------------------------------------
 
     fn params(&mut self, decl: Node<'r>) {
-        let f = self.f;
+        let f = self.f.clone();
         if let Some((mode, tok)) = f.receiver {
             let self_ty = f
                 .written_receiver
@@ -1060,7 +1135,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
-                self.f,
+                &self.f,
                 callee,
                 arguments,
                 &required,
@@ -1588,6 +1663,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             diags: &mut self.diags,
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
+            exist_binders: Vec::new(),
             short_queries: vec![],
         }
     }
@@ -2062,7 +2138,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::AbortExpr => self.never(),
             K::ReturnExpr => {
-                let f = self.f;
+                let f = self.f.clone();
                 let exp = Exp {
                     ty: f.ret,
                     why: f.ret_span.map(|span| Why {
@@ -2773,7 +2849,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
-                self.f,
+                &self.f,
                 &TraitApplication {
                     interface,
                     receiver,
@@ -3538,7 +3614,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             &self.cx.reader,
             self.cx.sigs,
             &mut self.tys,
-            self.f,
+            &self.f,
             receiver,
         )
         .ok()?
@@ -4063,7 +4139,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     &self.cx.reader,
                     sigs,
                     &mut self.tys,
-                    self.f,
+                    &self.f,
                     implementation,
                     actual,
                 ) else {
@@ -4104,7 +4180,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         &self.cx.reader,
                         sigs,
                         &self.tys,
-                        self.f,
+                        &self.f,
                         (implementation.file, &implementation.generics),
                         &arguments,
                         &required,
@@ -4181,7 +4257,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .any(|n| world.is_std_item(b.interface, "cmp", n))
                 })
             }
-            Kind::ScopedIndex(..) => false,
+            Kind::ScopedIndex(..)
+            | Kind::Exist(..)
+            | Kind::ExistBinder(..)
+            | Kind::BoundSpec(..)
+            | Kind::Bound(..) => false,
             Kind::Tuple(l) => (0..self.tys.list(l).len())
                 .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
             Kind::Adt(id, args) => self
@@ -4210,7 +4290,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
-                self.f,
+                &self.f,
                 f,
                 &[receiver],
                 &[application],

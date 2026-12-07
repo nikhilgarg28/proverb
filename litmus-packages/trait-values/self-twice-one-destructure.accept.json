@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn reflexive(d: &Any<|S: Same| Box<S>>) -> bool {\n    let Any(b) = d;\n    b.same(&*b)\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }
