@@ -114,7 +114,9 @@ pub(super) fn lower(
     let mut records = record::Records::new();
     if let Some(entry) = entry {
         for p in &entry.record_parameters {
-            parameter_storage.extend(p.layout.store(p.binding, cx.parameters.len()));
+            if p.layout.mode == Mode::Val {
+                parameter_storage.extend(p.layout.store(p.binding, cx.parameters.len()));
+            }
             records.insert(p.binding, p.layout.clone());
         }
     }
@@ -351,12 +353,7 @@ impl Body<'_, '_> {
                             tokens,
                             ..record::Transfer::default()
                         };
-                        local.extract(
-                            binding,
-                            value.index(),
-                            self.cx.parameters.len(),
-                            &mut transfer,
-                        );
+                        local.extract(binding, value, self.cx.parameters.len(), &mut transfer)?;
                         transfer
                             .steps
                             .push(Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(
@@ -417,6 +414,7 @@ impl Body<'_, '_> {
                                 .get(&source)
                                 .cloned()
                                 .ok_or_else(|| self.lost_position())?;
+                            record.require_owned(self.tree.node(site.source))?;
                             self.records.insert(destination, record);
                             *stmt = record::relocate(source, destination);
                             return Ok(());
@@ -443,6 +441,7 @@ impl Body<'_, '_> {
                         };
                         self.cx.resource_snapshots.push((snapshot.source, position));
                     }
+                    let mut loans = record::Loans::default();
                     let action = statement(
                         self.cx,
                         self.calls,
@@ -452,7 +451,11 @@ impl Body<'_, '_> {
                             requested: &self.bridges.inputs,
                             captures: &self.captures,
                         }),
-                        site.runtime.as_ref().map(|site| (site, &mut self.records)),
+                        Some(RuntimeStatement {
+                            kind: site.runtime.as_ref(),
+                            records: &mut self.records,
+                            loans: &mut loans,
+                        }),
                     );
                     self.cx.resource_snapshots.clear();
                     let mut action = action?;
@@ -501,10 +504,10 @@ impl Body<'_, '_> {
                         self.cx.resource_proof_sources.insert(name, *binding);
                         **step = operation;
                     }
-                    *stmt = if steps.is_empty() {
+                    *stmt = if steps.is_empty() && loans.is_empty() {
                         action
                     } else {
-                        steps.push(action);
+                        loans.append(&mut steps, action);
                         Stmt::Block(steps)
                     };
                 }

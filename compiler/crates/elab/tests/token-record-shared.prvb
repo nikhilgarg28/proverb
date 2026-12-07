@@ -1,0 +1,40 @@
+use std::perm::{Loc, Token};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Resource> {
+    location: Loc<R>,
+    owned: Token<R>(location, R::empty()),
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Resource>(value: u32) -> Wrapped<R> {
+    let (location, owned) = Token<R>::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { location, owned, value };
+    wrapped
+}
+
+fn unpack<R: ?Discard + Resource>(record: Wrapped<R>) -> u32 {
+    let Wrapped { location, owned, value } = record;
+    let token: Token<R>(location, R::empty()) = owned;
+    let valid = Token<R>::validate(&token);
+    value
+}
+
+fn inspect<R: ?Discard + Resource>(record: &Wrapped<R>) -> u32 {
+    let good = Token<R>::validate(&record.owned);
+    record.value
+}
+
+fn inspect_twice<R: ?Discard + Resource>(left: &Wrapped<R>, right: &Wrapped<R>) -> u32 {
+    let first = inspect<R>(&left);
+    let second = inspect<R>(&right);
+    if first == second { first } else { 0 }
+}
+
+fn main() -> u32 {
+    let wrapped = make_wrapped<Piece>(42);
+    let directly = Token<Piece>::validate(&wrapped.owned);
+    let observed = inspect_twice<Piece>(&wrapped, &wrapped);
+    let extracted = unpack<Piece>(wrapped);
+    if observed == extracted { observed } else { 0 }
+}

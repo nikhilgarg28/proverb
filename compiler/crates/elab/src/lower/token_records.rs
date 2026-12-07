@@ -78,6 +78,10 @@ impl<'a> Lw<'a> {
     }
 
     pub(super) fn token_record_operand(&self, value: Node<'a>) -> R<Operand> {
+        Ok(Operand::Move(self.token_record_place(value)?))
+    }
+
+    pub(super) fn token_record_place(&self, value: Node<'a>) -> R<Place> {
         let binding = self.local_of(value).ok_or_else(|| {
             ny(
                 value.span(),
@@ -85,9 +89,7 @@ impl<'a> Lw<'a> {
                 "a token record argument or result without a local binding",
             )
         })?;
-        Ok(Operand::Move(Place::Loc(
-            self.name_of(binding, value.span())?,
-        )))
+        Ok(Place::Loc(self.name_of(binding, value.span())?))
     }
 
     pub(super) fn token_record_type(&self, expression: Node<'a>) -> Option<ItemId> {

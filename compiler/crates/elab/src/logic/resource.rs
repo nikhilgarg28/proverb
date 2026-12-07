@@ -522,6 +522,7 @@ impl BoundToken {
 #[derive(Clone, Default)]
 struct Bindings {
     tokens: BTreeMap<u32, BoundToken>,
+    field_arguments: BTreeMap<u32, BoundToken>,
     branch: Option<Vec<(u32, Option<BoundToken>)>>,
 }
 
@@ -553,6 +554,11 @@ fn argument<'a>(
             return Err(cx.mismatch(value));
         }
         value = one(value)?;
+    }
+    if mode == Mode::Shr
+        && let Some(token) = bound.field_arguments.get(&value.index())
+    {
+        return Ok(token);
     }
     let name = if value.kind() == K::Ident {
         Some(value)
@@ -610,6 +616,7 @@ enum Destination<'a> {
         place: Place,
         arguments: Vec<Arg>,
         records: &'a mut record::Records,
+        loans: &'a mut record::Loans,
         tail: Option<u32>,
     },
 }
@@ -833,19 +840,31 @@ fn call(
         tokens.push(supply(cx, value, need_mode(entry))?);
     }
     let mut transfer = record::Transfer::default();
-    if let Destination::Runtime { records, .. } = &destination {
+    if let Destination::Runtime { records, loans, .. } = &mut destination {
         for parameter in &header.record_parameters {
             let value = arguments[parameter.position];
-            let binding = record::local_binding(cx, value)?;
+            let place = if value.kind() == K::RefExpr {
+                one(value)?
+            } else {
+                value
+            };
+            let binding = record::local_binding(cx, place)?;
             let local = records.get(&binding).ok_or_else(|| cx.mismatch(value))?;
-            local.extract(binding, value.index(), cx.parameters.len(), &mut transfer);
+            if parameter.layout.mode == Mode::Shr {
+                local.borrow(
+                    binding,
+                    call.index(),
+                    cx.parameters.len(),
+                    loans,
+                    &mut logical,
+                    &mut tokens,
+                );
+            } else {
+                local.extract(binding, value, cx.parameters.len(), &mut transfer)?;
+                logical.append(&mut transfer.logical);
+                tokens.extend(transfer.tokens.drain(..).map(LArg::Own));
+            }
         }
-        logical.append(&mut transfer.logical);
-        tokens.extend(
-            std::mem::take(&mut transfer.tokens)
-                .into_iter()
-                .map(LArg::Own),
-        );
     }
     let name = declaration.definition.name.clone();
     let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
@@ -1176,10 +1195,10 @@ fn header(
             if record_item(cx.checked, cx.names, p.ty).is_none() {
                 continue;
             }
-            if mode(p.mode) != Mode::Val {
-                return Err(unsupported(decl, "a borrowed token record parameter"));
+            if mode(p.mode) == Mode::Mut {
+                return Err(unsupported(decl, "a mutable token record parameter"));
             }
-            let layout = schemas.signature(cx, decl, p.ty)?;
+            let layout = schemas.signature(cx, decl, p.ty, mode(p.mode))?;
             record_parameters.push(record::Parameter {
                 position,
                 binding: p.decl,
@@ -1277,7 +1296,7 @@ fn header(
             let logical_prefix = results.len();
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
-            let layout = schemas.signature(cx, result, ty)?;
+            let layout = schemas.signature(cx, result, ty, Mode::Val)?;
             let added = (cx.parameters.len() - prefix_depth) as u32;
             results.extend(
                 cx.parameters[prefix_depth..]
@@ -1343,13 +1362,19 @@ fn header(
     })
 }
 
+struct RuntimeStatement<'a> {
+    kind: Option<&'a RuntimeTokenSite>,
+    records: &'a mut record::Records,
+    loans: &'a mut record::Loans,
+}
+
 fn statement(
     cx: &mut Context<'_>,
     calls: &Calls<'_>,
     tokens: &mut Bindings,
     node: Node<'_>,
     inputs: Option<&ProofInputs<'_>>,
-    runtime: Option<(&RuntimeTokenSite, &mut record::Records)>,
+    mut runtime: Option<RuntimeStatement<'_>>,
 ) -> Result<Stmt> {
     let (expr, destination) = match node.kind() {
         K::ExprStmt => (one(node)?, Destination::Discard),
@@ -1370,8 +1395,15 @@ fn statement(
         }
         _ => return Err(unsupported(node, "this statement in a token helper")),
     };
+    if let Some(runtime) = &mut runtime {
+        runtime.loans.arguments(cx, expr, runtime.records, tokens);
+    }
     let destination = match runtime {
-        Some((RuntimeTokenSite::Call(place, arguments), records)) => Destination::Runtime {
+        Some(RuntimeStatement {
+            kind: Some(RuntimeTokenSite::Call(place, arguments)),
+            records,
+            loans,
+        }) => Destination::Runtime {
             pattern: match destination {
                 Destination::Bind(pattern) => Some(pattern),
                 _ => None,
@@ -1379,22 +1411,15 @@ fn statement(
             place: place.clone(),
             arguments: arguments.clone(),
             records,
+            loans,
             tail: matches!(node.kind(), K::CallExpr | K::WithPerms).then(|| node.index()),
         },
-        Some((RuntimeTokenSite::Return, _)) => {
-            unreachable!("a return is handled at its terminator")
-        }
-        Some((
-            RuntimeTokenSite::RecordConstruct(..)
-            | RuntimeTokenSite::RecordDestruct(_)
-            | RuntimeTokenSite::RecordMove { .. },
-            _,
-        )) => {
-            unreachable!("a record marker is handled separately")
-        }
-        None => destination,
+        Some(RuntimeStatement { kind: Some(_), .. }) => unreachable!("not a token call marker"),
+        _ => destination,
     };
-    Ok(call(calls, cx, expr, tokens, destination, inputs)?.statement)
+    let called = call(calls, cx, expr, tokens, destination, inputs);
+    tokens.field_arguments.clear();
+    Ok(called?.statement)
 }
 
 fn transfer(

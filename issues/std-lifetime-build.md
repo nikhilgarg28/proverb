@@ -1158,3 +1158,32 @@ Five matched controls changed by −0.027% to +0.026% in instruction count.
 The fixture checks at both target widths and returns 42 in development and
 release on C, Cranelift and LLVM. A Cranelift development build also passes
 the record and proof through a manifest dependency.
+
+### 2026-12-07, shared reads of token records
+
+An ordinary function can accept a shared token record and validate one of
+its token fields. Its checked signature takes shared token arguments for
+those fields. When the caller owns the record, elaboration takes its
+erased field tokens before the call and puts them back afterward. Two
+shared arguments for the same field use the same checked token. A callee
+can reborrow a shared parameter using the original borrowed field names.
+
+The source fixture validates an owned record's token directly, passes the
+record twice to a shared call, and then moves the record to unpack it. It
+rejects moving the function's shared parameter. The independent Core
+fixture rejects consuming a token received through a shared parameter.
+Removing Lean's borrowed-token check for transfers admits that negative
+case. The accepting fixture has the same executable IR operations as
+the data-only call after collapsing empty blocks. Lean independently
+checks and runs the emitted Core. The source checks at both target widths
+and returns 42 in development and release on C, Cranelift and LLVM. A
+manifest dependency also passes a shared record in Cranelift development.
+
+Across six matched controls, elaboration and Core instruction counts
+changed by −0.026% to +0.008% against `fbc1069c`. The new fixture uses 1.54
+billion elaboration instructions. The base reports five diagnostics for it.
+
+The temporary take and restoration of an owned record's fields use its
+Core control-flow region. Borrowing a local record in a different region,
+shared local alias bindings, mutable record borrows and field assignment
+still need lowering.
