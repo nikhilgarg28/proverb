@@ -1511,3 +1511,32 @@ checked equality evidence. Explicit type ascriptions on existing
 indexed wrapper values also remain pending. Function ports currently
 take explicit logical generic arguments. Fungible contract transfer
 and the lifetime migration remain open.
+
+### 2026-12-07, typed moves of indexed permission wrappers
+
+An owned local move can give an indexed logical wrapper an explicit
+type. When the source and destination mention different terms, the
+checker proves the equality of the required token indices. The ledger
+transfers each field and checks the proof before repacking the wrapper.
+The source fixture uses evidence of `k === j` to move a value of
+`Right(k)` into `Right(j)`. It rejects an unrelated proof and a move to
+a second freshly created location. The proof and the wrapper erase.
+
+The source checks at both widths, returns 42 on C, Cranelift and LLVM
+in development and release, and checks and runs in Lean as emitted
+Core. The focused Rust source regression, eight Core fixture tests,
+Clippy and repository checks passed. Lean passed 1,259 fixed cases,
+20,000 random programs and the generated suites. The new model
+fixtures exercise a separate erased equality argument and result.
+They require the equality even when the carrier, contribution and
+location of the resource token are unchanged. Skipping those equality
+checks admits the two malformed cases. The fixed and sampled cases in
+`diff-core --fuzz 32` agree.
+
+Four elaboration controls against `5a7db070` changed by -0.040% to
++0.017% in instructions. The new source uses 1.05 billion instructions.
+The base reports two diagnostics on it.
+
+Direct ascriptions on call results and source lowering for separate
+non-location indices remain open. The latter can use the checked
+logical argument and result slots demonstrated by the model fixtures.

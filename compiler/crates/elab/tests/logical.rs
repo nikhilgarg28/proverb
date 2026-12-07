@@ -960,11 +960,52 @@ fn a_logical_wrapper_retains_the_index_in_its_declared_type() {
             ),
             "an explicit type annotation on an existing indexed token record",
         ),
+        (
+            other_index.replace(
+                "let right = forward<k>(right);",
+                "let moved: Right(other) = right; let right = forward<other>(moved);",
+            ),
+            "cannot prove the token location required here",
+        ),
     ] {
         assert_ne!(wrong, other_index);
         let (_, diagnostics) = elaborate(&wrong);
         assert!(diagnostics.contains(reason), "{diagnostics}");
     }
+
+    let moved = source.replace(
+        "let right = forward<k>(right);",
+        "let moved: Right(k) = right; let right = forward<k>(moved);",
+    );
+    assert_ne!(moved, source);
+    let (core, diagnostics) = elaborate(&moved);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let mut through_equality = moved.replace(
+        "    observe<k>(right)",
+        "    let right = reindex<k, k>(right, same_key(k));\n    observe<k>(right)",
+    );
+    through_equality.push_str(
+        r#"
+logic fn same_key(k: Loc<Piece>) -> @(k === k) { _ }
+
+fn reindex<k: Loc<Piece>, j: Loc<Piece>>(right: Right(k), same: @(k === j)) -> Right(j) {
+    let moved: Right(j) = right;
+    moved
+}
+"#,
+    );
+    let (core, diagnostics) = elaborate(&through_equality);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let unrelated = through_equality.replace("same: @(k === j)", "same: @(k === k)");
+    assert_ne!(unrelated, through_equality);
+    let (_, diagnostics) = elaborate(&unrelated);
+    assert!(
+        diagnostics.contains("cannot prove the token location required here"),
+        "{diagnostics}"
+    );
 
     let generic = source
         .replace(
