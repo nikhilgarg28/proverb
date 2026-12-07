@@ -281,10 +281,21 @@ pub(crate) fn has_token_signature(resolved: &Resolved, checked: &Checked, f: &Fn
 
 /// Runtime ports stay in the ordinary signature. Source-only logical ports
 /// are checked against the resource telescope before the call is admitted.
-pub(crate) fn runtime_parameter(checked: &Checked, ty: proverb_types::Ty) -> bool {
+pub(crate) fn runtime_parameter(
+    resolved: &Resolved,
+    checked: &Checked,
+    function: &FnSig,
+    ty: proverb_types::Ty,
+) -> bool {
     match checked.sigs.interner.global_kind(ty) {
         Kind::Std(Std::Token, _) | Kind::Unknown => false,
         Kind::Adt(id, _) => !checked.sigs.adts[&id].logical,
+        Kind::Param(_) => !function.bounds.iter().any(|bound| {
+            bound.receiver == ty
+                && resolved
+                    .world
+                    .is_std_item(bound.interface, "perm", "Resource")
+        }),
         _ => true,
     }
 }
@@ -315,7 +326,7 @@ pub(crate) fn runtime_result(
             if path(*entry).is_some_and(|ty| token_path(resolved, f.file, ty)) {
                 continue;
             }
-            if !runtime_parameter(checked, ty) || data.replace((index, ty)).is_some() {
+            if !runtime_parameter(resolved, checked, f, ty) || data.replace((index, ty)).is_some() {
                 return Err(unsupported(
                     *entry,
                     "an additional data or logical result of a runtime token call",
@@ -333,10 +344,17 @@ pub(crate) fn runtime_result(
             data: None,
         });
     }
-    Ok(RuntimeResult {
-        count: 1,
-        data: (!token(checked, f.ret)).then_some((0, f.ret)),
-    })
+    let data = if token(checked, f.ret) {
+        None
+    } else if runtime_parameter(resolved, checked, f, f.ret) {
+        Some((0, f.ret))
+    } else {
+        return Err(unsupported(
+            decl,
+            "a logical result of a runtime token call",
+        ));
+    };
+    Ok(RuntimeResult { count: 1, data })
 }
 
 /// Pure logical bodies are checked without the ordinary body call table.
@@ -714,6 +732,12 @@ fn call(
         .headers
         .get(&target.function.0)
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
+    if !callee.resource_step && !matches!(&destination, Destination::Runtime { .. }) {
+        return Err(unsupported(
+            call,
+            "a runtime call inside an erased resource step",
+        ));
+    }
     let declaration = &header.declaration;
     let signature = declaration.definition.token_contract.as_ref().unwrap();
     let declared_needs = needs(
@@ -752,7 +776,8 @@ fn call(
     for (value, p) in arguments.into_iter().zip(&callee.params) {
         if token(cx.checked, p.ty) {
             tokens.push(supply(cx, value, mode(p.mode))?);
-        } else if callee.resource_step || !runtime_parameter(cx.checked, p.ty) {
+        } else if callee.resource_step || !runtime_parameter(cx.resolved, cx.checked, callee, p.ty)
+        {
             logical.push(cx.expr(value)?);
         }
     }
@@ -817,15 +842,21 @@ fn call(
         place, arguments, ..
     } = destination
     {
-        if generic || callee.resource_step {
+        if callee.resource_step {
             return Err(unsupported(call, "this runtime token call target"));
         }
-        TokenStep::RuntimeCall(place, name, arguments, logical, tokens, results)
-    } else if !callee.resource_step {
-        return Err(unsupported(
-            call,
-            "a runtime token call without a runtime result place",
-        ));
+        if generic {
+            TokenStep::RuntimeCallInstance(
+                place,
+                CallTarget::Function(name, ordinary, vec![]),
+                arguments,
+                logical,
+                tokens,
+                results,
+            )
+        } else {
+            TokenStep::RuntimeCall(place, name, arguments, logical, tokens, results)
+        }
     } else if generic {
         TokenStep::CallInstance(
             CallTarget::Function(name, ordinary, vec![]),
@@ -935,8 +966,11 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     let runtime = if f.resource_step {
         None
     } else {
-        if !f.generics.is_empty() || !f.logical_results.is_empty() {
-            return Err(unsupported(decl, "a generic runtime token signature"));
+        if !f.logical_results.is_empty() {
+            return Err(unsupported(
+                decl,
+                "a logical result of a runtime token signature",
+            ));
         }
         Some(runtime_result(cx.resolved, cx.checked, f)?)
     };
@@ -958,7 +992,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
                 annotation
             };
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
-        } else if runtime.is_some() && runtime_parameter(cx.checked, p.ty) {
+        } else if runtime.is_some() && runtime_parameter(cx.resolved, cx.checked, f, p.ty) {
             // Ordinary parameters are already represented by the function's
             // runtime place signature.
         } else if mode(p.mode) == Mode::Val {

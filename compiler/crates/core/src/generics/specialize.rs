@@ -646,6 +646,10 @@ impl<'p> Builder<'p> {
                     destination.clone(),
                     RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
                 ),
+                TokenStep::RuntimeCallInstance(destination, target, args, ..) => Stmt::Assign(
+                    destination.clone(),
+                    RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
+                ),
                 _ => Stmt::Skip,
             },
             Stmt::HoldCall(x, n, args, ls, gs) => Stmt::HoldCall(

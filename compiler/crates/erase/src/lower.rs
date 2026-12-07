@@ -600,6 +600,11 @@ impl<'a, 'p> Lower<'a, 'p> {
                         self.value(&c::RVal::Call(name.clone(), args.clone(), vec![], vec![]))?;
                     (self.assignment(destination, value, ty)?, true)
                 }
+                c::TokenStep::RuntimeCallInstance(..) => {
+                    return Err(Error::new(
+                        "a runtime token call instance needs generic lowering",
+                    ));
+                }
                 _ => empty(),
             },
             c::Stmt::Skip

@@ -1072,6 +1072,67 @@ private def runtimeTokenCases : List Test :=
     prog := runtimeTokenProgram test, run := if test == .correct then some (.returned "42") else none
   }
 
+private inductive RuntimeTokenInstanceCase where
+  | correct | wrongLocation | useAfterMove | untyped | erased | missingWitness
+  deriving BEq
+
+private def runtimeTokenInstanceProgram (test : RuntimeTokenInstanceCase) : Except String Program := do
+  let base := tokenStepProgram .accept
+  let [main] := base.fns | throw "expected a single entry"
+  let [resource] := base.traits | throw "expected a Resource declaration"
+  let some (.seq (.tokenStep (.create carrier value validity location token)) _) := main.body
+    | throw "expected the original checked token creation"
+  let abstract := Ty.param "R"
+  let parameters := [({name := "R"} : TypeParameter)]
+  let bounds := [({name := resource.name, receiver := abstract} : TraitApplication)]
+  let scope : Generics.Scope := {parameters,bounds}
+  let (_, model, locationType) ← LogicalWitness.tokenDomains base scope [] abstract
+  let tokenType : TokenType := {carrier := abstract, location := .bound 1, contribution := .bound 0}
+  let contract : TokenContract := {
+    domains := [locationType, LogicalWitness.liftTerm 1 model],
+    needs := [{name := "owned", mode := .val, ty := tokenType}],
+    results := [], gives := [tokenType]}
+  let receiver : GenericFnDecl := {
+    parameters, bounds,
+    definition := {
+      name := "forward", params := [{name := "number", mode := .val, ty := .int 32}],
+      ret := .int 32, tokenContract := some contract,
+      body := some (.ret (.copy (.loc "number")) ["owned"])}}
+  let first := Stmt.tokenStep (.create carrier value validity location token)
+  let setup := if test == .wrongLocation then
+    [first, .tokenStep (.create carrier value validity "other location" "other token")]
+  else [first]
+  let output := Place.loc "answer"
+  let input := [Arg.val (.nat 42)]
+  let selected := CallTarget.function "forward" [if test == .missingWitness then .bool else carrier] []
+  let call := match test with
+    | .untyped => Stmt.assign output (.instance selected input [] [])
+    | .erased => Stmt.tokenStep (.callInstance selected [.bound 0,value] [.own token] ["forwarded"])
+    | _ => Stmt.tokenStep (.runtimeCallInstance output selected input [.bound 0,value] [.own token] ["forwarded"])
+  let inspect := match test with
+    | .correct => [Stmt.tokenStep (.validate "forwarded" "valid")]
+    | .useAfterMove => [Stmt.tokenStep (.validate token "invalid reuse")]
+    | _ => []
+  let body := blk (setup ++ [Stmt.var "answer" (.int 32),call] ++ inspect ++ [Stmt.ret (.copy output) []])
+  return {base with fns := [{main with body := some body}], genericFns := [receiver]}
+
+
+private def runtimeTokenInstanceCases : List Test :=
+  [
+    (RuntimeTokenInstanceCase.correct, "a generic runtime call transfers data and an owned token"),
+    (.wrongLocation, "a generic runtime token call needs the exact location"),
+    (.useAfterMove, "a generic runtime call consumes the original token"),
+    (.untyped, "an ordinary generic call cannot drop its token arguments"),
+    (.erased, "an erased resource call cannot invoke a runtime instance"),
+    (.missingWitness, "a generic runtime token call needs the selected Resource witness")
+  ].map fun (test, name) => {
+    name, rule := "perm.value", accept := test == .correct,
+    prog := match runtimeTokenInstanceProgram test with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if test == .correct then some (.returned "42") else none
+  }
+
 private def resourceField (family witness : LT) (index : Nat) : Except String LT := do
   let .app (.app (.constant "PSigma" levels) domain) (.lam binder body) := family
     | throw "malformed Resource test family"
@@ -1652,7 +1713,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

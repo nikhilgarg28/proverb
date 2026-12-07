@@ -1201,6 +1201,15 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       checkAssign env s p fun _ => do
         let (value,ty,next,a,_) ← checkCall env s a name args [] [] .typedRuntime
         return (value,ty,next,a)
+  | .tokenStep (.runtimeCallInstance p target args _ _ _), s, a => do
+      if env.fn.resourceStep || env.fn.typedPostcondition.isSome then
+        err "this body needs an ordinary token-call context"
+      checkAssign env s p fun _ => do
+        let call ← Generics.resolveCall env.prog env.genericScope target
+        if call.logical then err "a runtime token call needs an ordinary declaration"
+        let (value,ty,next,a,_) ← checkCall env s a call.implementation args [] []
+          .typedRuntime (some call.signature)
+        return (value,ty,next,a)
   | .tokenStep _, s, a => pure (some s, a)
   | .take k p, s, a => do
       holdCheck s p false
@@ -1690,7 +1699,8 @@ private def resourceCallees : Stmt → Option (List String)
   | .tokenStep (.call name ..) => some [name]
   | .tokenStep (.callInstance (.function name _ []) ..) => some [name]
   | .tokenStep (.callInstance ..) => none
-  | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..) | .tokenStep (.runtimeCall ..) => none
+  | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..)
+  | .tokenStep (.runtimeCall ..) | .tokenStep (.runtimeCallInstance ..) => none
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]
@@ -1709,14 +1719,14 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
           signature.needs.all (·.mode != .mut) &&
           !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
         err s!"{f.name}: invalid typed token signature"
-      unless f.resourceStep || (f.name != "main" && (prog.fns.any (·.name == f.name)) &&
+      unless f.resourceStep || (f.name != "main" &&
           f.linkage == .internal && f.retMode == .val &&
           f.intrinsic.isNone && f.typedPostcondition.isNone && signature.results.isEmpty &&
           !prog.isEnter f.name && !prog.isExit f.name) do
         err s!"{f.name}: unsupported runtime token signature"
   if (prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
       (·.definition.tokenContract.isSome) then
-    err "typed token signatures currently require free resource steps"
+    err "typed token signatures currently require free functions"
   let steps := fns.filter (·.resourceStep)
   let edges ← steps.mapM fun f => do
     if !f.params.isEmpty || f.ret != .unit || f.retMode != .val || f.linkage != .internal ||

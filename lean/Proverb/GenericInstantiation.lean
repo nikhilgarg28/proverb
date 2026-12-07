@@ -69,6 +69,10 @@ private def stmtQueries : Stmt → List Query
   | .step n _ _ => [⟨.function n,[]⟩]
   | .stepInstance target _ _ => [targetQuery target]
   | .tokenStep (.callInstance target ..) => [targetQuery target]
+  | .tokenStep (.runtimeCall _ name args ..) =>
+    ⟨.function name,[]⟩ :: args.flatMap argQueries
+  | .tokenStep (.runtimeCallInstance _ target args ..) =>
+    rvalQueries (.instance target args [] [])
   | _ => []
 private def armQueries : Arms → List Query
   | .nil => []
@@ -171,14 +175,17 @@ def check (p : Program) : Except String Unit := do
 #guard finite 2 [⟨0,1,false⟩,⟨1,0,false⟩]
 #guard !(finite 2 [⟨0,1,true⟩,⟨1,0,false⟩])
 #guard finite 2 [⟨0,1,true⟩]
-private def recursive (growing : Bool) : Program := {
-  genericFns := [{parameters := [{name := "T",discard := false}],definition := {
-    name := "recur",body := some (.seq (.var "r" .unit)
-      (.seq (.assign (.loc "r") (.instance (.function "recur"
-        [if growing then .apply "Wrap" [.param "T"] [] else .param "T"] []) [] [] []))
-        (.ret .unit [])))}}] }
+private def recursive (growing : Bool) (tokenCall : Bool := false) : Program := Id.run do
+  let target := CallTarget.function "recur"
+    [if growing then .apply "Wrap" [.param "T"] [] else .param "T"] []
+  let call := if tokenCall then Stmt.tokenStep (.runtimeCallInstance (.loc "r") target [] [] [] [])
+    else Stmt.assign (.loc "r") (.instance target [] [] [])
+  return {genericFns := [{parameters := [{name := "T",discard := false}],definition := {
+    name := "recur",body := some (blk [.var "r" .unit,call,.ret .unit []])}}]}
 #guard (check (recursive false)).isOk
 #guard !(check (recursive true)).isOk
+#guard (check (recursive false true)).isOk
+#guard !(check (recursive true true)).isOk
 private def addressGrowth : Program := {
   genericFns := [{parameters := [{name := "T",discard := false}],definition := {
     name := "address",body := some (.ret (.fnInstance (.function "address"

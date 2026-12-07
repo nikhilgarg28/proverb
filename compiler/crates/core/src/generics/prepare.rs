@@ -457,6 +457,24 @@ impl Builder<'_> {
                         results.clone(),
                     )))
                 }
+                TokenStep::RuntimeCallInstance(
+                    destination,
+                    target,
+                    args,
+                    logical,
+                    tokens,
+                    results,
+                ) => {
+                    let name = self.call(scope, rename, target)?;
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                        destination.clone(),
+                        name,
+                        self.args(scope, rename, args)?,
+                        logical.clone(),
+                        tokens.clone(),
+                        results.clone(),
+                    )))
+                }
                 _ => s.clone(),
             },
             Stmt::HoldCall(x, n, args, ls, gs) => {

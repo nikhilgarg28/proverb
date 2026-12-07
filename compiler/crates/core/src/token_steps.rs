@@ -689,6 +689,7 @@ impl<'a> State<'a> {
         &mut self,
         cx: &mut Context<'a, '_>,
         target: &CallTarget,
+        runtime: bool,
         arguments: &[Term],
         tokens: &'a [LArg],
         results: &'a [String],
@@ -705,8 +706,8 @@ impl<'a> State<'a> {
             .templates
             .get(name.as_str())
             .ok_or("typed resource call needs a typed token signature")?;
-        if !template.definition.resource_step {
-            return Err("an erased call needs an erased declaration".into());
+        if template.definition.resource_step == runtime {
+            return Err("a typed call must match the callee's execution kind".into());
         }
         let contract = template
             .definition
@@ -985,8 +986,13 @@ impl<'a> State<'a> {
                 };
                 self.call(cx, callee, arguments, tokens, results)?;
             }
-            TokenStep::CallInstance(target, arguments, tokens, results) => {
-                self.call_instance(cx, target, arguments, tokens, results)?
+            TokenStep::CallInstance(target, arguments, tokens, results)
+            | TokenStep::RuntimeCallInstance(_, target, _, arguments, tokens, results) => {
+                let runtime = matches!(step, TokenStep::RuntimeCallInstance(..));
+                if runtime && !cx.runtime_calls {
+                    return Err("this body needs an ordinary token-call context".into());
+                }
+                self.call_instance(cx, target, runtime, arguments, tokens, results)?;
             }
             TokenStep::Return(..) => {
                 return Err("typed token returns must end a resource step".into());

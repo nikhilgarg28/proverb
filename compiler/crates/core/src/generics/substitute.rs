@@ -175,6 +175,21 @@ impl Substitution {
                         results.clone(),
                     )))
                 }
+                TokenStep::RuntimeCallInstance(
+                    destination,
+                    target,
+                    args,
+                    logical,
+                    tokens,
+                    results,
+                ) => Stmt::TokenStep(Box::new(TokenStep::RuntimeCallInstance(
+                    destination.clone(),
+                    self.target(target),
+                    args.iter().map(|arg| self.arg(arg)).collect(),
+                    logical.clone(),
+                    tokens.clone(),
+                    results.clone(),
+                ))),
                 _ => s.clone(),
             },
             Stmt::HoldCall(x, n, args, ls, bs) => Stmt::HoldCall(

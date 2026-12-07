@@ -252,6 +252,10 @@ private partial def statement (j : Json) : Except String Stmt := do
       let a ← args payload 6
       return .tokenStep (.runtimeCall (← place a[0]!) (← a[1]!.getStr?) (← list arg a[2]!)
         (← list fromJson? a[3]!) (← list larg a[4]!) (← list Json.getStr? a[5]!))
+    | ("RuntimeCallInstance", payload) =>
+      let a ← args payload 6
+      return .tokenStep (.runtimeCallInstance (← place a[0]!) (← target a[1]!) (← list arg a[2]!)
+        (← list fromJson? a[3]!) (← list larg a[4]!) (← list Json.getStr? a[5]!))
     | ("Return", payload) =>
       let a ← args payload 2
       return .tokenStep (.return_ (← list fromJson? a[0]!) (← list Json.getStr? a[1]!))
