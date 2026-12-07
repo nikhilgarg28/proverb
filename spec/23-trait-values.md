@@ -72,11 +72,11 @@ written: its implementations, its associated-type equalities, and `Discard`
 unless the bound includes `?Discard`. The constructor takes `e` by value. It
 is the type's only constructor.
 
-r[gen.any.durable]
-Each hidden type `C` given to a constructor is durable. A type is durable
+r[gen.any.prebuilt]
+Each hidden type `C` given to a constructor is prebuilt. A type is prebuilt
 when it mentions no type introduced by a destructure, or when it is exactly
-such a type. A type parameter is durable only when its bound includes
-`Durable`. `Pair<T>` for a destructured `T` is not durable, and neither is a
+such a type. A type parameter is prebuilt only when its bound includes
+`Prebuilt`. `Pair<T>` for a destructured `T` is not prebuilt, and neither is a
 `move` closure that captures a value of such a type.
 
 r[gen.any.keys]
@@ -140,5 +140,5 @@ or a dictionary another trait value already refers to. Code checked with a
 type introduced by a destructure, and every generic function reached from it
 with that type among its arguments, directly or through other generic
 functions, is compiled with dictionaries in every build profile. A
-dictionary passed for a parameter bounded by `Durable` is a constant or one
+dictionary passed for a parameter bounded by `Prebuilt` is a constant or one
 a trait value already refers to.

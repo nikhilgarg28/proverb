@@ -16,7 +16,7 @@ statically. This RFC adds:
   in `let` or `match` and names its hidden type for a scope;
 - a derived marker, `LayoutIndependent(T)`, for types whose runtime layout
   does not depend on a parameter;
-- a class, `Durable`, for type parameters whose dictionaries may be stored.
+- a class, `Prebuilt`, for type parameters whose dictionaries may be stored.
 
 It revises `gen.no-dyn`, which today excludes trait values, and
 `core.syntax.none`, so that the core has an existential type.
@@ -241,42 +241,42 @@ helper with a bounded parameter therefore turns closures into trait values
 under the existing rules:
 
 ```
-fn handler<F: Handler<Needs = ()> + Durable>(f: F) -> AnyHandler { AnyHandler(Box::new(f)) }
+fn handler<F: Handler<Needs = ()> + Prebuilt>(f: F) -> AnyHandler { AnyHandler(Box::new(f)) }
 
 hs.push(handler(move |ev| { .. }));
 ```
 
-### Durable dictionaries
+### Prebuilt dictionaries
 
 A trait value keeps the address of a dictionary for as long as it lives.
 Every such dictionary must therefore exist for the whole run. It is either
 a constant in the program, or a dictionary that another trait value already
 refers to. That holds when each hidden type `C` given to a constructor is
-**durable**:
+**prebuilt**:
 
-- a type that mentions no type introduced by a destructure is durable, and
+- a type that mentions no type introduced by a destructure is prebuilt, and
   its dictionaries are constants;
-- a type introduced by a destructure is durable as itself, and its
+- a type introduced by a destructure is prebuilt as itself, and its
   dictionaries are the ones its trait value refers to;
-- a type parameter is durable only when its bound includes the class
-  `Durable`;
-- nothing else is durable. `Pair<T>` for a destructured `T` is not, and
+- a type parameter is prebuilt only when its bound includes the class
+  `Prebuilt`;
+- nothing else is prebuilt. `Pair<T>` for a destructured `T` is not, and
   neither is a `move` closure that captures a value of type `T`. Their
   dictionaries would have to be built at run time.
 
 ```
-fn wrap<C: Show + Durable>(c: C) -> AnyShow { AnyShow(Box::new(c)) }    // accepted
-fn wrap2<C: Show>(c: C) -> AnyShow { AnyShow(Box::new(c)) }             // rejected: C is not Durable
+fn wrap<C: Show + Prebuilt>(c: C) -> AnyShow { AnyShow(Box::new(c)) }    // accepted
+fn wrap2<C: Show>(c: C) -> AnyShow { AnyShow(Box::new(c)) }             // rejected: C is not Prebuilt
 ```
 
-**How `Durable` is checked.** It is a class: the compiler decides
+**How `Prebuilt` is checked.** It is a class: the compiler decides
 membership, and a bound requests it. It is checked where a generic function
 is instantiated:
 - a concrete type satisfies it;
 - a destructured `T` itself satisfies it;
 - `Pair<T>` does not.
 
-A dictionary passed for a `Durable` parameter is always a constant or an
+A dictionary passed for a `Prebuilt` parameter is always a constant or an
 existing one, so development builds, which pass dictionaries, never store
 a temporary.
 
@@ -458,7 +458,7 @@ class, so drop and the supertrait links are additions.
 - A specialized instance of a function that contains a destructure keeps
   that scope in dictionary form.
 - Other code is specialized in a release build as `elab.specialize` says.
-- A dictionary passed for a `Durable` parameter is a constant or an existing
+- A dictionary passed for a `Prebuilt` parameter is a constant or an existing
   one.
 
 **The core** gains three things:
@@ -493,7 +493,7 @@ They are replaced here:
 | `gen.dyn.layout` | `gen.any.layout`, `gen.any.layout.marker` |
 | `gen.dyn.class` | `gen.any.class` |
 | `gen.dyn.model` | `gen.any.model` |
-| `gen.dyn.pack` | `gen.any.construct`, `gen.any.durable` |
+| `gen.dyn.pack` | `gen.any.construct`, `gen.any.prebuilt` |
 | `gen.dyn.pack.keys` | `gen.any.keys` |
 | `gen.dyn.unpack` | `gen.any.destructure` |
 | `gen.dyn.unpack.fresh` | `gen.any.destructure.fresh` |
@@ -517,7 +517,7 @@ The drafts' revisions of `ops.using` and `builtin.syntax` are withdrawn.
 | `gen.any.class` | `litmus-packages/trait-values/drop-discard.accept.json`, `litmus-packages/trait-values/drop-linear.reject.json` |
 | `gen.any.model` | `litmus-packages/trait-values/shared-destructure-keeps-model.accept.json`, `litmus-packages/trait-values/two-values-equal-models.reject.json` |
 | `gen.any.construct` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/needs-names-lifetime.accept.json`, `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/needs-hides-lifetime.reject.json`, `litmus-packages/trait-values/construct-missing-impl.reject.json`, `litmus-packages/trait-values/construct-linear-into-discard.reject.json`, `litmus-packages/trait-values/bare-any-without-expected-type.reject.json` |
-| `gen.any.durable` | `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/construct-generic-durable.accept.json`, `litmus-packages/trait-values/durable-call-with-hidden.accept.json`, `litmus-packages/trait-values/construct-generic-unmarked.reject.json`, `litmus-packages/trait-values/compound-around-hidden.reject.json` |
+| `gen.any.prebuilt` | `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/construct-generic-prebuilt.accept.json`, `litmus-packages/trait-values/prebuilt-call-with-hidden.accept.json`, `litmus-packages/trait-values/construct-generic-unmarked.reject.json`, `litmus-packages/trait-values/compound-around-hidden.reject.json` |
 | `gen.any.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/trait-values/key-in-hidden-type.reject.json`, `litmus-packages/trait-values/key-through-signature.reject.json` |
 | `gen.any.destructure` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/one-shot-job.accept.json`, `litmus-packages/trait-values/nested-in-enum.accept.json`, `litmus-packages/trait-values/generic-method-under-destructure.accept.json`, `litmus-packages/trait-values/binder-count-mismatch.reject.json` |
 | `gen.any.destructure.fresh` | `litmus-packages/trait-values/self-twice-one-destructure.accept.json`, `litmus-packages/trait-values/two-destructures-differ.reject.json`, `litmus-packages/trait-values/name-already-in-scope.reject.json` |
@@ -540,7 +540,7 @@ by a path, so that the type checker can say what to write instead.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | A new type former with a binder, in the prelude. A new derived marker, `LayoutIndependent(P)`, checked against fields. A new class, `Durable`, for type parameters. Traits gain no new kind of member. What a caller can use follows from the scope rules. |
+| Types and interfaces | A new type former with a binder, in the prelude. A new derived marker, `LayoutIndependent(P)`, checked against fields. A new class, `Prebuilt`, for type parameters. Traits gain no new kind of member. What a caller can use follows from the scope rules. |
 | Patterns | One new pattern, `Any::<T..>(p)`: irrefutable, and the only pattern that binds types. It works in `let`, `match` and nested patterns, with the scrutinee's mode. |
 | Contracts, logic and proofs | Inside a destructure, contracts and laws apply to the hidden type as to a type parameter. Facts mentioning it end with its scope, with no projection. Snapshots, models and `Held` of trait values are opaque. |
 | Ownership and permissions | A hidden type may hold permissions and borrows. What it must be given is in `Needs`. Every key or destructured type it mentions must be mentioned by the trait value type. The class follows the body, and construction requires `Discard` unless the bound says `?Discard`. |
@@ -652,13 +652,12 @@ Zig. Proverb has no casts, so every use would be trusted code.
 
 All are in [issues/trait-values.md](../../issues/trait-values.md).
 
-1. **The `Durable` class.** Its name, whether a bound should request it or
-   the compiler should infer it from function bodies (which would make
-   checking depend on bodies), and its exact membership rule. Blocks the
-   implementation of `gen.any.durable`.
-2. **Several binders.** This RFC allows more than one binder in a trait
-   value type, including logical ones. Recommendation: keep them, since
-   logical binders cost nothing and the pattern names them in order.
+1. **The `Prebuilt` class** (decided). A bound requests it, and it is checked
+   where a function is instantiated. Its name was chosen over `Durable`,
+   `Static`, `Closed` and `Storable`; `Static` is left unclaimed for later
+   uses. Blocks nothing now.
+2. **Several binders** (decided). A trait value type may have more than one
+   binder, including logical ones, and the pattern names them in order.
 3. **Inline storage.** A body that stores a small hidden type inline, with a
    proof at construction that it fits. A separate RFC.
 4. **Later work that builds on this RFC**, each in its own RFC:
