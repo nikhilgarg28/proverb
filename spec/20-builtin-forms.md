@@ -22,9 +22,6 @@ form `assume!(P)`, with `assume!(_)` for an expected proof type. Its authority
 comes from the enclosing trusted function body under `trust.assume.local`.
 An ordinary function named `assume` is called as `assume(...)`.
 
-*Proposed revision under RFC 0012, not accepted:* `pack!(...)`, which makes
-a trait value ([gen.dyn.pack](23-trait-values.md)), is one of these forms.
-
 r[builtin.assert]
 assert!(condition[, message]) and assert_eq!(left, right[, message]) lower to
 ordinary checked comparisons, branches, diagnostic code and the library assert

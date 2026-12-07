@@ -1,0 +1,11 @@
+{
+  "question": "May a type whose parameter occurs only in erased fields declare `LayoutIndependent`?",
+  "spec": [
+    "gen.any.layout.marker"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{PointsTo};\n\n#[derive(LayoutIndependent(T))]\nstruct Handle<T> { at: Addr, tok: PointsTo<T>(at) }\n"
+  }
+}

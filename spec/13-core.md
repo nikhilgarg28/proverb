@@ -195,8 +195,8 @@ checked against their contracts as any function is.
 
 *Proposed revision under RFC 0012, not accepted:* the core has trait value
 types, as an existential type with an introduction and a statement that
-eliminates it by binding a type variable for a block
-([gen.dyn.type](23-trait-values.md)); it has no other trait values.
+eliminates it by binding type variables for a block
+([gen.any.type](23-trait-values.md)); it has no other trait values.
 
 ## Contexts
 

@@ -382,12 +382,6 @@ block. `e` is a place whose type implements `Scope`. The statement
 4. calls `exit` on the place at the end of the block and before every
    `return`, `break`, `continue` and `?` that leaves the block.
 
-*Proposed revision under RFC 0012, not accepted:* `e` may instead be one of
-the three unpack scopes of a trait value
-([gen.dyn.unpack](23-trait-values.md)). Such a scope is not a `Scope`: it
-introduces a type rather than a key, holds or moves the trait value as its
-name says, and calls no `enter` or `exit`.
-
 ```
 trait Scope {
     type Key: Logical;                 // names one entry

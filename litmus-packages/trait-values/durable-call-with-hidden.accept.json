@@ -1,0 +1,14 @@
+{
+  "question": "May a function whose parameter is bounded by `Durable` be called with a destructured hidden type itself?",
+  "spec": [
+    "gen.any.durable"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn wrap<C: Show + Durable>(c: C) -> AnyShow { AnyShow(Box::new(c)) }\n\nfn rewrap(d: AnyShow) -> AnyShow {\n    let Any::<T>(b) = d;\n    wrap(Box::into_inner(b))\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  }
+}

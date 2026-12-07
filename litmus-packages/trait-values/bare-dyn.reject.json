@@ -1,8 +1,8 @@
 {
-  "question": "Is `dyn Show` without a binder rejected as a type?",
+  "question": "Is a trait used as a type, as in `Box<dyn Show>`, rejected?",
   "spec": [
     "gen.no-dyn",
-    "gen.dyn.type"
+    "gen.any.type"
   ],
   "rfc": "0012",
   "entry": "app",
@@ -10,10 +10,10 @@
     "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn keep(d: Box<dyn Show>) {}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a trait value type names its hidden type"
+    "contains": "a trait is not a type"
   }
 }

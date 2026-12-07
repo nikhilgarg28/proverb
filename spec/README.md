@@ -39,7 +39,7 @@ predate numbered RFCs without changing their status.
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
-| [23-trait-values](23-trait-values.md) | Proposed trait values: `dyn`, `pack` and `unpack` (RFC 0012) |
+| [23-trait-values](23-trait-values.md) | Proposed trait values: `Any`, its constructor and destructuring (RFC 0012) |
 
 ## Conventions
 

@@ -1,14 +1,14 @@
 {
-  "question": "Do facts about an unpacked type's model hold until the end of the block that introduced it?",
+  "question": "Do facts about a destructured type's model hold until the end of the block that introduced it?",
   "spec": [
-    "gen.dyn.unpack.escape"
+    "gen.any.scope"
   ],
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Gauge {\n    logic fn level(m: ModelOf<Self>) -> Nat;\n    fn read(&self) -> (n: u32) gives(@(n === Self::level(self)));\n}\n\nfn twice(g: &dyn<S: Gauge> Box<S>) -> (a: u32, c: u32) gives(@(a === c)) {\n    using b = g.unpack<T>();\n    let a = b.read();\n    let c = b.read();\n    (a, c)\n}\n"
+    "app/main.prvb": "trait Gauge {\n    logic fn level(m: ModelOf<Self>) -> Nat;\n    fn read(&self) -> (n: u32) gives(@(n === Self::level(self)));\n}\n\nfn twice(g: &Any<|S: Gauge| Box<S>>) -> (a: u32, c: u32) gives(@(a === c)) {\n    let Any(b) = g;\n    let a = b.read();\n    let c = b.read();\n    (a, c)\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }
