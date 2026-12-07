@@ -1,7 +1,7 @@
 {
-  "question": "Is wrapping a value of a type parameter rejected when the parameter is not bounded by `Durable`?",
+  "question": "Is wrapping a value of a type parameter rejected when the parameter is not bounded by `Prebuilt`?",
   "spec": [
-    "gen.any.durable"
+    "gen.any.prebuilt"
   ],
   "rfc": "0012",
   "entry": "app",
@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`C` is not `Durable`"
+    "contains": "`C` is not `Prebuilt`"
   }
 }

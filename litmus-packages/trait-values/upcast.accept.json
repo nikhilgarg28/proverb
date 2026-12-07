@@ -2,7 +2,7 @@
   "question": "May a destructured hidden type be wrapped again under a supertrait of its bound?",
   "spec": [
     "gen.any.construct",
-    "gen.any.durable"
+    "gen.any.prebuilt"
   ],
   "rfc": "0012",
   "entry": "app",

@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0012; the parser, Lean model and compiler work for trait values
-- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.construct`, `gen.any.durable`, `gen.any.keys`, `gen.any.destructure`, `gen.any.scope`, `gen.any.model`, `gen.any.compile`
+- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.construct`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.destructure`, `gen.any.scope`, `gen.any.model`, `gen.any.compile`
 
 ## Question
 
@@ -22,7 +22,7 @@ proposes, and how should the choices it leaves open be settled?
    - no implementation of the bound and no method shorthand;
    - dictionary compilation of code reached from a destructure, in every profile.
 
-   Recommendation: accept, after decisions 11 and 12.
+   Recommendation: accept, after a fresh review of the rewrite.
 
 2. **Durable dictionaries.** A trait value keeps its dictionary addresses
    after the code that packed it returns. A dictionary for an
@@ -60,7 +60,7 @@ proposes, and how should the choices it leaves open be settled?
 
    In generic code, durability is stated by a class on type parameters (decision 12), so a dictionary passed into generic code is never a temporary. Decorating the trait value itself (`Logging { inner: AnyHandler }`) remains possible, at the cost of one more dispatch. Option (c) may be added later for owning bodies without breaking programs accepted under (b).
 
-   The open cases follow from this. The generic wrapper is accepted when its parameter is `Durable` and rejected otherwise, and the `Pair<T>` case is rejected.
+   The open cases follow from this. The generic wrapper is accepted when its parameter is `Prebuilt` and rejected otherwise, and the `Pair<T>` case is rejected.
 
 3. **Spelling of the type.** Every option below is open. In conversation the owner said he likes the closure form (3d) best, with E4 (3c) next.
    - (3a) `Box<dyn Show>`: `dyn Bound` only as the pointee of a holder type.
@@ -163,12 +163,12 @@ proposes, and how should the choices it leaves open be settled?
 
 11. **Several binders.** The rewritten RFC allows more than one binder, including opaque logical ones (`Any<|S: Show, a: AllocId| BoxIn<a, S>>`). The pattern names them in order. **Decided by the owner, 2026-12-06: keep them.**
 
-12. **The `Durable` class.** Decision 2 rejects compound types around a hidden type. That has to hold in generic code as well. A generic function that wraps a value of its type parameter `C` cannot know, from its signature alone, whether a caller will pass `Pair<T>` for a destructured `T`. The rewrite therefore makes durability a class, which a bound requests (`C: Durable`) and which is checked where the function is instantiated:
+12. **The `Prebuilt` class** (named `Durable` in the first rewrite). Decision 2 rejects compound types around a hidden type. That has to hold in generic code as well. A generic function that wraps a value of its type parameter `C` cannot know, from its signature alone, whether a caller will pass `Pair<T>` for a destructured `T`. The rewrite therefore makes durability a class, which a bound requests (`C: Prebuilt`) and which is checked where the function is instantiated:
     - a concrete type satisfies it;
     - a destructured type itself satisfies it;
     - a compound type around a destructured type does not.
 
-    A dictionary passed for a `Durable` parameter is therefore always one that may be stored. The alternative, inferring durability from function bodies, would make checking depend on bodies. Recommendation: the class as written. The name is open; candidates are `Durable`, `Closed` and `Storable`. Blocks: the implementation of `gen.any.durable`. This also changes what was recorded under decision 2: `wrap<C: Show>` is rejected unless `C: Durable`, instead of being accepted through specialization.
+    A dictionary passed for a `Prebuilt` parameter is therefore always one that may be stored. The alternative, inferring durability from function bodies, would make checking depend on bodies. **Decided by the owner, 2026-12-06:** a class, requested by a bound, and named `Prebuilt`. The class says that the type's implementation is already-built data, so nothing has to be assembled at run time. `Static` was considered and left unclaimed, since a later feature (types that are const parameters, or types allowed in `static` items) may want it. The rule is `gen.any.prebuilt`. This also changes what was recorded under decision 2: `wrap<C: Show>` is rejected unless `C: Prebuilt`, instead of being accepted through specialization.
 
 ## Log
 
@@ -232,3 +232,4 @@ Decisions 6 and 7 were added.
 - Writing it found that decision 2 also needs a way to state durability in generic signatures. That is decision 12.
 - Decision 11 records that the RFC allows several binders.
 - The owner decided to keep several binders (decision 11). He asked who would write, read and use `Durable` (decision 12).
+- The owner named the class `Prebuilt` (decision 12), leaving `Static` free for later uses. He mentioned that the macro and compile-time design currently uses `Literal` for types that may be const parameters.
