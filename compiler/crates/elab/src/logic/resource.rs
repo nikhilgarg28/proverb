@@ -1367,14 +1367,18 @@ fn call(
         .iter()
         .any(|p| p.kind == GenericKind::Logical)
     {
+        let owner_generics = callee
+            .owner
+            .map_or(0, |id| cx.checked.sigs.impls[id.0 as usize].generics.len());
+        let method_generics = &callee.generics[owner_generics..];
         let written = children(call)
             .first()
             .and_then(|path| path.children().filter(|n| n.kind() == K::PathSeg).last())
             .and_then(|segment| segment.child(K::GenericArgs))
             .map(children)
             .unwrap_or_default();
-        if written.len() == callee.generics.len() {
-            for (value, parameter) in written.into_iter().zip(&callee.generics) {
+        if written.len() == method_generics.len() {
+            for (value, parameter) in written.into_iter().zip(method_generics) {
                 if parameter.kind == GenericKind::Logical {
                     logical.push(cx.expr(value)?);
                 }
@@ -1389,8 +1393,9 @@ fn call(
             let mut values = parameters
                 .iter()
                 .map(|(position, _)| {
-                    written
-                        .get(*position)
+                    position
+                        .checked_sub(owner_generics)
+                        .and_then(|position| written.get(position))
                         .map(|value| cx.expr(*value))
                         .transpose()
                 })
@@ -1962,7 +1967,14 @@ fn header(
     f: &FnSig,
     decl: Node<'_>,
 ) -> Result<Header> {
-    if f.owner.is_some()
+    let supported_owner = f.owner.is_none_or(|id| {
+        let owner = &cx.checked.sigs.impls[id.0 as usize];
+        f.resource_step
+            && f.receiver.is_none()
+            && owner.interface.is_none()
+            && owner.generics.iter().all(|p| p.kind == GenericKind::Type)
+    });
+    if !supported_owner
         || f.trait_owner.is_some()
         || mode(f.ret_mode) != Mode::Val
         || decl.child(K::Extern).is_some()

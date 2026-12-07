@@ -2699,9 +2699,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Some(Def::Item(id)) = base
                     && self.cx.sigs.adts.contains_key(&id)
                 {
-                    match self.find_method(id, &name, last, true, None) {
+                    let owner_type = callee
+                        .children()
+                        .filter(|n| n.kind() == K::PathSeg)
+                        .nth(names.len() - 2)
+                        .and_then(|path| path.child(K::GenericArgs))
+                        .map(|written| {
+                            self.type_lowerer()
+                                .applied_data(id, Some(written), written.span())
+                        });
+                    match self.find_method(id, &name, last, true, owner_type) {
                         Method::Fn(fid, owner) => {
-                            return self.call_selected(n, fid, owner, last, &args, None);
+                            return self
+                                .call_selected_on(n, fid, owner, last, &args, None, owner_type);
                         }
                         Method::Missing => {
                             self.unchecked_args(&args);

@@ -2893,6 +2893,34 @@ def erasedLogicalBindingCases : List Test :=
         | .error message => panic! message,
       run := if forged then none else some (.returned "42") }
 
+private def associatedResourceCall (other : Bool) : Except String Program := do
+  let base ← erasedRecordState false
+  let [entry] := base.fns | throw "expected the caller"
+  let [inspect] := base.genericFns | throw "expected a checked resource declaration"
+  let some contract := inspect.definition.tokenContract | throw "expected typed resource ports"
+  let first := {inspect with definition := {inspect.definition with name := "Reader::inspect"}}
+  let domain := ProofKernel.Term.app
+    (.app (.app (.constant "Eq" [1]) (.constant "Nat" [])) (.bound 0)) (.nat "41")
+  let alternative := {contract with domains := contract.domains.dropLast ++ [domain]}
+  let second := {inspect with definition := {inspect.definition with
+    name := "OtherReader::inspect", tokenContract := some alternative}}
+  let target := if other then second.definition.name else first.definition.name
+  let rec route : Stmt → Stmt
+    | .seq left right => .seq (route left) (route right)
+    | .tokenStep (.callInstance (.function _ types indices) args tokens results) =>
+        .tokenStep (.callInstance (.function target types indices) args tokens results)
+    | statement => statement
+  return {base with genericFns := [first, second], fns := [{entry with body := entry.body.map route}]}
+
+def associatedResourceCallCases : List Test :=
+  [(false, "a resource call uses the selected associated declaration"),
+    (true, "an unrelated associated resource declaration cannot supply the same contract")].map fun (other, name) => {
+      name, rule := "logic.fn.step.calls", accept := !other,
+      prog := match associatedResourceCall other with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if other then none else some (.returned "42") }
+
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -2988,7 +3016,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
