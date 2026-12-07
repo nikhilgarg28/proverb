@@ -50,17 +50,24 @@ needs no runtime dictionary entry.
 `TokenStep.Call` is `[function, logical_arguments, permission_arguments,
 result_names]`. It calls a checked free resource step with a
 `token_contract`. This contract has `domains` for the dependent telescope
-of logical inputs, `needs` entries with `name`, `mode` and `ty`, and a
-`gives` list of types. Each token type records the ordinary `carrier` and
-typed `location` and `contribution` terms in that telescope. `Ret` names
-the owned tokens returned in signature order. The caller checks the
-logical arguments, token types and passing modes before consuming inputs
-and binding results. Multiple shared borrows may use one token. A move
-conflicts with any other use of that token in the call. The typed call is
-included in the erased call graph. This fragment represents monomorphic
-signatures, by-value and shared permission inputs, and token returns.
-Ordinary runtime signatures, stored tokens and logical result binders
-remain outside this fragment.
+of logical inputs, `needs` entries with `name`, `mode` and `ty`, optional
+`results` for the types of pure logical outputs, and a `gives` list of owned
+token types. Each token type records the ordinary `carrier` and typed
+`location` and `contribution` terms. Needs refer to logical inputs. Each
+logical result type can refer to inputs and earlier logical results. Gives
+can refer to the full input and output telescope.
+
+`TokenStep.Return` is `[logical_values, token_names]`. It ends the helper
+and checks each logical output and the types of the actual owned tokens.
+With no logical results, `Ret` can name the owned tokens in signature
+order. A call first checks its arguments and modes. Multiple shared
+borrows may use one token. A move conflicts with any other use of that
+token in the call. The call consumes moved inputs, binds fresh logical
+results with the declared types, then binds tokens with indices instantiated
+from those results. The call is included in the erased call graph. This
+fragment represents monomorphic signatures with by-value and shared
+permission inputs. Ordinary runtime signatures and stored primitive
+tokens remain outside this fragment.
 
 A trait declaration may set `resource` to mark the program's `Resource`
 interface. The checker requires the single carrier model binder `Self`
