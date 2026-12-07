@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0012; the parser, Lean model and compiler work for trait values
-- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.construct`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.destructure`, `gen.any.scope`, `gen.any.model`, `gen.any.compile`
+- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.construct`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.destructure`, `gen.any.scope`, `gen.any.model`, `gen.any.held`, `gen.any.compile`
 
 ## Question
 
@@ -16,7 +16,7 @@ proposes, and how should the choices it leaves open be settled?
    - trait value types `Any<|S: B| Body>`, with a body whose runtime layout does not depend on the hidden types (`LayoutIndependent`, decision 10);
    - a constructor that is the type itself, as for a tuple struct;
    - an irrefutable destructuring pattern in `let` and `match` (3h);
-   - opaque snapshots, models and `Held`;
+   - opaque snapshots and models, and a `Held` that is itself a logical trait value (decision 13);
    - keys of hidden types visible in the trait value type (`gen.any.keys`);
    - durable dictionaries (decision 2);
    - no implementation of the bound and no method shorthand;
@@ -182,10 +182,10 @@ proposes, and how should the choices it leaves open be settled?
     - **(b) Through the dictionary when the bound includes `Dissolve<a>`.** This is what the issue first leaned to. It accepts `Any<|S: Job + ?Discard + Dissolve<a>| BoxIn<a, S>>`, but still rejects the `Show` case above. It accepts nothing that (c) rejects.
     - **(c) Transparent.** `Held<Any<|S: B| Body>>` is the logical trait value `Any<|S: B| Held<Body>>`. Erased code takes it apart as a destructure, with a fresh `S` and the scope rules. The walk drops `Held<S>` when `S` is `Discard`, and dissolves it through the bound when the bound includes `Dissolve<a>`. Otherwise it rejects, which is required: `Any<|S: Job + ?Discard| BoxIn<a, S>>` has values that cannot be released.
 
-    **Recommendation: (c).**
-    - `gen.any.model` would keep snapshots and models opaque and make only `Held` transparent.
-    - A construction would give the fact `held(Any(e)) = Any(held(e))`.
-    - `gen.any.destructure.fresh` would say "not known to equal" instead of "distinct from". With that fact, a provable `S ≠ C` would be inconsistent. The runtime soundness proof (`Exist.lean`) already treats a destructured type as unknown, not as unequal.
+    **Decided by the owner, 2026-12-07: (c).** The rule is `gen.any.held`. It came with these changes:
+    - `gen.any.model` keeps snapshots and models opaque, and only `Held` becomes transparent.
+    - A construction gives the fact `held(Any(e)) = Any(held(e))`.
+    - `gen.any.destructure.fresh` says "not known to equal" instead of "distinct from". With that fact, a provable `S ≠ C` would be inconsistent. The runtime soundness proof (`Exist.lean`) already treats a destructured type as unknown, not as unequal.
 
     Still open:
     - The arena's static count (`outstanding === count(list)`) needs the count of a trait value. Under (c) it is computed from `Held`, but nothing in the model checks how user code states it.
@@ -272,3 +272,4 @@ Two reviewers read the rewrite.
 ### 2026-12-07, Lean spike
 - The owner asked for a standalone Lean model in the PR, kept out of `lean/`. It is in [spikes/any-lean](../spikes/any-lean/README.md). It checks soundness of construction and destructuring, `gen.any.prebuilt` under instantiation, `gen.any.keys`, and `gen.any.layout`. The earlier rules that the reviews broke are each refuted there by a counterexample. It found no new problem with the current rules.
 - The owner asked to test decision 13 with the model. The result is recorded under decision 13. The opaque `Held` rejects even trait values whose bound is `Discard`, as soon as the body holds an arena block. The dictionary rule covers only bounds that name `Dissolve`. The transparent rule covers both, and rejects only what must be rejected. It is recommended, with a narrower wording of freshness. Not decided.
+- The owner chose (c) for decision 13, as the only rule that releases both cases. `gen.any.held` was added; `gen.any.model` and `gen.any.destructure.fresh` were revised; three package cases were added.

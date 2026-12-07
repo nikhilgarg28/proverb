@@ -180,8 +180,9 @@ consumed.
 
 **Snapshot, model and `Held`.** Each type has a snapshot
 (`types.logical.snapshot`), one model (`types.logical.model`) and a `Held`.
-For a trait value, all three are values of opaque logical types that depend
-only on the trait value type.
+For a trait value, the snapshot and the model are values of opaque logical
+types that depend only on the trait value type. The `Held` is not opaque; it
+is described below.
 
 - Equal snapshots have equal models, and nothing else is known.
 - After a construction, and after an exclusive or by-value destructure
@@ -196,6 +197,44 @@ model: its length is known, its elements are not. The object logic sees
 only opaque types. The Lean model's semantics interprets the snapshot type
 as a dependent pair of a type and a snapshot of the body. That pair sits one
 universe up in the metatheory, not in the logic programs use.
+
+**`Held` is itself a trait value.** `Held<Any<|S: B| Body>>` is the logical
+trait value type `Any<|S: B| Held<Body>>`. The `Held` of `Any(e)` is
+`Any(held(e))`. Erased code builds and takes it apart with the constructor and
+pattern above, under the same key, freshness and scope rules. It has no
+runtime representation, so it needs no dictionary, no layout rule and no
+`Prebuilt` witness. This is what lets an arena release trait values by its
+erased walk (`mem.containers.release`):
+
+```
+type Node<a: AllocId> = Any<|S: Show| BoxIn<a, S>>;
+
+logic fn dissolve_node<a: AllocId>(h: Held<Node<a>>, book: &mut Book<a>)
+    gives(@(final(book).outstanding() + 1 === book.outstanding()))
+{
+    let Any::<S>(b) = h;                       // Held<BoxIn<a, S>>
+    let inner = abandon(b.ptr) # (b.cell);     // Held<S>: S is Discard, so it may be dropped
+    book.free(b.block, as_bytes(..));
+}
+```
+
+At the hidden type the walk has exactly what the bound gives. Without
+`?Discard`, `Held<S>` holds nothing linear and is dropped. With `?Discard`, the
+bound must also give a way to end it, such as `Dissolve<a>`. A bound
+`Job + ?Discard` alone cannot be released, and should not be: some of its
+values hold obligations that nothing discharges.
+
+An opaque `Held` was considered and rejected (decision 13 in the issue). It
+cannot be released even for `Any<|S: Show| BoxIn<a, S>>`: the box's block
+makes the `Held` linear whatever `S` is. Releasing through the dictionary
+only when the bound includes `Dissolve` covers the second case and still
+rejects the first. The Lean spike ([spikes/any-lean](../../spikes/any-lean/README.md))
+proves all three rules sound and compares what each accepts.
+
+The construction fact equates a destructured `S` with the witness in the
+model. So a destructured type is only *not known* to equal another type
+(`gen.any.destructure.fresh`). A fact that it differs from one would
+contradict it.
 
 ### Construction
 
@@ -415,9 +454,9 @@ parameter so bounded does inside a generic body. Its methods, contracts,
 laws, associated types and logic functions are all available, and generic
 code may be called with it. That includes generic methods of the bound.
 
-**New names only.** A type a destructure introduces is distinct from every
+**New names only.** A type a destructure introduces is not known to equal any
 other type, including the one introduced by another destructure of the same
-trait value. A name in `Any::<..>` always introduces a new name, and a name
+trait value. Nor is it known to differ from one. A name in `Any::<..>` always introduces a new name, and a name
 already in scope as a type is rejected there. So the meaning of a pattern
 never depends on whether a name happens to resolve.
 
@@ -587,6 +626,7 @@ The drafts' revisions of `ops.using` and `builtin.syntax` are withdrawn.
 | `gen.any.layout.marker` | `litmus-packages/trait-values/user-holder.accept.json`, `litmus-packages/trait-values/erased-only-holder.accept.json`, `litmus-packages/trait-values/marker-false-claim.reject.json` |
 | `gen.any.class` | `litmus-packages/trait-values/drop-discard.accept.json`, `litmus-packages/trait-values/drop-linear.reject.json` |
 | `gen.any.model` | `litmus-packages/trait-values/shared-destructure-keeps-model.accept.json`, `litmus-packages/trait-values/two-values-equal-models.reject.json` |
+| `gen.any.held` | `litmus-packages/trait-values/held-release-show.accept.json`, `litmus-packages/trait-values/held-release-dissolve.accept.json`, `litmus-packages/trait-values/held-linear-hidden.reject.json` |
 | `gen.any.construct` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/needs-names-lifetime.accept.json`, `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/logical-witness-arena.accept.json`, `litmus-packages/trait-values/needs-hides-lifetime.reject.json`, `litmus-packages/trait-values/construct-missing-impl.reject.json`, `litmus-packages/trait-values/construct-linear-into-discard.reject.json`, `litmus-packages/trait-values/bare-any-without-expected-type.reject.json` |
 | `gen.any.prebuilt` | `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/construct-generic-prebuilt.accept.json`, `litmus-packages/trait-values/generic-decorator.accept.json`, `litmus-packages/trait-values/construct-generic-unmarked.reject.json`, `litmus-packages/trait-values/compound-around-hidden.reject.json`, `litmus-packages/trait-values/generic-pair-around-hidden.reject.json`, `litmus-packages/trait-values/generic-wrapper-hides-key.reject.json` |
 | `gen.any.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/key-in-hidden-type.reject.json`, `litmus-packages/trait-values/key-through-signature.reject.json`, `litmus-packages/trait-values/upcast-drops-key.reject.json`, `litmus-packages/trait-values/key-as-witness.reject.json` |
@@ -613,13 +653,13 @@ by a path, so that the type checker can say what to write instead.
 |---|---|
 | Types and interfaces | A new type former with a binder, in the prelude. A new derived marker, `LayoutIndependent(P)`, checked against fields. A new class, `Prebuilt`, for closed types: nothing destructured, no `using` key. Traits gain no new kind of member. What a caller can use follows from the scope rules. |
 | Patterns | One new pattern, `Any::<T..>(p)`: irrefutable, and the only pattern that binds types and hidden logical values. It works in `let`, `match` and nested patterns, with the scrutinee's mode. |
-| Contracts, logic and proofs | Inside a destructure, contracts and laws apply to the hidden type as to a type parameter. Facts mentioning it end with its scope, with no projection. Snapshots, models and `Held` of trait values are opaque. |
+| Contracts, logic and proofs | Inside a destructure, contracts and laws apply to the hidden type as to a type parameter. Facts mentioning it end with its scope, with no projection. Snapshots and models of trait values are opaque. A trait value's `Held` is a logical trait value (`gen.any.held`). |
 | Ownership and permissions | A hidden type may hold permissions and borrows. What it must be given is in `Needs`. Every dependency of a witness must be mentioned by the trait value type; a witness that is exactly a destructured type carries the dependencies of the trait value it came from. A `using` key cannot itself be hidden. The class follows the body, and construction requires `Discard` unless the bound says `?Discard`. |
 | Erasure and runtime behavior | A boxed trait value with one trait is two words, and each further trait adds one. Dispatch is an indirect call. Every dictionary is a constant or an existing one, so there is no runtime cache and no allocation of dictionaries. |
 | Modules, compilation and caching | Release builds keep dictionary-compiled code for what is reached from a destructure, and specialize the rest. Generic functions that build a trait value from a witness mentioning a type parameter are specialized in every profile. Constant dictionaries are emitted once per implementation instance across the build. |
 | C interoperability | No rule here admits a trait value into an `extern` signature, and `trust.abi` admits only the types it lists. An interoperability bridge would need a rule of its own, and a fixed dictionary layout. Because `gen.any.no-impl` forbids implementations naming a trait value type, a bridge's conversion traits for trait values must be derived traits with one blanket implementation, unless implementations on `Any` types are allowed later. |
 | Diagnostics | Errors name the hidden type the programmer wrote, or "the hidden type of `d`" when unnamed, and the scope that introduced it. A layout error names the field or the type without the marker. A `Prebuilt` error names the destructured type or the key that makes a type not closed, and suggests decorating the trait value instead. A method call on a trait value suggests destructuring. |
-| Trust model and Lean model | The Lean core gains an existential type, its introduction, and a statement-level elimination binding type variables and logical variables. The soundness statement extends to them, with opaque snapshots interpreted semantically. The first Lean slice should cover logical binders and `Held` (unresolved question 3). No trusted runtime component is added. |
+| Trust model and Lean model | The Lean core gains an existential type, its introduction, and a statement-level elimination binding type variables and logical variables. The soundness statement extends to them, with opaque snapshots interpreted semantically. The first Lean slice should cover logical binders. The spike in `spikes/any-lean` already checks the release of `Held` (`gen.any.held`). No trusted runtime component is added. |
 
 ## Alternatives
 
@@ -729,17 +769,10 @@ All are in [issues/trait-values.md](../../issues/trait-values.md).
    `Static` is left unclaimed for later uses.
 2. **Several binders** (decided). A trait value type may have more than one
    binder, including logical ones, and the pattern names them in order.
-3. **`Held` and `abandon`.** With an opaque `Held`, an arena cannot
-   release a trait value by its erased walk. That holds even for
-   `Any<|S: Show| BoxIn<a, S>>`, whose box block makes the `Held` linear.
-   The Lean spike ([spikes/any-lean](../../spikes/any-lean/README.md)) compared three rules:
-   - opaque `Held`;
-   - dissolving through the dictionary when the bound includes `Dissolve`;
-   - a transparent `Held`, `Held<Any<|S: B| Body>> = Any<|S: B| Held<Body>>`.
-
-   All three are sound. Only the transparent rule accepts both the `Show` case
-   and the `Dissolve` case, and it rejects only bodies that cannot be released.
-   It is recommended, with freshness worded as "not known to equal". Not yet decided.
+3. **`Held` and `abandon`** (decided). A trait value's `Held` is a logical
+   trait value over the body's `Held` (`gen.any.held`). It was chosen over an
+   opaque `Held` and over dissolving through the dictionary, after the Lean
+   spike compared the three.
 4. **Dictionaries local to a frame.** A trait value whose type mentions a
    key from a block in the current function cannot outlive that frame, so
    it could use dictionaries built on the stack. That would let short-lived
