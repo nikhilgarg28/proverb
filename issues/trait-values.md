@@ -53,12 +53,15 @@ proposes, and how should the choices it leaves open be settled?
      allocator. Memory is freed with the value, at the cost of a larger
      allocation and a per-value copy.
 
-   No recommendation yet: (a) is simplest but trusted and unbounded, (b) is
-   the most static but the least modular, and (c) is bounded but
-   complicates `pack!`. It blocks the implementation of `gen.dyn.compile`
-   and the verdict of
-   `litmus-packages/trait-values/pack-generic.open.json`. Example:
-   `litmus-packages/trait-values/pack-runtime-dictionary.open.json`.
+   **Decided by the owner, 2026-12-06: option (b).** The hidden type of a new `Any` must be one of:
+   - fully known at compile time, so its dictionaries are constants;
+   - exactly a type introduced by destructuring an `Any`, whose dictionaries already exist.
+
+   A compound type around a hidden type, such as `Pair<T>` or a `move` closure capturing a value of type `T`, is rejected.
+
+   Development builds specialize every function that constructs an `Any`, so a dictionary passed into generic code is never stored. Decorating the trait value itself (`Logging { inner: AnyHandler }`) remains possible, at the cost of one more dispatch. Option (c) may be added later for owning bodies without breaking programs accepted under (b).
+
+   The open cases follow from this. `pack-generic` becomes an accepted case (the function is specialized), and `pack-runtime-dictionary` becomes a rejected one.
 
 3. **Spelling of the type.** Every option below is open. In conversation the owner said he likes the closure form (3d) best, with E4 (3c) next.
    - (3a) `Box<dyn Show>`: `dyn Bound` only as the pointee of a holder type.
@@ -205,3 +208,4 @@ Decisions 6 and 7 were added.
 - He asked whether `pack` and `unpack` could be methods on `Any` and `Some` instead of built-in forms.
 - After exploring several forms, the owner settled on unpacking by pattern, as a tuple struct, with no `pack` operation (3h). Tuple structs are to be added generally ([tuple-structs](tuple-structs.md)). Type tests go through `same` and facts, not through type-test patterns.
 - The owner decided against a method shorthand: users destructure, or write a newtype with a forwarding implementation (3h). He agreed that `Any` is a prelude name rather than a keyword.
+- The owner chose option (b) for durable dictionaries: compound types around a hidden type are rejected, and development builds specialize functions that construct an `Any`. The language can widen this later.
