@@ -443,3 +443,22 @@ tokens and adds a proof of validity of their join to the typed context.
 
 Control-flow joins, first-class location values, permission transfer
 through ordinary signatures and places, and source elaboration remain open.
+
+### 2026-12-07, local token control flow
+
+Lean and Rust check primitive token ownership per case arm and loop edge.
+An exiting arm does not constrain a continuing arm. Continuing arms and
+loop exits agree on which incoming token bindings survive, and every
+backedge preserves the loop-entry bindings. Primitive tokens allocated
+inside an arm or iteration are affine and can be forgotten on exit.
+Proofs and location names created in a region stay in that region.
+
+The separate checks cover a returning arm, agreeing and disagreeing moves,
+a proof escaping a case, unrelated fresh locations under the same spelling,
+fallthrough and explicit backedges, and transfers to enclosing loops. The
+five accepted fixtures execute in both profiles with all three backends.
+Each emits the same code with the ghost steps removed.
+
+Token locations are still private to the primitive operation checker.
+First-class typed locations, explicit proof and permission transport across
+joins, ordinary signatures and places, and source elaboration remain open.
