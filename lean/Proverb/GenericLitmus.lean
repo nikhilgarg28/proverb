@@ -2023,7 +2023,7 @@ private def recordCarrierCases : List Test :=
 
 private inductive RecordBorrowCase where
   | straight | badCallee | branch | loop | active | escapeArm | escapeLoop | consumeLoan
-  | named | heldMove | earlyRelease | matchedRelease | asymmetricRelease | jumpRelease
+  | named | heldMove | earlyRelease | matchedRelease | asymmetricRelease | jumpRelease | abortLoan
   deriving BEq, Inhabited
 
 private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeArm := true) : Except String Program := do
@@ -2080,6 +2080,10 @@ private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeAr
       choose takeArm (blk [validate "loan", release "loan", .destruct "input", .ret (.nat number) []])
         (blk [validate "loan", .assign (.loc "output") (.use (.nat number))]),
       release "loan"]
+    | .abortLoan => [.var "output" u32, borrow "loan",
+      choose takeArm .abort
+        (blk [validate "loan", .assign (.loc "output") (.use (.nat number))]),
+      release "loan"]
     | .matchedRelease | .asymmetricRelease => [.var "output" u32, borrow "loan",
       choose takeArm (release "loan") (if test == .matchedRelease then release "loan" else .skip),
       .assign (.loc "output") (.use (.nat number))]
@@ -2099,7 +2103,7 @@ private def sharedRecordCases : List Test :=
     prog := match sharedRecordProgram test with
       | .ok program => program
       | .error message => panic! message,
-    run := if accept then some (.returned "42") else none }
+    run := if test == .abortLoan then some .aborted else if accept then some (.returned "42") else none }
   [fixture .straight "a shared call returns a record's token to the owner" "perm.value" true,
    fixture .badCallee "a shared record parameter cannot consume its token" "perm.value" false,
    fixture .branch "a branch may borrow a token field of an outer record" "values.alias" true,
@@ -2113,7 +2117,8 @@ private def sharedRecordCases : List Test :=
    fixture .earlyRelease "an early return may release an enclosing token field loan" "values.alias.extent" true,
    fixture .matchedRelease "both continuing arms may end the same inherited token field loan" "core.check.join" true,
    fixture .asymmetricRelease "continuing arms must agree on an inherited token field loan" "core.check.join" false,
-   fixture .jumpRelease "a nested jump may release an enclosing token field loan" "values.alias.extent" true]
+   fixture .jumpRelease "a nested jump may release an enclosing token field loan" "values.alias.extent" true,
+   fixture .abortLoan "process abort needs no token field loan cleanup" "ops.abort" true]
 
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>

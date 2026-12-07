@@ -456,7 +456,9 @@ mutual
       requireReleased s 0
       if let some signature := contract then returnTokens env p scope signature s [] names
       return {}
-    | .returnPlace .. | .abort | .eliminateFalse => do
+    -- Process abort has no continuation and runs no cleanup.
+    | .abort => pure {}
+    | .returnPlace .. | .eliminateFalse => do
       requireReleased s 0
       return {}
     | _ => pure {next := some s}
