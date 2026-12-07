@@ -344,6 +344,12 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
   | .record operation => recordStep env p scope s operation
   | .validate token proof => validate env p scope s token proof none
   | .validateProof token proof predicate => validate env p scope s token proof (some predicate)
+  | .exportProof name evidence predicate => do
+    let required ← appliedPredicate env p scope s predicate
+    let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
+    (prove env p (witnesses.domains ++ s.domains) evidence required).mapError fun _ =>
+      "exported resource evidence does not prove the requested proposition"
+    declare s [name]
   | .update token value frame result =>
     let some owned := s.tokens.lookup token | throw "Update needs a live resource token"
     if owned.borrowed then throw "Update cannot consume a borrowed token"

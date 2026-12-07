@@ -302,6 +302,41 @@ impl Body<'_, '_> {
         Ok(Stmt::TokenStep(Box::new(operation)))
     }
 
+    fn export_call_proofs(&mut self, start: usize, source: Node<'_>) -> Result<Vec<Stmt>> {
+        let mut exports = Vec::new();
+        let depth = self.cx.parameters.len();
+        for position in start..depth {
+            let (binding, domain) = &self.cx.parameters[position];
+            if !self.bridges.outputs.contains(binding) {
+                continue;
+            }
+            let binding = *binding;
+            let lifted = traits::shifted(domain, (depth - position) as u32, 0);
+            if !self.cx.check(lifted, Term::Sort { level: 0 }) {
+                continue;
+            }
+            let predicate = proof_predicate(
+                &self.cx.parameters[..position],
+                self.calls.witness_depth,
+                &self.captures,
+                &self.cx.parameters[position].1,
+                source,
+            )?;
+            if let TokenProof::Captured { captures, .. } = &predicate {
+                self.used_captures.extend(captures.iter().cloned());
+            }
+            let name = format!("$resource exported proof {binding}");
+            self.cx.resource_proof_sources.insert(name.clone(), binding);
+            let evidence = Term::Bound {
+                index: (depth - position - 1) as u32,
+            };
+            exports.push(Stmt::TokenStep(Box::new(TokenStep::ExportProof(
+                name, evidence, predicate,
+            ))));
+        }
+        Ok(exports)
+    }
+
     fn visit(&mut self, stmt: &mut Stmt) -> Result<()> {
         if self.sites.is_empty() {
             return Ok(());
@@ -470,11 +505,13 @@ impl Body<'_, '_> {
                         self.cx.resource_snapshots.push((snapshot.source, position));
                     }
                     let mut loans = record::Loans::default();
+                    let result_start = self.cx.parameters.len();
+                    let source = self.tree.node(site.source);
                     let action = statement(
                         self.cx,
                         self.calls,
                         &mut self.tokens,
-                        self.tree.node(site.source),
+                        source,
                         Some(&ProofInputs {
                             requested: &self.bridges.inputs,
                             captures: &self.captures,
@@ -531,6 +568,14 @@ impl Body<'_, '_> {
                         };
                         self.cx.resource_proof_sources.insert(name, *binding);
                         **step = operation;
+                    } else if !self.bridges.outputs.is_empty() {
+                        let mut exports = self.export_call_proofs(result_start, source)?;
+                        if !exports.is_empty() {
+                            loans.append(&mut steps, action);
+                            steps.append(&mut exports);
+                            *stmt = Stmt::Block(steps);
+                            return Ok(());
+                        }
                     }
                     *stmt = if steps.is_empty() && loans.is_empty() {
                         action

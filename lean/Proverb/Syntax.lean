@@ -752,6 +752,7 @@ inductive TokenStep where
   | record (operation : TokenRecordStep)
   | validate (token proof : String)
   | validateProof (token proof : String) (predicate : TokenProof)
+  | exportProof (name : String) (evidence : ProofKernel.Term) (predicate : TokenProof)
   | update (token : String) (value : ProofKernel.Term) (frame : TokenInput) (result : String)
   | validateTwo (first second : String) (distinct : TokenInput) (proof : String)
   | validateTwoProof (first second : String) (distinct : TokenInput) (proof : String)
@@ -773,7 +774,8 @@ def TokenStep.requiredProof : TokenStep → Option (String × TokenProof)
   | _ => none
 
 def TokenStep.exportedProof : TokenStep → Option (String × TokenProof)
-  | .validateProof _ proof predicate | .validateTwoProof _ _ _ proof predicate => some (proof,predicate)
+  | .validateProof _ proof predicate | .validateTwoProof _ _ _ proof predicate
+  | .exportProof proof _ predicate => some (proof,predicate)
   | _ => none
 
 mutual
