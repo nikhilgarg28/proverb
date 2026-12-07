@@ -66,13 +66,17 @@ private def substitute (args : List ProofKernel.Term) (ty : TokenType) : Except 
     location := ← RuntimeModel.substitute args ty.location
     contribution := ← RuntimeModel.substitute args ty.contribution}
 
+private def resultImages (args : List ProofKernel.Term) (count : Nat) : List ProofKernel.Term :=
+  args.map (LogicalWitness.liftTerm count) ++ (List.range count).reverse.map .bound
+
 private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (name : String) (args : List ProofKernel.Term) (tokens : List LArg)
     (results : List String) : Except String State := do
   let [callee] := p.fns.filter (·.name == name) | throw "typed resource call needs a unique free function"
   let some contract := callee.tokenContract | throw "typed resource call needs a typed token signature"
   unless args.length == contract.domains.length && tokens.length == contract.needs.length &&
-      results.length == contract.gives.length do throw "typed resource call has the wrong arity"
+      results.length == contract.results.length + contract.gives.length do
+    throw "typed resource call has the wrong arity"
   let witnessScope ← LogicalWitness.scope p scope.parameters scope.bounds
   let domains := witnessScope.domains ++ s.domains
   for ((argument,domain),i) in (args.zip contract.domains).zipIdx do
@@ -91,8 +95,12 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     if owned then taken := token :: taken else shared := token :: shared
   let mut out ← declare s results
   out := {out with tokens := out.tokens.filter fun (n,_) => !taken.contains n}
-  for (name,ty) in results.zip contract.gives do
-    out := bindToken out name (← substitute args ty)
+  for (type,count) in contract.results.zipIdx do
+    let type ← RuntimeModel.substitute (resultImages args count) type
+    out := {out with domains := out.domains ++ [type]}
+  let images := resultImages args contract.results.length
+  for (name,ty) in (results.drop contract.results.length).zip contract.gives do
+    out := bindToken out name (← substitute images ty)
   return out
 
 private def step (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
@@ -153,18 +161,25 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     return {s with domains := s.domains ++ [conclusion]}
 
   | .call name args tokens results => call env p scope s name args tokens results
+  | .return_ .. => throw "typed token returns must end a resource step"
 
 private def returnTokens (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (contract : TokenContract) (s : State) (names : List String) : Except String Unit := do
+    (contract : TokenContract) (s : State) (values : List ProofKernel.Term)
+    (names : List String) : Except String Unit := do
   let some env := env | throw "typed token returns require the proof kernel"
   unless names.length == contract.gives.length && names.eraseDups.length == names.length do
     throw "typed resource return needs distinct owned tokens for every result"
+  unless values.length == contract.results.length do
+    throw "typed resource return has the wrong logical result arity"
+  let args := (List.range contract.domains.length).map fun i => ProofKernel.Term.bound (s.domains.length - 1 - i)
+  let mut images := args
+  for (value,type) in values.zip contract.results do
+    prove env p s.domains value (← RuntimeModel.substitute images type)
+    images := images ++ [value]
   for (name,expected) in names.zip contract.gives do
     let some binding := s.tokens.lookup name | throw "return needs a live token"
     if binding.borrowed then throw "return cannot transfer a borrowed token"
-    let lift := LogicalWitness.liftTerm (s.domains.length - contract.domains.length)
-    matchType env p scope s (typeIn s binding)
-      {expected with location := lift expected.location, contribution := lift expected.contribution}
+    matchType env p scope s (typeIn s binding) (← substitute images expected)
 
 /-- Leaving a control-flow region forgets its local proofs, locations and
 affine tokens. An inherited token is immutable while live, and declaring a
@@ -195,6 +210,10 @@ private structure Flow where
 mutual
   private def visit (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
       (contract : Option TokenContract) (s : State) : Stmt → Except String Flow
+    | .tokenStep (.return_ values names) => do
+      let some signature := contract | throw "typed token return needs a typed token signature"
+      returnTokens env p scope signature s values names
+      return {}
     | .tokenStep operation => do
       return {next := some (← step env p scope s operation)}
     | .seq a b => do
@@ -216,7 +235,7 @@ mutual
     | .brk label => pure {transfers := [{label, back := false, state := s}]}
     | .cont label => pure {transfers := [{label, back := true, state := s}]}
     | .ret _ names => do
-      if let some signature := contract then returnTokens env p scope signature s names
+      if let some signature := contract then returnTokens env p scope signature s [] names
       return {}
     | .returnPlace .. | .abort | .eliminateFalse => pure {}
     | _ => pure {next := some s}
@@ -258,8 +277,13 @@ def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
       checkType checked p scope entry param.ty
       entry ← declare entry [param.name]
       entry := bindToken entry param.name param.ty (param.mode == .shr)
+    let mut output := entry
+    for type in signature.results do
+      prove checked p output.domains (.lam type (.constant "True.intro" []))
+        (.pi type (.constant "True" []))
+      output := {output with domains := output.domains ++ [type]}
     for ty in signature.gives do
-      checkType checked p scope entry ty
+      checkType checked p scope output ty
   let result ← visit env p scope contract entry body
   if contract.isSome && result.next.isSome then throw "typed resource step reaches the end without a return"
 

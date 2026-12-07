@@ -711,6 +711,7 @@ inductive TokenStep where
   | update (token : String) (value frame : ProofKernel.Term) (result : String)
   | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
   | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
+  | return_ (values : List ProofKernel.Term) (tokens : List String)
   deriving Repr, BEq, Inhabited
 
 mutual
@@ -828,10 +829,12 @@ structure TokenParam where
   ty : TokenType
   deriving Repr, Inhabited
 
-/-- Types of the logical arguments, then the token ports in that context. -/
+/-- Need ports scope over the logical arguments. Give ports also scope over
+the logical results, whose types may mention earlier results. -/
 structure TokenContract where
   domains : List ProofKernel.Term
   needs : List TokenParam
+  results : List ProofKernel.Term := []
   gives : List TokenType
   deriving Repr, Inhabited
 

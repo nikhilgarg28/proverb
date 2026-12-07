@@ -1182,6 +1182,10 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let signature := {call.signature with lparams := []}
       let (_, _, s1, a1, _) ← checkCall env s a call.implementation [] largs binds .resourceStep (some signature)
       pure (some s1, a1)
+  | .tokenStep (.return_ ..), s, a => do
+      if env.fn.tokenContract.isNone then err "typed token return needs a typed token signature"
+      checkReturn env s .unit []
+      pure (none, a)
   | .tokenStep _, s, a => pure (some s, a)
   | .take k p, s, a => do
       holdCheck s p false
@@ -1683,7 +1687,7 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams.isEmpty && f.lresults.isEmpty &&
           signature.needs.all (·.mode != .mut) &&
-          !(signature.needs.isEmpty && signature.gives.isEmpty) do
+          !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
         err s!"{f.name}: invalid typed token signature"
   if (prog.genericFns ++ prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
       (·.definition.tokenContract.isSome) then

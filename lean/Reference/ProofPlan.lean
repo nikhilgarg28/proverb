@@ -220,6 +220,9 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("Call", payload) =>
       let a ← args payload 4
       return .tokenStep (.call (← a[0]!.getStr?) (← list fromJson? a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!))
+    | ("Return", payload) =>
+      let a ← args payload 2
+      return .tokenStep (.return_ (← list fromJson? a[0]!) (← list Json.getStr? a[1]!))
     | (name, _) => throw s!"unsupported token step {name}"
   | ("Hold",v) => let a ← args v 3; return .hold (← a[0]!.getStr?) (← mode a[1]!) (← place a[2]!)
   | ("HoldCall",v) =>
@@ -286,14 +289,18 @@ private def tokenType (j : Json) : Except String TokenType := do
     contribution := ← fromJson? (field j "contribution") }
 
 private def tokenContract (j : Json) : Except String TokenContract := do
-  fields j ["domains","needs","gives"]
+  fields j ["domains","needs","results","gives"]
   let needs : List TokenParam ← items (fun param => do
     fields param ["name","mode","ty"]
     return {
       name := ← (field param "name").getStr?
       mode := ← mode (field param "mode")
       ty := ← tokenType (field param "ty") }) j "needs"
-  return {domains := ← items fromJson? j "domains", needs, gives := ← items tokenType j "gives"}
+  return {
+    domains := ← items fromJson? j "domains"
+    needs
+    results := ← items fromJson? j "results"
+    gives := ← items tokenType j "gives" }
 
 private def function (j : Json) : Except String FnDecl := do
   fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode","trusted","intrinsic","resource_step","token_contract"]
