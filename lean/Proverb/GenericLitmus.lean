@@ -1953,7 +1953,7 @@ private def recordCallCases : List Test := [
     prog := recordCallProgram .wrongPayload true, accept := false}]
 
 private inductive RecordCarrierCase where
-  | correct | missingWitness | wrongLocation
+  | correct | missingWitness | wrongLocation | withProof | wrongProof
   deriving BEq
 
 private def recordCarrierProgram (test : RecordCarrierCase) : Except String Program := do
@@ -1962,13 +1962,26 @@ private def recordCarrierProgram (test : RecordCarrierCase) : Except String Prog
   let [forward] := base.genericFns | throw "expected the generic relay"
   let some (.seq (.tokenStep (.create carrier value validity location token)) _) := main.body
     | throw "expected the original token creation"
+  let some contract := forward.definition.tokenContract | throw "expected the token contract"
+  let withProof := test == .withProof || test == .wrongProof
+  let contract := if withProof then {contract with
+    results := [.constant "True" []]
+    gives := contract.gives.map fun ty => {ty with
+      location := LogicalWitness.liftTerm 1 ty.location
+      contribution := LogicalWitness.liftTerm 1 ty.contribution}} else contract
   let shape : StructDecl := {name := "WrappedCarrier", fields := [("value",u32)], linear := true}
   let wrapped (resource : Ty) := Ty.apply shape.name [resource] []
   let forwardType := wrapped (.param "R")
+  let resultValue := Operand.move (.loc "record")
+  let result := if withProof then
+    .tokenStep (.runtimeReturn resultValue
+      [.constant (if test == .wrongProof then "False" else "True.intro") []] ["owned"])
+    else Stmt.ret resultValue ["owned"]
   let forward := {forward with definition := {forward.definition with
     params := [{name := "record", mode := .val, ty := forwardType}]
     ret := forwardType
-    body := some (.ret (.move (.loc "record")) ["owned"])}}
+    tokenContract := some contract
+    body := some result}}
   let field (op : TokenRecordStep) := Stmt.tokenStep (.record op)
   let initial : TokenType := {carrier, location := .bound 0, contribution := value}
   let input (resource : Ty) := [.var "input" (wrapped resource), .unpack "input",
@@ -1978,10 +1991,12 @@ private def recordCarrierProgram (test : RecordCarrierCase) : Except String Prog
     field (.pack "in fields" []), field (.unpack "in fields"), field (.take "in fields" "permission" "passed"),
     .var "output" (wrapped carrier),
     .tokenStep (.runtimeCallInstance (.loc "output") (.function forward.definition.name [carrier] [])
-      [.val (.move (.loc "input"))] [.bound 0,value] [.own "passed"] ["returned"])]
+      [.val (.move (.loc "input"))] [.bound 0,value] [.own "passed"]
+      (if withProof then ["proof", "returned"] else ["returned"]))]
   let other := if test == .wrongLocation then
     [Stmt.tokenStep (.create carrier value validity "other location" "other token")] else []
-  let finish := [field (.declare "out fields" [("permission",initial)]),
+  let expected := if withProof then {initial with location := .bound 1} else initial
+  let finish := [field (.declare "out fields" [("permission",expected)]),
     field (.put "out fields" "permission" "returned"), field (.pack "out fields" []),
     .destruct "output", field (.unpack "out fields"), field (.take "out fields" "permission" "recovered"),
     .tokenStep (.validate "recovered" "valid"), .ret (.copy (.field "output" "value")) []]
@@ -1994,15 +2009,17 @@ private def recordCarrierProgram (test : RecordCarrierCase) : Except String Prog
     fns := [{main with body := some (blk body)}]}
 
 private def recordCarrierCases : List Test :=
-  let fixture test name rule : Test := {
-    name, rule, accept := test == .correct,
+  let fixture test name rule accept : Test := {
+    name, rule, accept,
     prog := match recordCarrierProgram test with
       | .ok program => program
       | .error message => panic! message,
-    run := if test == .correct then some (.returned "42") else none }
-  [fixture .correct "a token record carries its selected generic resource" "perm.value",
-    fixture .missingWitness "a generic token record requires its declared Resource bound" "core.check.generic-logic",
-    fixture .wrongLocation "a record with a generic resource rejects a token from a different location" "core.check.pack"]
+    run := if accept then some (.returned "42") else none }
+  [fixture .correct "a token record carries its selected generic resource" "perm.value" true,
+    fixture .missingWitness "a generic token record requires its declared Resource bound" "core.check.generic-logic" false,
+    fixture .wrongLocation "a record with a generic resource rejects a token from a different location" "core.check.pack" false,
+    fixture .withProof "a runtime call returns a token record alongside a proof" "core.check.call" true,
+    fixture .wrongProof "returning a token record still checks the accompanying proof" "core.check.call" false]
 
 inductive GenericTokenCallCase where
   | create | forward | missingResource | incorrectProof | wrongArity | untypedCall | cycle

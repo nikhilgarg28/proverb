@@ -1402,6 +1402,32 @@ fn generic_resource_token_records_keep_the_selected_witness_and_location() {
 }
 
 #[test]
+fn mixed_results_transfer_the_record_and_independent_proof_and_token() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-record-mixed-result.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let unrelated = source
+        .replace(
+            "fn bundle<",
+            "logic fn unrelated() -> @(0 === 0) { _ }\n\nfn bundle<",
+        )
+        .replace(
+            "(origin, extra, wrapped, R::valid_empty())",
+            "(origin, extra, wrapped, unrelated())",
+        );
+    let (_, diagnostics) = elaborate(&unrelated);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("unrelated()"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

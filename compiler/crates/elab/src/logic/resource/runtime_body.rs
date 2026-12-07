@@ -326,8 +326,17 @@ impl Body<'_, '_> {
                         return Err(self.lost_position());
                     };
                     self.lexical_at(&site.scopes);
-                    if entry.record_result.is_some() {
-                        let value = self.tree.node(site.source);
+                    let value = self.tree.node(site.source);
+                    let (logical, tokens) = returned_values(
+                        self.cx,
+                        entry,
+                        &self.tokens,
+                        value,
+                        entry.parameters.len(),
+                    )?;
+                    if let Some(record) = &entry.record_result {
+                        let value =
+                            returned_parts(self.cx, value, entry.outputs.len())?[record.position];
                         let binding = if matches!(value.kind(), K::CallExpr | K::WithPerms) {
                             value.index()
                         } else {
@@ -337,7 +346,11 @@ impl Body<'_, '_> {
                             .records
                             .get(&binding)
                             .ok_or_else(|| self.cx.mismatch(value))?;
-                        let mut transfer = record::Transfer::default();
+                        let mut transfer = record::Transfer {
+                            logical,
+                            tokens,
+                            ..record::Transfer::default()
+                        };
                         local.extract(
                             binding,
                             value.index(),
@@ -354,13 +367,6 @@ impl Body<'_, '_> {
                         *stmt = Stmt::Block(transfer.steps);
                         return Ok(());
                     }
-                    let (logical, tokens) = returned_values(
-                        self.cx,
-                        entry,
-                        &self.tokens,
-                        self.tree.node(site.source),
-                        entry.parameters.len(),
-                    )?;
                     if logical.is_empty() {
                         *names = tokens;
                     } else {
