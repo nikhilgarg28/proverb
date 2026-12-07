@@ -2174,6 +2174,7 @@ fn function(
             }
         }
     }
+    let mut returns_named_token = false;
     let (ret, ret_mode, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
@@ -2193,6 +2194,14 @@ fn function(
                         .is_some_and(|name| logical_results.iter().any(|r| r.decl == name.index()))
                     {
                         continue;
+                    }
+                    if logic
+                        && tnode.kind() == K::PathType
+                        && let Some(Def::Item(id)) =
+                            last_segment(tnode).and_then(|name| reader.def(file, name.index()))
+                    {
+                        returns_named_token |=
+                            reader.resolved.world.is_std_item(id, "perm", "Token");
                     }
                     if logical_type_node(lower.reader, file, tnode) {
                         tys.push(lower.interner.mk(Kind::Unknown));
@@ -2231,12 +2240,13 @@ fn function(
             && (matches!(
                 lower.interner.global_kind(ret),
                 Kind::Std(Std::Alive | Std::Token, _)
-            ) || params.iter().any(|p| {
-                matches!(
-                    lower.interner.global_kind(p.ty),
-                    Kind::Std(Std::Alive | Std::Token, _)
-                )
-            }));
+            ) || returns_named_token
+                || params.iter().any(|p| {
+                    matches!(
+                        lower.interner.global_kind(p.ty),
+                        Kind::Std(Std::Alive | Std::Token, _)
+                    )
+                }));
     let bounds = lower.bounds();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {

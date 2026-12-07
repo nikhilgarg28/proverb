@@ -468,6 +468,42 @@ fn source_token_calls_bind_checked_logical_results() {
 }
 
 #[test]
+fn source_resource_result_tuples_preserve_logical_dependencies() {
+    let source = include_str!("token-call-tuples.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let stale = source.replace(
+        "(saved_loc, n, saved_token, proof)\n}",
+        "(loc, n, saved_token, proof)\n}",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("cannot satisfy its token contract"),
+        "{diagnostics}"
+    );
+
+    let stale = source.replace(
+        "(saved_loc, n, saved_token, proof)\n}",
+        "(saved_loc, 8, saved_token, proof)\n}",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("type does not match"), "{diagnostics}");
+
+    let fabricated = source.to_owned()
+        + r#"
+        logic fn fabricate<R: ?Discard + Resource>(loc: Loc<R>, value: R)
+            -> (at: Loc<R>, share: Permission<R>(at, value)) { (loc, _) }
+        "#;
+    let (_, diagnostics) = elaborate(&fabricated);
+    assert!(
+        diagnostics.contains("token argument other than a named binding"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

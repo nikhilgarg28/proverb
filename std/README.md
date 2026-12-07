@@ -90,9 +90,10 @@ logical type, including `valid_empty`. Generic pure logical functions can
 call those laws through a `Resource` bound. `Loc<R>` retains its carrier
 type in logical signatures. An erased `logic fn` can take
 `Token<R>(loc, value)` by value or shared borrow, take it through `needs`,
-and return an owned token or a checked logical result. Calls between these
-helpers carry the selected `Resource` witness. Pass token requirements
-explicitly using `# (..)`.
+and return owned tokens and checked logical results. A named result tuple
+can give the location for a returned token and a proof about an earlier
+logical result. Calls between these helpers carry the selected `Resource`
+witness. Pass token requirements explicitly using `# (..)`.
 
 Source calls to Create and the other primitive operations, calls from
 runtime code, and general permission wrappers remain tracked in the
