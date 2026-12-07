@@ -1760,7 +1760,11 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     {
         return true;
     }
-    if crate::has_proof_inputs(f) && decl.child(K::Block).is_some() {
+    // Mixed token calls check these proof parameters in the token telescope.
+    if crate::has_proof_inputs(f)
+        && decl.child(K::Block).is_some()
+        && !resource::has_token_signature(resolved, checked, f)
+    {
         return true;
     }
     let simple_match_context = decl.child(K::Needs).is_none()

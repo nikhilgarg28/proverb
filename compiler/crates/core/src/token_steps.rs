@@ -216,6 +216,17 @@ pub fn token_call_results(
 }
 
 fn equality(env: &mut CheckedLogicEnv, domains: &[Term], ty: Term, a: Term, b: Term) -> Result<()> {
+    index_equality(env, domains, ty, a, b, None)
+}
+
+fn index_equality(
+    env: &mut CheckedLogicEnv,
+    domains: &[Term],
+    ty: Term,
+    a: Term,
+    b: Term,
+    evidence: Option<&Term>,
+) -> Result<()> {
     let apply = |name: &str, args: Vec<Term>| {
         args.into_iter().fold(
             Term::Constant {
@@ -228,9 +239,12 @@ fn equality(env: &mut CheckedLogicEnv, domains: &[Term], ty: Term, a: Term, b: T
             },
         )
     };
-    let refl = apply("Eq.refl", vec![ty.clone(), a.clone()]);
+    let proof = match evidence {
+        Some(proof) => Cow::Borrowed(proof),
+        None => Cow::Owned(apply("Eq.refl", vec![ty.clone(), a.clone()])),
+    };
     let goal = apply("Eq", vec![ty, a, b]);
-    env.check_in_context(domains, &refl, &goal)
+    env.check_in_context(domains, &proof, &goal)
 }
 
 fn bound(index: usize) -> Result<Term> {
@@ -893,6 +907,42 @@ impl<'a> State<'a> {
                     },
                     false,
                 );
+            }
+            TokenStep::Transfer(source, indices, destination) => {
+                let owned = self
+                    .tokens
+                    .get(source.as_str())
+                    .ok_or("transfer needs a live resource token")?;
+                if owned.borrowed {
+                    return Err("transfer cannot consume a borrowed token".into());
+                }
+                let mut next = self.type_in(owned)?;
+                if let Some(indices) = indices {
+                    let (location, contribution) = indices.as_ref();
+                    let (domains, model, loc) =
+                        token_domains(program, scope, &self.domains, next.carrier.as_ref())?;
+                    index_equality(
+                        cx.env,
+                        &domains,
+                        loc,
+                        next.location,
+                        location.value.clone(),
+                        location.equality.as_ref(),
+                    )?;
+                    index_equality(
+                        cx.env,
+                        &domains,
+                        model,
+                        next.contribution,
+                        contribution.value.clone(),
+                        contribution.equality.as_ref(),
+                    )?;
+                    next.location = location.value.clone();
+                    next.contribution = contribution.value.clone();
+                }
+                self.declare(destination)?;
+                self.consume(source);
+                self.bind(destination, next, false);
             }
             TokenStep::Validate(token, proof) | TokenStep::ValidateProof(token, proof, _) => {
                 self.declare(proof)?;

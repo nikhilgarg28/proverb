@@ -945,3 +945,23 @@ The returned proof can be used for further checked ledger steps.
 Sharing arbitrary returned logical values or dependent proofs with the
 ordinary proof context and adding typed contracts to mixed callees
 remain open, as do general permission fields and the lifetime migration.
+
+### 2026-12-07, moving a token across equal indices
+
+A named primitive token can move to a new local binding. If the binding
+has a type annotation, elaboration searches for equalities of its location
+and contribution indices. The ledger independently checks the equalities
+in the selected Resource telescope and consumes the original binding.
+The carrier stays the same. The destination receives the original token
+with the proved index presentation.
+
+A generic runtime source example supplies both equalities as proof
+arguments and returns the token with its data result. The same operation
+can rename a token without specifying indices. The model also rejects a
+missing location equality, a proof at the wrong index type, a borrowed
+input and use of a moved binding. Weakening the Lean location check makes
+the missing-proof case accept.
+
+This supplies the checked index transfer needed for dependent permission
+fields. Storage in aggregates and its integration with `take`, `put`,
+and `pack` remain open.

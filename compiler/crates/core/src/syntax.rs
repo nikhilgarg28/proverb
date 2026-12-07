@@ -300,6 +300,8 @@ pub enum TokenStep {
     ),
     /// Consume two tokens at one location and bind their combined contribution.
     Join(String, String, String),
+    /// Move a token, optionally checking equal new indices at the same carrier.
+    Transfer(String, Option<Box<(TokenIndex, TokenIndex)>>, String),
     /// Shared borrow of a live token and the result proof's name.
     Validate(String, String),
     /// Validate with a proof type exported over the generic witness telescope.
@@ -368,6 +370,12 @@ impl TokenStep {
             _ => None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenIndex {
+    pub value: crate::proof_kernel::Term,
+    pub equality: Option<crate::proof_kernel::Term>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

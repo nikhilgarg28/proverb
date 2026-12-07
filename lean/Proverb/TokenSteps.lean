@@ -39,10 +39,11 @@ private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKe
     type := domains.foldr .pi goal }
 
 private def equality (env : Lean.Environment) (p : Program)
-    (domains : List ProofKernel.Term) (ty a b : ProofKernel.Term) : Except String Unit :=
+    (domains : List ProofKernel.Term) (ty a b : ProofKernel.Term)
+    (evidence : Option ProofKernel.Term := none) : Except String Unit :=
   let eq := [ty,a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
   let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
-  prove env p domains refl eq
+  prove env p domains (evidence.getD refl) eq
 
 private def appliedPredicate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (proof : TokenProof) : Except String ProofKernel.Term := do
@@ -227,6 +228,19 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s ← declare s [token]
     let s := {s with tokens := s.tokens.filter (fun (name,_) => name != first && name != second)}
     return bindToken s token {a with contribution := joined}
+  | .transfer source indices destination =>
+    let some owned := s.tokens.lookup source | throw "transfer needs a live resource token"
+    if owned.borrowed then throw "transfer cannot consume a borrowed token"
+    let current := typeIn s owned
+    let next ← match indices with
+      | none => pure current
+      | some (location, contribution) => do
+        let (domains, model, loc) ← LogicalWitness.tokenDomains p scope s.domains current.carrier
+        equality env p domains loc current.location location.value location.equality
+        equality env p domains model current.contribution contribution.value contribution.equality
+        pure {current with location := location.value, contribution := contribution.value}
+    let s ← declare s [destination]
+    return bindToken {s with tokens := s.tokens.filter (·.1 != source)} destination next
   | .validate token proof => validate env p scope s token proof none
   | .validateProof token proof predicate => validate env p scope s token proof (some predicate)
   | .update token value frame result =>

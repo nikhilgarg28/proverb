@@ -1744,6 +1744,65 @@ def generatedRuntimeTokenResultChecks (env : Lean.Environment) (count : Nat) : B
     (checkProgram program (some env)).isOk == accept &&
       (!accept || runMain program == .returned (toString sample))
 
+private inductive TokenTransferCase where
+  | correct | missingLocationEquality | wrongContributionProof | borrowed | moved
+  deriving BEq, Inhabited
+
+private def tokenTransferProgram (which : TokenTransferCase) (piece := true) : Program := Id.run do
+  let base := tokenPairProgram .pair
+  let carrier := Ty.bool
+  let loc := ProofKernel.Term.app (.constant locationModel.name []) tokenBool
+  let sameLocation a b := proofApps "Eq" [1] [loc,a,b]
+  let borrowed := which == .borrowed
+  let original : TokenType := {carrier, location := .bound 5, contribution := .bound 2}
+  let target : TokenType := {carrier, location := .bound 4, contribution := .bound 1}
+  let location : TokenIndex := {
+    value := target.location
+    equality := if which == .missingLocationEquality then none else some (.bound 3) }
+  let contribution : TokenIndex := {
+    value := target.contribution
+    equality := some (.bound (if which == .wrongContributionProof then 3 else 0)) }
+  let transfer := Stmt.tokenStep (.transfer "input" (some (location,contribution)) "moved")
+  let helper : FnDecl := {
+    name := "transfer", resourceStep := true,
+    tokenContract := some {
+      domains := [loc,loc,sameLocation (.bound 1) (.bound 0),tokenBool,tokenBool,
+        boolEqual (.bound 1) (.bound 0)],
+      needs := [{name := "input", mode := if borrowed then .shr else .val, ty := original}],
+      gives := [target]},
+    body := some (blk ([transfer] ++
+      (if which == .moved then [.tokenStep (.validate "input" "stale")] else []) ++
+      [.ret .unit ["moved"]]))}
+  let value := if piece then tokenTrue else tokenFalse
+  let main : FnDecl := {
+    name := "main", ret := u32, body := some (blk [
+    .tokenStep (.create carrier value (boolRefl value) "location" "token"),
+    .tokenStep (.call helper.name [.bound 0,.bound 0,proofApps "Eq.refl" [1] [loc,.bound 0],
+      value,value,boolRefl value] [if borrowed then .shr "token" else .own "token"] ["output"]),
+    .tokenStep (.transfer "output" none "renamed"),
+    .tokenStep (.validate "renamed" "valid"),
+    .ret (.nat 42) []])}
+  return {base with fns := [main,helper]}
+
+private def tokenTransferCases : List Test :=
+  let test which name : Test := {
+    name, rule := "perm.index-eq", prog := tokenTransferProgram which,
+    accept := which == .correct,
+    run := if which == .correct then some (.returned "42") else none }
+  [test .correct "token transfer checks proofs of both index equalities",
+    test .missingLocationEquality "token transfer needs a proof for a different location",
+    test .wrongContributionProof "token transfer needs equality at the contribution type",
+    test .borrowed "token transfer cannot move a borrowed token",
+    test .moved "token transfer consumes its original binding"]
+
+def generatedTokenTransferChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := ([.correct, .missingLocationEquality, .wrongContributionProof, .borrowed, .moved]
+      : List TokenTransferCase)[sample % 5]!
+    let program := tokenTransferProgram which (sample / 5 % 2 == 0)
+    (checkProgram program (some env)).isOk == (which == .correct)
+
 inductive GenericTokenCallCase where
   | create | forward | missingResource | incorrectProof | wrongArity | untypedCall | cycle
   deriving BEq, Inhabited
@@ -1801,7 +1860,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

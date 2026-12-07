@@ -152,6 +152,10 @@ private def tokenInput : TokenInput → String
   | .term proof => (Lean.toJson proof).compress
   | .required site proof => jobj [("required",jstr site),("proof",tokenProof proof)]
 
+private def tokenIndex (index : TokenIndex) : String :=
+  jobj [("value", (Lean.toJson index.value).compress),
+    ("equality", jopt (index.equality.map fun proof => (Lean.toJson proof).compress))]
+
 mutual
 partial def stmt : Stmt → String
   | .skip => jstr "Skip"
@@ -170,6 +174,10 @@ partial def stmt : Stmt → String
       con "TokenStep" [con "Split" [jstr token, (Lean.toJson left).compress,
         (Lean.toJson right).compress, jstr first, jstr second]]
   | .tokenStep (.join first second token) => con "TokenStep" [con "Join" [jstr first, jstr second, jstr token]]
+  | .tokenStep (.transfer source indices destination) =>
+      con "TokenStep" [con "Transfer" [jstr source,
+        jopt (indices.map fun (location, contribution) => jarr [tokenIndex location, tokenIndex contribution]),
+        jstr destination]]
   | .tokenStep (.validate token proof) => con "TokenStep" [con "Validate" [jstr token, jstr proof]]
   | .tokenStep (.validateProof token proof predicate) =>
       con "TokenStep" [con "ValidateProof" [jstr token, jstr proof, tokenProof predicate]]
