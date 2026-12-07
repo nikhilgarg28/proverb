@@ -2,9 +2,13 @@
 use super::*;
 use crate::lower::token_records::field_pattern_name;
 use proverb_core::TokenRecordStep;
+use proverb_core::typed_postcondition::join::substitute;
 use proverb_resolve::ItemId;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
+#[derive(Clone)]
 enum Field {
     Value(Term),
     Token(TokenType),
@@ -16,6 +20,14 @@ pub(super) struct LocalRecord {
 }
 
 pub(super) type Records = BTreeMap<u32, Rc<LocalRecord>>;
+
+struct Schema {
+    fields: Vec<(String, Field)>,
+    domains: Vec<Term>,
+}
+
+#[derive(Default)]
+pub(super) struct Schemas(RefCell<HashMap<ItemId, Rc<Schema>>>);
 
 #[derive(Default)]
 pub(super) struct Transfer {
@@ -55,9 +67,6 @@ fn fields<'a>(
     item: ItemId,
 ) -> Result<Vec<(Node<'a>, Node<'a>, bool)>> {
     let declaration = cx.resolved.world.item(item);
-    if declaration.file != cx.file {
-        return Err(unsupported(at, "a token record declared in another file"));
-    }
     let declarations = cx
         .resolved
         .world
@@ -91,46 +100,101 @@ fn fields<'a>(
     Ok(result)
 }
 
-/// Add the logical siblings to the signature telescope. A token field
-/// describes the contribution at the resulting depth, after those siblings.
-pub(super) fn signature(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<LocalRecord> {
+/// Check the monomorphic declaration in its own file and telescope.
+/// Caller-local names and proof assumptions are absent from this context.
+fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
     let fields = fields(cx, at, item)?;
-    let locals = cx.local_values.len();
-    let result = (|| {
-        for &(label, annotation, is_token) in &fields {
-            if !is_token {
-                let domain = cx.ty(annotation)?;
-                cx.parameters.push((u32::MAX, domain));
-                cx.local_values.push((
-                    label.index(),
-                    Term::Bound { index: 0 },
-                    cx.parameters.len(),
-                ));
-            }
+    for &(label, annotation, is_token) in &fields {
+        if !is_token {
+            let domain = cx.ty(annotation)?;
+            cx.parameters.push((u32::MAX, domain));
+            cx.local_values
+                .push((label.index(), Term::Bound { index: 0 }, cx.parameters.len()));
         }
-        let depth = cx.parameters.len();
-        let mut layout = Vec::with_capacity(fields.len());
-        for (label, annotation, is_token) in fields {
-            let field = if is_token {
-                Field::Token(token_type(cx, annotation)?)
+    }
+    let depth = cx.parameters.len();
+    let mut layout = Vec::with_capacity(fields.len());
+    let mut value_index = 0;
+    for (label, annotation, is_token) in fields {
+        let field = if is_token {
+            Field::Token(token_type(cx, annotation)?)
+        } else {
+            value_index += 1;
+            Field::Value(Term::Bound {
+                index: (depth - value_index) as u32,
+            })
+        };
+        layout.push((label.text(cx.text).to_owned(), field));
+    }
+    Ok(Schema {
+        fields: layout,
+        domains: cx.parameters.drain(..).map(|(_, ty)| ty).collect(),
+    })
+}
+
+impl Schemas {
+    fn get(&self, cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Rc<Schema>> {
+        if let Some(checked) = self.0.borrow().get(&item) {
+            return Ok(checked.clone());
+        }
+        let declaration = cx.resolved.world.item(item);
+        let at_declaration = cx
+            .resolved
+            .world
+            .file(declaration.file)
+            .parsed
+            .tree
+            .node(declaration.node);
+        let environment = std::mem::replace(
+            &mut cx.environment,
+            CheckedLogicEnv::new(vec![]).expect("the empty logical environment is valid"),
+        );
+        let mut defining = Context::at_file(
+            cx.resolved,
+            cx.checked,
+            cx.names,
+            cx.traits,
+            declaration.file,
+            environment,
+        );
+        let result = schema(&mut defining, at_declaration, item);
+        cx.environment = defining.environment;
+        let checked = Rc::new(result.map_err(|error| {
+            if declaration.file == cx.file {
+                error
             } else {
-                let (_, _, bound_at) = cx.local_values[locals..]
-                    .iter()
-                    .find(|(binding, _, _)| *binding == label.index())
-                    .expect("the logical field has a signature binder");
-                Field::Value(Term::Bound {
-                    index: (depth - bound_at) as u32,
-                })
-            };
-            layout.push((label.text(cx.text).to_owned(), field));
-        }
+                Box::new(codes::core_rejected(
+                    at.span(),
+                    &format!(
+                        "cannot check the declared token record `{}`: {}",
+                        declaration.name, error.message
+                    ),
+                ))
+            }
+        })?);
+        self.0.borrow_mut().insert(item, checked.clone());
+        Ok(checked)
+    }
+
+    pub fn signature(
+        &self,
+        cx: &mut Context<'_>,
+        at: Node<'_>,
+        item: ItemId,
+    ) -> Result<LocalRecord> {
+        let schema = self.get(cx, at, item)?;
+        cx.parameters.extend(
+            schema
+                .domains
+                .iter()
+                .cloned()
+                .map(|domain| (u32::MAX, domain)),
+        );
         Ok(LocalRecord {
-            fields: layout,
-            depth,
+            fields: schema.fields.clone(),
+            depth: cx.parameters.len(),
         })
-    })();
-    cx.local_values.truncate(locals);
-    result
+    }
 }
 
 fn token_name(binding: u32, field: &str) -> String {
@@ -292,6 +356,7 @@ fn initializer(cx: &mut Context<'_>, value: Node<'_>) -> Result<Term> {
 
 pub(super) fn construct(
     cx: &mut Context<'_>,
+    schemas: &Schemas,
     tokens: &Bindings,
     statement: Node<'_>,
     item: ItemId,
@@ -300,80 +365,82 @@ pub(super) fn construct(
     let init = statement
         .child(K::StructExpr)
         .ok_or_else(|| unsupported(statement, "this token record initializer"))?;
-    let mut fields = Vec::new();
-    for (label, annotation, is_token) in self::fields(cx, statement, item)? {
-        let id = label.text(cx.text);
+    let schema = schemas.get(cx, statement, item)?;
+    let mut fields = Vec::with_capacity(schema.fields.len());
+    let mut arguments = Vec::with_capacity(schema.domains.len());
+    for (label, field) in &schema.fields {
         let value = init
             .children()
             .filter(|f| f.kind() == K::FieldInit)
             .find(|f| {
                 f.child(K::Ident)
-                    .is_some_and(|label| label.text(cx.text) == id)
+                    .is_some_and(|name| name.text(cx.text) == label)
             })
             .ok_or_else(|| unsupported(init, "a missing logical field initializer"))?;
         let value = children(value)
             .into_iter()
             .next()
             .unwrap_or_else(|| value.child(K::Ident).unwrap());
-        let pure = (!is_token).then(|| initializer(cx, value)).transpose()?;
-        fields.push((label, annotation, value, pure));
+        let pure = if matches!(field, Field::Value(_)) {
+            let domain = substitute(&arguments, &schema.domains[arguments.len()])
+                .map_err(|_| cx.mismatch(value))?;
+            let pure = initializer(cx, value)?;
+            if !cx.check(pure.clone(), domain) {
+                return Err(cx.mismatch(value));
+            }
+            arguments.push(pure.clone());
+            Some(pure)
+        } else {
+            None
+        };
+        fields.push((label, field, value, pure));
     }
 
     let depth = cx.parameters.len();
-    let locals = cx.local_values.len();
-    cx.local_values.extend(
-        fields.iter().filter_map(|(label, _, _, value)| {
-            value.clone().map(|term| (label.index(), term, depth))
-        }),
-    );
-    let result = (|| {
-        let record = name(binding);
-        let mut logical = Vec::with_capacity(fields.len());
-        let mut types = vec![];
-        let mut stores = vec![];
-        let mut equalities = vec![];
-        for (label, annotation, value, pure) in fields {
-            let label = label.text(cx.text).to_owned();
-            let field = if let Some(pure) = pure {
-                let domain = cx.ty(annotation)?;
-                if !cx.check(pure.clone(), domain) {
-                    return Err(cx.mismatch(value));
-                }
-                Field::Value(pure)
-            } else {
-                let expected = token_type(cx, annotation)?;
-                let original = argument(cx, value, Mode::Val, tokens)?;
-                if original.ty.is_none() {
-                    return Err(cx.mismatch(value));
-                }
-                let proofs =
-                    prove_indices(cx, &original.type_at(depth), &expected, value, annotation)?;
-                if proofs.location.is_some() || proofs.contribution.is_some() {
-                    equalities.push((label.clone(), proofs));
-                }
-                types.push((label.clone(), expected.clone()));
-                stores.push(operation(TokenRecordStep::Put(
-                    record.clone(),
-                    label.clone(),
-                    original.name.clone(),
-                )));
-                Field::Token(expected)
+    let record = name(binding);
+    let mut logical = Vec::with_capacity(fields.len());
+    let mut types = vec![];
+    let mut stores = vec![];
+    let mut equalities = vec![];
+    for (label, field, value, pure) in fields {
+        let field = if let Field::Token(declared) = field {
+            let expected = TokenType {
+                carrier: declared.carrier.clone(),
+                location: substitute(&arguments, &declared.location)
+                    .map_err(|_| cx.mismatch(value))?,
+                contribution: substitute(&arguments, &declared.contribution)
+                    .map_err(|_| cx.mismatch(value))?,
             };
-            logical.push((label, field));
-        }
-        let mut code = vec![operation(TokenRecordStep::Declare(record.clone(), types))];
-        code.extend(stores);
-        code.push(operation(TokenRecordStep::Pack(record, equalities)));
-        Ok((
-            Stmt::Block(code),
-            LocalRecord {
-                fields: logical,
-                depth,
-            },
-        ))
-    })();
-    cx.local_values.truncate(locals);
-    result
+            let original = argument(cx, value, Mode::Val, tokens)?;
+            if original.ty.is_none() {
+                return Err(cx.mismatch(value));
+            }
+            let proofs = prove_indices(cx, &original.type_at(depth), &expected, value, value)?;
+            if proofs.location.is_some() || proofs.contribution.is_some() {
+                equalities.push((label.clone(), proofs));
+            }
+            types.push((label.clone(), expected.clone()));
+            stores.push(operation(TokenRecordStep::Put(
+                record.clone(),
+                label.clone(),
+                original.name.clone(),
+            )));
+            Field::Token(expected)
+        } else {
+            Field::Value(pure.expect("logical initializer was checked"))
+        };
+        logical.push((label.clone(), field));
+    }
+    let mut code = vec![operation(TokenRecordStep::Declare(record.clone(), types))];
+    code.extend(stores);
+    code.push(operation(TokenRecordStep::Pack(record, equalities)));
+    Ok((
+        Stmt::Block(code),
+        LocalRecord {
+            fields: logical,
+            depth,
+        },
+    ))
 }
 
 pub(super) fn destruct(

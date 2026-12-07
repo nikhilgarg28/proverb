@@ -1050,3 +1050,28 @@ This path covers whole owned values in the defining file. Generic shapes,
 borrowed arguments, mixed results containing a record, use across files and
 field mutation still need elaboration. The Lean comparisons exercise the
 Core path. There is no source comparison for this case yet.
+
+### 2026-12-07, token records across files and crates
+
+Elaboration checks a record's logical field types and token indices in its
+declaring file. It reuses the checked field schema by declaration identity
+within each elaboration pass. Constructors substitute the actual logical
+fields into it, and function inputs and results use its typed telescope.
+A client can move an opaque record through an ordinary function without
+accessing its private fields. Public fields can be constructed and unpacked
+from another crate.
+
+A manifest-based test accepts forwarding the record through a dependency
+and type alias. It rejects unpacking private fields and using a token at
+a different location in a public constructor. The two accepting programs
+run on C, Cranelift and LLVM in both profiles and check at both target
+widths. Lean independently checks and executes their emitted Core. The
+runtime record carries only its data field and keeps the defining type's
+identity through the client's alias. Generic records and borrowed arguments
+still need work.
+
+Rust and Lean agree on 1,202 fixed Core programs and the sampled families.
+Reusing the schema reduces elaboration instructions by 6.027% in a source
+with 100 by-value record relays. Against `2f0b45cb`, the four other controls
+range from −0.026% to +0.006%. The newly accepted two-file source uses
+1.06 billion elaboration instructions. The base diagnoses one error for it.

@@ -379,6 +379,7 @@ impl Body<'_, '_> {
                         Some(RuntimeTokenSite::RecordConstruct(item, binding)) => {
                             let (code, record) = record::construct(
                                 self.cx,
+                                self.calls.schemas,
                                 &self.tokens,
                                 self.tree.node(site.source),
                                 item,
