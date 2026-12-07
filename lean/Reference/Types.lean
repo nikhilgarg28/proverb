@@ -789,6 +789,21 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
     | none => false
   | _ => false
 
+private def linearLogicalResult (w : World) (fi n : Nat) : Bool := Id.run do
+  let tf := w.files[fi]!
+  unless tf.src.kind n == "PathType" do return false
+  let some (.item key) := (segments tf.src n).1.back?.bind (fun tok => tf.names[tok]?)
+    | return false
+  let some (file,decl) := w.locate key | return false
+  let owner := w.files[file]!
+  unless ["StructItem","EnumItem"].contains (owner.src.kind decl) &&
+      hasClass w file decl "Logical" do return false
+  let some bounds := owner.src.child decl "Bounds" | return false
+  return (owner.src.nodes bounds).any fun b =>
+    owner.src.has b "Bang" && (owner.src.nodes b).any fun p =>
+      ((segments owner.src p).1.back?.bind (fun tok => owner.names[tok]?)) ==
+        some (.builtin "class" "Discard")
+
 def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
@@ -859,7 +874,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let parts := (f.nodes nr).filterMap fun p =>
           (f.nodes p).find? (fun c => isType (f.kind c))
         let values := parts.toList.map fun t =>
-          if logicalTy w fi t then (.val, .unknown) else modeTy w sc t
+          if logicalTy w fi t && !linearLogicalResult w fi t then (.val, .unknown) else modeTy w sc t
         match values with
         | [value] => value
         | _ => (.val, .tuple (values.map Prod.snd))

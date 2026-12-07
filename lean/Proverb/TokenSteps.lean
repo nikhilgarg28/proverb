@@ -21,6 +21,7 @@ private structure Record where
   depth : Nat
   region : Nat
   packed : Bool := false
+  linear : Bool := false
 
 private structure RecordLoan where
   record : String
@@ -155,15 +156,33 @@ private def requireReleased (s : State) (region : Nat) : Except String Unit := d
   if s.loans.any (fun (_, loan) => loan.region >= region) then
     throw "shared token record loan must end before leaving its control-flow region"
 
+private def Record.ownsLinearValue (record : Record) : Bool :=
+  record.linear && (record.packed || record.fields.any (fun (_, field) => field.held.isSome))
+
+private def requireConsumed (s : State) (region : Nat) : Except String Unit := do
+  requireReleased s region
+  if s.records.any (fun (_, record) => record.region >= region && record.ownsLinearValue) then
+    throw "a linear token record must be consumed before leaving its control-flow region"
+
+private def declareRecord (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (name : String) (fields : List (String × TokenType)) (linear : Bool) :
+    Except String State := do
+  unless !fields.isEmpty && (fields.map Prod.fst).eraseDups.length == fields.length do
+    throw "token record needs distinct fields"
+  let s ← declare s [name]
+  for (_,ty) in fields do checkType env p scope s ty
+  let fields := fields.map fun (field,ty) => (field, {declared := ty : Field})
+  return {s with records :=
+    (name, {fields, depth := s.domains.length, region := s.region, linear}) :: s.records}
+
 private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) : TokenRecordStep → Except String State
-  | .declare name fields => do
-    unless !fields.isEmpty && (fields.map Prod.fst).eraseDups.length == fields.length do
-      throw "token record needs distinct fields"
-    let s ← declare s [name]
-    for (_,ty) in fields do checkType env p scope s ty
-    let fields := fields.map fun (field,ty) => (field, {declared := ty : Field})
-    return {s with records := (name, {fields, depth := s.domains.length, region := s.region}) :: s.records}
+  | .declare name fields => declareRecord env p scope s name fields false
+  | .declareLinear name fields => declareRecord env p scope s name fields true
+  | .end_ name => do
+    if (s.records.lookup name).any Record.ownsLinearValue then
+      throw "a linear token record must be consumed before leaving its control-flow region"
+    return s
   | .put name fieldName source => do
     let record ← recordAt s name
     if record.packed then throw "put needs an open token record"
@@ -438,7 +457,7 @@ private def sameTokens (left right : State) : Bool :=
 
 private def join (entry : State) (paths : List State) : Except String (Option State) := do
   let first :: rest := paths | return none
-  for path in paths do requireReleased path (entry.region + 1)
+  for path in paths do requireConsumed path (entry.region + 1)
   let result := surviving entry first
   unless rest.all (fun path => sameTokens result (surviving entry path)) do
     throw "paths disagree on live primitive tokens"
@@ -457,7 +476,7 @@ mutual
   private def visit (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
       (contract : Option TokenContract) (s : State) : Stmt → Except String Flow
     | .tokenStep (.return_ values names) | .tokenStep (.runtimeReturn _ values names) => do
-      requireReleased s 0
+      requireConsumed s 0
       let some signature := contract | throw "typed token return needs a typed token signature"
       returnTokens env p scope signature s values names
       return {}
@@ -472,7 +491,7 @@ mutual
       let flow ← visit env p scope contract {s with region := s.region + 1} body
       let (edges, outer) := flow.transfers.partition (·.label == label)
       let backedges := flow.next.toList ++ (edges.filter (·.back)).map (·.state)
-      for path in backedges do requireReleased path (s.region + 1)
+      for path in backedges do requireConsumed path (s.region + 1)
       unless backedges.all (fun path => sameTokens s (surviving s path)) do
         throw "loop backedge changes live primitive tokens"
       let exits := (edges.filter fun edge => !edge.back).map (·.state)
@@ -483,12 +502,15 @@ mutual
     | .brk label => pure {transfers := [{label, back := false, state := s}]}
     | .cont label => pure {transfers := [{label, back := true, state := s}]}
     | .ret _ names => do
-      requireReleased s 0
+      requireConsumed s 0
       if let some signature := contract then returnTokens env p scope signature s [] names
       return {}
     -- Process abort has no continuation and runs no cleanup.
     | .abort => pure {}
-    | .returnPlace .. | .eliminateFalse => do
+    | .returnPlace .. => do
+      requireConsumed s 0
+      return {}
+    | .eliminateFalse => do
       requireReleased s 0
       return {}
     | _ => pure {next := some s}
@@ -537,7 +559,7 @@ def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
     for ty in signature.gives do
       checkType checked p scope output ty
   let result ← visit env p scope contract entry body
-  if let some next := result.next then requireReleased next 0
+  if let some next := result.next then requireConsumed next 0
   if contract.isSome && result.next.isSome then throw "typed resource step reaches the end without a return"
 
 end Proverb.TokenSteps

@@ -1413,3 +1413,35 @@ regression pass. The checkers agree on all 1,245 fixed cases and
 the sampled families in `diff-core --fuzz 32`.
 
 Five matched controls against `6b189591` changed by -0.057% to +0.018% in elaboration instructions. The new source case uses 1.77 billion instructions. The base reports one diagnostic for that case.
+
+### 2026-12-07, owned logical permission wrappers across ordinary calls
+
+An owned logical `!Discard` struct can carry checked token fields and
+pass through ordinary parameters and results beside runtime data. Both
+checkers track the original carrier and location. They check that the
+record is moved or emptied before a normal exit from its scope. A
+process abort still runs no cleanup. The wrapper has no runtime
+declaration or ABI slot. This works with concrete and generic Resource
+carriers. Named wrapper results preserve their source type even when
+two declarations have identical fields.
+
+The two source fixtures check at 32 and 64 bits and return 42 on C,
+Cranelift and LLVM in development and release. Lean independently
+checks and runs their emitted Core. The source tests reject a leaked
+record and a same-layout result with a different source declaration.
+The targeted Lean frontend comparison agrees at both widths. The Core
+fixture tests and Clippy pass. Lean passes 1,253 fixed cases, 20,000
+random checks and the generated suites, including 64 wrapper cases.
+Weakening the model's ownership and lexical-exit gates admits the
+corresponding malformed cases. The fixed cases and sampled families in
+`diff-core --fuzz 32` agree.
+
+Against `2fb37a75` the six elaboration controls changed by -0.043% to
++0.001% in instructions. The standard small Core check changed by
+-0.075%. The two type-checking controls changed by +0.009% and +0.272%.
+The new fixture uses 1.03 billion elaboration instructions. The base
+reports five elaboration diagnostics on it.
+
+Stable type indices on logical wrappers, general contract passing and
+Fungible evidence remain open. A wrapper whose location is held in an
+ordinary field cannot use its type alone to identify that location.

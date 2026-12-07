@@ -296,6 +296,7 @@ fn result_domain(arguments: &[Term], count: usize, domain: &Term) -> Result<Term
 struct State<'a> {
     tokens: FxMap<&'a str, Owned<'a>>,
     records: FxMap<&'a str, Record<'a>>,
+    has_linear_records: bool,
     record_loans: FxMap<&'a str, records::Loan<'a>>,
     region: usize,
     names: HashSet<&'a str>,
@@ -545,7 +546,7 @@ impl<'a> State<'a> {
     }
 
     fn merge_edge(&self, entry: Entry, joined: &mut Option<Vec<&'a str>>) -> Result<()> {
-        self.require_released(entry.region)?;
+        self.require_consumed(entry.region)?;
         let mut consumed: Vec<_> = self.consumed(entry).collect();
         consumed.sort_unstable();
         if let Some(previous) = joined {
@@ -559,7 +560,7 @@ impl<'a> State<'a> {
     }
 
     fn check_backedge(&self, entry: Entry) -> Result<()> {
-        self.require_released(entry.region)?;
+        self.require_consumed(entry.region)?;
         if self.consumed(entry).next().is_some() {
             Err("loop backedge changes live primitive tokens".into())
         } else {
@@ -1189,7 +1190,7 @@ impl<'a> State<'a> {
                 if let TokenStep::Return(values, names)
                 | TokenStep::RuntimeReturn(_, values, names) = step.as_ref()
                 {
-                    self.require_released(0)?;
+                    self.require_consumed(0)?;
                     let erased = matches!(step.as_ref(), TokenStep::Return(..));
                     if erased != cx.resource_step {
                         return Err(
@@ -1245,7 +1246,7 @@ impl<'a> State<'a> {
                 return Ok(false);
             }
             Stmt::Ret(_, names) => {
-                self.require_released(0)?;
+                self.require_consumed(0)?;
                 if let Some(signature) = cx.contract {
                     self.return_tokens(cx, signature, &[], names)?;
                 }
@@ -1253,7 +1254,11 @@ impl<'a> State<'a> {
             }
             // Process abort has no continuation and runs no cleanup.
             Stmt::Abort => return Ok(false),
-            Stmt::ReturnPlace(..) | Stmt::EliminateFalse => {
+            Stmt::ReturnPlace(..) => {
+                self.require_consumed(0)?;
+                return Ok(false);
+            }
+            Stmt::EliminateFalse => {
                 self.require_released(0)?;
                 return Ok(false);
             }
@@ -1343,7 +1348,7 @@ pub(crate) fn check_selected(
                 state.seed(&mut context, signature)?;
             }
             if state.visit(&mut context, &mut Vec::new(), body)? {
-                state.require_released(0)?;
+                state.require_consumed(0)?;
                 if contract.is_some() {
                     return Err("typed resource step reaches the end without a return".into());
                 }

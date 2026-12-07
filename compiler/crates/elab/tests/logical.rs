@@ -884,6 +884,80 @@ fn main() -> u32 {
 }
 
 #[test]
+fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-logical-wrapper.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(core.program.structs.iter().all(|decl| decl.name != "Right"));
+    for name in ["establish", "observe"] {
+        let function = core.program.fns.iter().find(|f| f.name == name).unwrap();
+        assert!(function.params.is_empty());
+        assert_eq!(function.ret, proverb_core::Ty::Int(32));
+        assert!(function.token_contract.is_some());
+    }
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let lost = source.replace("    observe(right)\n", "    data\n");
+    assert_ne!(lost, source);
+    let (_, diagnostics) = elaborate(&lost);
+    assert!(
+        diagnostics.contains("leaves a linear permission unconsumed"),
+        "{diagnostics}"
+    );
+    let leaves_scope = source.replace(
+        "    let (data, right) = establish();\n    observe(right)",
+        "    { let (data, right) = establish(); }\n    abort!();",
+    );
+    assert_ne!(leaves_scope, source);
+    let (_, diagnostics) = elaborate(&leaves_scope);
+    assert!(
+        diagnostics.contains("leaves a linear permission unconsumed"),
+        "{diagnostics}"
+    );
+
+    let duplicate = source
+        .split_once("#[derive(Logical, !Discard)]")
+        .unwrap()
+        .1
+        .split_once("fn establish")
+        .unwrap()
+        .0
+        .replace("struct Right", "struct Other");
+    let other = source
+        .replace(
+            "fn observe(right: Right)",
+            &format!("#[derive(Logical, !Discard)]{duplicate}fn observe(right: Other)"),
+        )
+        .replace(
+            "let Right { location, owned }",
+            "let Other { location, owned }",
+        );
+    let resolved = resolve(PackageSource::from_example(&other));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let diagnostics = proverb_types::check_with_locals(&resolved, 1).render(&resolved);
+    assert!(
+        diagnostics.contains("expected `Other`, found `Right`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_generic_logical_permission_wrapper_uses_the_declared_resource_witness() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-generic-logical-wrapper.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+}
+
+#[test]
 fn owned_token_record_storage_preserves_source_proof_boundaries() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

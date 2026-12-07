@@ -399,6 +399,9 @@ pub struct TokenEquality {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TokenRecordStep {
     Declare(String, Vec<(String, TokenType)>),
+    /// Declare an erased record whose live contents must be consumed.
+    DeclareLinear(String, Vec<(String, TokenType)>),
+    End(String),
     Put(String, String, String),
     Take(String, String, String),
     Pack(String, Vec<(String, TokenEquality)>),

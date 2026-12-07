@@ -19,6 +19,7 @@ pub(super) struct LocalRecord {
     fields: Vec<(String, Field)>,
     depth: usize,
     pub mode: Mode,
+    linear_logical: bool,
 }
 
 #[derive(Default)]
@@ -64,6 +65,7 @@ struct Schema {
     outer_depth: usize,
     models: Vec<usize>,
     witnesses: Vec<(usize, ItemId)>,
+    linear_logical: bool,
 }
 
 #[derive(Default)]
@@ -243,6 +245,10 @@ pub(super) fn relocate(source: u32, destination: u32) -> Stmt {
     operation(TokenRecordStep::Move(name(source), name(destination)))
 }
 
+pub(crate) fn end(binding: u32) -> Stmt {
+    operation(TokenRecordStep::End(name(binding)))
+}
+
 pub(crate) fn item(checked: &Checked, names: &Names, ty: proverb_types::Ty) -> Option<ItemId> {
     match checked.sigs.interner.global_kind(ty) {
         Kind::Adt(item, _) if names.token_records.contains(&item) => Some(item),
@@ -352,6 +358,7 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
         outer_depth: 0,
         models,
         witnesses,
+        linear_logical: record.logical && record.not_discard,
     })
 }
 
@@ -431,6 +438,7 @@ impl Schema {
             outer_depth: cx.parameters.len(),
             models: vec![],
             witnesses: vec![],
+            linear_logical: self.linear_logical,
         })
     }
 }
@@ -499,6 +507,7 @@ impl Schemas {
             fields: schema.fields.clone(),
             depth: cx.parameters.len(),
             mode,
+            linear_logical: schema.linear_logical,
         })
     }
 
@@ -566,7 +575,7 @@ impl LocalRecord {
             .map(|(label, ty)| (label.to_owned(), ty))
             .collect();
         let mut code = Vec::with_capacity(types.len() + 2);
-        code.push(operation(TokenRecordStep::Declare(record.clone(), types)));
+        code.push(declare_record(record.clone(), types, self.linear_logical));
         for (label, field) in &self.fields {
             if matches!(field, Field::Token(_)) {
                 code.push(operation(TokenRecordStep::Put(
@@ -667,6 +676,7 @@ impl LocalRecord {
                 fields,
                 depth,
                 mode: Mode::Val,
+                linear_logical: self.linear_logical,
             },
         )
     }
@@ -827,7 +837,7 @@ pub(super) fn construct(
         };
         logical.push((label.clone(), field));
     }
-    let mut code = vec![operation(TokenRecordStep::Declare(record.clone(), types))];
+    let mut code = vec![declare_record(record.clone(), types, schema.linear_logical)];
     code.extend(stores);
     code.push(operation(TokenRecordStep::Pack(record, equalities)));
     Ok((
@@ -836,8 +846,17 @@ pub(super) fn construct(
             fields: logical,
             depth,
             mode: Mode::Val,
+            linear_logical: schema.linear_logical,
         },
     ))
+}
+
+fn declare_record(name: String, fields: Vec<(String, TokenType)>, linear: bool) -> Stmt {
+    operation(if linear {
+        TokenRecordStep::DeclareLinear(name, fields)
+    } else {
+        TokenRecordStep::Declare(name, fields)
+    })
 }
 
 pub(super) fn destruct(
