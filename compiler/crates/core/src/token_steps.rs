@@ -18,8 +18,8 @@ use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::source_fact_scope::Declaration;
 use crate::typed_postcondition::join::substitute;
 use crate::{
-    CallTarget, FnDecl, GenericFnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenInput,
-    TokenProof, TokenStep, TokenType, Ty,
+    CallTarget, FnDecl, GenericFnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenFamily,
+    TokenInput, TokenProof, TokenStep, TokenType, Ty,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -316,44 +316,64 @@ fn contains_step(statement: &Stmt) -> bool {
     }
 }
 
+fn is_closed(term: &Term) -> bool {
+    let mut pending = vec![(term, 0)];
+    while let Some((term, depth)) = pending.pop() {
+        match term {
+            Term::Bound { index } if *index >= depth => return false,
+            Term::App { r#fn, arg } => pending.extend([(r#fn.as_ref(), depth), (arg, depth)]),
+            Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                pending.extend([(domain.as_ref(), depth), (body, depth + 1)]);
+            }
+            Term::LetE {
+                r#type,
+                value,
+                body,
+            } => {
+                pending.extend([(r#type.as_ref(), depth), (value, depth), (body, depth + 1)]);
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 impl<'a> State<'a> {
-    fn applied_predicate(&self, cx: &mut Context<'a, '_>, proof: &TokenProof) -> Result<Term> {
-        let (predicate, names) = proof.parts();
-        let captures = names
-            .iter()
-            .map(|name| {
-                self.captures
-                    .get(name.as_str())
-                    .copied()
-                    .ok_or_else(|| "resource proof needs a recorded snapshot".to_owned())
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let witnesses = cx.witnesses()?;
-        let goal = captures
-            .iter()
-            .rev()
-            .fold(Term::Sort { level: 0 }, |body, &index| Term::Pi {
-                domain: Box::new(self.domains[index].clone()),
-                body: Box::new(body),
-            });
-        // Only the checked witness and observation arguments can cross into
-        // the runtime certificate's different binder scope.
-        cx.env
-            .check_in_context(&[], predicate, &witnesses.close(goal, false))?;
-        let mut exported = predicate.clone();
-        for index in (0..witnesses.domains.len()).rev() {
+    fn applied_family(&self, witnesses: usize, family: &TokenFamily) -> Result<Term> {
+        let (family, captures) = family.parts();
+        // The two contexts have different binders. Only explicit arguments
+        // may connect the ledger and the ordinary certificate.
+        if !is_closed(family) {
+            return Err("resource export family must be closed".into());
+        }
+        let mut exported = family.clone();
+        for index in (0..witnesses).rev() {
             exported = Term::App {
                 r#fn: Box::new(exported),
                 arg: Box::new(bound(self.domains.len() + index)?),
             };
         }
-        for index in captures {
+        for capture in captures {
+            let index = self
+                .captures
+                .get(capture.as_str())
+                .copied()
+                .ok_or("resource proof needs a recorded snapshot")?;
             exported = Term::App {
                 r#fn: Box::new(exported),
                 arg: Box::new(bound(self.domains.len() - index - 1)?),
             };
         }
         Ok(exported)
+    }
+
+    fn applied_predicate(&self, cx: &mut Context<'a, '_>, proof: &TokenProof) -> Result<Term> {
+        let witnesses = cx.witnesses()?;
+        let applied = self.applied_family(witnesses.domains.len(), proof)?;
+        let domains = self.with_witnesses(&witnesses.domains);
+        cx.env
+            .check_in_context(domains.iter(), &applied, &Term::Sort { level: 0 })?;
+        Ok(applied)
     }
 
     fn check_export(
@@ -1005,6 +1025,19 @@ impl<'a> State<'a> {
                         |_| "exported resource evidence does not prove the requested proposition",
                     )?;
                 self.declare(name)?;
+            }
+            TokenStep::ExportValue(name, index, family) => {
+                if *index >= self.domains.len() {
+                    return Err("exported resource value needs a live logical binder".into());
+                }
+                let witnesses = cx.witnesses()?;
+                let required = self.applied_family(witnesses.domains.len(), family)?;
+                let domains = self.with_witnesses(&witnesses.domains);
+                cx.env
+                    .check_in_context(domains.iter(), &bound(*index)?, &required)
+                    .map_err(|_| "exported resource value does not have the requested type")?;
+                self.declare(name)?;
+                self.captures.insert(name, self.domains.len() - index - 1);
             }
             TokenStep::Update(token, value, frame, result) => {
                 let owned = self

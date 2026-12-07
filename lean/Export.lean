@@ -200,6 +200,8 @@ partial def stmt : Stmt → String
       con "TokenStep" [con "ValidateProof" [jstr token, jstr proof, tokenProof predicate]]
   | .tokenStep (.exportProof name evidence predicate) =>
       con "TokenStep" [con "ExportProof" [jstr name, (Lean.toJson evidence).compress, tokenProof predicate]]
+  | .tokenStep (.exportValue name index domain) =>
+      con "TokenStep" [con "ExportValue" [jstr name, toString index, tokenProof domain]]
   | .tokenStep (.update token value frame result) =>
       con "TokenStep" [con "Update" [jstr token, (Lean.toJson value).compress,
         tokenInput frame, jstr result]]

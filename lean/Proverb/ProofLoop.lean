@@ -91,6 +91,11 @@ def State.tokenTransition (state : State) (context : Generics.Scope)
     let resourceSnapshots ← TypedPostcondition.recordSnapshot next.resourceSnapshots capture snapshot
     return {state := {next with resourceSnapshots},binder := range.map (none, ·)}
   let predicate := TypedPostcondition.resourcePremise context state.models state.evidence state.resourceSnapshots
+  if let .exportValue name _ family := action then
+    let domain ← predicate family
+    let next := state.shift 1
+    let captures ← TypedPostcondition.recordSnapshot next.resourceSnapshots name (.bound 0)
+    return {state := {next with resourceSnapshots := captures}, binder := some (some name,domain)}
   let requirement ← action.requiredProof.mapM (predicate ∘ Prod.snd)
   if let some (name,proof) := action.exportedProof then
     return {state := state.shift 1, requirement, binder := some (some name, ← predicate proof)}

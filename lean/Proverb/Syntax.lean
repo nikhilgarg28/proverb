@@ -703,10 +703,12 @@ inductive RVal where
   | callPtr (o : Operand) (args : List Arg)
   deriving Repr, Inhabited
 
-structure TokenProof where
+structure TokenFamily where
   predicate : ProofKernel.Term
   captures : List String := []
   deriving Repr, BEq, Inhabited
+
+abbrev TokenProof := TokenFamily
 
 inductive TokenInput where
   | term (proof : ProofKernel.Term)
@@ -753,6 +755,7 @@ inductive TokenStep where
   | validate (token proof : String)
   | validateProof (token proof : String) (predicate : TokenProof)
   | exportProof (name : String) (evidence : ProofKernel.Term) (predicate : TokenProof)
+  | exportValue (name : String) (index : Nat) (domain : TokenFamily)
   | update (token : String) (value : ProofKernel.Term) (frame : TokenInput) (result : String)
   | validateTwo (first second : String) (distinct : TokenInput) (proof : String)
   | validateTwoProof (first second : String) (distinct : TokenInput) (proof : String)

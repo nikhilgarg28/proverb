@@ -244,7 +244,7 @@ pub struct Arm {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum TokenProof {
+pub enum TokenFamily {
     Closed(crate::proof_kernel::Term),
     Captured {
         predicate: crate::proof_kernel::Term,
@@ -252,7 +252,7 @@ pub enum TokenProof {
     },
 }
 
-impl TokenProof {
+impl TokenFamily {
     pub(crate) fn parts(&self) -> (&crate::proof_kernel::Term, &[String]) {
         match self {
             Self::Closed(predicate) => (predicate, &[]),
@@ -269,6 +269,8 @@ impl TokenProof {
         }
     }
 }
+
+pub type TokenProof = TokenFamily;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -310,6 +312,8 @@ pub enum TokenStep {
     ValidateProof(String, String, TokenProof),
     /// Supply ordinary certificate evidence after checking a proof in the ledger.
     ExportProof(String, crate::proof_kernel::Term, TokenProof),
+    /// Share the exact ledger binder with the ordinary certificate.
+    ExportValue(String, usize, TokenFamily),
     /// Consume an old token, checking the replacement against every frame.
     Update(String, crate::proof_kernel::Term, TokenInput, String),
     /// Borrow two tokens at one location, with proof of distinct contributions.

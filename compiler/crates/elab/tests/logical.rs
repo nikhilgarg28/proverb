@@ -764,6 +764,46 @@ fn a_runtime_token_call_returns_named_evidence_for_an_ordinary_proof() {
 }
 
 #[test]
+fn a_runtime_token_call_shares_the_logical_value_in_its_result_proof() {
+    let source = include_str!("resource-laws.prvb")
+        .replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("token-runtime-contracts.prvb"),
+        )
+        .replace(
+            "r: u32, witness: @(0 === 0), back:",
+            "r: u32, index: Nat, other: Nat, witness: @(index === 0), back:",
+        )
+        .replace(
+            "(n, zero_is_zero(), owned)",
+            "(n, 0, 1, zero_is_zero(), owned)",
+        )
+        .replace(
+            "let (result, witness, back)",
+            "let (result, index, other, witness, back)",
+        )
+        .replace(
+            "    let wrapped = Wrapped",
+            "    prove(index === 0) by witness;\n    let wrapped = Wrapped",
+        );
+    let (checked, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "prove(index === 0) by witness",
+        "prove(other === 0) by witness",
+    );
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("witness"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn owned_token_record_storage_preserves_source_proof_boundaries() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

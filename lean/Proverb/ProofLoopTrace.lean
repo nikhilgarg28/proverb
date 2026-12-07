@@ -122,7 +122,10 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         let transition ← state.tokenTransition context action
         let count := if transition.binder.isSome then 1 else 0
         let added := transition.binder.toList.map fun (name,domain) =>
-          ({origin := .ordinary (name.elim (.resourceSnapshotRange path) (.resourceProof path ·)),domain} : Binder)
+          let origin := match action with
+            | .exportValue name _ _ => TypedPostcondition.BinderOrigin.resourceValue path name
+            | _ => name.elim (.resourceSnapshotRange path) (.resourceProof path ·)
+          ({origin := .ordinary origin,domain} : Binder)
         let report ← after transition.state (telescope ++ added)
           (inputs.map (shift count)) (shift count post) (shiftFrames count frames)
         let report := report.introduce (added.map (·.domain))

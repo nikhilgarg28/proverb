@@ -279,7 +279,9 @@ impl Replay<'_, '_> {
         binder: &proverb_core::typed_postcondition::control::Binder,
     ) -> Option<u32> {
         match &binder.origin {
-            Origin::ResourceProof(name) => cx.resource_proof_sources.get(name).copied(),
+            Origin::ResourceProof(name) | Origin::ResourceValue(name) => {
+                cx.resource_proof_sources.get(name).copied()
+            }
             _ => self.arm_proof_names(binder).next(),
         }
     }
