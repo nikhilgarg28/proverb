@@ -739,14 +739,34 @@ partial def nestedItems (n : Nat) : M Unit := do
 
 /-- Generic parameters: all in scope in each other's bounds (choice 6). -/
 partial def generics (n : Nat) : M Unit := do
-  let f := (← read).f
+  let c ← read
+  let f := c.f
   let some g := f.child n "Generics" | return
+  let first := (← get).localTypes.size
   let mut names := #[]
   for p in f.nodes g do
     if let some tok := f.child p "Ident" then
       names := names.push (f.text tok, tok, "generic")
-      typeLocal tok ((← read).w.genericType (← read).fi g p)
+      typeLocal tok (f.kind p != "ConstParam")
   declareAll names
+  -- Bounds can refer to type parameters of an enclosing impl or trait.
+  -- Probe their heads in the lexical type namespace before walking uses.
+  let params := (f.nodes g).filter (fun p => (f.child p "Ident").isSome)
+  for i in [:params.size] do
+    let p := params[i]!
+    let some bs := f.child p "Bounds" | continue
+    let mut ty := f.kind p != "ConstParam"
+    for b in f.nodes bs do
+      for bound in f.nodes b do
+        if !ty || f.kind bound != "PathType" then continue
+        let segs := (f.nodes bound).filter (fun s => f.kind s == "PathSeg")
+        let heads := segs.filterMap fun s =>
+          (f.children s).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t))
+        let saved ← get
+        let d ← path heads true
+        set saved
+        ty := !c.w.logicalType d
+    modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   for p in f.nodes g do
     for x in f.nodes p do visit x
 
