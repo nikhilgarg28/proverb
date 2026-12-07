@@ -393,6 +393,7 @@ pub enum TokenRecordStep {
     Take(String, String, String),
     Pack(String, Vec<(String, TokenEquality)>),
     Unpack(String),
+    Move(String, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -174,6 +174,11 @@ private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.
     let record ← recordAt s name
     unless record.packed do throw "unpack needs a packed token record"
     return updateRecord s name {record with packed := false}
+  | .move source destination => do
+    let record ← recordAt s source
+    unless record.packed do throw "move needs a packed token record"
+    let s ← declare s [destination]
+    return {s with records := (destination, record) :: s.records.filter (·.1 != source)}
 
 private def validateTwo (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (first second : String) (distinct : TokenInput) (proof : String)

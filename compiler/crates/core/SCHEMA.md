@@ -61,6 +61,8 @@ moves its actual contents into a fresh binding. `Pack` is `[record, proofs]`,
 where `proofs` pairs a field name with an optional equality proof for each
 index. Every field must be present and match the declared carrier and indices.
 `Unpack` takes a packed record name and opens its fields for further moves.
+`Move` is `[source, destination]` and transfers a packed record with all its
+fields to a fresh binding. The source binding becomes unavailable.
 Local record operations currently stay in their declaring control-flow region.
 
 `TokenStep.Call` is `[function, logical_arguments, permission_arguments,

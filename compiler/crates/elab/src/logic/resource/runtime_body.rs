@@ -4,6 +4,7 @@ use super::*;
 use crate::lower::ResourceSnapshot;
 use proverb_core::typed_postcondition::join;
 use proverb_syntax::Tree;
+use std::rc::Rc;
 
 /// Source certificates describe the runtime effects. The final ledger pass
 /// replaces each private marker with a checked resource action at that slot.
@@ -142,7 +143,7 @@ struct Body<'a, 'source> {
     sites: BTreeMap<&'a str, &'a ResourceSite>,
     lexical: Vec<(u32, usize, usize)>,
     tokens: Bindings,
-    records: BTreeMap<u32, record::LocalRecord>,
+    records: BTreeMap<u32, Rc<record::LocalRecord>>,
     entry: Option<&'a Header>,
     bridges: &'a ProofBridges,
     captures: BTreeMap<usize, String>,
@@ -343,7 +344,7 @@ impl Body<'_, '_> {
                                 item,
                                 binding,
                             )?;
-                            self.records.insert(binding, record);
+                            self.records.insert(binding, Rc::new(record));
                             *stmt = code;
                             return Ok(());
                         }
@@ -359,6 +360,19 @@ impl Body<'_, '_> {
                                 binding,
                                 record,
                             )?;
+                            return Ok(());
+                        }
+                        Some(RuntimeTokenSite::RecordMove {
+                            source,
+                            destination,
+                        }) => {
+                            let record = self
+                                .records
+                                .get(&source)
+                                .cloned()
+                                .ok_or_else(|| self.lost_position())?;
+                            self.records.insert(destination, record);
+                            *stmt = record::relocate(source, destination);
                             return Ok(());
                         }
                         _ => {}
