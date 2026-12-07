@@ -313,6 +313,10 @@ impl Context<'_> {
             });
         }
         let place = one(at)?;
+        if let Some(record) = self.shared_record(place) {
+            let (schema, item, depth) = (record.schema.clone(), record.item, record.depth);
+            return schema.snapshot(self, at, item, depth);
+        }
         let receiver = match self.snapshot_source(place)? {
             SnapshotSource::LogicalValue => return self.expr(place),
             SnapshotSource::SharedPrimitiveToken => return Ok(cu("PUnit.unit", vec![1])),

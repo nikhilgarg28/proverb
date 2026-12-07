@@ -350,18 +350,7 @@ impl Context<'_> {
             .skip_while(|n| n.kind() != K::Dot)
             .find(|n| n.kind() == K::Ident)
             .ok_or_else(|| unsupported(expression, "this model field"))?;
-        let shared = if !self.shared_record_values.is_empty() && base.kind() == K::PathExpr {
-            one(base)
-                .ok()
-                .and_then(|segment| segment.child(K::Ident))
-                .and_then(|name| resolved_at(self.resolved, self.file, name.index()))
-                .and_then(|definition| match definition {
-                    Def::Local(local) => self.shared_record_values.get(&local.decl),
-                    _ => None,
-                })
-        } else {
-            None
-        };
+        let shared = self.shared_record(base);
         let snapshot = shared
             .is_none()
             .then(|| self.snapshot_value_receiver(base))

@@ -12,6 +12,7 @@ use proverb_core::{
     TokenCallResults, TokenContract, TokenInput, TokenParam, TokenProof, TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
+pub(super) use record::Schema as RecordSchema;
 pub(crate) use record::{end as end_record, item as record_item};
 pub(super) use runtime_body::mask_resource_markers;
 
@@ -2087,13 +2088,13 @@ fn header(
         } else {
             annotation
         };
-        let layout = schemas.signature(cx, annotation, p.ty, mode(p.mode))?;
+        let (layout, schema) = schemas.signature(cx, annotation, p.ty, mode(p.mode))?;
         if runtime.is_none()
             && layout.mode == Mode::Shr
             && let Some(item) = record_item(cx.checked, cx.names, p.ty)
         {
             cx.shared_record_values
-                .insert(p.decl, layout.shared_values(item));
+                .insert(p.decl, layout.shared_values(item, schema));
         }
         record_parameters.push(record::Parameter {
             position,
@@ -2212,7 +2213,7 @@ fn header(
             let logical_prefix = results.len();
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
-            let layout = schemas.signature(cx, annotation, ty, Mode::Val)?;
+            let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val)?;
             let added = cx.parameters.len() - prefix_depth;
             results.extend(
                 cx.parameters[prefix_depth..]

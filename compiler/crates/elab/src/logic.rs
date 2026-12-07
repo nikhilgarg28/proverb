@@ -545,6 +545,7 @@ struct SharedRecordValues {
     item: proverb_resolve::ItemId,
     depth: usize,
     fields: Vec<(String, Term)>,
+    schema: std::rc::Rc<resource::RecordSchema>,
 }
 
 struct Context<'a> {
@@ -648,6 +649,17 @@ impl<'a> Context<'a> {
     }
     fn scope(&self) -> Option<&proverb_types::FnSig> {
         self.current.map(|id| &self.checked.sigs.fns[id.0 as usize])
+    }
+
+    fn shared_record(&self, place: Node<'_>) -> Option<&SharedRecordValues> {
+        if self.shared_record_values.is_empty() || place.kind() != K::PathExpr {
+            return None;
+        }
+        let name = one(place).ok()?.child(K::Ident)?;
+        let Def::Local(local) = resolved_at(self.resolved, self.file, name.index())? else {
+            return None;
+        };
+        self.shared_record_values.get(&local.decl)
     }
     fn generic_signature(
         &self,

@@ -386,3 +386,25 @@ Eight matched resolution, typing and elaboration workloads changed
 by -0.296% to +0.262% in instructions against `f4e3185f`.
 The new fixture elaborates in 226.7 million instructions. The base
 reports an unresolved `Fungible` import.
+
+### 2026-12-07, snapshots of borrowed permission records
+
+An erased helper can compare whole `snap!` values of shared logical
+token-record formals. The snapshot keeps logical fields, including
+proofs that depend on earlier fields, and describes primitive tokens
+with unit. Its type retains the declaration, carrier models and
+logical indices. Source tests reject equality of unchecked record
+states and comparisons across two different abstract location
+indices. Taking a snapshot leaves the original token in the ledger.
+
+Lean checks an independently constructed dependent snapshot and
+rejects a proof that replaces its logical state. Source and emitted
+Core check at both target widths and run in Lean. Native runs return
+42 on C, Cranelift and LLVM in both profiles on the 64-bit host.
+Lean passed 1,294 fixed cases and 20,000 generated programs. Core
+comparison, Clippy and the targeted Rust checks passed.
+
+Six matched elaboration workloads changed by -0.262% to +0.004%
+in instructions against `e9b492fd`. The new source uses 1.387 billion
+instructions, 3.0% more than checking only the scalar state in the
+same function on the new compiler. The base rejects the snapshot.

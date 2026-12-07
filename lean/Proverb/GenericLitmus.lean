@@ -2834,6 +2834,43 @@ def erasedRecordStateCases : List Test :=
         | .error message => panic! message,
       run := if wrong then none else some (.returned "42") }
 
+private def erasedRecordSnapshot (changed : Bool) : Except String Program := do
+  let base ← erasedRecordState false
+  let [inspect] := base.genericFns | throw "expected the record reader"
+  let some contract := inspect.definition.tokenContract | throw "expected a typed signature"
+  let con (name : String) (levels : List Nat) : LT := .constant name levels
+  let apps (f : LT) (args : List LT) := args.foldl ProofKernel.Term.app f
+  let natType := con "Nat" []
+  let unitType := con "PUnit" [1]
+  let unitValue := con "PUnit.unit" [1]
+  let eq (ty x y : LT) := apps (con "Eq" [1]) [ty,x,y]
+  let refl (ty x : LT) := apps (con "Eq.refl" [1]) [ty,x]
+  let second (number : LT) :=
+    let evidence := eq natType number number
+    apps (con "PSigma" [0,1]) [evidence, .lam evidence unitType]
+  let fields := ProofKernel.Term.lam natType (second (.bound 0))
+  let payload := apps (con "PSigma" [1,1]) [natType, fields]
+  let snapshot (number : LT) :=
+    let evidence := eq natType number number
+    let tail := apps (con "PSigma.mk" [0,1])
+      [evidence, .lam evidence unitType, refl natType number, unitValue]
+    apps (con "PSigma.mk" [1,1]) [natType, fields, number, tail]
+  let expected := snapshot (if changed then .nat "41" else .bound 2)
+  let result := eq payload (snapshot (.bound 0)) expected
+  let contract := {contract with results := [natType, result]}
+  let body := Stmt.tokenStep (.return_ [.bound 1, refl payload (snapshot (.bound 1))] [])
+  return {base with genericFns := [{inspect with definition := {inspect.definition with
+    tokenContract := some contract, body := some body}}]}
+
+def erasedRecordSnapshotCases : List Test :=
+  [(false, "a borrowed permission snapshot preserves its dependent logical fields"),
+    (true, "an erased snapshot proof cannot change the captured logical state")].map fun (changed, name) => {
+      name, rule := "types.logical.snapshot.perm", accept := !changed,
+      prog := match erasedRecordSnapshot changed with
+        | .ok prog => prog
+        | .error message => panic! message,
+      run := if changed then none else some (.returned "42") }
+
 def generatedSharedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -2929,7 +2966,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
