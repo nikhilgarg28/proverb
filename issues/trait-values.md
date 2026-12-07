@@ -153,6 +153,13 @@ proposes, and how should the choices it leaves open be settled?
     - whether `Vec` and `VecIn` declare it. Recommendation: yes;
     - whether a type whose parameter appears only in erased fields may declare it. Recommendation: yes.
 
+    **Decided by the owner, 2026-12-06:**
+    - The marker uses `derive`. A future `#[mark(..)]` attribute may take this role if Proverb adds one.
+    - `Vec` and `VecIn` declare it.
+    - A type whose parameter appears only in erased fields may declare it.
+
+    The name is open. Candidates are `Indirect` and `Uniform`, among others. What it must say is that the type's runtime layout does not depend on the parameter.
+
     Blocks: revision of `gen.dyn.layout`.
 
 ## Log
@@ -209,3 +216,4 @@ Decisions 6 and 7 were added.
 - After exploring several forms, the owner settled on unpacking by pattern, as a tuple struct, with no `pack` operation (3h). Tuple structs are to be added generally ([tuple-structs](tuple-structs.md)). Type tests go through `same` and facts, not through type-test patterns.
 - The owner decided against a method shorthand: users destructure, or write a newtype with a forwarding implementation (3h). He agreed that `Any` is a prelude name rather than a keyword.
 - The owner chose option (b) for durable dictionaries: compound types around a hidden type are rejected, and development builds specialize functions that construct an `Any`. The language can widen this later.
+- The owner decided the `Indirect` details: the marker uses `derive`, `Vec` and `VecIn` declare it, and erased-only holders are allowed. He noted that a `#[mark(..)]` attribute could be useful later. The marker's name is still open.
