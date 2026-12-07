@@ -97,15 +97,8 @@ pub(super) fn requested_proofs(
     if !bindings.is_empty() {
         for site in sites {
             let statement = tree.node(site.source);
-            let call = match statement.kind() {
-                K::CallExpr => Some(statement),
-                K::WithPerms => statement.child(K::CallExpr),
-                _ => statement
-                    .child(K::CallExpr)
-                    .or_else(|| statement.child(K::WithPerms)?.child(K::CallExpr)),
-            };
-            let Some((call, target)) =
-                call.and_then(|call| Some((call, body.calls.get(&call.index())?.function)))
+            let Some((call, target)) = direct_call(statement)
+                .and_then(|call| Some((call, body.calls.get(&call.index())?.function)))
             else {
                 continue;
             };
@@ -119,6 +112,9 @@ pub(super) fn requested_proofs(
                 .map(children)
                 .unwrap_or_default()
                 .into_iter()
+                .skip(usize::from(
+                    signature.receiver.is_some() && call.kind() != K::MethodCall,
+                ))
                 .enumerate()
             {
                 let proof = match primitive {
@@ -188,10 +184,8 @@ pub(super) fn requested_exports(
         if statement.kind() != K::LetStmt {
             continue;
         }
-        let call = statement
-            .child(K::CallExpr)
-            .or_else(|| statement.child(K::WithPerms)?.child(K::CallExpr));
-        let Some(call) = call.and_then(|call| body.calls.get(&call.index())) else {
+        let Some(call) = direct_call(statement).and_then(|call| body.calls.get(&call.index()))
+        else {
             continue;
         };
         let target = call.function.0;
@@ -291,6 +285,7 @@ pub(super) fn lower_for_certificate<'source>(
         .filter(|id| {
             Primitive::of(cx.resolved, cx.checked, &cx.checked.sigs.fns[*id as usize]).is_none()
         })
+        .map(|id| runtime::declared_member(cx.checked, FnId(id)).map_or(id, |declared| declared.0))
         .collect();
     let id = cx.function_id().0;
     if cx.names.token_steps.contains(&id) {
@@ -425,6 +420,17 @@ pub(crate) fn has_token_signature(
             .flat_map(children)
             .filter_map(path)
             .any(|p| token_path(resolved, f.file, p))
+}
+
+pub(crate) fn direct_call(node: Node<'_>) -> Option<Node<'_>> {
+    match node.kind() {
+        K::CallExpr | K::MethodCall => Some(node),
+        K::ExprStmt | K::LetStmt | K::WithPerms => node
+            .children()
+            .find(|child| matches!(child.kind(), K::CallExpr | K::MethodCall | K::WithPerms))
+            .and_then(direct_call),
+        _ => None,
+    }
 }
 
 /// Runtime ports stay in the ordinary signature. Source-only logical ports
@@ -1137,14 +1143,16 @@ fn implicit_token_call(cx: &Context<'_>, calls: &Calls<'_>, node: Node<'_>) -> b
         return false;
     };
     let call = match node.kind() {
-        K::CallExpr | K::WithPerms => Some(node),
-        K::ExprStmt | K::LetStmt => node.child(K::CallExpr).or_else(|| node.child(K::WithPerms)),
+        K::CallExpr | K::MethodCall | K::WithPerms => Some(node),
+        K::ExprStmt | K::LetStmt => node
+            .children()
+            .find(|child| matches!(child.kind(), K::CallExpr | K::MethodCall | K::WithPerms)),
         _ => None,
     };
     call.and_then(|call| {
         if call.kind() == K::WithPerms {
             call.child(K::NamedPerms)?;
-            call.child(K::CallExpr)
+            direct_call(call)
         } else {
             Some(call)
         }
@@ -1264,9 +1272,7 @@ fn call(
     }
     let named = expression.child(K::NamedPerms);
     let (call, positional) = if expression.kind() == K::WithPerms {
-        let call = children(expression)
-            .into_iter()
-            .find(|n| n.kind() == K::CallExpr)
+        let call = direct_call(expression)
             .ok_or_else(|| unsupported(expression, "a token argument without a direct call"))?;
         (
             call,
@@ -1282,7 +1288,10 @@ fn call(
         .calls
         .get(&call.index())
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
-    let callee = &cx.checked.sigs.fns[target.function.0 as usize];
+    let selected = &cx.checked.sigs.fns[target.function.0 as usize];
+    let declaration_id =
+        runtime::declared_member(cx.checked, target.function).unwrap_or(target.function);
+    let callee = &cx.checked.sigs.fns[declaration_id.0 as usize];
     if let Some(primitive) = Primitive::of(cx.resolved, cx.checked, callee) {
         if !positional.is_empty() || named.is_some() {
             return Err(cx.mismatch(expression));
@@ -1293,16 +1302,13 @@ fn call(
     }
     let header = calls
         .headers
-        .get(&target.function.0)
+        .get(&declaration_id.0)
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
     if !callee.resource_step && !matches!(&destination, Destination::Runtime { .. }) {
         return Err(unsupported(
             call,
             "a runtime call inside an erased resource step",
         ));
-    }
-    if callee.owner.is_some() && member_owner(cx.checked, callee).is_some() {
-        return Err(unsupported(call, "an unqualified resource trait call"));
     }
     let declaration = &header.declaration;
     let signature = declaration.definition.token_contract.as_ref().unwrap();
@@ -1361,7 +1367,7 @@ fn call(
     };
     let name = declaration.definition.name.clone();
     let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
-    let ordinary = if generic {
+    let (ordinary, member) = if generic {
         let types = crate::lower::Types {
             sigs: &cx.checked.sigs,
             names: cx.names,
@@ -1369,24 +1375,36 @@ fn call(
             parameters: &cx.scope().expect("the caller's signature").generics,
             never_type_used: &cx.names.never_type_used,
         };
-        target
+        let arguments = target
             .arguments
             .iter()
-            .zip(&callee.generics)
+            .zip(&selected.generics)
             .filter(|(_, parameter)| parameter.kind == GenericKind::Type)
             .map(|(ty, _)| {
                 types
                     .core_ty(*ty)
                     .ok_or_else(|| unsupported(call, "this resource call's type argument"))
             })
-            .collect::<Result<Vec<_>>>()?
+            .collect::<Result<Vec<_>>>()?;
+        let member = types.member_target(selected, &arguments, call.span())?;
+        let ordinary = if let Some(CallTarget::Member(application, _, types, _)) = &member {
+            std::iter::once(application.receiver.clone())
+                .chain(application.types.iter().cloned())
+                .chain(types.iter().cloned())
+                .collect()
+        } else {
+            arguments
+        };
+        (ordinary, member)
     } else {
-        vec![]
+        (vec![], None)
     };
-    let arguments = call.child(K::Args).map(children).unwrap_or_default();
-    if arguments.len() != callee.params.len() {
-        return Err(cx.mismatch(call));
-    }
+    let written = call.child(K::Args).map(children).unwrap_or_default();
+    let explicit_receiver = callee.receiver.is_some() && call.kind() != K::MethodCall;
+    let arguments = written
+        .get(usize::from(explicit_receiver)..)
+        .filter(|arguments| arguments.len() == callee.params.len())
+        .ok_or_else(|| cx.mismatch(call))?;
     let mut transfer = record::Transfer::default();
     let mut logical = vec![];
     if callee
@@ -1403,14 +1421,16 @@ fn call(
             |(outer, _, _)| outer,
         );
         let method_generics = &callee.generics[owner_generics..];
-        let written = children(call)
-            .first()
-            .and_then(|path| {
-                path.child(K::GenericArgs).or_else(|| {
-                    path.children()
-                        .filter(|n| n.kind() == K::PathSeg)
-                        .last()?
-                        .child(K::GenericArgs)
+        let written = call
+            .child(K::GenericArgs)
+            .or_else(|| {
+                children(call).first().and_then(|path| {
+                    path.child(K::GenericArgs).or_else(|| {
+                        path.children()
+                            .filter(|n| n.kind() == K::PathSeg)
+                            .last()?
+                            .child(K::GenericArgs)
+                    })
                 })
             })
             .map(children)
@@ -1823,29 +1843,8 @@ fn call(
         let after_fields = signature.results.len() - proof_gives;
         results.splice(after_fields..after_fields, proof_names);
     }
-    let instance = if let Some(interface) = callee.trait_owner {
-        let owner = &cx.checked.sigs.traits[&interface];
-        let outer = 1 + owner.generics.len();
-        if ordinary.len() < outer || owner.generics.iter().any(|g| g.kind != GenericKind::Type) {
-            return Err(unsupported(
-                call,
-                "these indexed trait arguments on a resource call",
-            ));
-        }
-        Some(CallTarget::Member(
-            Box::new(proverb_core::TraitApplication {
-                name: cx.names.items[&interface].clone(),
-                receiver: ordinary[0].clone(),
-                types: ordinary[1..outer].to_vec(),
-                indices: vec![],
-            }),
-            callee.name.clone(),
-            ordinary[outer..].to_vec(),
-            vec![],
-        ))
-    } else {
-        generic.then(|| CallTarget::Function(name.clone(), ordinary, vec![]))
-    };
+    let instance =
+        member.or_else(|| generic.then(|| CallTarget::Function(name.clone(), ordinary, vec![])));
     let operation = if let Destination::Runtime {
         place, arguments, ..
     } = destination
@@ -2057,11 +2056,15 @@ fn header(
     let supported_owner = f.owner.is_none_or(|id| {
         let owner = &cx.checked.sigs.impls[id.0 as usize];
         (f.resource_step || owner.interface.is_some())
-            && f.receiver.is_none()
             && owner.generics.iter().all(|p| p.kind == GenericKind::Type)
     });
+    let supported_receiver = f.receiver.is_none()
+        || (!f.resource_step
+            && f.written_receiver
+                .or(f.self_ty)
+                .is_some_and(|ty| runtime_parameter(cx.resolved, cx.checked, f, ty)));
     if !supported_owner
-        || (f.trait_owner.is_some() && f.receiver.is_some())
+        || !supported_receiver
         || mode(f.ret_mode) != Mode::Val
         || decl.child(K::Extern).is_some()
         || decl.child(K::Gives).is_some_and(|gives| {
@@ -2111,6 +2114,7 @@ fn header(
         .child(K::Params)
         .into_iter()
         .flat_map(children)
+        .filter(|node| node.kind() != K::SelfParam)
         .zip(&f.params)
         .enumerate()
     {
@@ -2423,7 +2427,7 @@ fn statement(
 ) -> Result<Stmt> {
     let (expr, destination) = match node.kind() {
         K::ExprStmt => (one(node)?, Destination::Discard),
-        K::CallExpr | K::WithPerms => (node, Destination::Discard),
+        K::CallExpr | K::MethodCall | K::WithPerms => (node, Destination::Discard),
         K::LetStmt => {
             let parts: Vec<_> = children(node)
                 .into_iter()
@@ -2471,7 +2475,8 @@ fn statement(
             },
             place: place.clone(),
             arguments: arguments.clone(),
-            tail: matches!(node.kind(), K::CallExpr | K::WithPerms).then(|| node.index()),
+            tail: matches!(node.kind(), K::CallExpr | K::MethodCall | K::WithPerms)
+                .then(|| node.index()),
         },
         Some(_) => unreachable!("not a token call marker"),
         None => destination,
@@ -2935,13 +2940,7 @@ fn erased_block(
         return Ok(steps);
     }
     let value = tail.ok_or_else(|| unsupported(body, "a resource result without a value"))?;
-    let plain_call = if value.kind() == K::WithPerms {
-        children(value)
-            .into_iter()
-            .find(|n| n.kind() == K::CallExpr)
-    } else {
-        Some(value)
-    };
+    let plain_call = direct_call(value);
     let resource_call = plain_call
         .and_then(|call| {
             cx.checked.bodies[cx.function_id().0 as usize]

@@ -2320,8 +2320,8 @@ fn function(
         }
         Some(r) => match r.child(K::NamedRet) {
             Some(named) => {
-                // a logical result is a part of the tuple, of no type this
-                // stage knows (`fn.result.logical`)
+                // Retain the carrier of a token result for ordinary type inference.
+                // Its location and contribution are checked in the resource telescope.
                 let mut tys = Vec::new();
                 let mut mode = Mode::Val;
                 for p in named.children().filter(|c| c.kind() == K::Param) {
@@ -2333,15 +2333,16 @@ fn function(
                     {
                         continue;
                     }
-                    if logic
-                        && tnode.kind() == K::PathType
-                        && let Some(Def::Item(id)) =
-                            last_segment(tnode).and_then(|name| reader.def(file, name.index()))
-                    {
-                        returns_named_token |=
-                            reader.resolved.world.is_std_item(id, "perm", "Token");
-                    }
+                    let token = tnode.kind() == K::PathType
+                        && last_segment(tnode)
+                            .and_then(|name| reader.def(file, name.index()))
+                            .is_some_and(|def| {
+                                matches!(def, Def::Item(id)
+                                if reader.resolved.world.is_std_item(id, "perm", "Token"))
+                            });
+                    returns_named_token |= logic && token;
                     if logical_type_node(lower.reader, file, tnode)
+                        && !token
                         && !linear_logical_result(lower.reader, file, tnode)
                     {
                         tys.push(lower.interner.mk(Kind::Unknown));

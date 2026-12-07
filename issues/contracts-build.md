@@ -921,3 +921,34 @@ controls used -0.043% and -0.006% instructions. The equivalent
 free-to-member source pair used 1,313.929M to 1,347.543M elaboration
 instructions (+2.558%) and 226.281 to 258.228 ms median across three
 interleaved timing samples.
+
+### 2026-12-07, receiver modes and inferred token carriers
+
+A typed runtime resource member can borrow an ordinary receiver in
+a qualified call or a dot call. The call uses the selected trait
+declaration for its token contract. Tests cover shared access, an
+exclusive receiver update visible after the call, dispatch through a
+generic bound, and rejection of borrowing an immutable receiver
+exclusively. A typed data requirement still checks the actual argument.
+
+Named token results retain their resource carrier in the Rust signature
+table. The ordinary receiver example can infer that carrier and recover
+the exact location from its written token argument. The Lean types
+reference also retains the carrier. The new comparison agrees on seven
+types at each width. The previous compiler erased the named token
+result to an unknown type and disagreed on both widths. One generic
+caller in the comparison is skipped by the reference because it uses
+unrepresented requirement metadata. Explicitly written logical
+method arguments currently need qualified syntax.
+
+All 43 Rust type tests and 39 focused elaboration tests pass.
+Lean independently checks the emitted shared and exclusive receiver
+examples at 32 and 64 bits. The source cases return 42 in C, Cranelift
+and LLVM dev and release, including the caller observing the
+exclusive receiver's update.
+
+Against `37db664b` on the same host, ordinary type checking used
++0.026% instructions. The matched typed runtime source used +0.580%
+typing and +0.015% elaboration instructions. Median elapsed times
+were 17.575 to 18.073 ms, 2.886 to 2.955 ms, and 234.424 to
+236.215 ms, respectively, across three interleaved samples per case.

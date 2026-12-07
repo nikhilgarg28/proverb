@@ -208,6 +208,99 @@ pub(crate) struct Types<'a> {
 }
 
 impl Types<'_> {
+    /// Resolve the trait receiver and ordinary arguments of a selected method.
+    /// Its caller supplies any logical arguments in the relevant representation.
+    pub(crate) fn member_target(
+        &self,
+        f: &FnSig,
+        types: &[CTy],
+        at: Span,
+    ) -> R<Option<proverb_core::CallTarget>> {
+        use proverb_core::{CallTarget, TraitApplication};
+        if let Some(id) = f.trait_owner {
+            let tr = &self.sigs.traits[&id];
+            let outer = 1 + tr.generics.len();
+            if types.len() < outer
+                || tr
+                    .generics
+                    .iter()
+                    .any(|parameter| parameter.kind != GenericKind::Type)
+            {
+                return Err(ny(at, "here", "a trait call with incomplete arguments"));
+            }
+            return Ok(Some(CallTarget::Member(
+                Box::new(TraitApplication {
+                    name: self.names.items[&id].clone(),
+                    receiver: types[0].clone(),
+                    types: types[1..outer].to_vec(),
+                    indices: vec![],
+                }),
+                f.name.clone(),
+                types[outer..].to_vec(),
+                vec![],
+            )));
+        }
+        if let Some(id) = f.owner {
+            let d = &self.sigs.impls[id.0 as usize];
+            if let Some((Def::Item(tr), _)) = &d.interface {
+                if d.generics
+                    .iter()
+                    .any(|parameter| parameter.kind != GenericKind::Type)
+                {
+                    return Err(ny(
+                        at,
+                        "called here",
+                        "a member of an indexed implementation",
+                    ));
+                }
+                let lw = Types {
+                    never_type_used: self.never_type_used,
+                    sigs: self.sigs,
+                    names: self.names,
+                    local: None,
+                    parameters: &f.generics,
+                };
+                let subst = proverb_core::generics::substitute::Substitution {
+                    types: f
+                        .generics
+                        .iter()
+                        .filter(|g| g.kind == GenericKind::Type)
+                        .map(|g| g.name.clone())
+                        .zip(types.iter().cloned())
+                        .collect(),
+                    ..Default::default()
+                };
+                let receiver = lw
+                    .core_ty(d.self_ty)
+                    .ok_or_else(|| ny(at, "here", "this implementation receiver"))?;
+                let args = d
+                    .interface_args
+                    .as_ref()
+                    .ok_or_else(|| ny(at, "here", "logical trait arguments"))?;
+                let args = args
+                    .iter()
+                    .map(|t| {
+                        lw.core_ty(*t)
+                            .map(|t| subst.ty(&t))
+                            .ok_or_else(|| ny(at, "here", "this trait argument"))
+                    })
+                    .collect::<R<Vec<_>>>()?;
+                return Ok(Some(CallTarget::Member(
+                    Box::new(TraitApplication {
+                        name: self.names.items[tr].clone(),
+                        receiver: subst.ty(&receiver),
+                        types: args,
+                        indices: vec![],
+                    }),
+                    f.name.clone(),
+                    types[d.generics.len()..].to_vec(),
+                    vec![],
+                )));
+            }
+        }
+        Ok(None)
+    }
+
     fn kind(&self, t: Ty) -> Kind {
         match self.local {
             Some(local) => View {
@@ -828,8 +921,7 @@ pub(crate) fn function(
         }
     }
     let runtime_token_result = if runtime_token_fn {
-        if f.receiver.is_some()
-            || (f.owner.is_some() && !member)
+        if (f.owner.is_some() && !member)
             || f.generics
                 .iter()
                 .any(|p| p.kind != GenericKind::Type && !resource::ledger_generic(p))
@@ -3802,7 +3894,7 @@ impl<'a> Lw<'a> {
     }
 
     fn call_target(&self, call: &proverb_types::BodyCall, at: Span) -> R<proverb_core::CallTarget> {
-        use proverb_core::{CallTarget, TraitApplication};
+        use proverb_core::CallTarget;
         let f = &self.checked.sigs.fns[call.function.0 as usize];
         let (types, indices) = self
             .tys
@@ -3814,7 +3906,7 @@ impl<'a> Lw<'a> {
                     "an unresolved type or logical argument of this call",
                 )
             })?;
-        if let Some(id) = f.trait_owner {
+        if let Some(target) = self.tys.member_target(f, &types, at)? {
             if !indices.is_empty() {
                 return Err(ny(
                     at,
@@ -3822,76 +3914,7 @@ impl<'a> Lw<'a> {
                     "a member call with logical arguments",
                 ));
             }
-            let tr = &self.checked.sigs.traits[&id];
-            let outer = 1 + tr.generics.len();
-            if types.len() < outer {
-                return Err(ny(at, "here", "a trait call with incomplete arguments"));
-            }
-            return Ok(CallTarget::Member(
-                Box::new(TraitApplication {
-                    name: self.tys.names.items[&id].clone(),
-                    receiver: types[0].clone(),
-                    types: types[1..outer].to_vec(),
-                    indices: vec![],
-                }),
-                f.name.clone(),
-                types[outer..].to_vec(),
-                vec![],
-            ));
-        }
-        if let Some(id) = f.owner {
-            let d = &self.checked.sigs.impls[id.0 as usize];
-            if let Some((Def::Item(tr), _)) = &d.interface {
-                if !indices.is_empty() {
-                    return Err(ny(
-                        at,
-                        "called here",
-                        "a member call with logical arguments",
-                    ));
-                }
-                let lw = Types {
-                    never_type_used: self.tys.never_type_used,
-                    sigs: self.tys.sigs,
-                    names: self.tys.names,
-                    local: None,
-                    parameters: &f.generics,
-                };
-                let subst = proverb_core::generics::substitute::Substitution {
-                    types: f
-                        .generics
-                        .iter()
-                        .map(|g| g.name.clone())
-                        .zip(types.clone())
-                        .collect(),
-                    ..Default::default()
-                };
-                let receiver = lw
-                    .core_ty(d.self_ty)
-                    .ok_or_else(|| ny(at, "here", "this implementation receiver"))?;
-                let args = d
-                    .interface_args
-                    .as_ref()
-                    .ok_or_else(|| ny(at, "here", "logical trait arguments"))?;
-                let args = args
-                    .iter()
-                    .map(|t| {
-                        lw.core_ty(*t)
-                            .map(|t| subst.ty(&t))
-                            .ok_or_else(|| ny(at, "here", "this trait argument"))
-                    })
-                    .collect::<R<Vec<_>>>()?;
-                return Ok(CallTarget::Member(
-                    Box::new(TraitApplication {
-                        name: self.tys.names.items[tr].clone(),
-                        receiver: subst.ty(&receiver),
-                        types: args,
-                        indices: vec![],
-                    }),
-                    f.name.clone(),
-                    types[d.generics.len()..].to_vec(),
-                    vec![],
-                ));
-            }
+            return Ok(target);
         }
         Ok(CallTarget::Function(
             self.tys.names.fns[&call.function].clone(),
@@ -4567,7 +4590,7 @@ impl<'a> Lw<'a> {
             return Ok(true);
         }
         if call.kind() == K::WithPerms
-            && let Some(inner) = call.child(K::CallExpr)
+            && let Some(inner) = resource::direct_call(call)
         {
             call = inner;
         }
@@ -4617,8 +4640,8 @@ impl<'a> Lw<'a> {
             return Ok(None);
         }
         let call = match value.kind() {
-            K::CallExpr => value,
-            K::WithPerms => match value.child(K::CallExpr) {
+            K::CallExpr | K::MethodCall => value,
+            K::WithPerms => match resource::direct_call(value) {
                 Some(call) => call,
                 None => return Ok(None),
             },
@@ -4666,15 +4689,28 @@ impl<'a> Lw<'a> {
 
     fn runtime_token_arguments(&mut self, call: Node<'a>, callee: &FnSig) -> R<Vec<Arg>> {
         let written = call.child(K::Args).map(exprs).unwrap_or_default();
-        if written.len() != callee.params.len() || callee.receiver.is_some() {
+        let explicit_receiver = callee.receiver.is_some() && call.kind() != K::MethodCall;
+        let ordinary_count = callee.params.len() + usize::from(explicit_receiver);
+        if written.len() != ordinary_count {
             return Err(ny(
                 call.span(),
                 "this token call",
                 "this runtime token argument list",
             ));
         }
+        let mut written = written.into_iter();
         let mut arguments = Vec::new();
-        for (argument, parameter) in written.into_iter().zip(&callee.params) {
+        if let Some((mode, _)) = callee.receiver {
+            let receiver = if explicit_receiver {
+                written.next()
+            } else {
+                first_expr(call)
+            };
+            let receiver =
+                receiver.ok_or_else(|| ny(call.span(), "called here", "a missing receiver"))?;
+            arguments.push(self.arg(receiver, mode)?);
+        }
+        for (argument, parameter) in written.zip(&callee.params) {
             if resource::runtime_parameter(self.resolved, self.checked, callee, parameter.ty) {
                 if self.token_record_type(argument).is_some() && parameter.mode == Mode::Val {
                     arguments.push(Arg::Val(self.token_record_operand(argument)?));
