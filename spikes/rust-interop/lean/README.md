@@ -7,13 +7,26 @@ the [TODO table](#todo-by-owner) sorts them by who does it.
 With Lean 4.36 (the repo's toolchain):
 
 ```
-lean Bridge.lean                     # definitions, 29 theorems, 100 example assertions (~35 s)
+lean Bridge.lean                     # definitions, 33 theorems, 130 example assertions (~40 s)
 
 # coverage of six real crates, classified by the model itself
 python3 survey.py SurveyData.lean <rustdoc json>...   # SurveyData.lean is checked in
 lean -o Bridge.olean Bridge.lean && lean -o SurveyData.olean SurveyData.lean
 LEAN_PATH=.:$(lean --print-libdir) lean Tally.lean
 ```
+
+`survey.py` only reports what rustdoc says: lifetimes by name (`'a`,
+`'static`, `_eN` for an elided input, `_out` for an elided result), whether
+a signature's first parameter is `&self`, its outlives bounds, `Pin`, `Poll`,
+`Arc`/`Rc`, `Cow`, `Path`/`OsStr`/`CStr` as themselves, `Copy` and
+`#[repr(C)]` flags, sealed traits, a trait method's own type parameters and
+`where Self: Sized`. Every rule is in `Bridge.lean`: elision and outlives
+merging (`resolveSig`), std's traits (`Std`), erasure (`eraseMethod`), the
+strategy of `Copy` and `repr(C)` types (`Env.strat`), sealed traits
+(`implementable`), `unsafe fn`s (`mapFn`). The survey's remaining choices are
+estimates, not rules: impl-level type parameters at `u32`, external types
+opaque, `Pin<Box<T>>` written `Box<T>`, and a lifetime inside a trait's
+arguments (`impl Iterator<Item = &'a T>`) left unresolved.
 
 ## Three type languages
 
@@ -82,11 +95,13 @@ fn id(x: u128) -> u128                                  fn id(x: U128) -> U128  
 
 ## Assumptions
 
-Every one is either true today (the baseline the spike implements), or a
-switch in `Caps`. With all switches off the model is the baseline, and every
-theorem holds under every combination of switches.
+Every one is either a baseline rule or a switch in `Caps`. With all switches
+off the model is the baseline, and every theorem holds under every
+combination of switches. "Baseline" is the model's, not bridgegen's: the
+spike's Python generator implements a subset of it (scalars, `&str`, handles,
+`u128` halves).
 
-### Baseline: what the implemented bridge relies on
+### Baseline rules
 
 | | Assumption | Holds because |
 |---|---|---|
@@ -102,7 +117,7 @@ theorem holds under every combination of switches.
 | A10 | A linear handle is consumed exactly once, so Rust's drop runs exactly once | Proverb's linearity |
 | A11 | Proverb keeps no logical facts about opaque Rust values, so interior mutability (`Cell`, atomics) cannot falsify a proof | by construction |
 | A12 | Panics never unwind across: the shim is built with `panic = "abort"` | shim build profile |
-| A13 | rustdoc reports every type's lifetime parameters and arguments; elided ones follow Rust's elision rules | rustdoc; `survey.py` resolves them |
+| A13 | rustdoc reports every type's lifetime parameters and arguments; elided ones follow Rust's elision rules | rustdoc; `resolveSig` applies them |
 | A14 | 128-bit values (`u128`, `i128`, `f128`) cross as two `u64` halves, split and joined arithmetically on each side: RFC 0009 makes no C ABI promise for Proverb's `u128`/`i128`, and Rust's `f128` has none. Proverb sees its own `u128`/`i128` | shim and generated Proverb code |
 | A25 | `f16` crosses as its bits (`u16`) and `f128` as its bits (`u128`) unless Proverb gains those floats (switch F) | — |
 | A26 | A raw pointer returned out of Rust is `Option<Ptr<T>>` in Proverb: an address that grants nothing, since every access through a `Ptr` needs a permission. A raw pointer passed into Rust is refused unless the function has a contract (C) | `Ptr`'s rules (chapter 9) |
@@ -114,11 +129,11 @@ theorem holds under every combination of switches.
 | A19 | A Rust fn pointer returned to Proverb is a handle the shim calls, one trampoline per signature | shim |
 | A20 | `Pin<&mut T>` is `&mut T` on a handle, and `Pin<Box<T>>` is `Box<T>`: the shim stores every `!Unpin` value as `Pin<Box<T>>` and never inline, so Proverb never moves it | layout pass: inline only for `Unpin` types |
 | A21 | `Poll<T>` is shaped like `Option<T>` | shim conversion |
-| A22 | `Arc<dyn Tr>` and `Rc<dyn Tr>` built from a Proverb object cross like `Box<dyn Tr>`: the shim wraps the proxy | shim |
+| A22 | `Arc<T>` and `Rc<T>` cross as `Box<T>` does: a handle; `Arc<dyn Tr>` built from a Proverb object wraps the proxy | shim |
 | A23 | `&Path` and `&OsStr` cross as `&str` (Unix: assumed UTF-8, checked toward Proverb); `&CStr` as bytes with the NUL checked | shim check; Windows paths need a bytes form |
 | A24 | `dyn Tr + 'a` from Rust is a borrowing handle holding `a`; `dyn Tr` without a bound is `'static` and owned | Rust's object lifetime defaults |
 
-### Switches (not implemented)
+### Switches
 
 | | Assumption | Rests on |
 |---|---|---|
@@ -173,9 +188,14 @@ itself. Survey choices: impl-level type parameters are instantiated at
 
 | | Cross |
 |---|---|
-| Baseline (implemented) | 1200 (45%) |
-| + L + G + N7 | 2547 (96%) |
-| All assumptions | 2624 (99.9%) |
+| Baseline rules | 1199 (45%) |
+| + L + G + N7 | 2546 (96%) |
+| All assumptions | 2623 (99.8%) |
+
+The four left: two serde_json methods taking serde's `&dyn Expected` (a
+trait in `serde_core`, which the survey does not read), indexmap's
+`get_disjoint_mut` (bounded by `equivalent::Equivalent`, likewise), and
+uuid's `unsafe fn new_unchecked`.
 
 ## Coverage on the top 100 crates
 
@@ -201,13 +221,14 @@ gap), `impl Trait` nested inside an argument (3), traits missing from the
 survey's tables (3), a callback trait method that is not object safe (2), one
 other.
 
-Traits a Proverb type could implement: 424 of the 435 that are not sealed (57
-are sealed: no crate outside their own can implement them). 368 behind a
-vtable by their methods alone; the rest through static proxies, erasure and
-trait values. The 11 left: 4 with a method neither a vtable nor a proxy can
-carry (`DynDigest::box_clone`, rustls's `Prf`), 3 with raw pointers in a
-method, 2 recursive rustls traits (the model has no cycle check), 2 missing
-from the survey's tables.
+Traits a Proverb type could implement: 425 of the 435 that are not sealed (57
+are sealed: no crate outside their own can implement them). 336 behind a
+vtable by their methods alone, supertraits' methods included; the rest
+through static proxies, erasure and trait values. The 10 left: 3 with a
+method neither a vtable nor a proxy can carry (`DynDigest::box_clone`,
+rustls's `SupportedKxGroup` and `Prf`), 3 with raw pointers in a method, 2
+recursive rustls traits (the model has no cycle check), 2 missing from the
+survey's tables.
 
 ### Crates portable in full
 
@@ -217,15 +238,15 @@ crates, 9 export only macros (proc-macro crates such as `serde_derive`).
 
 | | Every function crosses | And every trait | Of those, exporting no macros |
 |---|---|---|---|
-| Baseline (implemented) | 3 | 2 | 1 |
+| Baseline rules | 3 | 2 | 1 |
 | All rules, without trait values (D) | 48 | 42 | 31 |
 | All rules | 48 | 47 | 33 |
-| All rules, a contract for every `unsafe fn` | 76 | 72 | 51 |
+| All rules, a contract for every `unsafe fn` | 76 | 73 | 52 |
 
-What stops the 12 crates in the last row: survey gaps (iterator item
+What stops the 11 crates in the last row: survey gaps (iterator item
 lifetimes in `cc`, `clap_lex`; `serde_json`'s `Expected` trait), nested
-`impl Trait` arguments (`time`, `tokio`, `rustls`), the 11 traits above
-(`digest`, `block_buffer`, `rustix`, `futures_task`, `winnow`, `rustls`) and
+`impl Trait` arguments (`time`, `tokio`, `rustls`), the 10 traits above
+(`digest`, `block_buffer`, `rustix`, `futures_task`, `rustls`) and
 `syn::parse::Parser`. Exported macros (31 crates) need their own path:
 derives through Rust twins, expression macros rewritten as Proverb macros.
 
@@ -257,11 +278,11 @@ bridged signature can use.
 | `dyn Tr`, `dyn Tr + Send + Sync` | Proverb object into Rust (vtable); Rust object as a handle. `Send`/`Sync` untracked (A17) |
 | `dyn Tr + 'a` | A24: a borrowing handle holding `a` |
 | `&dyn Tr` of a Rust object | A18: boxed; a callback's `&dyn Tr` parameter is a Rust object, a call's is a Proverb object |
-| `Arc<dyn Tr>`, `Rc<dyn Tr>` built from a Proverb object | A22 (in the survey, not the model) |
+| `Arc<T>`, `Rc<T>` | A22: as `Box<T>` |
 | `fn(A) -> R` | argument: a Proverb function; result: a handle (A19) |
 | `for<'a> fn(&'a T) -> &'a U`, `for<'a> Fn(..)` | L with callbacks |
 | `unsafe fn`, `extern "ABI" fn`, `...` (variadic) pointers | out (unsafe); the survey does not read ABI qualifiers |
-| `Pin<P>` | A20 (in the survey) |
+| `Pin<P>` | A20: `Pin<&mut T>` modelled; `Pin<Box<T>>` written `Box<T>` by the survey |
 | `_`, macros in type position | never in a signature rustdoc reports |
 | Generic arguments: lifetimes, types, consts, `Assoc = T`, `Assoc: Bound` | lifetimes and types modelled; consts and associated-type constraints per instance (`Iterator<Item = T>` only in the survey's table) |
 | HRTB `for<'a>` in bounds | L with callbacks |

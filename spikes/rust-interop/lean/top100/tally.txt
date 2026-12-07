@@ -58,46 +58,45 @@ all assumptions, without FFI-binding crates (libc, linux-raw-sys, windows-sys, r
     tracing_core: 292/294 (99.3%)
     zerocopy: 1178/1186 (99.3%)
   crates at 100%: 48 of 84
-traits a Proverb type could implement: 424/435 not sealed (57 sealed; 368 as vtables by methods alone)
-    4	trait method: notObjectSafe	  e.g. [digest::DynDigest, rustls::SupportedKxGroup, rustls::Prf, winnow::ParserError]
+traits a Proverb type could implement: 425/435 not sealed (57 sealed; 336 as vtables by methods alone)
     3	trait method: rawPointer	  e.g. [futures_task::UnsafeFutureObj, rustix::Sealed, rustix::Ioctl]
+    3	trait method: notObjectSafe	  e.g. [digest::DynDigest, rustls::SupportedKxGroup, rustls::Prf]
     2	unknownTrait	  e.g. [block_buffer::BlockSizes, digest::DynDigestWithOid]
     2	trait method: trait method: trait method: trait method: trait method: trait method: trait method: trait method: trait me	  e.g. [rustls::Context, rustls::Hash]
 exported macros: 103 in 31 crates: [(anyhow, 3), (bitflags, 2), (cfg_if, 1), (cpufeatures, 1), (digest, 3), (either, 4), (futures_core, 1), (futures_util, 8), (generic_array, 1), (hashbrown, 1), (indexmap, 4), (itertools, 3), (lazy_static, 1), (log, 7), (pin_project_lite, 1), (ppv_lite86, 3), (quote, 3), (regex, 1), (rustix, 1), (scopeguard, 3), (serde_json, 1), (smallvec, 2), (syn, 9), (tokio, 5), (toml, 1), (tracing, 16), (tracing_core, 2), (typenum, 5), (windows_sys, 2), (windows_targets, 1), (zerocopy, 7)]
 ablation on the top 100 (all assumptions except):
-  - W wide lengths: 25667/26995 cross (95.0%)
+  - W wide lengths: 25676/26995 cross (95.1%)
     fn: 1469/2379 (61.7%)
     inherent: 7391/7547 (97.9%)
-    trait impl: 16807/17069 (98.4%)
+    trait impl: 16816/17069 (98.5%)
   - N9 copied slices: 25641/26995 cross (94.9%)
     fn: 1460/2379 (61.3%)
     inherent: 7319/7547 (96.9%)
     trait impl: 16862/17069 (98.7%)
-  - W and N9: 25449/26995 cross (94.2%)
+  - W and N9: 25458/26995 cross (94.3%)
     fn: 1457/2379 (61.2%)
     inherent: 7316/7547 (96.9%)
-    trait impl: 16676/17069 (97.6%)
-  - L lifetimes: 17869/26995 cross (66.1%)
+    trait impl: 16685/17069 (97.7%)
+  - L lifetimes: 17868/26995 cross (66.1%)
     fn: 1411/2379 (59.3%)
     inherent: 5129/7547 (67.9%)
-    trait impl: 11329/17069 (66.3%)
+    trait impl: 11328/17069 (66.3%)
   - G generics: 22034/26995 cross (81.6%)
     fn: 1055/2379 (44.3%)
     inherent: 6520/7547 (86.3%)
     trait impl: 14459/17069 (84.7%)
-  - N7 closures: 25301/26995 cross (93.7%)
+  - N7 closures: 25300/26995 cross (93.7%)
     fn: 1435/2379 (60.3%)
     inherent: 7056/7547 (93.4%)
-    trait impl: 16810/17069 (98.4%)
+    trait impl: 16809/17069 (98.4%)
   - S statics: 25666/26995 cross (95.0%)
     fn: 1463/2379 (61.4%)
     inherent: 7335/7547 (97.1%)
     trait impl: 16868/17069 (98.8%)
-  - D trait values: 25834/26995 cross (95.6%)
+  - D trait values: 25833/26995 cross (95.6%)
     fn: 1468/2379 (61.7%)
     inherent: 7391/7547 (97.9%)
-    trait impl: 16975/17069 (99.4%)
-
+    trait impl: 16974/17069 (99.4%)
 baseline: of 93 crates (9 export only macros):
     every function crosses: 3
     every function and every implementable-by-outsiders trait: 2 (1 of them export no macros)
@@ -105,13 +104,12 @@ baseline: of 93 crates (9 export only macros):
 all rules, unsafe fns refused: of 93 crates (9 export only macros):
     every function crosses: 48
     every function and every implementable-by-outsiders trait: 47 (33 of them export no macros)
-    blocked: [(base64, 2 fns, 0 traits), (block_buffer, 0 fns, 1 traits), (bytes, 11 fns, 0 traits), (cc, 3 fns, 0 traits), (clap_lex, 1 fns, 0 traits), (crossbeam_utils, 2 fns, 0 traits), (digest, 1 fns, 2 traits), (futures_task, 11 fns, 1 traits), (generic_array, 3 fns, 0 traits), (hashbrown, 14 fns, 0 traits), (http, 1 fns, 0 traits), (hyper, 2 fns, 0 traits), (libc, 909 fns, 0 traits), (linux_raw_sys, 24 fns, 0 traits), (lock_api, 19 fns, 0 traits), (log, 2 fns, 0 traits), (memchr, 30 fns, 0 traits), (mio, 8 fns, 0 traits), (once_cell, 2 fns, 0 traits), (parking_lot, 25 fns, 0 traits), (parking_lot_core, 7 fns, 0 traits), (ppv_lite86, 3 fns, 0 traits), (regex_automata, 6 fns, 0 traits), (rustix, 13 fns, 2 traits), (rustls, 4 fns, 4 traits), (ryu, 2 fns, 0 traits), (serde_json, 2 fns, 0 traits), (shlex, 2 fns, 0 traits), (slab, 3 fns, 0 traits), (smallvec, 4 fns, 0 traits), (socket2, 5 fns, 0 traits), (syn, 1 fns, 0 traits), (time, 1 fns, 0 traits), (tokio, 11 fns, 0 traits), (tracing_core, 2 fns, 0 traits), (winnow, 16 fns, 1 traits), (zerocopy, 8 fns, 0 traits)]
+    blocked: [(base64, 2 fns, 0 traits), (block_buffer, 0 fns, 1 traits), (bytes, 11 fns, 0 traits), (cc, 3 fns, 0 traits), (clap_lex, 1 fns, 0 traits), (crossbeam_utils, 2 fns, 0 traits), (digest, 1 fns, 2 traits), (futures_task, 11 fns, 1 traits), (generic_array, 3 fns, 0 traits), (hashbrown, 14 fns, 0 traits), (http, 1 fns, 0 traits), (hyper, 2 fns, 0 traits), (libc, 909 fns, 0 traits), (linux_raw_sys, 24 fns, 0 traits), (lock_api, 19 fns, 0 traits), (log, 2 fns, 0 traits), (memchr, 30 fns, 0 traits), (mio, 8 fns, 0 traits), (once_cell, 2 fns, 0 traits), (parking_lot, 25 fns, 0 traits), (parking_lot_core, 7 fns, 0 traits), (ppv_lite86, 3 fns, 0 traits), (regex_automata, 6 fns, 0 traits), (rustix, 13 fns, 2 traits), (rustls, 4 fns, 4 traits), (ryu, 2 fns, 0 traits), (serde_json, 2 fns, 0 traits), (shlex, 2 fns, 0 traits), (slab, 3 fns, 0 traits), (smallvec, 4 fns, 0 traits), (socket2, 5 fns, 0 traits), (syn, 1 fns, 0 traits), (time, 1 fns, 0 traits), (tokio, 11 fns, 0 traits), (tracing_core, 2 fns, 0 traits), (winnow, 16 fns, 0 traits), (zerocopy, 8 fns, 0 traits)]
 all rules, every unsafe fn given a contract: of 93 crates (9 export only macros):
     every function crosses: 76
-    every function and every implementable-by-outsiders trait: 72 (51 of them export no macros)
-    blocked: [(block_buffer, 0 fns, 1 traits), (cc, 3 fns, 0 traits), (clap_lex, 1 fns, 0 traits), (digest, 1 fns, 2 traits), (futures_task, 0 fns, 1 traits), (rustix, 0 fns, 2 traits), (rustls, 4 fns, 4 traits), (serde_json, 2 fns, 0 traits), (syn, 1 fns, 0 traits), (time, 1 fns, 0 traits), (tokio, 1 fns, 0 traits), (winnow, 0 fns, 1 traits)]
-
+    every function and every implementable-by-outsiders trait: 73 (52 of them export no macros)
+    blocked: [(block_buffer, 0 fns, 1 traits), (cc, 3 fns, 0 traits), (clap_lex, 1 fns, 0 traits), (digest, 1 fns, 2 traits), (futures_task, 0 fns, 1 traits), (rustix, 0 fns, 2 traits), (rustls, 4 fns, 4 traits), (serde_json, 2 fns, 0 traits), (syn, 1 fns, 0 traits), (time, 1 fns, 0 traits), (tokio, 1 fns, 0 traits)]
 all rules except trait values, unsafe fns refused: of 93 crates (9 export only macros):
     every function crosses: 48
     every function and every implementable-by-outsiders trait: 42 (31 of them export no macros)
-    blocked: [(anyhow, 0 fns, 1 traits), (base64, 2 fns, 0 traits), (bitflags, 0 fns, 1 traits), (block_buffer, 0 fns, 2 traits), (bytes, 11 fns, 0 traits), (cc, 3 fns, 0 traits), (clap_lex, 1 fns, 0 traits), (crossbeam_utils, 2 fns, 0 traits), (digest, 1 fns, 4 traits), (futures_task, 11 fns, 1 traits), (generic_array, 3 fns, 12 traits), (hashbrown, 14 fns, 0 traits), (http, 1 fns, 0 traits), (hyper, 2 fns, 0 traits), (itertools, 0 fns, 4 traits), (libc, 909 fns, 0 traits), (linux_raw_sys, 24 fns, 0 traits), (lock_api, 19 fns, 0 traits), (log, 2 fns, 0 traits), (memchr, 30 fns, 0 traits), (mio, 8 fns, 0 traits), (num_traits, 0 fns, 5 traits), (once_cell, 2 fns, 0 traits), (parking_lot, 25 fns, 0 traits), (parking_lot_core, 7 fns, 0 traits), (ppv_lite86, 3 fns, 0 traits), (rand, 0 fns, 2 traits), (regex_automata, 6 fns, 0 traits), (rustix, 13 fns, 3 traits), (rustls, 4 fns, 4 traits), (ryu, 2 fns, 0 traits), (serde_json, 2 fns, 0 traits), (shlex, 2 fns, 0 traits), (slab, 3 fns, 0 traits), (smallvec, 4 fns, 0 traits), (socket2, 5 fns, 0 traits), (syn, 1 fns, 0 traits), (time, 1 fns, 0 traits), (tokio, 11 fns, 0 traits), (tracing_core, 2 fns, 0 traits), (winnow, 17 fns, 4 traits), (zerocopy, 8 fns, 0 traits)]
+    blocked: [(anyhow, 0 fns, 1 traits), (base64, 2 fns, 0 traits), (bitflags, 0 fns, 1 traits), (block_buffer, 0 fns, 2 traits), (bytes, 11 fns, 0 traits), (cc, 3 fns, 0 traits), (clap_lex, 1 fns, 0 traits), (crossbeam_utils, 2 fns, 0 traits), (digest, 1 fns, 4 traits), (futures_task, 11 fns, 1 traits), (generic_array, 3 fns, 12 traits), (hashbrown, 14 fns, 0 traits), (http, 1 fns, 0 traits), (hyper, 2 fns, 0 traits), (itertools, 0 fns, 4 traits), (libc, 909 fns, 0 traits), (linux_raw_sys, 24 fns, 0 traits), (lock_api, 19 fns, 0 traits), (log, 2 fns, 0 traits), (memchr, 30 fns, 0 traits), (mio, 8 fns, 0 traits), (num_traits, 0 fns, 5 traits), (once_cell, 2 fns, 0 traits), (parking_lot, 25 fns, 0 traits), (parking_lot_core, 7 fns, 0 traits), (ppv_lite86, 3 fns, 0 traits), (rand, 0 fns, 1 traits), (regex_automata, 6 fns, 0 traits), (rustix, 13 fns, 3 traits), (rustls, 4 fns, 4 traits), (ryu, 2 fns, 0 traits), (serde_json, 2 fns, 0 traits), (shlex, 2 fns, 0 traits), (slab, 3 fns, 0 traits), (smallvec, 4 fns, 0 traits), (socket2, 5 fns, 0 traits), (syn, 1 fns, 0 traits), (time, 1 fns, 0 traits), (tokio, 11 fns, 0 traits), (tracing_core, 2 fns, 0 traits), (winnow, 18 fns, 7 traits), (zerocopy, 8 fns, 0 traits)]

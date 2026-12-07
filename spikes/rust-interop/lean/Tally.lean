@@ -11,8 +11,8 @@ def tally (label : String) (caps : Caps) (top : Nat := 0) : IO Unit := do
   let E' := { E with caps := caps }
   let mut ok := 0
   let mut reasons : List (String × Nat) := []
-  for (_, _, ps, r, _) in rows do
-    match mapCall E' 400 ps r with
+  for (x : Row) in rows do
+    match mapFn E' 400 (x.kind.endsWith " unsafe") false x.info x.ps x.ret with
     | .ok _ => ok := ok + 1
     | .error e =>
       reasons := bump reasons e.kind
@@ -24,15 +24,16 @@ def tally (label : String) (caps : Caps) (top : Nat := 0) : IO Unit := do
 def crates (caps : Caps) : IO Unit := do
   let E' := { E with caps := caps }
   let mut per : List (String × Nat × Nat) := []
-  for (c, _, ps, r, _) in rows do
-    let good := match mapCall E' 400 ps r with | .ok _ => 1 | .error _ => 0
+  for (x : Row) in rows do
+    let c := x.crate_
+    let good := match mapFn E' 400 (x.kind.endsWith " unsafe") false x.info x.ps x.ret with | .ok _ => 1 | .error _ => 0
     per := match per.lookup c with
       | some (a, b) => (c, a + good, b + 1) :: per.filter (·.1 ≠ c)
       | none => (c, good, 1) :: per
   for (c, a, b) in per.reverse do IO.println s!"    {c}: {a}/{b} ({a * 100 / b}%)"
 
 #eval do
-  tally "baseline (implemented, + U128/I128)" {} 12
+  tally "baseline rules (+ U128/I128)" {} 12
   crates {}
   tally "+ L lifetimes (Ref<k, T>)" { lifetimes := true }
   tally "+ G generics (ToRust/FromRust)" { toRust := true }

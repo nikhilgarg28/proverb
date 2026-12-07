@@ -17,10 +17,13 @@ def summary (label : String) (caps : Caps) (top : Nat) (skipFfi := false) : IO U
   let mut reasons : List (String × Nat × List String) := []
   let mut ok := 0
   let mut tot := 0
-  for (c, f, ps, r, k) in rows do
+  for (x : Row) in rows do
+    let c := x.crate_
+    let f := x.name
+    let k := x.kind
     if skipFfi && ffi.contains c then continue
     tot := tot + 1
-    let good := match mapFn E' 400 (k.endsWith " unsafe") false ps r with
+    let good := match mapFn E' 400 (k.endsWith " unsafe") false x.info x.ps x.ret with
       | .ok _ => true
       | .error _ => false
     if good then ok := ok + 1
@@ -28,7 +31,7 @@ def summary (label : String) (caps : Caps) (top : Nat) (skipFfi := false) : IO U
     perKind := match perKind.lookup kk with
       | some (a, b) => (kk, a + (if good then 1 else 0), b + 1) :: perKind.filter (·.1 ≠ kk)
       | none => (kk, (if good then 1 else 0), 1) :: perKind
-    match mapFn E' 400 (k.endsWith " unsafe") false ps r with
+    match mapFn E' 400 (k.endsWith " unsafe") false x.info x.ps x.ret with
     | .error e => reasons := bump reasons e.kind s!"{c}::{f}"
     | .ok _ => pure ()
   IO.println s!"{label}: {ok}/{tot} cross ({pct ok tot})"
@@ -41,8 +44,10 @@ def summary (label : String) (caps : Caps) (top : Nat) (skipFfi := false) : IO U
 def perCrate (caps : Caps) : IO Unit := do
   let E' := { E with caps := caps }
   let mut per : List (String × Nat × Nat) := []
-  for (c, _, ps, r, k) in rows do
-    let good := match mapFn E' 400 (k.endsWith " unsafe") false ps r with | .ok _ => 1 | .error _ => 0
+  for (x : Row) in rows do
+    let c := x.crate_
+    let k := x.kind
+    let good := match mapFn E' 400 (k.endsWith " unsafe") false x.info x.ps x.ret with | .ok _ => 1 | .error _ => 0
     per := match per.lookup c with
       | some (a, b) => (c, a + good, b + 1) :: per.filter (·.1 ≠ c)
       | none => (c, good, 1) :: per
@@ -63,7 +68,7 @@ def traits (caps : Caps) : IO Unit := do
     match E'.trait tid with
     | none => reasons := bump reasons "not surveyed" s!"{c}::{nm}"
     | some T =>
-      match mapMethods E' 4000 .toProverb true nm T.methods with
+      match traitFor E' 4000 tid >>= fun (n', ms) => mapMethods E' 4000 .toProverb true n' ms with
       | .ok _ => vt := vt + 1
       | .error _ => pure ()
       match implementable E' 4000 tid with
@@ -98,21 +103,21 @@ def traits (caps : Caps) : IO Unit := do
 trait outsiders may implement, and does the crate export macros? -/
 def portable (label : String) (caps : Caps) (contracts : Bool) : IO Unit := do
   let E' := { E with caps := caps }
-  let crates := (rows.map (·.1) ++ traitRows.map (·.1) ++ macroRows.map (·.1)).eraseDups
+  let crates := (rows.map (·.crate_) ++ traitRows.map (·.1) ++ macroRows.map (·.1)).eraseDups
   let mut fnOk := 0
   let mut allOk := 0
   let mut noMacro := 0
   let mut macroOnly := 0
   let mut blocked : List (String × String) := []
   for c in crates do
-    let rs := rows.filter (·.1 == c)
+    let rs := rows.filter (·.crate_ == c)
     let ts := traitRows.filter (fun x => x.1 == c && !x.2.2.2)
     let ms := ((macroRows.lookup c).getD 0)
     if rs.isEmpty && ts.isEmpty then
       macroOnly := macroOnly + 1
       continue
-    let badFn := rs.filter (fun ((_, _, ps, r, k) : String × String × List RTy × RTy × String) =>
-      match mapFn E' 400 (k.endsWith " unsafe") contracts ps r with | .ok _ => false | .error _ => true)
+    let badFn := rs.filter (fun x =>
+      match mapFn E' 400 (x.kind.endsWith " unsafe") contracts x.info x.ps x.ret with | .ok _ => false | .error _ => true)
     let badTr := ts.filter (fun ((_, _, tid, _) : String × String × Nat × Bool) =>
       match implementable E' 4000 tid with | .ok _ => false | .error _ => true)
     if badFn.isEmpty then fnOk := fnOk + 1

@@ -150,12 +150,12 @@ below taken and `unsafe fn`s refused:
 - 95.7% of functions cross, and 99.1% outside the four crates that bind the
   operating system (libc, linux-raw-sys, windows-sys, rustix). Of 1,160
   refusals, 1,146 are `unsafe fn`s.
-- Proverb types can implement 424 of the 435 traits that outside crates may
+- Proverb types can implement 425 of the 435 traits that outside crates may
   implement.
 - 47 crates are portable in full: every function crosses and every trait is
   implementable. 33 of them export no macros. With a contract for every
-  `unsafe fn`, 72 crates, 51 without macros. The implemented baseline
-  manages 2.
+  `unsafe fn`, 73 crates, 52 without macros. The model's baseline rules
+  (every switch off) manage 2.
 
 The spike's `README` and the model's `README` give the tables, the
 ablations and every refusal.
@@ -164,7 +164,8 @@ ablations and every refusal.
 
 Each is one of three kinds:
 
-- true of the spike today;
+- a baseline rule of the model (every switch off), whether or not bridgegen
+  implements it yet;
 - a switch in the model, for work not yet done;
 - a trusted step in the shim.
 

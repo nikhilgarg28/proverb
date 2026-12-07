@@ -43,6 +43,7 @@ def Dir.flip : Dir → Dir
   lifetime it holds (L3). It can only flow out of Rust: a borrow flowing in
   would have to be `'static`, which Proverb cannot show. -/
 inductive Lt | call | key (k : Nat) | caller
+  | named (s : String)   -- as rustdoc writes it, before `resolveSig`: `'a`, `'static`, `_e3` (elided input), `_out` (elided result)
   deriving DecidableEq, Repr, Inhabited
 
 /-- May a borrow with lifetime `l` appear where the signature's lifetimes are `K`? -/
@@ -50,6 +51,7 @@ def Lt.ok (K : List Nat) : Lt → Bool
   | .call => false
   | .key k => K.contains k
   | .caller => true
+  | .named _ => false        -- unresolved: never crosses
 
 /-- Where a type occurs, and which lifetimes `K` a borrow there may use.
 A parameter may also be borrowed for the call (a mode). A result or field is
@@ -113,6 +115,11 @@ inductive RTy where
   | ref (m : Mut) (l : Lt) (t : RTy)
   | rawPtr (m : Mut) (t : RTy)
   | string | cowStr
+  | cow (t : RTy)                           -- `Cow<'_, T>`: crosses by `into_owned()`
+  | pin (m : Mut) (l : Lt) (t : RTy)        -- `Pin<&'l mut T>` (or shared)
+  | poll (t : RTy)                          -- `Poll<T>`
+  | rc (t : RTy)                            -- `Arc<T>` / `Rc<T>`
+  | path | osStr | cStr                     -- std's unsized `Path`, `OsStr`, `CStr`
   | vec (t : RTy)
   | boxed (t : RTy)
   | option (t : RTy)
@@ -140,6 +147,10 @@ def RTy.subst (args : List RTy) : RTy → RTy
   | .result t e => .result (t.subst args) (e.subst args)
   | .adt id ls as => .adt id ls (as.map (·.subst args))
   | .fnPtr ps r => .fnPtr (ps.map (·.subst args)) (r.subst args)
+  | .cow t => .cow (t.subst args)
+  | .pin m l t => .pin m l (t.subst args)
+  | .poll t => .poll (t.subst args)
+  | .rc t => .rc (t.subst args)
   | t => t
 
 /-- The lifetimes a type mentions. -/
@@ -147,12 +158,12 @@ def RTy.lts : Nat → RTy → List Lt
   | 0, _ => [.call]                       -- too deep to tell: treat as unresolved
   | n + 1, t =>
     match t with
-    | .ref _ l u => l :: u.lts n
-    | .slice u | .array u _ | .vec u | .boxed u | .option u | .rawPtr _ u => u.lts n
+    | .ref _ l u | .pin _ l u => l :: u.lts n
+    | .slice u | .array u _ | .vec u | .boxed u | .option u | .rawPtr _ u | .poll u | .rc u => u.lts n
     | .result a b => a.lts n ++ b.lts n
     | .tuple ts => (ts.map (RTy.lts n)).flatten
     | .adt _ ls as => ls ++ (as.map (RTy.lts n)).flatten
-    | .fnPtr ps r => (ps.map (RTy.lts n)).flatten ++ r.lts n
+    | .fnPtr _ _ => []                       -- a fn pointer binds its own lifetimes
     | .dyn _ _ .caller => []                  -- `'static`: the object owns what it holds
     | .dyn _ _ l => [l]
     | _ => []
@@ -160,6 +171,10 @@ def RTy.lts : Nat → RTy → List Lt
 def Lt.keyOf : Lt → Option Nat
   | .key k => some k
   | _ => none
+
+def Lt.isNamed : Lt → Bool
+  | .named _ => true
+  | _ => false
 
 /-- The lifetimes of a signature's parameters: what its result may borrow. -/
 def sigKeys (ps : List RTy) : List Nat :=
@@ -198,6 +213,9 @@ structure Method where
   generic : Bool := false
   recvLt : Lt := .call          -- the receiver's lifetime: a key when the result borrows it
   provided : Bool := false      -- has a default body in Rust
+  tparams : List Nat := []      -- the method's own type parameters (`.param i`), for erasure
+  selfElides : Bool := true     -- an elided result lifetime is the receiver's (not for `Fn(&A) -> &B`)
+  sizedOnly : Bool := false     -- `where Self: Sized`: not in Rust's vtable
   deriving Repr, Inhabited
 
 structure Trait where
@@ -205,14 +223,15 @@ structure Trait where
   methods : List Method
   supers : List Nat := []
   isFn : Bool := false       -- `Fn`, `FnMut`, `FnOnce`: a closure (N7)
+  sealed : Bool := false     -- a supertrait outside crates cannot name: nobody else can implement it
   deriving Repr, Inhabited
 
 /-- How a Rust struct/enum/union crosses (chosen by defaults or `notes.toml`). -/
 inductive Strategy | boxed | inline | mirror
   deriving DecidableEq, Repr, Inhabited
 
-/-- Assumptions beyond what the spike implements. All off is the implemented
-baseline (plus `U128`/`I128`, which need only the bridge runtime). -/
+/-- Assumptions beyond the baseline rules: work not yet done. All off is the
+baseline (bridgegen implements a subset of it). -/
 structure Caps where
   lifetimes : Bool := false     -- L: Rust lifetimes become `Lifetime`s; borrows cross as `Ref<k, T>`
   toRust : Bool := false        -- G: generics instantiate at `ToRust`/`FromRust` types, per instance
@@ -230,6 +249,141 @@ structure Caps where
 
 def Caps.all : Caps := ⟨true, true, true, true, true, true, true, true, true, true, true, false⟩
 
+/-! ### std's traits and types, as a bridge sees them
+
+Ids from 100000 up are reserved for these, so every environment shares them.
+`Self` is written `.param 99`; a trait's other type parameters and associated
+types are `.param 95` to `.param 98`, decided per instance (G). Lifetimes are
+written as rustdoc would (`_e1` an elided input, `_out` an elided result) and
+resolved like any signature's. -/
+
+namespace Std
+def formatter : Nat := 100000
+def fmtError : Nat := 100001
+def ioError : Nat := 100002
+def ordering : Nat := 100003
+def typeId : Nat := 100004
+def context : Nat := 100005
+def seekFrom : Nat := 100006
+
+def debug : Nat := 100100
+def display : Nat := 100101
+def fmtWrite : Nat := 100102
+def hasher : Nat := 100103
+def read : Nat := 100104
+def write : Nat := 100105
+def any : Nat := 100106
+def future : Nat := 100107
+def intoIterator : Nat := 100108
+def rangeBounds : Nat := 100109
+def asRef : Nat := 100110
+def into : Nat := 100111
+def serialize : Nat := 100112
+def deserialize : Nat := 100113
+def clone : Nat := 100114
+def default : Nat := 100115
+def partialEq : Nat := 100116
+def eq : Nat := 100117
+def partialOrd : Nat := 100118
+def ord : Nat := 100119
+def iterator : Nat := 100120
+def doubleEnded : Nat := 100121
+def exactSize : Nat := 100122
+def deref : Nat := 100123
+def derefMut : Nat := 100124
+def asMut : Nat := 100125
+def borrow : Nat := 100126
+def from_ : Nat := 100127
+def fromStr : Nat := 100128
+def bufRead : Nat := 100129
+def seek : Nat := 100130
+def toOwned : Nat := 100131
+def borrowMut : Nat := 100132
+def tryFrom : Nat := 100133
+def index : Nat := 100134
+def indexMut : Nat := 100135
+def error : Nat := 100136
+def hash : Nat := 100137
+/-- `core::ops`: `Add`…`Shr` at 100140…100149, their `…Assign` at 100150…100159,
+`Neg` 100160, `Not` 100161. -/
+def ops : List (String × String) :=
+  [("Add", "add"), ("Sub", "sub"), ("Mul", "mul"), ("Div", "div"), ("Rem", "rem"),
+   ("BitAnd", "bitand"), ("BitOr", "bitor"), ("BitXor", "bitxor"), ("Shl", "shl"), ("Shr", "shr")]
+
+def self_ : RTy := .param 99 []
+def fmtRes : RTy := .result .unit (.adt fmtError [] [])
+def ioRes (t : RTy) : RTy := .result t (.adt ioError [] [])
+def shrSelf : Recv := .ref .shr
+def exclSelf : Recv := .ref .excl
+def m (name : String) (recv : Recv) (ps : List RTy) (ret : RTy) : Method :=
+  { name, recv, params := ps, ret, recvLt := .named "_e0" }
+
+def adts : List (Nat × Adt) :=
+  [(formatter, { name := "core::fmt::Formatter", kind := .struct_, variants := [] }),
+   (fmtError, { name := "core::fmt::Error", kind := .struct_, variants := [], copy := true, size := 4, align := 4 }),
+   (ioError, { name := "std::io::Error", kind := .struct_, variants := [], needsDrop := true }),
+   (ordering, { name := "core::cmp::Ordering", kind := .enum_, variants := [], copy := true, size := 4, align := 4 }),
+   (typeId, { name := "core::any::TypeId", kind := .struct_, variants := [], copy := true, size := 16, align := 8 }),
+   (context, { name := "core::task::Context", kind := .struct_, variants := [] }),
+   (seekFrom, { name := "std::io::SeekFrom", kind := .enum_, variants := [], copy := true, size := 16, align := 8 })]
+
+def traits : List (Nat × Trait) :=
+  [(debug, { name := "Debug", methods := [m "fmt" shrSelf [.ref .excl (.named "_e1") (.adt formatter [] [])] fmtRes] }),
+   (display, { name := "Display", methods := [m "fmt" shrSelf [.ref .excl (.named "_e1") (.adt formatter [] [])] fmtRes] }),
+   (fmtWrite, { name := "fmt::Write", methods := [m "write_str" exclSelf [.ref .shr (.named "_e1") .str] fmtRes] }),
+   (hasher, { name := "Hasher", methods := [m "finish" shrSelf [] (.int .u64),
+       m "write" exclSelf [.ref .shr (.named "_e1") (.slice (.int .u8))] .unit] }),
+   (read, { name := "io::Read", methods := [m "read" exclSelf [.ref .excl (.named "_e1") (.slice (.int .u8))] (ioRes (.int .usize))] }),
+   (write, { name := "io::Write", methods := [m "write" exclSelf [.ref .shr (.named "_e1") (.slice (.int .u8))] (ioRes (.int .usize)),
+       m "flush" exclSelf [] (ioRes .unit)] }),
+   (any, { name := "Any", methods := [m "type_id" shrSelf [] (.adt typeId [] [])] }),
+   (future, { name := "Future", methods := [m "poll" exclSelf [.ref .excl (.named "_e1") (.adt context [] [])] (.poll (.param 98 []))] }),
+   (intoIterator, { name := "IntoIterator", methods := [m "into_iter" .value [] (.param 98 [])] }),
+   (rangeBounds, { name := "RangeBounds", methods := [
+       m "start_bound" shrSelf [] (.option (.ref .shr (.named "_out") (.param 97 []))),
+       m "end_bound" shrSelf [] (.option (.ref .shr (.named "_out") (.param 97 [])))] }),
+   (asRef, { name := "AsRef", methods := [m "as_ref" shrSelf [] (.ref .shr (.named "_out") (.param 97 []))] }),
+   (into, { name := "Into", methods := [m "into" .value [] (.param 97 [])] }),
+   (serialize, { name := "Serialize", methods := [{ (m "serialize" shrSelf [.param 96 []] (.param 95 [])) with
+       generic := true, tparams := [96] }] }),
+   (deserialize, { name := "Deserialize", methods := [{ (m "deserialize" .none [.param 96 []] (.result self_ (.param 95 []))) with
+       generic := true, tparams := [96] }] }),
+   (clone, { name := "Clone", methods := [m "clone" shrSelf [] self_] }),
+   (default, { name := "Default", methods := [m "default" .none [] self_] }),
+   (partialEq, { name := "PartialEq", methods := [m "eq" shrSelf [.ref .shr (.named "_e1") (.param 97 [])] .bool] }),
+   (eq, { name := "Eq", methods := [], supers := [partialEq] }),
+   (partialOrd, { name := "PartialOrd", methods := [m "partial_cmp" shrSelf [.ref .shr (.named "_e1") (.param 97 [])]
+       (.option (.adt ordering [] []))], supers := [partialEq] }),
+   (ord, { name := "Ord", methods := [m "cmp" shrSelf [.ref .shr (.named "_e1") self_] (.adt ordering [] [])], supers := [eq, partialOrd] }),
+   (iterator, { name := "Iterator", methods := [m "next" exclSelf [] (.option (.param 98 []))] }),
+   (doubleEnded, { name := "DoubleEndedIterator", methods := [m "next_back" exclSelf [] (.option (.param 98 []))], supers := [iterator] }),
+   (exactSize, { name := "ExactSizeIterator", methods := [], supers := [iterator] }),
+   (deref, { name := "Deref", methods := [m "deref" shrSelf [] (.ref .shr (.named "_out") (.param 98 []))] }),
+   (derefMut, { name := "DerefMut", methods := [m "deref_mut" exclSelf [] (.ref .excl (.named "_out") (.param 98 []))], supers := [deref] }),
+   (asMut, { name := "AsMut", methods := [m "as_mut" exclSelf [] (.ref .excl (.named "_out") (.param 97 []))] }),
+   (borrow, { name := "Borrow", methods := [m "borrow" shrSelf [] (.ref .shr (.named "_out") (.param 97 []))] }),
+   (from_, { name := "From", methods := [m "from" .none [.param 97 []] self_] }),
+   (fromStr, { name := "FromStr", methods := [m "from_str" .none [.ref .shr (.named "_e1") .str] (.result self_ (.param 98 []))] }),
+   (bufRead, { name := "io::BufRead", methods := [
+       m "fill_buf" exclSelf [] (ioRes (.ref .shr (.named "_out") (.slice (.int .u8)))),
+       m "consume" exclSelf [.int .usize] .unit], supers := [read] }),
+   (seek, { name := "io::Seek", methods := [m "seek" exclSelf [.adt seekFrom [] []] (ioRes (.int .u64))] }),
+   (toOwned, { name := "ToOwned", methods := [m "to_owned" shrSelf [] (.param 98 [])] }),
+   (borrowMut, { name := "BorrowMut", methods := [m "borrow_mut" exclSelf [] (.ref .excl (.named "_out") (.param 97 []))], supers := [borrow] }),
+   (tryFrom, { name := "TryFrom", methods := [m "try_from" .none [.param 97 []] (.result self_ (.param 98 []))] }),
+   (index, { name := "Index", methods := [m "index" shrSelf [.param 97 []] (.ref .shr (.named "_out") (.param 98 []))] }),
+   (indexMut, { name := "IndexMut", methods := [m "index_mut" exclSelf [.param 97 []] (.ref .excl (.named "_out") (.param 98 []))], supers := [index] }),
+   (error, { name := "Error", methods := [], supers := [debug, display] }),
+   -- `hash<H: Hasher>(&self, state: &mut H)`: generic, erased to `&mut dyn Hasher` by the model (E2)
+   (hash, { name := "Hash", methods := [{ (m "hash" shrSelf [.ref .excl (.named "_e1") (.param 98 [.tr hasher])] .unit) with
+       generic := true, tparams := [98] }] })] ++
+  (ops.zipIdx.map fun ((nm, f), i) => (100140 + i, { name := nm, methods := [m f .value [.param 97 []] (.param 98 [])] })) ++
+  (ops.zipIdx.map fun ((nm, f), i) => (100150 + i,
+      { name := nm ++ "Assign", methods := [m (f ++ "_assign") exclSelf [.param 97 []] .unit] })) ++
+  [(100160, { name := "Neg", methods := [m "neg" .value [] (.param 98 [])] }),
+   (100161, { name := "Not", methods := [m "not" .value [] (.param 98 [])] })]
+end Std
+
 structure Env where
   adts : List (Nat × Adt)
   traits : List (Nat × Trait)
@@ -240,8 +394,17 @@ structure Env where
 static or an explicitly leaked value, as `Ref<Static, T>` (S, with L). -/
 def Env.staticIn (E : Env) : Bool := E.caps.statics && E.caps.lifetimes
 
-def Env.adt (E : Env) (id : Nat) : Option Adt := E.adts.lookup id
-def Env.trait (E : Env) (id : Nat) : Option Trait := E.traits.lookup id
+def Env.adt (E : Env) (id : Nat) : Option Adt := (E.adts ++ Std.adts).lookup id
+def Env.trait (E : Env) (id : Nat) : Option Trait := (E.traits ++ Std.traits).lookup id
+
+/-- How a Rust type crosses: a mirror if the notes chose one; otherwise a
+`Copy` or `#[repr(C)]` type is inline (Rust's own bytes, A28), and anything
+else what the notes say (a handle by default). -/
+def Env.strat (E : Env) (id : Nat) : Strategy :=
+  if E.strategy id = .mirror then .mirror
+  else match E.adt id with
+    | some a => if a.copy ∨ a.reprC then .inline else E.strategy id
+    | none => E.strategy id
 
 /-! ## 4. Proverb types (what `bridge.prvb` declares) -/
 
@@ -303,6 +466,8 @@ inductive Reason where
   | fnPtrResult
   | closureUnsupported                -- needs N7
   | other (desc : String)
+  | pinnedMirror                    -- `Pin<&mut T>` of a value Proverb would move
+  | sealed (tr : String)            -- no crate but its own may implement it
   | tooDeep
   deriving Repr, Inhabited
 
@@ -369,14 +534,15 @@ def leaf (E : Env) : RTy → Res PW
     else if b = 128 then
       if E.caps.halfQuad then .ok (.scalar .f128, .struct_ halves) else .ok (.scalar .u128, .struct_ halves)
     else .error .unsupportedFloat
-  | .str | .slice _ | .dyn _ _ _ => .error .unsized
+  | .str | .slice _ | .dyn _ _ _ | .path | .osStr | .cStr => .error .unsized
   | .rawPtr _ _ => .error .rawPointer
   | .string | .cowStr => .ok (.handle "RString", .handle)
   | .param i _ => if E.caps.toRust then .ok (.generic ("T" ++ toString i), .inst) else .error .unresolvedParam
   | .assoc d => if E.caps.toRust then .ok (.generic d, .inst) else .error .assocProjection
   | .other d => .error (.other d)
   | .array _ _ | .tuple _ | .ref _ _ _ | .vec _ | .boxed _ | .option _ | .result _ _
-  | .adt _ _ _ | .implTrait _ | .fnPtr _ _ => .error (.other "internal: not a leaf")
+  | .adt _ _ _ | .implTrait _ | .fnPtr _ _
+  | .cow _ | .pin _ _ _ | .poll _ | .rc _ => .error (.other "internal: not a leaf")
 
 /-- The trait a bound list commits to, if any. -/
 def boundTrait : List Bound → Option Nat
@@ -389,6 +555,8 @@ inductive RefKind | str | slice (e : RTy) | trait (tr : Nat) | ref | sized
 
 def refKind : RTy → RefKind
   | .str => .str
+  | .path | .osStr => .str             -- A23: as UTF-8 text (Unix), checked toward Proverb
+  | .cStr => .slice (.int .u8)         -- A23: bytes, NUL checked
   | .slice e => .slice e
   | .dyn tr _ _ => .trait tr
   | .implTrait tr => .trait tr
@@ -450,8 +618,8 @@ def RTy.same (E : Env) : Nat → RTy → Bool
       match E.adt id with
       | none => false
       | some a =>
-        if E.strategy id = .inline then true
-        else a.reprC && E.strategy id = .mirror && a.kind != .union_ &&
+        if E.strat id = .inline then true
+        else a.reprC && E.strat id = .mirror && a.kind != .union_ &&
           a.variants.all (·.all (fun f => RTy.same E n (f.ty.subst args)))
     | .param _ _ => E.caps.toRust
     | _ => false
@@ -469,17 +637,260 @@ def dynLt : RTy → Lt
 def splitSigs (sigs : List (List PW × PW)) : List (List PTy × PTy) × List (List Wire × Wire) :=
   (sigs.map fun s => (s.1.map (·.1), s.2.1), sigs.map fun s => (s.1.map (·.2), s.2.2))
 
-/-- Look up a trait's methods, refusing closures unless N7 holds. -/
+/-! ### Lifetime resolution
+
+rustdoc reports each lifetime by name: `'a`, `'static`, or, where the source
+elides it, a fresh name the survey writes `_e1`, `_e2`, … for an input and
+`_out` for the result. `resolveSig` turns them into `call`, `key k` and
+`caller`, by Rust's elision rules and the classification of §3:
+
+1. `_out` is the receiver's lifetime when the first parameter is `&self`,
+   else the one input lifetime if there is exactly one, else unresolved
+   (`call`, which no result accepts; rustc rejects such a signature anyway);
+2. lifetimes related by an outlives bound (`'a: 'b`) are merged into one;
+3. `'static`, and a lifetime no input mentions, is the caller's choice;
+   a lifetime used once, as the outer reference of a parameter, is a mode
+   for the call; every other one is a key.
+
+A fn pointer's lifetimes are its own: they are resolved when it is mapped. -/
+
+def Lt.name? : Lt → Option String
+  | .named s => some s
+  | _ => none
+
+def RTy.mapLt (f : Lt → Lt) : Nat → RTy → RTy
+  | 0, t => t
+  | n + 1, t =>
+    match t with
+    | .ref m l u => .ref m (f l) (u.mapLt f n)
+    | .pin m l u => .pin m (f l) (u.mapLt f n)
+    | .slice u => .slice (u.mapLt f n)
+    | .array u k => .array (u.mapLt f n) k
+    | .vec u => .vec (u.mapLt f n)
+    | .boxed u => .boxed (u.mapLt f n)
+    | .option u => .option (u.mapLt f n)
+    | .poll u => .poll (u.mapLt f n)
+    | .rc u => .rc (u.mapLt f n)
+    | .cow u => .cow (u.mapLt f n)
+    | .rawPtr m u => .rawPtr m (u.mapLt f n)
+    | .result a b => .result (a.mapLt f n) (b.mapLt f n)
+    | .tuple ts => .tuple (ts.map (RTy.mapLt f n))
+    | .adt id ls as => .adt id (ls.map f) (as.map (RTy.mapLt f n))
+    | .dyn tr s l => .dyn tr s (f l)
+    | t => t
+
+def namesOf (n : Nat) (ts : List RTy) : List String :=
+  ((ts.map (RTy.lts n)).flatten).filterMap Lt.name?
+
+def outerName? : RTy → Option String
+  | .ref _ (.named s) _ | .pin _ (.named s) _ => some s
+  | _ => none
+
+/-- The names an outlives graph connects to `xs`, grown `k` times. -/
+def component (pairs : List (String × String)) : Nat → List String → List String
+  | 0, xs => xs
+  | k + 1, xs =>
+    component pairs k (xs ++ pairs.filterMap fun (a, b) =>
+      if xs.contains a && !xs.contains b then some b
+      else if xs.contains b && !xs.contains a then some a else none)
+
+/-- One representative per outlives component: its least name. -/
+def canon (pairs : List (String × String)) (s : String) : String :=
+  (component pairs (pairs.length + 1) [s]).foldl (fun m x => if x < m then x else m) s
+
+def canonLt (pairs : List (String × String)) : Lt → Lt
+  | .named s => .named (canon pairs s)
+  | l => l
+
+/-- Step 3. `ins`: the names the parameters mention; `all`: every occurrence,
+parameters then result; `top`: the outer references of parameters. -/
+def classify (ins all top order : List String) : Lt → Lt
+  | .named s =>
+    if s = "'static" ∨ !ins.contains s then .caller
+    else if all.count s = 1 ∧ top.contains s then .call
+    else .key (order.idxOf s)
+  | l => l
+
+structure SigInfo where
+  selfRef : Bool := false                    -- the first parameter is `&self` / `&mut self`
+  outlives : List (String × String) := []    -- `'a: 'b` bounds of the fn and its impl
+  deriving Repr, Inhabited
+
+def resolveSig (n : Nat) (info : SigInfo) (ps : List RTy) (r : RTy) : List RTy × RTy :=
+  let inputs := (namesOf n ps).eraseDups
+  let out : Lt :=
+    if info.selfRef then
+      match ps.head? >>= outerName? with
+      | some s => .named s
+      | none => .call
+    else match inputs with
+      | [s] => .named s
+      | _ => .call
+  let r1 := r.mapLt (fun l => if l = .named "_out" then out else l) n
+  let pairs := info.outlives.filter fun (a, b) => a != "'static" && b != "'static"
+  let ps2 := ps.map (RTy.mapLt (canonLt pairs) n)
+  let r2 := r1.mapLt (canonLt pairs) n
+  let ins := namesOf n ps2
+  let all := ins ++ namesOf n [r2]
+  let top := ps2.filterMap outerName?
+  -- keys are numbered in order of first appearance, among the names that become keys
+  let keyNames := all.eraseDups.filter fun s =>
+    s != "'static" && ins.contains s && !(all.count s == 1 && top.contains s)
+  let f := classify ins all top keyNames
+  (ps2.map (RTy.mapLt f n), r2.mapLt f n)
+
+theorem classify_unnamed (ins all top order : List String) (l : Lt) :
+    (classify ins all top order l).name? = none := by
+  cases l with
+  | named s => simp only [classify]; split <;> (try split) <;> rfl
+  | _ => rfl
+
+/-- A lifetime made a mode is used exactly once, as a parameter's outer reference:
+nothing else in the signature can refer to the borrow. -/
+theorem classify_call {ins all top order : List String} {s : String}
+    (h : classify ins all top order (.named s) = .call) :
+    all.count s = 1 ∧ top.contains s = true := by
+  simp only [classify] at h
+  split at h; · simp at h
+  split at h
+  · rename_i hc; simpa using hc
+  · simp at h
+
+/-- A key is a lifetime some parameter carries: so `K` covers it, and `escapes`
+then says a result borrows only what a caller lent. -/
+theorem classify_key {ins all top order : List String} {s : String} {k : Nat}
+    (h : classify ins all top order (.named s) = .key k) :
+    ins.contains s = true ∧ s ≠ "'static" := by
+  simp only [classify] at h
+  split at h; · simp at h
+  rename_i hn
+  split at h; · simp at h
+  simp at hn; exact ⟨by simpa using hn.2, hn.1⟩
+
+/-- The caller chooses exactly `'static` and lifetimes no parameter carries. -/
+theorem classify_caller {ins all top order : List String} {s : String}
+    (h : classify ins all top order (.named s) = .caller) :
+    s = "'static" ∨ ins.contains s = false := by
+  simp only [classify] at h
+  split at h
+  · rename_i hc; rcases hc with hc | hc
+    · exact .inl hc
+    · simp at hc; exact .inr (by simpa using hc)
+  · split at h <;> simp at h
+
+/-! ### Erasure (E2)
+
+A generic method whose type parameter appears only as `&T` / `&mut T` in its
+inputs, never in its result, with one trait bound that is not a closure
+trait, is implemented by Proverb with `&dyn Bound`: `Hash::hash<H: Hasher>(&self,
+state: &mut H)` becomes `hash(&self, state: &mut dyn Hasher)`. -/
+
+/-- Every occurrence of `.param i` is directly behind a reference. -/
+def RTy.refOnly (i : Nat) : Nat → RTy → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match t with
+    | .ref _ _ (.param _ _) => true
+    | .param j _ => j != i
+    | .ref _ _ u | .pin _ _ u | .slice u | .array u _ | .vec u | .boxed u | .option u
+    | .poll u | .rc u | .cow u | .rawPtr _ u => u.refOnly i n
+    | .result a b => a.refOnly i n && b.refOnly i n
+    | .tuple ts | .adt _ _ ts => ts.all (RTy.refOnly i n)
+    | .fnPtr ps r => ps.all (RTy.refOnly i n) && r.refOnly i n
+    | _ => true
+
+def RTy.mentions (i : Nat) : Nat → RTy → Bool
+  | 0, _ => true
+  | n + 1, t =>
+    match t with
+    | .param j _ => j == i
+    | .ref _ _ u | .pin _ _ u | .slice u | .array u _ | .vec u | .boxed u | .option u
+    | .poll u | .rc u | .cow u | .rawPtr _ u => u.mentions i n
+    | .result a b => a.mentions i n || b.mentions i n
+    | .tuple ts | .adt _ _ ts => ts.any (RTy.mentions i n)
+    | .fnPtr ps r => ps.any (RTy.mentions i n) || r.mentions i n
+    | _ => false
+
+def RTy.boundsOf (i : Nat) : Nat → RTy → Option (List Bound)
+  | 0, _ => none
+  | n + 1, t =>
+    match t with
+    | .param j bs => if j = i then some bs else none
+    | .ref _ _ u | .pin _ _ u | .slice u | .array u _ | .vec u | .boxed u | .option u
+    | .poll u | .rc u | .cow u | .rawPtr _ u => u.boundsOf i n
+    | .result a b => (a.boundsOf i n).orElse fun _ => b.boundsOf i n
+    | .tuple ts | .adt _ _ ts => ts.findSome? (RTy.boundsOf i n)
+    | _ => none
+
+def RTy.substParam (i : Nat) (d : RTy) : Nat → RTy → RTy
+  | 0, t => t
+  | n + 1, t =>
+    match t with
+    | .param j bs => if j = i then d else .param j bs
+    | .ref m l u => .ref m l (RTy.substParam i d n u)
+    | .slice u => .slice (RTy.substParam i d n u)
+    | .option u => .option (RTy.substParam i d n u)
+    | .tuple ts => .tuple (ts.map (RTy.substParam i d n))
+    | .adt id ls ts => .adt id ls (ts.map (RTy.substParam i d n))
+    | t => t
+
+/-- The one trait a bound list names, when everything else in it is a marker. -/
+def soleTrait : List Bound → Option Nat
+  | bs =>
+    match bs.filter (fun b => match b with | .marker => false | _ => true) with
+    | [.tr tr] => some tr
+    | _ => none
+
+def eraseMethod (E : Env) (n : Nat) (m : Method) : Method :=
+  let erasable : List (Nat × Nat) := m.tparams.filterMap fun i =>
+    if m.params.all (RTy.refOnly i n) && !(m.ret.mentions i n) then
+      match (m.params.findSome? (RTy.boundsOf i n)) >>= soleTrait with
+      | some tr => if (E.trait tr).any (·.isFn) then none else some (i, tr)
+      | none => none
+    else none
+  let ps := erasable.foldl (fun ps (i, tr) => ps.map (RTy.substParam i (.dyn tr false) n)) m.params
+  let rest := m.tparams.filter fun i => !(erasable.any (·.1 == i))
+  { m with params := ps, tparams := rest, generic := if m.tparams.isEmpty then m.generic else !rest.isEmpty }
+
+/-- Resolve a method's lifetimes, its receiver taken as the first parameter. -/
+def resolveMethod (n : Nat) (m : Method) : Method :=
+  let selfTy : RTy := match m.recv with
+    | .ref mu => .ref mu m.recvLt .unit
+    | _ => .unit
+  let selfRef := match m.recv with
+    | .ref _ => m.selfElides
+    | _ => false
+  let rs := resolveSig n { selfRef } (selfTy :: m.params) m.ret
+  { m with params := rs.1.tail, ret := rs.2,
+           recvLt := match rs.1.head? with
+             | some (.ref _ l _) => l
+             | _ => .call }
+
+def prepMethod (E : Env) (n : Nat) (m : Method) : Method := resolveMethod n (eraseMethod E n m)
+
+/-- Look up a trait's methods, erased and resolved, refusing closures unless N7 holds.
+A method with a default body and `where Self: Sized` is not in Rust's vtable and
+keeps its default for every implementor: the bridge never sees it. -/
 def traitFor (E : Env) (n tr : Nat) : Res (String × List Method) :=
   match E.trait tr with
-  | some T => if T.isFn ∧ !E.caps.closures then .error .closureUnsupported else traitMethods E n tr
+  | some T =>
+    if T.isFn ∧ !E.caps.closures then .error .closureUnsupported
+    else match traitMethods E n tr with
+      | .ok (nm, ms) => .ok (nm, (ms.filter fun m => !(m.sizedOnly && m.provided)).map (prepMethod E n))
+      | .error r => .error r
   | none => .error (.unknownTrait tr)
+
+/-- `Pin<&mut T>` crosses as `&mut T` on a handle the shim keeps pinned (A20).
+A mirrored value lives in Proverb's memory and moves, so it is never pinned. -/
+def pinnable (E : Env) : RTy → Bool
+  | .adt id _ _ => E.strat id != .mirror
+  | _ => true
 
 /-- The lifetimes of an opaqueOf type's contents: none (`some []`), resolved
 lifetimes (`some ls`), or an unresolved one (`none`). -/
 def contentLts (n : Nat) (ts : List RTy) : Option (List Lt) :=
   let ls := (ts.map (RTy.lts n)).flatten
-  if ls.contains .call then none else some ls
+  if ls.any (fun l => l == .call || l.isNamed) then none else some ls
 
 def isDyn : RTy → Bool
   | .dyn _ _ _ => true
@@ -515,6 +926,13 @@ def mapTy (E : Env) : Nat → Pos → RTy → Res PW
     | .ref m l u => mapRef E n p m l u
     | .vec e => opaqueOf E p "RVec" (contentLts n [e])
     | .boxed e => mapBoxed E n p e
+    | .cow u =>                                      -- A15: `into_owned()`
+      match u with
+      | .str => .ok (.handle "RString", .handle)
+      | _ => .ok (.handle "Owned", .handle)
+    | .pin m l u => if pinnable E u then mapRef E n p m l u else .error .pinnedMirror   -- A20
+    | .poll u => mapTy E n p (.option u)             -- A21
+    | .rc u => mapBoxed E n p u                      -- A22: `Arc`/`Rc` cross as `Box` does
     | .option e =>
       match mapTy E n p.inner e with
       | .error r => .error r
@@ -539,11 +957,11 @@ def mapTy (E : Env) : Nat → Pos → RTy → Res PW
     | .fnPtr ps r =>
       match p with
       | .param .toRust _ =>                          -- a Proverb function Rust may call
-        match mapSig E n .toProverb [] ps r with
+        match mapSig E n .toProverb [] (resolveSig n {} ps r).1 (resolveSig n {} ps r).2 with
         | .error e => .error e
         | .ok (as, b) => .ok (.fnPtr (as.map (·.1)) b.1, .fnPtr (as.map (·.2)) b.2)
       | _ =>                                         -- a Rust fn pointer: a handle the shim calls
-        match mapSig E n .toRust [] ps r with
+        match mapSig E n .toRust [] (resolveSig n {} ps r).1 (resolveSig n {} ps r).2 with
         | .error e => .error e
         | .ok _ => .ok (.handle "RFn", .handle)
     | t => leaf E t
@@ -687,7 +1105,7 @@ def mapAdt (E : Env) : Nat → Pos → Nat → List Lt → List RTy → Res PW
       | none => .error (.borrowsLifetime a.name)
       | some als =>
       if ls ≠ [] ∨ als ≠ [] then opaqueOf E p a.name (some (ls ++ als)) else
-      match E.strategy id with
+      match E.strat id with
       | .boxed => .ok (.handle a.name, .handle)
       | .inline =>
         if 0 < a.size ∧ a.size % 4 = 0 ∧ a.align ≤ (if a.size % 8 = 0 then 8 else 4) then
@@ -769,11 +1187,16 @@ def mapCall (E : Env) (n : Nat) (ps : List RTy) (r : RTy) : Res (List PW × PW) 
   | .error e, _ => .error e
   | _, .error e => .error e
 
+/-- A call as rustdoc reports it: lifetimes by name, resolved first. -/
+def mapCallRaw (E : Env) (n : Nat) (info : SigInfo) (ps : List RTy) (r : RTy) : Res (List PW × PW) :=
+  mapCall E n (resolveSig n info ps r).1 (resolveSig n info ps r).2
+
 /-- An `unsafe fn` crosses only with a contract: a precondition the Proverb
 caller proves, stated as a trusted declaration (A27). Without one it is refused. -/
-def mapFn (E : Env) (n : Nat) (isUnsafe hasContract : Bool) (ps : List RTy) (r : RTy) : Res (List PW × PW) :=
+def mapFn (E : Env) (n : Nat) (isUnsafe hasContract : Bool) (info : SigInfo) (ps : List RTy) (r : RTy) :
+    Res (List PW × PW) :=
   if isUnsafe ∧ !hasContract then .error .unsafeNeedsContract
-  else mapCall { E with caps := { E.caps with contracts := hasContract } } n ps r
+  else mapCallRaw { E with caps := { E.caps with contracts := hasContract } } n info ps r
 
 /-- G with any instance, references included: a generic signature is mapped
 per instance, after substitution. An instance's lifetimes are then keys like
@@ -796,6 +1219,7 @@ def mapProxy (E : Env) (n : Nat) (tr : String) (ms : List Method) : Res (List (L
 /-- Can a Proverb type implement trait `tr`? Behind a vtable, or (with G)
 through a static proxy. -/
 def implementable (E : Env) (n : Nat) (tr : Nat) : Res Unit :=
+  if (E.trait tr).any (·.sealed) then .error (.sealed ((E.trait tr).map (·.name) |>.getD "")) else
   match traitFor E n tr with
   | .error r => .error r
   | .ok (nm, ms) =>
@@ -938,6 +1362,13 @@ theorem escapes (E : Env) (n : Nat) : EscAt E n := by
       | ref m l u => exact ihR _ _ _ _ _ hp (by simpa [mapTy] using h)
       | vec e => exact opaqueOf_escapes (by simpa [mapTy] using h)
       | boxed e => exact ihB _ _ _ hp (by simpa [mapTy] using h)
+      | cow u => simp only [mapTy] at h; split at h <;> simp at h <;> subst h <;> exact .handle
+      | pin m l u =>
+        simp only [mapTy] at h; split at h
+        · exact ihR _ _ _ _ _ hp h
+        · simp at h
+      | poll u => exact ihT _ _ _ hp (by simpa [mapTy] using h)
+      | rc u => exact ihB _ _ _ hp (by simpa [mapTy] using h)
       | option e =>
         simp only [mapTy] at h; split at h <;> simp at h; subst h
         rename_i hv; have := ihT _ _ _ (hin p) hv; rw [hK] at this
@@ -1061,6 +1492,8 @@ theorem escapes (E : Env) (n : Nat) : EscAt E n := by
 inductive Owns (E : Env) : RTy → Prop
   | string : Owns E .string
   | cowStr : Owns E .cowStr
+  | cow : Owns E (.cow t)
+  | rc : Owns E (.rc t)
   | vec : Owns E (.vec t)
   | boxed : Owns E (.boxed t)
   | array : Owns E t → Owns E (.array t k)
@@ -1096,6 +1529,8 @@ theorem linear (E : Env) (n : Nat) : LinAt E n := by
       cases ho with
       | string => simp [mapTy, leaf] at h; subst h; rfl
       | cowStr => simp [mapTy, leaf] at h; subst h; rfl
+      | cow => simp only [mapTy] at h; split at h <;> simp at h <;> subst h <;> rfl
+      | rc => exact ihB _ _ _ (by simpa [mapTy] using h)
       | vec => exact opaqueOf_lin (by simpa [mapTy] using h)
       | boxed => exact ihB _ _ _ (by simpa [mapTy] using h)
       | array ho =>
@@ -1263,6 +1698,13 @@ theorem wire (E : Env) (n : Nat) : WireAt E n := by
       | ref m l u => exact ihR _ _ _ _ _ (by simpa [mapTy] using h)
       | vec e => exact opaqueOf_wire (by simpa [mapTy] using h)
       | boxed e => exact ihB _ _ _ (by simpa [mapTy] using h)
+      | cow u => simp only [mapTy] at h; split at h <;> simp at h <;> subst h <;> exact .handle
+      | pin m l u =>
+        simp only [mapTy] at h; split at h
+        · exact ihR _ _ _ _ _ h
+        · simp at h
+      | poll u => exact ihT _ _ _ (by simpa [mapTy] using h)
+      | rc u => exact ihB _ _ _ (by simpa [mapTy] using h)
       | option e =>
         simp only [mapTy] at h; split at h <;> simp at h; subst h
         rename_i hv
@@ -1450,7 +1892,7 @@ theorem union_not_mirrored (E : Env) (n : Nat) (p : Pos) (id : Nat) (args : List
     (hid : E.adt id = some a) (hl : a.lifetimes = false) (hc : contentLts n args = some [])
     (hs : E.strategy id = .mirror) (hu : a.kind = .union_) :
     mapAdt E (n + 1) p id [] args = .error (.mirrorUnion a.name) := by
-  simp [mapAdt, hid, hl, hc, hs, hu]
+  simp [mapAdt, Env.strat, hid, hl, hc, hs, hu]
 
 /-- A closure never crosses unless assumption N7 is taken. -/
 theorem closures_need_N7 (E : Env) (n tr : Nat) (T : Trait)
@@ -1863,14 +2305,94 @@ def noD : Env := { E with caps := { Caps.all with anyValues := false } }
 -- `unsafe fn from_raw(p: *mut u8)`: a pointer into Rust needs a contract
 #guard refusedBy (call [.rawPtr .excl (.int .u8)] .unit) (fun | .rawPointer => true | _ => false)
 -- `unsafe fn get_unchecked(&self, i: usize) -> u32`: refused without a contract
-#guard refusedBy (mapFn E 30 true false [.ref .shr .call (.adt regex [] []), .int .usize] (.int .u32))
+#guard refusedBy (mapFn E 30 true false {} [.ref .shr .call (.adt regex [] []), .int .usize] (.int .u32))
   (fun | .unsafeNeedsContract => true | _ => false)
-#guard ok (mapFn E 30 true true [.ref .shr .call (.adt regex [] []), .int .usize] (.int .u32))
+#guard ok (mapFn E 30 true true {} [.ref .shr .call (.adt regex [] []), .int .usize] (.int .u32))
 -- with a contract, `from_raw(p: *mut u8)` takes a `Ptr` the contract accounts for
-#guard ok (mapFn E 30 true true [.rawPtr .excl (.int .u8)] .unit)
+#guard ok (mapFn E 30 true true {} [.rawPtr .excl (.int .u8)] .unit)
 -- a callback given `impl Counter` (rustls's `alpn`): with D, a Rust value behind a handle
 #guard !ok (mapSig noD 30 .toProverb [] [.implTrait counter] .unit)
 #guard ok (mapSig Eall 30 .toProverb [] [.implTrait counter] .unit)
+
+/-! ### Rules that used to live in the survey: resolution, std, erasure, new forms -/
+
+deriving instance BEq for Bound
+deriving instance BEq for RTy
+deriving instance BEq for Strategy
+
+
+def nm (s : String) : Lt := .named s
+def rs (info : SigInfo) (ps : List RTy) (r : RTy) := resolveSig 30 info ps r
+
+-- elision: `fn as_str(&self) -> &str` — the result takes the receiver's lifetime, a key
+#guard rs { selfRef := true } [.ref .shr (nm "_e1") (.adt regex [] [])] (.ref .shr (nm "_out") .str)
+  == ([.ref .shr (.key 0) (.adt regex [] [])], .ref .shr (.key 0) .str)
+-- one input lifetime: `fn first(s: &str) -> &str`
+#guard (rs {} [.ref .shr (nm "_e1") .str] (.ref .shr (nm "_out") .str)).2 == .ref .shr (.key 0) .str
+-- two inputs and no receiver: the result's elided lifetime is unresolved, and refused
+#guard (rs {} [.ref .shr (nm "_e1") .str, .ref .shr (nm "_e2") .str] (.ref .shr (nm "_out") .str)).2
+  == .ref .shr .call .str
+#guard !ok (mapCallRaw Eall 30 {} [.ref .shr (nm "_e1") .str, .ref .shr (nm "_e2") .str] (.ref .shr (nm "_out") .str))
+-- a lifetime used once as a parameter's outer reference is a mode for the call
+#guard (rs {} [.ref .shr (nm "_e1") .str, .int .u32] .unit).1 == [.ref .shr .call .str, .int .u32]
+-- `'static` and a lifetime only the result names are the caller's choice
+#guard (rs {} [] (.ref .shr (nm "'static") .str)).2 == .ref .shr .caller .str
+#guard (rs {} [] (.adt matches_ [nm "'a", nm "'a"] [])).2 == .adt matches_ [.caller, .caller] []
+-- `fn push<'a, 'b>(v: &mut Vec<&'a str>, s: &'b str) where 'b: 'a`: one key for both
+#guard rs { outlives := [("'b", "'a")] } [.ref .excl (nm "_e1") (.vec (.ref .shr (nm "'a") .str)), .ref .shr (nm "'b") .str] .unit
+  == ([.ref .excl .call (.vec (.ref .shr (.key 0) .str)), .ref .shr (.key 0) .str], .unit)
+-- …and without the bound, `'b` is used once, as an outer reference: a mode. rustc then
+-- rejects any body that stores `s` in `v`, so nothing is lost
+#guard (rs {} [.ref .excl (nm "_e1") (.vec (.ref .shr (nm "'a") .str)), .ref .shr (nm "'b") .str] .unit).1
+  == [.ref .excl .call (.vec (.ref .shr (.key 0) .str)), .ref .shr .call .str]
+-- an unresolved name never crosses
+#guard !ok (call [] (.ref .shr (nm "'a") .str))
+-- std: `impl Debug for T` — Proverb implements `fmt(&self, f: &mut Formatter)` behind a vtable
+#guard match implementable E 30 Std.debug with | .ok _ => true | .error _ => false
+-- std: `Error` is its supertraits' methods
+#guard match traitFor E 30 Std.error with | .ok (_, ms) => ms.length == 2 | .error _ => false
+-- std: `Deref::deref(&self) -> &Target`: the result borrows the receiver
+#guard match traitFor Eall 30 Std.deref with
+  | .ok (_, [m]) => m.recvLt == .key 0 && m.ret == .ref .shr (.key 0) (.param 98 []) | _ => false
+-- E2: `Hash::hash<H: Hasher>(&self, state: &mut H)` erases to `&mut dyn Hasher`, so even without
+-- trait values a Proverb type can implement `Hash`
+#guard match traitFor noD 30 Std.hash with
+  | .ok (_, [m]) => !m.generic && m.params == [.ref .excl .call (.dyn Std.hasher false)] | _ => false
+#guard match implementable noD 30 Std.hash with | .ok _ => true | .error _ => false
+-- `Serialize::serialize<S: Serializer>(&self, s: S)` takes `S` by value: not erasable
+#guard match traitFor noD 30 Std.serialize with | .ok (_, [m]) => m.generic | _ => false
+#guard match implementable noD 30 Std.serialize with | .ok _ => false | .error _ => true
+#guard match implementable Eall 30 Std.serialize with | .ok _ => true | .error _ => false
+-- `Pin<&mut Self>`: a reference to a pinned handle; never of a mirrored value
+#guard match callL [.pin .excl .call (.adt regex [] [])] .unit with
+  | .ok ([(.ref .excl (.handle "Regex"), _)], _) => true | _ => false
+#guard refusedBy (call [.pin .excl .call (.adt config [] [])] .unit) (fun | .pinnedMirror => true | _ => false)
+-- `Poll<T>` is shaped like `Option<T>`; `Arc<dyn Tr>` crosses like `Box<dyn Tr>`
+#guard match call [] (.poll (.int .u32)) with | .ok (_, (.enum_ "Option" _ _, _)) => true | _ => false
+#guard match call [] (.rc (.dyn counter false)) with | .ok (_, (.handle _, .handle)) => true | _ => false
+#guard match call2 [.rc (.dyn counter false)] .unit with | .ok ([(.implOwned _ _ _, _)], _) => true | _ => false
+-- `Cow` by `into_owned()`; `&Path` as `&str`; `&CStr` as bytes
+#guard match call [] (.cow (.slice (.int .u8))) with | .ok (_, (.handle "Owned", _)) => true | _ => false
+#guard match call [.ref .shr .call .path, .ref .shr .call .cStr] .unit with
+  | .ok ([(.str .shr, _), (.slice .shr .u8, _)], _) => true | _ => false
+-- strategy: a `Copy` or `#[repr(C)]` type is inline unless the notes mirror it
+#guard E.strat date == .inline && E.strat regex == .boxed && E.strat pointC == .mirror
+def Ec : Env := { E with adts := E.adts ++ [(30, { name := "Flags", kind := .struct_, variants := [], reprC := true, size := 8, align := 8 })] }
+#guard Ec.strat 30 == .inline
+-- sealed: no outside crate can implement it
+def Es : Env := { E with traits := E.traits ++ [(31, { name := "Sealed", methods := [], sealed := true })] }
+#guard match implementable Es 30 31 with | .error (.sealed _) => true | _ => false
+-- `F: Fn(&str) -> &str`: the closure's own environment is not an elision source, so the
+-- result takes the one argument's lifetime; a key fresh for each call (higher-ranked)
+def Ef : Env := { Eall with traits := Eall.traits ++ [(32, { name := "Fn(&str) -> &str", isFn := true, methods := [
+  { name := "call", recv := .ref .shr, selfElides := false,
+    params := [.ref .shr (nm "_e1") .str], ret := .ref .shr (nm "_out") .str }] })] }
+#guard match traitFor Ef 30 32 with
+  | .ok (_, [m]) => m.params == [.ref .shr (.key 0) .str] && m.ret == .ref .shr (.key 0) .str | _ => false
+-- a provided `where Self: Sized` method is not in the vtable: implementors never see it
+def Ez : Env := { E with traits := E.traits ++ [(33, { name := "Ext", methods := [
+  { name := "boxed", recv := .value, params := [], ret := .boxed (.param 99 []), provided := true, sizedOnly := true }] })] }
+#guard match traitFor Ez 30 33 with | .ok (_, []) => true | _ => false
 
 end Examples
 
