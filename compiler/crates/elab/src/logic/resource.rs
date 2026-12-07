@@ -1,10 +1,12 @@
 //! Typed source resource helpers share Core's model and witness telescope.
 
 use super::*;
+mod primitives;
+use primitives::Primitive;
 use proverb_core::generics::{calls::member_scope, environment::Scope};
 use proverb_core::{
-    CallTarget, FnDecl, GenericFnDecl, LArg, Linkage, Mode, Operand, Program, Stmt, TokenContract,
-    TokenParam, TokenStep, TokenType, Ty,
+    CallTarget, FnDecl, GenericFnDecl, LArg, Linkage, Mode, Operand, Program, Stmt,
+    TokenCallResults, TokenContract, TokenParam, TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
 
@@ -48,51 +50,22 @@ pub(crate) fn is_token_step(resolved: &Resolved, checked: &Checked, f: &FnSig) -
             .any(|p| token_path(resolved, f.file, p))
 }
 
-fn is_create(resolved: &Resolved, checked: &Checked, f: &FnSig) -> bool {
-    if f.name != "create"
-        || !f.resource_step
-        || f.receiver.is_some()
-        || resolved.world.std_module("perm") != Some(resolved.world.file(f.file).module)
-    {
-        return false;
-    }
-    let Some(owner) = f.owner.map(|id| &checked.sigs.impls[id.0 as usize]) else {
-        return false;
-    };
-    if owner.interface.is_some() || !token(checked, owner.self_ty) {
-        return false;
-    }
-    let [value, validity] = f.params.as_slice() else {
-        return false;
-    };
-    if mode(value.mode) != Mode::Val
-        || mode(validity.mode) != Mode::Val
-        || checked.sigs.interner.global_kind(value.ty) != Kind::Param(0)
-        || validity.proof_type.is_none()
-    {
-        return false;
-    }
-    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-    decl.child(K::TrustedNote).is_some()
-        && [K::Block, K::Extern, K::Needs, K::Gives, K::WhereClause]
-            .into_iter()
-            .all(|kind| decl.child(kind).is_none())
-}
-
 /// Pure logical bodies are checked without the ordinary body call table.
-pub(super) fn create_path(cx: &Context<'_>, segments: &[Node<'_>]) -> bool {
+pub(super) fn primitive_path(cx: &Context<'_>, segments: &[Node<'_>]) -> bool {
     let [.., receiver, member] = segments else {
         return false;
     };
     let (Some(receiver), Some(member)) = (receiver.child(K::Ident), member.child(K::Ident)) else {
         return false;
     };
-    member.text(cx.text) == "create"
+    let name = member.text(cx.text);
+    Primitive::named(name).is_some()
         && resolved_at(cx.resolved, cx.file, member.index()) == Some(Def::Member)
         && matches!(resolved_at(cx.resolved, cx.file, receiver.index()), Some(Def::Item(id))
             if cx.resolved.world.is_std_item(id, "perm", "Token"))
         && cx.checked.sigs.fns.iter().any(|f| {
-            is_create(cx.resolved, cx.checked, f)
+            f.name == name
+                && Primitive::of(cx.resolved, cx.checked, f).is_some()
                 && cx
                     .resolved
                     .world
@@ -197,9 +170,34 @@ fn token_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<TokenType> {
     })
 }
 
-type Bindings = BTreeMap<u32, String>;
+// Elaboration carries types to build dependent source results. Core checks
+// whether the corresponding names are live, owned, borrowed or distinct.
+struct BoundToken {
+    name: String,
+    ty: Option<TokenType>,
+    depth: usize,
+}
 
-fn argument(cx: &Context<'_>, mut value: Node<'_>, mode: Mode, bound: &Bindings) -> Result<String> {
+impl BoundToken {
+    fn type_at(&self, depth: usize) -> TokenType {
+        let ty = self.ty.as_ref().expect("a primitive reads a typed token");
+        let shift = (depth - self.depth) as u32;
+        TokenType {
+            carrier: ty.carrier.clone(),
+            location: traits::shifted(&ty.location, shift, 0),
+            contribution: traits::shifted(&ty.contribution, shift, 0),
+        }
+    }
+}
+
+type Bindings = BTreeMap<u32, BoundToken>;
+
+fn argument<'a>(
+    cx: &Context<'_>,
+    mut value: Node<'_>,
+    mode: Mode,
+    bound: &'a Bindings,
+) -> Result<&'a BoundToken> {
     if value.kind() == K::RefExpr {
         if mode != Mode::Shr || value.child(K::Mut).is_some() {
             return Err(cx.mismatch(value));
@@ -214,7 +212,7 @@ fn argument(cx: &Context<'_>, mut value: Node<'_>, mode: Mode, bound: &Bindings)
         && let Some(Def::Local(local)) = resolved_at(cx.resolved, cx.file, name.index())
         && let Some(name) = bound.get(&local.decl)
     {
-        return Ok(name.clone());
+        return Ok(name);
     }
     Err(unsupported(
         value,
@@ -267,7 +265,7 @@ fn bind_outputs(
     bound: &mut Bindings,
     destination: Destination<'_>,
     shapes: &[Output],
-    domains: Vec<Term>,
+    types: TokenCallResults,
 ) -> Result<BoundOutputs> {
     let output_bindings = match destination {
         Destination::Discard if shapes.contains(&Output::Logical) => {
@@ -296,8 +294,10 @@ fn bind_outputs(
         }
         _ => vec![None; shapes.len()],
     };
-    let logical_count = domains.len();
-    let mut domains = domains.into_iter();
+    let logical_count = types.logical.len();
+    let depth = cx.parameters.len() + logical_count;
+    let mut domains = types.logical.into_iter();
+    let mut token_types = types.tokens.into_iter();
     let mut logical_names = Vec::with_capacity(logical_count);
     let mut token_names = Vec::with_capacity(shapes.len() - logical_count);
     for (position, (kind, binding)) in shapes.iter().zip(output_bindings).enumerate() {
@@ -310,7 +310,14 @@ fn bind_outputs(
             }
             Output::Token => {
                 if let Some(binding) = binding {
-                    bound.insert(binding, name.clone());
+                    bound.insert(
+                        binding,
+                        BoundToken {
+                            name: name.clone(),
+                            ty: token_types.next(),
+                            depth,
+                        },
+                    );
                 }
                 token_names.push(name);
             }
@@ -338,70 +345,7 @@ struct Calls<'a> {
     headers: &'a BTreeMap<u32, Header>,
     scope: Scope,
     witness_depth: usize,
-}
-
-fn create(
-    calls: &Calls<'_>,
-    cx: &mut Context<'_>,
-    call: Node<'_>,
-    body: &proverb_types::Body,
-    target: &proverb_types::BodyCall,
-    bound: &mut Bindings,
-    destination: Destination<'_>,
-) -> Result<ResourceCall> {
-    let arguments = call.child(K::Args).map(children).unwrap_or_default();
-    let [value, proof] = arguments.as_slice() else {
-        return Err(cx.mismatch(call));
-    };
-    let [resource, ..] = target.arguments.as_slice() else {
-        return Err(unsupported(
-            call,
-            "a token creation without a selected resource type",
-        ));
-    };
-    let types = crate::lower::Types {
-        sigs: &cx.checked.sigs,
-        names: cx.names,
-        local: Some(&body.local),
-        parameters: &cx.scope().expect("the caller's signature").generics,
-        never_type_used: &cx.names.never_type_used,
-    };
-    let carrier = types
-        .core_ty(*resource)
-        .ok_or_else(|| unsupported(*value, "this token carrier"))?;
-    let value = cx.expr(*value)?;
-    let locals = cx.parameters[calls.witness_depth..]
-        .iter()
-        .map(|(_, domain)| domain.clone())
-        .collect::<Vec<_>>();
-    let (_, required, domain) = proverb_core::logical_witness::create_result_types(
-        calls.program,
-        &calls.scope,
-        &locals,
-        &carrier,
-        &value,
-    )
-    .map_err(|_| cx.mismatch(call))?;
-    let validity = cx.logical_value(*proof, &required, *proof)?;
-    let result = bind_outputs(
-        cx,
-        call,
-        bound,
-        destination,
-        &[Output::Logical, Output::Token],
-        vec![domain],
-    )?;
-    let [location, token] = result
-        .names
-        .try_into()
-        .expect("Create binds a location and token");
-    Ok(ResourceCall {
-        statement: Stmt::TokenStep(Box::new(TokenStep::Create(
-            carrier, value, validity, location, token,
-        ))),
-        logical: result.logical,
-        tokens: result.tokens,
-    })
+    track_token_types: bool,
 }
 
 fn call(
@@ -431,11 +375,11 @@ fn call(
         .get(&call.index())
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
     let callee = &cx.checked.sigs.fns[target.function.0 as usize];
-    if is_create(cx.resolved, cx.checked, callee) {
+    if let Some(primitive) = Primitive::of(cx.resolved, cx.checked, callee) {
         if !explicit.is_empty() {
             return Err(cx.mismatch(expression));
         }
-        return create(calls, cx, call, body, target, bound, destination);
+        return primitive.lower(calls, cx, call, body, target, bound, destination);
     }
     let header = calls
         .headers
@@ -465,7 +409,7 @@ fn call(
     let mut logical = vec![];
     let mut tokens = vec![];
     let supply = |cx: &Context<'_>, value, mode| {
-        let name = argument(cx, value, mode, bound)?;
+        let name = argument(cx, value, mode, bound)?.name.clone();
         Ok::<_, Box<Diagnostic>>(if mode == Mode::Shr {
             LArg::Shr(name)
         } else {
@@ -508,16 +452,23 @@ fn call(
     } else {
         vec![]
     };
-    let domains = if signature.results.is_empty() {
-        vec![]
+    let bind_tokens = calls.track_token_types
+        && matches!(destination, Destination::Bind(_))
+        && !signature.gives.is_empty();
+    let result_types = if !bind_tokens && signature.results.is_empty() {
+        TokenCallResults {
+            logical: vec![],
+            tokens: vec![],
+        }
     } else {
-        proverb_core::token_call_result_domains(
+        proverb_core::token_call_results(
             calls.program,
             &calls.scope,
             declaration,
             &ordinary,
             &logical,
             cx.parameters.len() - calls.witness_depth,
+            bind_tokens,
         )
         .map_err(|_| cx.mismatch(call))?
     };
@@ -525,7 +476,7 @@ fn call(
         names: results,
         logical: logical_results,
         tokens: token_results,
-    } = bind_outputs(cx, call, bound, destination, &header.outputs, domains)?;
+    } = bind_outputs(cx, call, bound, destination, &header.outputs, result_types)?;
     let operation = if generic {
         TokenStep::CallInstance(
             CallTarget::Function(name, ordinary, vec![]),
@@ -608,8 +559,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
             } else {
                 annotation
             };
-            pending.push((p.name.clone(), mode(p.mode), path));
-            bound.insert(p.decl, p.name.clone());
+            pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
         } else if mode(p.mode) == Mode::Val {
             let ty = cx.ty(annotation)?;
             cx.remember_model(p.decl, Some(annotation), None);
@@ -628,26 +578,31 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional token requirement"));
         }
-        let name = if let Some(binding) = item.child(K::Ident) {
-            let name = binding.text(cx.text).to_string();
-            bound.insert(binding.index(), name.clone());
-            name
-        } else {
-            format!("$token need {}", item.index())
-        };
-        pending.push((name, need_mode(item), path));
+        let binding = item.child(K::Ident);
+        let name = binding.map_or_else(
+            || format!("$token need {}", item.index()),
+            |binding| binding.text(cx.text).to_string(),
+        );
+        pending.push((name, binding.map(|b| b.index()), need_mode(item), path));
     }
     let needs = pending
         .into_iter()
-        .map(|(name, mode, path)| {
+        .map(|(name, binding, mode, path)| {
             if mode == Mode::Mut {
                 return Err(unsupported(path, "a mutable borrow of a primitive token"));
             }
-            Ok(TokenParam {
-                name,
-                mode,
-                ty: token_type(cx, path)?,
-            })
+            let ty = token_type(cx, path)?;
+            if let Some(binding) = binding {
+                bound.insert(
+                    binding,
+                    BoundToken {
+                        name: name.clone(),
+                        ty: Some(ty.clone()),
+                        depth: cx.parameters.len(),
+                    },
+                );
+            }
+            Ok(TokenParam { name, mode, ty })
         })
         .collect::<Result<_>>()?;
     let domains = cx.parameters[entry..]
@@ -837,11 +792,12 @@ fn body(
         })
         .is_some_and(|call| {
             calls.headers.contains_key(&call.function.0)
-                || is_create(
+                || Primitive::of(
                     cx.resolved,
                     cx.checked,
                     &cx.checked.sigs.fns[call.function.0 as usize],
                 )
+                .is_some()
         });
     let (logical, tokens) = if resource_call {
         let output = call(
@@ -883,7 +839,7 @@ fn body(
                     images.push(term.clone());
                     logical.push(term);
                 }
-                Output::Token => tokens.push(argument(cx, value, Mode::Val, &bound)?),
+                Output::Token => tokens.push(argument(cx, value, Mode::Val, &bound)?.name.clone()),
             }
         }
         (logical, tokens)
@@ -909,7 +865,7 @@ pub(super) fn elaborate(
     let mut headers = BTreeMap::new();
     for id in names.token_steps.iter().copied().map(FnId) {
         let f = &checked.sigs.fns[id.0 as usize];
-        if is_create(resolved, checked, f) {
+        if Primitive::of(resolved, checked, f).is_some() {
             continue;
         }
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
@@ -948,11 +904,24 @@ pub(super) fn elaborate(
         cx.model_values = std::mem::take(&mut header.model_values);
         let tokens = std::mem::take(&mut header.tokens);
         let header = &headers[&id];
+        // A relay's signature carries its token types across calls. Within a
+        // body, only primitives that inspect inputs need intermediate types.
+        let track_token_types = checked.bodies[id as usize].as_ref().is_some_and(|body| {
+            body.calls.values().any(|call| {
+                Primitive::of(
+                    resolved,
+                    checked,
+                    &checked.sigs.fns[call.function.0 as usize],
+                )
+                .is_some_and(Primitive::reads_token)
+            })
+        });
         let calls = Calls {
             program,
             headers: &headers,
             scope: member_scope(&Scope::default(), &header.declaration),
             witness_depth: header.witness_depth,
+            track_token_types,
         };
         let result = body(&mut cx, decl, &calls, header, tokens);
         environment = cx.environment;

@@ -53,6 +53,23 @@ impl<'a> Token<'a> {
             contribution: substitute(args, &ty.contribution)?,
         })
     }
+
+    fn instantiate_in(
+        ty: &'a TokenType,
+        images: &[Term],
+        generics: &mut Environment<'_>,
+        scope: &Scope,
+        substitution: Option<&Substitution>,
+    ) -> Result<Self> {
+        let mut token = Self::instantiate(ty, images)?;
+        if let Some(substitution) = substitution {
+            let carrier = generics.normalize(scope, &substitution.ty(&ty.carrier))?;
+            if carrier != ty.carrier {
+                token.carrier = Carrier::Applied(Rc::new(carrier));
+            }
+        }
+        Ok(token)
+    }
 }
 
 struct Owned<'a> {
@@ -137,17 +154,24 @@ fn instance_witnesses(
     Ok((witness_arguments, substitution))
 }
 
-/// Instantiate the logical result telescope in the caller's scope. This
-/// computes binder types for elaboration. Core still checks the call's logical
-/// inputs and ledger transfers before making any result available.
-pub fn token_call_result_domains(
+/// Result types in the caller's telescope, before admitting the call.
+/// Token indices are scoped after all of the logical result binders.
+pub struct TokenCallResults {
+    pub logical: Vec<Term>,
+    pub tokens: Vec<TokenType>,
+}
+
+/// Derive result types for elaboration. Core independently checks the logical
+/// inputs and ledger transfers before admitting any result.
+pub fn token_call_results(
     program: &Program,
     scope: &Scope,
     callee: &GenericFnDecl,
     types: &[Ty],
     arguments: &[Term],
     depth: usize,
-) -> Result<Vec<Term>> {
+    bind_tokens: bool,
+) -> Result<TokenCallResults> {
     let contract = callee
         .definition
         .token_contract
@@ -156,19 +180,35 @@ pub fn token_call_result_domains(
     if arguments.len() != contract.domains.len() {
         return Err("typed resource call has the wrong logical arity".into());
     }
-    let inputs = if callee.parameters.is_empty() && callee.bounds.is_empty() {
-        Cow::Borrowed(arguments)
+    let (inputs, substitution) = if callee.parameters.is_empty() && callee.bounds.is_empty() {
+        (Cow::Borrowed(arguments), None)
     } else {
-        let (mut witnesses, _) = instance_witnesses(program, scope, callee, types, depth)?;
+        let (mut witnesses, substitution) =
+            instance_witnesses(program, scope, callee, types, depth)?;
         witnesses.extend_from_slice(arguments);
-        Cow::Owned(witnesses)
+        (Cow::Owned(witnesses), Some(substitution))
     };
-    contract
+    let logical = contract
         .results
         .iter()
         .enumerate()
         .map(|(count, domain)| result_domain(&inputs, count, domain))
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    let mut tokens = vec![];
+    if bind_tokens && !contract.gives.is_empty() {
+        let images = result_images(&inputs, logical.len())?;
+        let mut environment = Environment::new(program);
+        for ty in &contract.gives {
+            let token =
+                Token::instantiate_in(ty, &images, &mut environment, scope, substitution.as_ref())?;
+            tokens.push(TokenType {
+                carrier: token.carrier.as_ref().clone(),
+                location: token.location,
+                contribution: token.contribution,
+            });
+        }
+    }
+    Ok(TokenCallResults { logical, tokens })
 }
 
 fn equality(env: &mut CheckedLogicEnv, domains: &[Term], ty: Term, a: Term, b: Term) -> Result<()> {
@@ -497,15 +537,8 @@ impl<'a> State<'a> {
         }
         let scope = cx.scope;
         let mut generics = Environment::new(cx.program);
-        let mut instantiate_type = |ty: &'a TokenType, images: &[Term]| -> Result<Token<'a>> {
-            let mut token = Token::instantiate(ty, images)?;
-            if let Some(substitution) = callee.substitution {
-                let carrier = generics.normalize(scope, &substitution.ty(&ty.carrier))?;
-                if carrier != ty.carrier {
-                    token.carrier = Carrier::Applied(Rc::new(carrier));
-                }
-            }
-            Ok(token)
+        let mut instantiate_type = |ty: &'a TokenType, images: &[Term]| {
+            Token::instantiate_in(ty, images, &mut generics, scope, callee.substitution)
         };
         let mut used = FxMap::default();
         for (argument, param) in tokens.iter().zip(&signature.needs) {

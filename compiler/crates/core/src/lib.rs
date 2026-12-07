@@ -28,7 +28,7 @@ pub mod typed_postcondition;
 
 pub use check::{check_program, check_program_on};
 pub use syntax::*;
-pub use token_steps::token_call_result_domains;
+pub use token_steps::{TokenCallResults, token_call_results};
 
 /// Check the typed resource fragment before publishing a source elaboration.
 /// The ordinary Core entry point independently runs the same checks on input.

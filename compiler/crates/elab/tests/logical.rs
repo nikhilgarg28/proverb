@@ -562,6 +562,76 @@ fn source_token_create_checks_the_witness_and_binds_a_fresh_location() {
 }
 
 #[test]
+fn source_token_primitives_track_the_selected_contribution() {
+    let source = include_str!("token-primitives.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (wrong, label) in [
+        (
+            source.replace("&joined, pair_valid", "&joined, left_valid"),
+            "unrelated validity",
+        ),
+        (
+            source.replace(
+                "Permission::join(left, right)",
+                "Permission::join(left, left)",
+            ),
+            "duplicate owned token",
+        ),
+        (
+            source.replace(
+                "Permission::validate(&revised)",
+                "Permission::validate(&joined)",
+            ),
+            "moved token",
+        ),
+        (
+            source.replace(
+                "Permission::update(joined, c, frame)",
+                "Permission::update(joined, c, pair_valid)",
+            ),
+            "wrong frame proof",
+        ),
+        (
+            source.replace("&left, &right, distinct", "&left, &left, distinct"),
+            "wrong disjointness proof",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains("P0200"), "{label}: {diagnostics}");
+    }
+    for extra in [
+        r#"
+        logic fn unrelated<R: ?Discard + Resource>(
+            at: Loc<R>, other: Loc<R>, a: R, b: R,
+            left: Permission<R>(at, a), right: Permission<R>(other, b)
+        ) -> Permission<R>(at, R::join(a,b)) { Permission::join(left, right) }
+        "#,
+        r#"
+        logic fn wrong_split<R: ?Discard + Resource>(
+            at: Loc<R>, a: R, b: R, whole: Permission<R>(at, R::join(a,b))
+        ) -> (left: Permission<R>(at, b), right: Permission<R>(at, b)) {
+            Permission::split(b, b, whole)
+        }
+        "#,
+        r#"
+        logic fn unrelated<R: ?Discard + Resource>(
+            at: Loc<R>, other: Loc<R>, a: R, b: R,
+            left: &Permission<R>(at, a), right: &Permission<R>(other, b), distinct: @(a !== b)
+        ) -> @(R::valid(R::join(a,b))) { Permission::validate_two(&left, &right, distinct) }
+        "#,
+    ] {
+        let (_, diagnostics) = elaborate(&(source.to_owned() + extra));
+        assert!(
+            diagnostics.contains("cannot satisfy its token contract"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
