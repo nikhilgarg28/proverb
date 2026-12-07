@@ -1075,3 +1075,31 @@ Reusing the schema reduces elaboration instructions by 6.027% in a source
 with 100 by-value record relays. Against `2f0b45cb`, the four other controls
 range from −0.026% to +0.006%. The newly accepted two-file source uses
 1.06 billion elaboration instructions. The base diagnoses one error for it.
+
+### 2026-12-07, token records with generic runtime payloads
+
+A packed token record can have ordinary generic data fields while its
+erased field types and indices are independent of the type parameters.
+Construction, local moves, calls, returns and destructuring preserve the
+instantiated data type. Field move and copy decisions use the checked
+source instantiation. For a tail call, the temporary uses the result type
+in the caller's generic scope.
+
+The source regression forwards both a linear payload and a `u64` payload
+through the same generic functions. It checks on both target widths and
+returns 42 in C, Cranelift and LLVM in both profiles. It rejects reuse of
+a moved record and packing a token at the wrong location. Lean independently
+checks and executes the emitted Core. A Core fixture rejects a call whose
+result slot selects an equal-width payload type with different signedness.
+Removing the slot's type equality check in Lean makes that fixture accept.
+The passing Core case erases to the same runtime IR as the data-only call.
+
+Rust and Lean agree on 1,204 fixed Core programs and the sampled families.
+Matched elaboration and Core instruction counts change by −0.026% to
++0.007% against `abbc9202`. The newly accepted source uses 1.06 billion
+elaboration instructions. The base reports five diagnostics for it.
+
+A record whose token carrier depends on a generic resource parameter still
+needs source lowering for the shape's bounds and its logical witness.
+Borrowed record arguments and mixed results containing a record also remain
+open.

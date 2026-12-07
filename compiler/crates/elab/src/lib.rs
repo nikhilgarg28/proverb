@@ -371,7 +371,10 @@ fn run(
             && !adt.logical
             && !adt.copy
             && adt.not_discard
-            && adt.generics.is_empty()
+            && adt
+                .generics
+                .iter()
+                .all(|g| g.kind == proverb_types::items::GenericKind::Type)
             && !unlowered_std(adt.file)
             && adt
                 .fields
