@@ -490,6 +490,7 @@ mod tests {
         let mut p = empty();
         p.generics.traits.push(TraitDecl {
             resource: false,
+            resource_location: None,
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,

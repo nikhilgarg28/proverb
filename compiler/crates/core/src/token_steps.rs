@@ -8,7 +8,7 @@ use crate::generics::{
 };
 use crate::intern::FxMap;
 use crate::logical_witness::{
-    borrowed_validation, check_create_inputs, create_requirement, joined_contribution, shifted_by,
+    borrowed_validation, check_create_result, create_requirement, joined_contribution, shifted_by,
     update_requirement,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
@@ -20,7 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 struct Owned {
     location: usize,
     value: Term,
-    proof_depth: usize,
+    binder_depth: usize,
     introduced_at: usize,
 }
 
@@ -29,7 +29,7 @@ struct State<'a> {
     locations: Vec<&'a Ty>,
     tokens: FxMap<&'a str, Owned>,
     names: HashSet<&'a str>,
-    proofs: Vec<Term>,
+    domains: Vec<Term>,
     changes: Vec<Change<'a>>,
     recording: bool,
 }
@@ -42,7 +42,7 @@ enum Change<'a> {
 #[derive(Clone, Copy)]
 struct Entry {
     locations: usize,
-    proofs: usize,
+    domains: usize,
     changes: usize,
     was_recording: bool,
 }
@@ -84,7 +84,7 @@ impl<'a> State<'a> {
             Owned {
                 location,
                 value,
-                proof_depth: self.proofs.len(),
+                binder_depth: self.domains.len(),
                 // This binding's declaration has already been logged if a
                 // region is active. A later entry at this position sees it.
                 introduced_at: self.changes.len(),
@@ -102,7 +102,7 @@ impl<'a> State<'a> {
     fn enter_region(&mut self) -> Entry {
         Entry {
             locations: self.locations.len(),
-            proofs: self.proofs.len(),
+            domains: self.domains.len(),
             changes: self.changes.len(),
             was_recording: std::mem::replace(&mut self.recording, true),
         }
@@ -120,7 +120,7 @@ impl<'a> State<'a> {
                 }
             }
         }
-        self.proofs.truncate(entry.proofs);
+        self.domains.truncate(entry.domains);
         self.locations.truncate(entry.locations);
     }
 
@@ -166,7 +166,7 @@ impl<'a> State<'a> {
     }
 
     fn value(&self, owned: &Owned) -> Result<Term> {
-        shifted_by(&owned.value, self.proofs.len() - owned.proof_depth)
+        shifted_by(&owned.value, self.domains.len() - owned.binder_depth)
     }
 
     fn step(
@@ -180,9 +180,18 @@ impl<'a> State<'a> {
             TokenStep::Create(carrier, value, validity, location, token) => {
                 self.declare(location)?;
                 self.declare(token)?;
-                check_create_inputs(env, program, scope, &self.proofs, carrier, value, validity)?;
+                let loc_type = check_create_result(
+                    env,
+                    program,
+                    scope,
+                    &self.domains,
+                    carrier,
+                    value,
+                    validity,
+                )?;
                 self.bind(token, self.locations.len(), value.clone());
                 self.locations.push(carrier);
+                self.domains.push(loc_type);
             }
             TokenStep::Split(token, left, right, first, second) => {
                 let owned = self
@@ -195,7 +204,7 @@ impl<'a> State<'a> {
                 let (domains, model, joined) = joined_contribution(
                     program,
                     scope,
-                    &self.proofs,
+                    &self.domains,
                     carrier,
                     left.clone(),
                     right.clone(),
@@ -235,7 +244,7 @@ impl<'a> State<'a> {
                 let (_, _, joined) = joined_contribution(
                     program,
                     scope,
-                    &self.proofs,
+                    &self.domains,
                     self.locations[location],
                     self.value(a)?,
                     self.value(b)?,
@@ -254,8 +263,8 @@ impl<'a> State<'a> {
                 let carrier = self.locations[owned.location];
                 let value = self.value(owned)?;
                 let (_, required) =
-                    create_requirement(program, scope, &self.proofs, carrier, &value)?;
-                self.proofs.push(required);
+                    create_requirement(program, scope, &self.domains, carrier, &value)?;
+                self.domains.push(required);
             }
             TokenStep::Update(token, value, frame, result) => {
                 let owned = self
@@ -266,7 +275,7 @@ impl<'a> State<'a> {
                 let (domains, required) = update_requirement(
                     program,
                     scope,
-                    &self.proofs,
+                    &self.domains,
                     self.locations[location],
                     &self.value(owned)?,
                     value,
@@ -286,14 +295,14 @@ impl<'a> State<'a> {
                 let (domains, required, conclusion) = borrowed_validation(
                     program,
                     scope,
-                    &self.proofs,
+                    &self.domains,
                     self.locations[a.location],
                     self.value(a)?,
                     self.value(b)?,
                 )?;
                 env.check_in_context(&domains, distinct, &required)?;
                 self.declare(proof)?;
-                self.proofs.push(conclusion);
+                self.domains.push(conclusion);
             }
         }
         Ok(())

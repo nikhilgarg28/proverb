@@ -368,6 +368,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         self.program.generics.traits.push(core::TraitDecl {
             resource: false,
+            resource_location: None,
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,
@@ -982,6 +983,7 @@ pub(crate) fn extend_method_bounds(
         let bounds = builder.bounds(&tr.bounds, true)?;
         builder.program.generics.traits.push(core::TraitDecl {
             resource: false,
+            resource_location: None,
             name: trait_name(id),
             parameters: parameters(&tr.generics, false)?,
             bounds,

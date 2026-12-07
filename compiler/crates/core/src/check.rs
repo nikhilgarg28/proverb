@@ -3835,6 +3835,7 @@ fn check_program_impl(
             .any(|f| f.definition.typed_postcondition.is_some())
         || prog.generics.traits.iter().any(|t| {
             t.resource
+                || t.resource_location.is_some()
                 || t.logical_interface.is_some()
                 || !t.logical_models.is_empty()
                 || t.logical_self_snapshot

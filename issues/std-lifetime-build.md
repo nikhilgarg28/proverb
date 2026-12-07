@@ -472,3 +472,31 @@ instructions. Its median check time moved from 125.9 ms to 12.6 ms.
 Existing straight-line and no-token controls stayed within 0.04% in
 counted instructions. The independent Lean checker still compares
 projected states.
+
+### 2026-12-07, typed locations from Create
+
+Create now binds an opaque logical `Loc<R>` alongside the token. Later
+primitive steps can use that binding in typed kernel arguments. Rust
+elaboration marks the resolved standard location type when the Resource
+interface and location type are both present. The Rust and Lean Core
+checkers independently check the opaque family and derive the new
+location type from the model of the selected carrier. A new binder and
+the ledger issuance rule serve different purposes: binder names supply
+no freshness proof.
+
+The checked cases use a location in a later proof and reject a wrong
+carrier, equating separate creations by reflexivity, a missing family,
+a finite or visible representation, and a family marked by another trait.
+The source integration test uses the exact location type emitted for the
+user-defined Resource. Its two Create steps are supplied in saved Core.
+
+Passing primitive tokens and location results across ordinary call,
+place, and explicit join boundaries still needs implementation. Surface
+calls to the primitive operations also remain open.
+
+Location binders add context to the kernel checks in these token bodies.
+Rust reuses the runtime model's single-pass lift for logical witnesses,
+instead of traversing a term once per binder. Against the preceding PR
+head, counted instructions increased 1.39% for generic Update, 3.09% for
+the unit round trip and 4.37% for the loop fixture. The unchanged branch
+control stayed within 0.05%. The matched results are in the performance log.
