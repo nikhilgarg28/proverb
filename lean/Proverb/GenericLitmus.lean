@@ -2306,6 +2306,74 @@ private def typedTokenMemberCases : List Test :=
     check .wrongCallLocation "a typed resource member call checks the exact location" false,
     check .illFormedDeclaration "an unused typed resource member requires a checked signature" false]
 
+private inductive ResourceCallChain where
+  | selected | default_ | cycle | defaultCycle | unusedDefaultCycle
+  deriving BEq
+
+private def resourceCallChain (which : ResourceCallChain) : Except String Program := do
+  let prog ← typedTokenMemberProgram .checked
+  let [caller] := prog.fns | throw "expected main"
+  let some (.seq create (.seq (.tokenStep (.callInstance target inputs tokens results)) continuation)) := caller.body
+    | throw "expected main's token creation and call"
+  let .member application name [carrier] [] := target | throw "expected a qualified member"
+  let implementation :: rest := prog.impls | throw "expected the implementation"
+  let [member] := implementation.members | throw "expected the override"
+  let some signature := member.definition.tokenContract | throw "expected a typed member"
+  let [borrow] := signature.needs | throw "expected one input loan"
+  let interface :: otherTraits := prog.traits | throw "expected the trait"
+  let [declared] := interface.members | throw "expected the declaration"
+  let some declaredContract := declared.definition.tokenContract | throw "expected a declared contract"
+  let [declaredLoan] := declaredContract.needs | throw "expected the declared loan"
+  let relayName := "relay typed resource"
+  let relayTarget := CallTarget.function relayName [.param "R"] []
+  let callMember := CallTarget.member application name [.param "R"] []
+  let arguments : List ProofKernel.Term := [.bound 2, .bound 1, .bound 0]
+  let invoke (callee : CallTarget) (token : String) := blk [
+    .tokenStep (.callInstance callee arguments [.shr token] ["result"]),
+    .tokenStep (.return_ [.bound 0] [])]
+  let relay := {member with definition := {member.definition with
+    name := relayName, body := some (invoke callMember borrow.name)}}
+  let program := {prog with
+    fns := [{caller with body := some (blk [
+      create, .tokenStep (.callInstance (.function relayName [carrier] []) inputs tokens results),
+      continuation])}]
+    genericFns := [relay]}
+  match which with
+  | .selected => return program
+  | .cycle =>
+    let body := invoke relayTarget borrow.name
+    return {program with impls := {implementation with members := [
+      {member with definition := {member.definition with body := some body}}
+    ]} :: rest}
+  | .default_ | .defaultCycle =>
+    let body := if which == ResourceCallChain.defaultCycle then invoke relayTarget declaredLoan.name else
+      blk [.tokenStep (.validate declaredLoan.name "valid"), .tokenStep (.return_ [.bound 0] [])]
+    let declared := {declared with definition := {declared.definition with body := some body}}
+    return {program with
+      traits := {interface with members := [declared]} :: otherTraits
+      impls := {implementation with members := []} :: rest}
+  | .unusedDefaultCycle =>
+    let abstract := CallTarget.member {application with receiver := .param "Self"} name [.param "R"] []
+    let declared := {declared with definition := {declared.definition with
+      body := some (invoke abstract declaredLoan.name)}}
+    return {prog with
+      traits := {interface with members := [declared]} :: otherTraits
+      impls := rest
+      fns := [{caller with body := some (.ret (.nat 42) [])}]}
+
+private def resourceCallChainCases : List Test :=
+  let test which name accept : Test := {
+    name, rule := "core.check.generic-logic", accept,
+    prog := match resourceCallChain which with
+      | .ok prog => prog
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none }
+  [test .selected "an erased helper dispatches to a typed resource override" true,
+   test .default_ "an erased helper dispatches to a typed resource default" true,
+   test .cycle "a resource override cannot derive evidence through a mutual cycle" false,
+   test .defaultCycle "a resource default cannot derive evidence through a mutual cycle" false,
+   test .unusedDefaultCycle "an unused resource default cannot call itself" false]
+
 private def exclusiveTokenPrograms : List (String × Bool × Program) := Id.run do
   let base := tokenCallProgram .borrow
   let [client, worker] := base.fns | panic! "expected a caller and borrower"
@@ -3281,7 +3349,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ resourceCallChainCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
