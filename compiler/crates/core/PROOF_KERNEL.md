@@ -97,6 +97,13 @@ Source definitions become opaque before subsequent source checking. The untruste
 the body; ordinary kernel admission checks the pair constructor and all universe
 annotations. Explicit source unfolding expressions return that equality as an ordinary proof.
 Standard equality helpers and explicit rewrites use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
+
+For equality of record snapshots, an explicit rewrite can change the
+proposition stored in a neighboring proof field. Elaboration generalizes
+the affected visible proof fields, checks reflexivity in the rewritten
+telescope, and uses `Eq.rec` to recover the original goal. The original
+field witnesses discharge the generalized premises in the reflexive
+case. Proof irrelevance still applies only at the same proposition.
 The internal equation is unavailable to ordinary source naming or automatic law
 enumeration. Core kernel acceptance establishes mathematical validity, not
 source module authority; that policy is separately checked in the frontend.
