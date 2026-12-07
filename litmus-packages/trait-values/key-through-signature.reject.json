@@ -1,0 +1,18 @@
+{
+  "question": "Is a key hidden in a packed value rejected even when the value leaves its block only through a function whose signature shows no key?",
+  "spec": [
+    "gen.dyn.pack.keys"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::{Lifetime, Ref};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Keep<k: Lifetime> { r: Ref<k, Set<u32>>, n: u32 }\nimpl<k: Lifetime> Show for Keep<k> { fn show(&self) -> u32 { self.n } }\n\nfn store(v: &mut Vec<dyn<S: Show> Box<S>>, d: dyn<S: Show> Box<S>) { v.push(d); }\n\nfn leak(v: &mut Vec<dyn<S: Show> Box<S>>, set: &Set<u32>) {\n    using r = set.lend();\n    store(&mut v, pack!(Box::new(Keep { r, n: 0 })));\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "mentions a key the trait value type does not"
+  }
+}
