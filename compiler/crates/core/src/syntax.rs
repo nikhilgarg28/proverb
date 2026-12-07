@@ -271,19 +271,25 @@ impl TokenProof {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TokenInput {
+    Term(crate::proof_kernel::Term),
+    /// An obligation in the runtime certificate, checked against the
+    /// ledger's required proposition under the exact capture identities.
+    Required {
+        required: String,
+        proof: TokenProof,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TokenStep {
     /// Read a scalar local at this point and bind its logical snapshot.
     Snapshot(String, Ty),
     /// Give an observation an identity for a later exported proof.
     CaptureSnapshot(String, Ty, String),
     /// Carrier, contribution, validity proof, and fresh result names.
-    Create(
-        Ty,
-        crate::proof_kernel::Term,
-        crate::proof_kernel::Term,
-        String,
-        String,
-    ),
+    Create(Ty, crate::proof_kernel::Term, TokenInput, String, String),
     /// Consume one token and bind two contributions at its location.
     Split(
         String,
@@ -299,22 +305,11 @@ pub enum TokenStep {
     /// Validate with a proof type exported over the generic witness telescope.
     ValidateProof(String, String, TokenProof),
     /// Consume an old token, checking the replacement against every frame.
-    Update(
-        String,
-        crate::proof_kernel::Term,
-        crate::proof_kernel::Term,
-        String,
-    ),
+    Update(String, crate::proof_kernel::Term, TokenInput, String),
     /// Borrow two tokens at one location, with proof of distinct contributions.
-    ValidateTwo(String, String, crate::proof_kernel::Term, String),
+    ValidateTwo(String, String, TokenInput, String),
     /// ValidateTwo with a proof type exported over the generic witness telescope.
-    ValidateTwoProof(
-        String,
-        String,
-        crate::proof_kernel::Term,
-        String,
-        TokenProof,
-    ),
+    ValidateTwoProof(String, String, TokenInput, String, TokenProof),
     /// Call a checked resource function with logical and permission arguments.
     Call(
         String,
@@ -334,6 +329,18 @@ pub enum TokenStep {
 }
 
 impl TokenStep {
+    pub fn required_proof(&self) -> Option<(&str, &TokenProof)> {
+        match self {
+            Self::Create(_, _, TokenInput::Required { required, proof }, _, _)
+            | Self::Update(_, _, TokenInput::Required { required, proof }, _)
+            | Self::ValidateTwo(_, _, TokenInput::Required { required, proof }, _)
+            | Self::ValidateTwoProof(_, _, TokenInput::Required { required, proof }, _, _) => {
+                Some((required, proof))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn exported_proof(&self) -> Option<(&str, &TokenProof)> {
         match self {
             Self::ValidateProof(_, name, predicate)

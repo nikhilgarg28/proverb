@@ -2330,7 +2330,7 @@ pub(crate) fn elaborate(
                     {
                         let sites = &resource_sites[i].1;
                         let requested =
-                            resource::requested_exports(&cx, sites, proof_sites.get(&fid));
+                            resource::requested_proofs(&cx, sites, proof_sites.get(&fid));
                         if requested.is_empty() {
                             resource::mask_resource_markers(body, sites);
                         } else {

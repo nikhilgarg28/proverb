@@ -1517,7 +1517,9 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
   match f.body with
   | none => pure ()
   | some body => do
-      TokenSteps.check kernelEnvironment prog genericScope f.tokenContract body
+      TokenSteps.check kernelEnvironment prog genericScope f.tokenContract
+        (f.typedPostcondition.isSome && f.trusted.isNone && f.intrinsic.isNone &&
+          !f.resourceStep && !prog.isEnter f.name && !prog.isExit f.name) body
       let direct := match f.retMode, f.params with
         | .mut, params => match params.filter (·.mode != .val) with
           | [param] => param.mode == .mut && exclusiveProjection param.name body &&

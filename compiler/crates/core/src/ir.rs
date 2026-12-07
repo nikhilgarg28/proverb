@@ -634,6 +634,7 @@ impl<'p> Lower<'_, 'p> {
                     ResourceChecks::Ledger => false,
                     ResourceChecks::Specialized => {
                         step.exported_proof().is_none()
+                            && step.required_proof().is_none()
                             && !matches!(step.as_ref(), crate::TokenStep::CaptureSnapshot(..))
                     }
                 };

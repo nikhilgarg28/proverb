@@ -779,3 +779,25 @@ The captured-integer example also reaches the existing JSON depth
 limit. Its worker certificate replays from the source proof cache.
 The deeper validity helper and whole frontend artifact are rebuilt on
 a warm check.
+
+### 2026-12-07, named ordinary proofs as resource operands
+
+A runtime function can pass a named proof established by its checked
+proof statements to `Token<R>::create`, `update`, or `validate_two`.
+The selected Resource witness determines validity, the frame condition
+or distinctness. The ledger checks that the runtime obligation is
+exactly that proposition. The runtime certificate proves it at the
+operation before using any logical result from that operation.
+
+An input depending on a scalar snapshot keeps the identity of its
+original read, even after assignment. The checkers reject a different
+snapshot, a different proposition or an absent runtime certificate.
+Specialization substitutes the selected models and witnesses into the
+input and output predicates, rechecks the runtime certificate, and
+erases the ghost operations.
+
+This checkpoint covers named ordinary proof bindings in straight-line
+runtime code. General resource-call arguments, replay after source
+joins, certified loops, and sharing other resource-local values across
+the two proof contexts remain open. Token ports in runtime signatures,
+permission fields and the lifetime migration are separate remaining work.

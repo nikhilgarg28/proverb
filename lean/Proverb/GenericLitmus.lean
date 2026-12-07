@@ -947,13 +947,13 @@ def tokenPairProgram (test : TokenPairCase) : Program := Id.run do
   let split := Stmt.tokenStep (.split "whole" (if test == .equalContributions then tokenTrue else tokenFalse)
     tokenTrue "left" "right")
   let splitBody := [create tokenTrue "location" "whole", split]
-  let verify value := Stmt.tokenStep (.create .bool value (.bound 0) "another location" "another token")
+  let verify value := Stmt.tokenStep (.create .bool value (.term (.bound 0)) "another location" "another token")
   let frame := if test == .noFrame then boolRefl tokenTrue else
     .lam tokenBool (.lam (if test == .wrongOld then boolEqual tokenTrue tokenTrue
       else boolEqual (.bound 0) (.bound 0)) (if test == .wrongNew then .bound 0 else boolRefl tokenTrue))
   let update := Stmt.tokenStep (.update "left" (if test == .wrongCarrier then unitPiece else tokenTrue) frame "updated")
   let pair := Stmt.tokenStep (.validateTwo "left" (if test == .alias then "left" else "right")
-    (if test == .wrongProof then .constant "True.intro" [] else falseNotTrue) "combined")
+    (.term (if test == .wrongProof then .constant "True.intro" [] else falseNotTrue)) "combined")
   let steps := match test with
     | .pair | .alias | .equalContributions | .wrongProof | .wrongConclusion =>
       splitBody ++ [pair,verify (if test == .wrongConclusion then tokenFalse else tokenTrue),
@@ -985,7 +985,7 @@ def tokenStepProgram (test : TokenStepCase) : Program := Id.run do
   let proof := Stmt.tokenStep (.validate (if test == .missing then "location"
     else if test == .roundTrip then "joined" else "token") "valid")
   let second := .tokenStep (.create .unit unitPiece
-    (if test == .unrelatedProof then .constant "True.intro" [] else .bound 0)
+    (.term (if test == .unrelatedProof then .constant "True.intro" [] else .bound 0))
     (if test == .duplicateLocation then "location" else "new location")
     (if test == .duplicateToken then "token" else "new token"))
   let first := if test == .wrongCarrier then
@@ -1040,7 +1040,7 @@ private def genericTokenSteps (withUpdate : Bool := false) : Program := Id.run d
       .tokenStep (.validate "updated" "new validity")]
     else body
   let value := LogicalWitness.liftTerm (if withUpdate then 3 else 2) empty
-  let body := blk (body ++ [.tokenStep (.create carrier value (.bound 0) "another location" "another token"), .ret (.nat 42) []])
+  let body := blk (body ++ [.tokenStep (.create carrier value (.term (.bound 0)) "another location" "another token"), .ret (.nat 42) []])
   let worker : GenericFnDecl := {
     parameters := [{name := "R"}]
     bounds := [{name := resourceDecl.name, receiver := carrier}]
@@ -1132,7 +1132,7 @@ private def tokenSnapshotCases : List Test := Id.run do
   let resource := tokenPairProgram .update
   let flag := Place.loc "flag"
   let observe := Stmt.tokenStep (.snapshot "flag" .bool)
-  let create value proof location token := Stmt.tokenStep (.create .bool value proof location token)
+  let create value (proof : LT) location token := Stmt.tokenStep (.create .bool value proof location token)
   let first := create (.bound 0) (boolRefl (.bound 0)) "old location" "old"
   let current := blk [.drop flag, .assign flag (.use (.bool true))]
   let proof := Stmt.tokenStep (.validate "old" "old validity")
@@ -1201,6 +1201,39 @@ private def tokenCapturedProofCases : List Test := Id.run do
     test "a resource proof cannot refer to an unrecorded capture" "perm.rules" false setup "missing" old,
     test "a resource proof cannot observe the new value through an old capture" "core.check.return" false setup "before" current]
 
+private def tokenRequiredProofCases : List Test := Id.run do
+  let resource := tokenPairProgram .update
+  let trueProp : LT := .constant "True" []
+  let truth : LT := .constant "True.intro" []
+  let predicate := ProofKernel.Term.lam tokenBool (boolEqual (.bound 0) (.bound 0))
+  let store flag := Stmt.assign (.loc "flag") (.use (.bool flag))
+  let capture name := Stmt.tokenStep (.captureSnapshot "flag" .bool name)
+  let test (name : String) (accept certified valid : Bool) (source : String) (claimed : LT)
+      (proof : LT) : Test :=
+    let required := TokenInput.required "create" ⟨claimed,[source]⟩
+    let create := Stmt.tokenStep (.create .bool (.bound 1) required "location" "token")
+    let actual := .app claimed (if source == "before" then tokenTrue else tokenFalse)
+    let typedPostcondition := if certified then some {
+      condition := .lam (.constant "Nat" []) trueProp
+      proof := if valid then proofApps "And.intro" [] [actual,trueProp,proof,truth] else truth
+    } else none
+    {name, rule := "perm.rules", accept, prog := {resource with fns := [{
+      name := "main", ret := u32, typedPostcondition
+      body := some (blk [.var "flag" .bool,store true,capture "before",.drop (.loc "flag"),
+        store false,capture "after",create,.ret (.nat 42) []]) }]},
+      run := if accept then some (.returned "42") else none}
+  return [
+    test "a checked runtime proof can supply token validity" true true true
+      "before" predicate (boolRefl tokenTrue),
+    test "the runtime proof cannot substitute a new snapshot for the old one" false true true
+      "after" predicate (boolRefl tokenFalse),
+    test "the runtime proof cannot substitute an unrelated proposition" false true true
+      "before" (.lam tokenBool trueProp) truth,
+    test "matching the token proposition does not prove the runtime obligation" false true false
+      "before" predicate truth,
+    test "a token proof requirement needs a runtime certificate" false false false
+      "before" predicate truth]
+
 private def tokenPairProofCases : List Test := Id.run do
   let resource := tokenPairProgram .pair
   let premise := boolEqual tokenTrue tokenTrue
@@ -1229,7 +1262,7 @@ private def tokenPairProofCases : List Test := Id.run do
 def tokenFlowCases : List Test := Id.run do
   let resource := tokenStepProgram .accept
   let validity := proofApps "Eq.refl" [1] [resourceUnit,unitPiece]
-  let create location token proof := Stmt.tokenStep (.create .unit unitPiece proof location token)
+  let create location token (proof : LT) := Stmt.tokenStep (.create .unit unitPiece proof location token)
   let acquire := create "entry location" "entry" validity
   let validate token := Stmt.tokenStep (.validate token "valid")
   let split token := Stmt.tokenStep (.split token unitPiece unitPiece "left" "right")
@@ -1274,7 +1307,7 @@ def tokenFlowCases : List Test := Id.run do
 private def tokenLocationCases : List Test := Id.run do
   let model := (tokenPairProgram .pair)
   let loc carrier := ProofKernel.Term.app (.constant locationModel.name []) carrier
-  let create name proof := Stmt.tokenStep (.create .bool tokenTrue proof name (name ++ " token"))
+  let create name (proof : LT) := Stmt.tokenStep (.create .bool tokenTrue proof name (name ++ " token"))
   let first := create "first" (boolRefl tokenTrue)
   let second := create "second" (boolRefl tokenTrue)
   let next := Stmt.ret (.nat 42) []
@@ -1402,7 +1435,7 @@ def tokenResultProgram (which : TokenResultCase) : Program := Id.run do
   let loc := ProofKernel.Term.app (.constant locationModel.name []) tokenBool
   let token location contribution : TokenType := {carrier := .bool, location, contribution}
   let step := Stmt.tokenStep
-  let prime value proof location name := step (.create .bool value proof location name)
+  let prime value (proof : LT) location name := step (.create .bool value proof location name)
   let createsProof := [.validate, .wrongProof, .missingProof, .malformedDomain].contains which
   let wrong := which == .wrongLocation
   let make : FnDecl := {
@@ -1480,7 +1513,7 @@ def genericTokenCallProgram (which : GenericTokenCallCase) : Program := Id.run d
     name := "make generic token"
     resourceStep := true
     tokenContract := some contract
-    body := some (blk [.tokenStep (.create carrier (.bound 1) (.bound 0) "location" "token"), returnToken]) }}
+    body := some (blk [.tokenStep (.create carrier (.bound 1) (.term (.bound 0)) "location" "token"), returnToken]) }}
   let useRelay := which == .forward || which == .cycle
   let relay : GenericFnDecl := {factory with definition := {factory.definition with
     name := "relay generic token"
@@ -1512,7 +1545,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

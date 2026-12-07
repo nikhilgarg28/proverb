@@ -6,7 +6,27 @@ use proverb_core::logical_witness::{
 };
 use proverb_types::{Body, BodyCall};
 
-fn proof_operand(cx: &mut Context<'_>, source: Node<'_>, required: &Term) -> Result<Term> {
+fn proof_operand(
+    cx: &mut Context<'_>,
+    source: Node<'_>,
+    required: &Term,
+    calls: &Calls<'_>,
+    inputs: Option<&ProofInputs<'_>>,
+) -> Result<TokenInput> {
+    if let Some(inputs) = inputs
+        && inputs.requested.contains(&source.index())
+    {
+        return Ok(TokenInput::Required {
+            required: source.index().to_string(),
+            proof: runtime_body::proof_predicate(
+                &cx.parameters,
+                calls.witness_depth,
+                inputs.captures,
+                required,
+                source,
+            )?,
+        });
+    }
     // A primitive's witness already determines the required proposition.
     // Reuse the preceding proof when its type matches without reduction.
     let latest = Term::Bound { index: 0 };
@@ -15,9 +35,10 @@ fn proof_operand(cx: &mut Context<'_>, source: Node<'_>, required: &Term) -> Res
         && cx.visible_proof_parameters().contains(&latest)
         && traits::shifted(domain, 1, 0) == *required
     {
-        return Ok(latest);
+        return Ok(TokenInput::Term(latest));
     }
     cx.logical_value(source, required, source)
+        .map(TokenInput::Term)
 }
 
 #[derive(Clone, Copy)]
@@ -111,6 +132,7 @@ impl Primitive {
         target: &BodyCall,
         bound: &mut Bindings,
         destination: Destination<'_>,
+        inputs: Option<&ProofInputs<'_>>,
     ) -> Result<ResourceCall> {
         let args = call.child(K::Args).map(children).unwrap_or_default();
         let depth = cx.parameters.len();
@@ -146,7 +168,7 @@ impl Primitive {
                 let (_, required, domain) =
                     create_result_types(program, scope, &locals, &carrier, &value)
                         .map_err(|_| cx.mismatch(call))?;
-                let validity = proof_operand(cx, *proof, &required)?;
+                let validity = proof_operand(cx, *proof, &required, calls, inputs)?;
                 result_types.logical.push(domain);
                 result_types.tokens.push(TokenType {
                     carrier: carrier.clone(),
@@ -219,7 +241,7 @@ impl Primitive {
                     &value,
                 )
                 .map_err(|_| cx.mismatch(call))?;
-                let frame = proof_operand(cx, *frame, &required)?;
+                let frame = proof_operand(cx, *frame, &required, calls, inputs)?;
                 result_types.tokens.push(TokenType {
                     contribution: value.clone(),
                     ..ty
@@ -242,7 +264,7 @@ impl Primitive {
                     second.type_at(depth).contribution,
                 )
                 .map_err(|_| cx.mismatch(call))?;
-                let distinct = proof_operand(cx, *distinct, &required)?;
+                let distinct = proof_operand(cx, *distinct, &required, calls, inputs)?;
                 result_types.logical.push(proof);
                 (
                     &[Output::Logical],
@@ -262,12 +284,12 @@ impl Primitive {
 }
 
 enum Operands {
-    Create(Ty, Term, Term),
+    Create(Ty, Term, TokenInput),
     Split(String, Term, Term),
     Join(String, String),
     Validate(String),
-    Update(String, Term, Term),
-    ValidateTwo(String, String, Term),
+    Update(String, Term, TokenInput),
+    ValidateTwo(String, String, TokenInput),
 }
 
 impl Operands {

@@ -758,29 +758,50 @@ impl Derivation<'_> {
                 return Ok(pi(range, goal));
             }
             if let Stmt::TokenStep(step) = statement
-                && let Some((name, proof)) = step.exported_proof()
+                && (step.required_proof().is_some() || step.exported_proof().is_some())
             {
-                let premise = self.resource_premise(proof)?;
-                if TRACE {
-                    trace.as_mut().expect("trace enabled").intro(
-                        premise.clone(),
-                        control::Origin::ResourceProof(name.to_owned()),
-                    );
-                }
-                let inputs = inputs
-                    .iter()
-                    .map(|term| shift(term, 0))
-                    .collect::<Result<Vec<_>>>()?;
-                let goal = self.shifted()?.body_with_edit::<TRACE>(
-                    &mut shifted(locals)?,
-                    &inputs,
-                    rest,
-                    trace,
-                    edit.as_ref()
-                        .map(|record| record.under_binders(1))
-                        .transpose()?,
-                )?;
-                return Ok(pi(premise, goal));
+                let required = match step.required_proof() {
+                    Some((site, proof)) => {
+                        let premise = self.resource_premise(proof)?;
+                        if TRACE {
+                            trace
+                                .as_mut()
+                                .expect("trace enabled")
+                                .resource_requirement(site, premise.clone());
+                        }
+                        Some(premise)
+                    }
+                    None => None,
+                };
+                let continuation = if let Some((name, proof)) = step.exported_proof() {
+                    let premise = self.resource_premise(proof)?;
+                    if TRACE {
+                        trace.as_mut().expect("trace enabled").intro(
+                            premise.clone(),
+                            control::Origin::ResourceProof(name.to_owned()),
+                        );
+                    }
+                    let inputs = inputs
+                        .iter()
+                        .map(|term| shift(term, 0))
+                        .collect::<Result<Vec<_>>>()?;
+                    let goal = self.shifted()?.body_with_edit::<TRACE>(
+                        &mut shifted(locals)?,
+                        &inputs,
+                        rest,
+                        trace,
+                        edit.as_ref()
+                            .map(|record| record.under_binders(1))
+                            .transpose()?,
+                    )?;
+                    pi(premise, goal)
+                } else {
+                    self.body_with_edit::<TRACE>(locals, inputs, rest, trace, edit)?
+                };
+                return Ok(match required {
+                    Some(goal) => conjunction(goal, continuation),
+                    None => continuation,
+                });
             }
             let boolean_case = edit.is_some()
                 && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));

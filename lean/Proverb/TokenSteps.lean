@@ -17,6 +17,7 @@ private structure State where
   names : List String := []
   domains : List ProofKernel.Term := []
   captures : List (String × (Nat × ProofKernel.Term)) := []
+  certified : Bool := false
 
 private def declare (s : State) (names : List String) : Except String State := do
   let names := names ++ s.names
@@ -43,24 +44,38 @@ private def equality (env : Lean.Environment) (p : Program)
   let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
   prove env p domains refl eq
 
+private def appliedPredicate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (proof : TokenProof) : Except String ProofKernel.Term := do
+  let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
+  let captures ← proof.captures.mapM fun name => do
+    let some capture := s.captures.lookup name | throw "resource proof needs a recorded snapshot"
+    pure capture
+  -- Only the selected witnesses and recorded snapshots cross proof contexts.
+  let telescope := witnesses.domains ++ captures.map Prod.snd
+  prove env p [] proof.predicate (telescope.foldr .pi (.sort 0))
+  let indices := (List.range witnesses.domains.length).reverse
+  let args := indices.map fun i => ProofKernel.Term.bound (s.domains.length + i)
+  let observed := captures.map fun (depth,_) => ProofKernel.Term.bound (s.domains.length - depth - 1)
+  return (args ++ observed).foldl ProofKernel.Term.app proof.predicate
+
 private def checkExport (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (domains : List ProofKernel.Term) (required : ProofKernel.Term)
     (exported : Option TokenProof) : Except String Unit := do
   if let some proof := exported then
-    let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
-    let captures ← proof.captures.mapM fun name => do
-      let some capture := s.captures.lookup name | throw "resource proof needs a recorded snapshot"
-      pure capture
-    -- No binder can cross between proof contexts except through its checked
-    -- witness or recorded snapshot argument.
-    let telescope := witnesses.domains ++ captures.map Prod.snd
-    prove env p [] proof.predicate (telescope.foldr .pi (.sort 0))
-    let indices := (List.range witnesses.domains.length).reverse
-    let args := indices.map fun i => ProofKernel.Term.bound (s.domains.length + i)
-    let observed := captures.map fun (depth,_) => ProofKernel.Term.bound (s.domains.length - depth - 1)
-    let exported := (args ++ observed).foldl ProofKernel.Term.app proof.predicate
-    (equality env p domains (.sort 0) required exported).mapError fun _ =>
+    let applied ← appliedPredicate env p scope s proof
+    (equality env p domains (.sort 0) required applied).mapError fun _ =>
       "exported token proof does not match the current contribution"
+
+private def checkInput (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (domains : List ProofKernel.Term) (required : ProofKernel.Term)
+    (input : TokenInput) : Except String Unit := do
+  match input with
+  | .term proof => prove env p domains proof required
+  | .required _ predicate =>
+    unless s.certified do throw "resource proof requirement needs a checked runtime certificate"
+    let applied ← appliedPredicate env p scope s predicate
+    (equality env p domains (.sort 0) required applied).mapError fun _ =>
+      "runtime resource proof does not match the ledger requirement"
 
 private def validate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (token proof : String) (exported : Option TokenProof) : Except String State := do
@@ -92,7 +107,7 @@ private def matchType (env : Lean.Environment) (p : Program) (scope : Generics.S
     equality env p domains model actual.contribution expected.contribution
 
 private def validateTwo (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (s : State) (first second : String) (distinct : ProofKernel.Term) (proof : String)
+    (s : State) (first second : String) (distinct : TokenInput) (proof : String)
     (exported : Option TokenProof) : Except String State := do
   let some a := s.tokens.lookup first | throw "Validate-two needs two live resource tokens"
   let some b := s.tokens.lookup second | throw "Validate-two needs two live resource tokens"
@@ -101,7 +116,7 @@ private def validateTwo (env : Lean.Environment) (p : Program) (scope : Generics
   (sameLocation env p scope s a b).mapError fun _ => "Validate-two needs tokens of the same location"
   let (domains, required, conclusion) ←
     LogicalWitness.borrowedValidation p scope s.domains a.carrier a.contribution b.contribution
-  prove env p domains distinct required
+  checkInput env p scope s domains required distinct
   let s ← declare s [proof]
   checkExport env p scope s domains conclusion exported
   return {s with domains := s.domains ++ [conclusion]}
@@ -186,7 +201,7 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
   | .create carrier value validity location token =>
     let s ← declare s [location,token]
     let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value
-    prove env p domains validity required
+    checkInput env p scope s domains required validity
     return bindToken {s with domains := s.domains ++ [locType]} token
       {carrier, location := .bound 0, contribution := LogicalWitness.liftTerm 1 value}
   | .split token left right first second =>
@@ -217,7 +232,7 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     if owned.borrowed then throw "Update cannot consume a borrowed token"
     let current := typeIn s owned
     let (domains, required) ← LogicalWitness.updateRequirement p scope s.domains current.carrier current.contribution value
-    prove env p domains frame required
+    checkInput env p scope s domains required frame
     let s ← declare s [result]
     let s := {s with tokens := s.tokens.filter (·.1 != token)}
     return bindToken s result {current with contribution := value}
@@ -334,11 +349,11 @@ mutual
 end
 
 def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (contract : Option TokenContract) (body : Stmt) : Except String Unit := do
+    (contract : Option TokenContract) (certified : Bool) (body : Stmt) : Except String Unit := do
   unless contract.isSome || containsStep body do return
   let some checked := env | throw "token steps require the checked Resource interface and body"
   unless p.traits.any (·.resource) do throw "token steps require the checked Resource interface and body"
-  let mut entry : State := {}
+  let mut entry : State := {certified := certified && contract.isNone}
   if let some signature := contract then
     let witness ← LogicalWitness.scope p scope.parameters scope.bounds
     for type in signature.domains do

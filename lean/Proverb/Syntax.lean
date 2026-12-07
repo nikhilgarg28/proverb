@@ -708,22 +708,35 @@ structure TokenProof where
   captures : List String := []
   deriving Repr, BEq, Inhabited
 
+inductive TokenInput where
+  | term (proof : ProofKernel.Term)
+  | required (site : String) (predicate : TokenProof)
+  deriving Repr, BEq, Inhabited
+
+instance : Coe ProofKernel.Term TokenInput := ⟨TokenInput.term⟩
+
 inductive TokenStep where
   | snapshot (name : String) (ty : Ty)
   | captureSnapshot (name : String) (ty : Ty) (capture : String)
-  | create (carrier : Ty) (value validity : ProofKernel.Term) (location token : String)
+  | create (carrier : Ty) (value : ProofKernel.Term) (validity : TokenInput) (location token : String)
   | split (token : String) (left right : ProofKernel.Term) (first second : String)
   | join (first second token : String)
   | validate (token proof : String)
   | validateProof (token proof : String) (predicate : TokenProof)
-  | update (token : String) (value frame : ProofKernel.Term) (result : String)
-  | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
-  | validateTwoProof (first second : String) (distinct : ProofKernel.Term) (proof : String)
+  | update (token : String) (value : ProofKernel.Term) (frame : TokenInput) (result : String)
+  | validateTwo (first second : String) (distinct : TokenInput) (proof : String)
+  | validateTwoProof (first second : String) (distinct : TokenInput) (proof : String)
     (predicate : TokenProof)
   | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | callInstance (target : CallTarget) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | return_ (values : List ProofKernel.Term) (tokens : List String)
   deriving Repr, BEq, Inhabited
+
+def TokenStep.requiredProof : TokenStep → Option (String × TokenProof)
+  | .create _ _ (.required site proof) _ _ | .update _ _ (.required site proof) _
+  | .validateTwo _ _ (.required site proof) _ | .validateTwoProof _ _ (.required site proof) _ _ =>
+    some (site,proof)
+  | _ => none
 
 def TokenStep.exportedProof : TokenStep → Option (String × TokenProof)
   | .validateProof _ proof predicate | .validateTwoProof _ _ _ proof predicate => some (proof,predicate)

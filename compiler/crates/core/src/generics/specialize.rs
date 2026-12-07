@@ -630,6 +630,7 @@ impl<'p> Builder<'p> {
             // in the recheck. The original body has already checked the ledger.
             Stmt::TokenStep(step)
                 if step.exported_proof().is_some()
+                    || step.required_proof().is_some()
                     || matches!(step.as_ref(), TokenStep::CaptureSnapshot(..)) =>
             {
                 self.resource_proofs = true;
@@ -795,9 +796,19 @@ fn instantiate_resource_proofs(
         }
         Stmt::Loop(_, body) => instantiate_resource_proofs(body, args, arguments)?,
         Stmt::TokenStep(step) => {
-            if let TokenStep::ValidateProof(_, _, predicate)
-            | TokenStep::ValidateTwoProof(_, _, _, _, predicate) = step.as_mut()
-            {
+            let (input, output) = match step.as_mut() {
+                TokenStep::Create(_, _, input, _, _)
+                | TokenStep::Update(_, _, input, _)
+                | TokenStep::ValidateTwo(_, _, input, _) => (Some(input), None),
+                TokenStep::ValidateTwoProof(_, _, input, _, output) => (Some(input), Some(output)),
+                TokenStep::ValidateProof(_, _, output) => (None, Some(output)),
+                _ => (None, None),
+            };
+            let input = match input {
+                Some(crate::TokenInput::Required { proof, .. }) => Some(proof),
+                _ => None,
+            };
+            for predicate in input.into_iter().chain(output) {
                 let predicate = predicate.predicate_mut();
                 let args = match args {
                     Some(args) => args,

@@ -288,6 +288,9 @@ impl Engine<'_> {
                     .into();
                     continue;
                 }
+                Stmt::TokenStep(step) if step.required_proof().is_some() => {
+                    return Err("runtime resource proof requirements in loop certificates are not represented".into());
+                }
                 Stmt::TokenStep(step) if step.exported_proof().is_some() => {
                     return Err(
                         "exported resource proofs in loop certificates are not represented".into(),
