@@ -441,6 +441,15 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
         let snapshots ← recordSnapshot holds.resourceSnapshots name captured
         return ← body {holds with resourceSnapshots := snapshots} finalNames p context models evidence
           types locals inputs post rest edit
+    if let .exportValue name _ family := action then
+      let domain ← resourcePremise context models evidence holds.resourceSnapshots family
+      let next := holds.lift 1
+      let captures ← recordSnapshot next.resourceSnapshots name (.bound 0)
+      let goal ← body {next with resourceSnapshots := captures} finalNames p context
+        (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals)
+        (inputs.map (shift 1)) (shift 1 post) rest
+        (edit.map (RecordEdit.OpenRecord.underBinders 1))
+      return .pi domain goal
     if action.requiredProof.isSome || action.exportedProof.isSome then
       let premise proof := resourcePremise context models evidence holds.resourceSnapshots proof
       let goal ← match action.exportedProof with
@@ -768,6 +777,7 @@ inductive BinderOrigin where
   | entryRanges
   | callGuarantee (site : StatementPath)
   | resourceProof (site : StatementPath) (name : String)
+  | resourceValue (site : StatementPath) (name : String)
   | resourceSnapshotRange (site : StatementPath)
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
@@ -905,6 +915,13 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         else
           let snapshots ← recordSnapshot s.resourceSnapshots name captured
           return before (← after {s with resourceSnapshots := snapshots} post edit)
+      if let .exportValue name _ family := action then
+        let domain ← resourcePremise context s.models s.evidence s.resourceSnapshots family
+        let binder : PlanBinder := ⟨.resourceValue path name, domain⟩
+        let next := s.enter binder
+        let captures ← recordSnapshot next.resourceSnapshots name (.bound 0)
+        return before (.intro binder (← after {next with resourceSnapshots := captures}
+          (shift 1 post) (edit.map (RecordEdit.OpenRecord.underBinders 1))))
       if action.requiredProof.isSome || action.exportedProof.isSome then
         let premise proof := resourcePremise context s.models s.evidence s.resourceSnapshots proof
         let continuation ← match action.exportedProof with

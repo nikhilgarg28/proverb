@@ -38,6 +38,8 @@ def main : IO UInt32 := do
   IO.println s!"generated runtime token returns: 64; expectations agree: {tokenReturns}"
   let tokenProofExports := GenericLitmus.generatedRuntimeTokenProofExportChecks env 64
   IO.println s!"generated runtime token proof exports: 64; expectations agree: {tokenProofExports}"
+  let tokenValueExports := GenericLitmus.generatedRuntimeTokenValueExportChecks env 64
+  IO.println s!"generated runtime token value exports: 64; expectations agree: {tokenValueExports}"
   let tokenTransfers := GenericLitmus.generatedTokenTransferChecks env 64
   IO.println s!"generated token transfers: 64; expectations agree: {tokenTransfers}"
   let tokenRecords := GenericLitmus.generatedTokenRecordChecks env 64
@@ -46,4 +48,4 @@ def main : IO UInt32 := do
   IO.println s!"generated shared token records: 64; expectations agree: {sharedRecords}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && tokenReturns && tokenProofExports && tokenTransfers && tokenRecords && sharedRecords && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && tokenReturns && tokenProofExports && tokenValueExports && tokenTransfers && tokenRecords && sharedRecords && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)

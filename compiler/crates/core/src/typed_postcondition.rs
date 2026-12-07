@@ -472,6 +472,20 @@ impl<'a> Derivation<'a> {
                 required: None,
             });
         }
+        if let TokenStep::ExportValue(name, _, family) = action {
+            if self.resource_snapshots.contains_key(name) {
+                return Err("resource proof snapshot is already recorded".into());
+            }
+            let domain = self.resource_premise(family)?;
+            let mut next = self.shifted()?;
+            next.resource_snapshots
+                .insert(name.clone(), Term::Bound { index: 0 });
+            return Ok(TokenTransition {
+                next: Some(next),
+                binder: Some((control::Origin::ResourceValue(name.clone()), domain)),
+                required: None,
+            });
+        }
         let required = action
             .required_proof()
             .map(|(site, proof)| self.resource_premise(proof).map(|goal| (site, goal)))

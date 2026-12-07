@@ -98,6 +98,7 @@ impl Paths {
                 Origin::EntryRequirement=>json!({"kind":"entryRequirement"}),
                 Origin::CallGuarantee=>json!({"kind":"callGuarantee","path":path()?}),
                 Origin::ResourceProof(name) => json!({"kind":"resourceProof","path":path()?,"name":name}),
+                Origin::ResourceValue(name) => json!({"kind":"resourceValue","path":path()?,"name":name}),
                 Origin::ResourceSnapshotRange => json!({"kind":"resourceRange","path":path()?}),
                 Origin::ComparisonResult(name)=>json!({"kind":"comparisonResult","path":path()?,"name":name}),
                 Origin::ComparisonFacts=>json!({"kind":"comparisonFacts","path":path()?}),

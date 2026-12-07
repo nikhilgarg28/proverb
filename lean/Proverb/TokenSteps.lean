@@ -33,7 +33,7 @@ private structure State where
   region : Nat := 0
   names : List String := []
   domains : List ProofKernel.Term := []
-  captures : List (String × (Nat × ProofKernel.Term)) := []
+  captures : List (String × Nat) := []
   certified : Bool := false
 
 private def declare (s : State) (names : List String) : Except String State := do
@@ -62,19 +62,30 @@ private def equality (env : Lean.Environment) (p : Program)
   let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
   prove env p domains (evidence.getD refl) eq
 
+private def closed (depth : Nat) : ProofKernel.Term → Bool
+  | .bound index => index < depth
+  | .app fn arg => closed depth fn && closed depth arg
+  | .pi domain body | .lam domain body => closed depth domain && closed (depth + 1) body
+  | .letE domain value body =>
+    closed depth domain && closed depth value && closed (depth + 1) body
+  | _ => true
+
+private def appliedFamily (witnessCount : Nat) (s : State)
+    (family : TokenFamily) : Except String ProofKernel.Term := do
+  unless closed 0 family.predicate do throw "resource export family must be closed"
+  let indices := (List.range witnessCount).reverse
+  let witnesses := indices.map fun i => ProofKernel.Term.bound (s.domains.length + i)
+  let captures ← family.captures.mapM fun name => do
+    let some position := s.captures.lookup name | throw "resource proof needs a recorded snapshot"
+    pure (ProofKernel.Term.bound (s.domains.length - position - 1))
+  return (witnesses ++ captures).foldl ProofKernel.Term.app family.predicate
+
 private def appliedPredicate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (proof : TokenProof) : Except String ProofKernel.Term := do
   let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
-  let captures ← proof.captures.mapM fun name => do
-    let some capture := s.captures.lookup name | throw "resource proof needs a recorded snapshot"
-    pure capture
-  -- Only the selected witnesses and recorded snapshots cross proof contexts.
-  let telescope := witnesses.domains ++ captures.map Prod.snd
-  prove env p [] proof.predicate (telescope.foldr .pi (.sort 0))
-  let indices := (List.range witnesses.domains.length).reverse
-  let args := indices.map fun i => ProofKernel.Term.bound (s.domains.length + i)
-  let observed := captures.map fun (depth,_) => ProofKernel.Term.bound (s.domains.length - depth - 1)
-  return (args ++ observed).foldl ProofKernel.Term.app proof.predicate
+  let applied ← appliedFamily witnesses.domains.length s proof
+  prove env p (witnesses.domains ++ s.domains) applied (.sort 0)
+  return applied
 
 private def checkExport (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (domains : List ProofKernel.Term) (required : ProofKernel.Term)
@@ -300,7 +311,7 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s ← declare s [name]
     return {s with
       domains := s.domains ++ [model]
-      captures := (name,(s.domains.length,model)) :: s.captures}
+      captures := (name,s.domains.length) :: s.captures}
   | .create carrier value validity location token =>
     let s ← declare s [location,token]
     let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value
@@ -350,6 +361,14 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     (prove env p (witnesses.domains ++ s.domains) evidence required).mapError fun _ =>
       "exported resource evidence does not prove the requested proposition"
     declare s [name]
+  | .exportValue name index domain => do
+    unless index < s.domains.length do throw "exported resource value needs a live logical binder"
+    let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
+    let required ← appliedFamily witnesses.domains.length s domain
+    (prove env p (witnesses.domains ++ s.domains) (.bound index) required).mapError fun _ =>
+      "exported resource value does not have the requested type"
+    let declared ← declare s [name]
+    return {declared with captures := (name,s.domains.length - index - 1) :: s.captures}
   | .update token value frame result =>
     let some owned := s.tokens.lookup token | throw "Update needs a live resource token"
     if owned.borrowed then throw "Update cannot consume a borrowed token"

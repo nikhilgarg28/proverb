@@ -1363,3 +1363,29 @@ suites. The Core checkers agree on the fixed and sampled cases in
 `diff-core --fuzz 32`.
 
 Three matched controls against `cfd6b303` changed by +0.003% to +0.086% in elaboration instructions. The new source case uses 1.74 billion instructions. The base reports one diagnostic for that case.
+
+### 2026-12-07, dependent logical results in ordinary proofs
+
+A token helper can return a logical value and a proof about that exact
+value. The ledger checks the value export's binder and type. The
+ordinary certificate quantifies the value and uses the same capture
+when importing the dependent proposition. Source elaboration also
+exports earlier results that the requested proof depends on. These
+bindings erase in both compilation profiles.
+
+The source regression rejects applying the proof to a second result of
+the same type. Four fixed Core fixtures and 64 generated Lean examples
+cover the accepting case, mismatched identity, wrong type, and a
+missing binder. Removing Lean's binder type check admits the
+wrong-type case. Both target widths check. Lean independently checks
+and runs the emitted Core. C, Cranelift and LLVM return 42 in both
+profiles and emit byte-identical code with the proof use removed. A
+separate loop probe returns 42 on Cranelift development. The eight
+Rust Core fixture tests, five focused source tests, Lean's 1,239 fixed
+cases and its generated suites pass. `diff-core --fuzz 32` reports zero
+disagreements.
+
+Explicit ordinary proof arguments to token helpers still need to cross
+from the runtime certificate into the ledger.
+
+Four matched controls against `27ff0e67` changed by -0.061% to +0.014% in elaboration instructions. The new source case uses 1.74 billion instructions. The base reports one diagnostic for that case.

@@ -212,14 +212,56 @@ pub(super) fn proof_predicate(
     }
 
     let mut positions = BTreeSet::new();
-    let mut pending = vec![(domain, 0)];
+    let mut pending = free_parameters(domain, depth);
+    while let Some(position) = pending.pop_last() {
+        if captures.contains_key(&position) && positions.insert(position) {
+            pending.extend(free_parameters(&parameters[position].1, position));
+        }
+    }
+    let positions: Vec<_> = positions.into_iter().collect();
+    let project = |domain: &Term, depth: usize, positions: &[usize]| {
+        let mut images = vec![Term::Bound { index: 0 }; depth];
+        let count = witnesses + positions.len();
+        for (target, source) in (0..witnesses).chain(positions.iter().copied()).enumerate() {
+            images[source] = Term::Bound {
+                index: (count - target) as u32,
+            };
+        }
+        // A removed slot maps to the extra binder. Removing that binder
+        // rejects domains that still refer to an unshared ledger value.
+        join::substitute(&images, domain)
+            .and_then(|term| join::lower(&term, 1))
+            .map_err(|_| {
+                unsupported(
+                    source,
+                    "an exported logical result that depends on an unshared resource-local value",
+                )
+            })
+    };
+    let mut body = project(domain, depth, &positions)?;
+    for (index, &position) in positions.iter().enumerate().rev() {
+        body = lam(
+            project(&parameters[position].1, position, &positions[..index])?,
+            body,
+        );
+    }
+    Ok(TokenProof::Captured {
+        predicate: close_witnesses(body),
+        captures: positions
+            .iter()
+            .map(|position| captures[position].clone())
+            .collect(),
+    })
+}
+
+fn free_parameters(term: &Term, depth: usize) -> BTreeSet<usize> {
+    let mut positions = BTreeSet::new();
+    let mut pending = vec![(term, 0)];
     while let Some((term, entered)) = pending.pop() {
         match term {
             Term::Bound { index } if *index >= entered => {
                 let free = (*index - entered) as usize;
-                if let Some(position) = depth.checked_sub(free + 1)
-                    && captures.contains_key(&position)
-                {
+                if let Some(position) = depth.checked_sub(free + 1) {
                     positions.insert(position);
                 }
             }
@@ -241,37 +283,7 @@ pub(super) fn proof_predicate(
             _ => {}
         }
     }
-    let captures: Vec<_> = positions
-        .iter()
-        .map(|position| (position, &captures[position]))
-        .collect();
-    let mut images = vec![Term::Bound { index: 0 }; depth];
-    let count = witnesses + captures.len();
-    for (target, source) in (0..witnesses)
-        .chain(captures.iter().map(|(position, _)| **position))
-        .enumerate()
-    {
-        images[source] = Term::Bound {
-            index: (count - target) as u32,
-        };
-    }
-    // A removed slot maps to the extra binder. Removing that binder
-    // rejects propositions that still mention an unshared ledger local.
-    let body = join::substitute(&images, domain)
-        .and_then(|term| join::lower(&term, 1))
-        .map_err(|_| {
-            unsupported(
-                source,
-                "a proof that depends on an unshared resource-local value",
-            )
-        })?;
-    let body = captures.iter().rev().fold(body, |body, (position, _)| {
-        lam(parameters[**position].1.clone(), body)
-    });
-    Ok(TokenProof::Captured {
-        predicate: close_witnesses(body),
-        captures: captures.into_iter().map(|(_, name)| name.clone()).collect(),
-    })
+    positions
 }
 
 impl Body<'_, '_> {
@@ -302,19 +314,30 @@ impl Body<'_, '_> {
         Ok(Stmt::TokenStep(Box::new(operation)))
     }
 
-    fn export_call_proofs(&mut self, start: usize, source: Node<'_>) -> Result<Vec<Stmt>> {
+    fn export_call_results(&mut self, start: usize, source: Node<'_>) -> Result<Vec<Stmt>> {
         let mut exports = Vec::new();
         let depth = self.cx.parameters.len();
-        for position in start..depth {
-            let (binding, domain) = &self.cx.parameters[position];
-            if !self.bridges.outputs.contains(binding) {
-                continue;
+        let requested: BTreeSet<_> = (start..depth)
+            .filter(|&position| {
+                self.bridges
+                    .outputs
+                    .contains(&self.cx.parameters[position].0)
+            })
+            .collect();
+        let mut pending = requested.clone();
+        let mut dependencies = BTreeSet::new();
+        while let Some(position) = pending.pop_last() {
+            for dependency in free_parameters(&self.cx.parameters[position].1, position) {
+                if dependency >= start && dependencies.insert(dependency) {
+                    pending.insert(dependency);
+                }
             }
+        }
+        for position in requested.union(&dependencies).copied() {
+            let (binding, domain) = &self.cx.parameters[position];
             let binding = *binding;
             let lifted = traits::shifted(domain, (depth - position) as u32, 0);
-            if !self.cx.check(lifted, Term::Sort { level: 0 }) {
-                continue;
-            }
+            let is_proof = self.cx.check(lifted, Term::Sort { level: 0 });
             let predicate = proof_predicate(
                 &self.cx.parameters[..position],
                 self.calls.witness_depth,
@@ -325,14 +348,24 @@ impl Body<'_, '_> {
             if let TokenProof::Captured { captures, .. } = &predicate {
                 self.used_captures.extend(captures.iter().cloned());
             }
-            let name = format!("$resource exported proof {binding}");
-            self.cx.resource_proof_sources.insert(name.clone(), binding);
-            let evidence = Term::Bound {
-                index: (depth - position - 1) as u32,
+            let name = format!("$resource exported result {} {position}", source.index());
+            if binding != u32::MAX {
+                self.cx.resource_proof_sources.insert(name.clone(), binding);
+            }
+            let index = depth - position - 1;
+            let operation = if is_proof && !dependencies.contains(&position) {
+                TokenStep::ExportProof(
+                    name,
+                    Term::Bound {
+                        index: index as u32,
+                    },
+                    predicate,
+                )
+            } else {
+                self.captures.insert(position, name.clone());
+                TokenStep::ExportValue(name, index, predicate)
             };
-            exports.push(Stmt::TokenStep(Box::new(TokenStep::ExportProof(
-                name, evidence, predicate,
-            ))));
+            exports.push(Stmt::TokenStep(Box::new(operation)));
         }
         Ok(exports)
     }
@@ -569,7 +602,7 @@ impl Body<'_, '_> {
                         self.cx.resource_proof_sources.insert(name, *binding);
                         **step = operation;
                     } else if !self.bridges.outputs.is_empty() {
-                        let mut exports = self.export_call_proofs(result_start, source)?;
+                        let mut exports = self.export_call_results(result_start, source)?;
                         if !exports.is_empty() {
                             loans.append(&mut steps, action);
                             steps.append(&mut exports);

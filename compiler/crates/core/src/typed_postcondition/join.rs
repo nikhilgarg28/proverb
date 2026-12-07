@@ -1309,6 +1309,7 @@ impl FlowState {
                         | Origin::ComparisonResult(_)
                         | Origin::ComparisonFacts
                         | Origin::ResourceProof(_)
+                        | Origin::ResourceValue(_)
                         | Origin::ResourceSnapshotRange
                 )
             };

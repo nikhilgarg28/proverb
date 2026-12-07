@@ -636,7 +636,10 @@ impl<'p> Builder<'p> {
             Stmt::TokenStep(step)
                 if step.exported_proof().is_some()
                     || step.required_proof().is_some()
-                    || matches!(step.as_ref(), TokenStep::CaptureSnapshot(..)) =>
+                    || matches!(
+                        step.as_ref(),
+                        TokenStep::CaptureSnapshot(..) | TokenStep::ExportValue(..)
+                    ) =>
             {
                 self.resource_proofs = true;
                 s.clone()
@@ -822,9 +825,9 @@ fn instantiate_resource_proofs(
                 | TokenStep::Update(_, _, input, _)
                 | TokenStep::ValidateTwo(_, _, input, _) => (Some(input), None),
                 TokenStep::ValidateTwoProof(_, _, input, _, output) => (Some(input), Some(output)),
-                TokenStep::ValidateProof(_, _, output) | TokenStep::ExportProof(_, _, output) => {
-                    (None, Some(output))
-                }
+                TokenStep::ValidateProof(_, _, output)
+                | TokenStep::ExportProof(_, _, output)
+                | TokenStep::ExportValue(_, _, output) => (None, Some(output)),
                 _ => (None, None),
             };
             let input = match input {

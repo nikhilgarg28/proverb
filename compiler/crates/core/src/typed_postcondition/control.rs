@@ -35,6 +35,7 @@ pub enum Origin {
     EntryRequirement,
     CallGuarantee,
     ResourceProof(String),
+    ResourceValue(String),
     ResourceSnapshotRange,
     ComparisonResult(String),
     ComparisonFacts,
