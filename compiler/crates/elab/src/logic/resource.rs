@@ -1,13 +1,13 @@
 //! Typed source resource helpers share Core's model and witness telescope.
 
 use super::*;
-use crate::lower::ResourceSite;
+use crate::lower::{ResourceSite, RuntimeTokenSite};
 mod primitives;
 mod runtime_body;
 use primitives::Primitive;
 use proverb_core::generics::{calls::member_scope, environment::Scope};
 use proverb_core::{
-    CallTarget, FnDecl, GenericFnDecl, LArg, Linkage, Mode, Operand, Program, Stmt,
+    Arg, CallTarget, FnDecl, GenericFnDecl, LArg, Linkage, Mode, Operand, Place, Program, Stmt,
     TokenCallResults, TokenContract, TokenInput, TokenParam, TokenProof, TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
@@ -232,7 +232,7 @@ pub(super) fn lower_for_certificate<'source>(
             witness_depth: cx.parameters.len(),
             track_token_types: true,
         };
-        runtime_body::lower(&mut cx, &calls, tree, sites, body, bridges)
+        runtime_body::lower(&mut cx, &calls, tree, sites, body, bridges, None)
     })();
     (cx, result)
 }
@@ -257,17 +257,19 @@ fn path(item: Node<'_>) -> Option<Node<'_>> {
         .or_else(|| item.child(K::RefType)?.child(K::PathType))
 }
 
-pub(crate) fn is_token_step(resolved: &Resolved, checked: &Checked, f: &FnSig) -> bool {
-    if !f.resource_step {
+pub(crate) fn has_token_signature(resolved: &Resolved, checked: &Checked, f: &FnSig) -> bool {
+    if f.logic && !f.resource_step {
         return false;
     }
+    if token(checked, f.ret) || f.params.iter().any(|p| token(checked, p.ty)) {
+        return true;
+    }
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-    token(checked, f.ret)
-        || f.params.iter().any(|p| token(checked, p.ty))
-        || needs(decl)
-            .into_iter()
-            .filter_map(path)
-            .any(|p| token_path(resolved, f.file, p))
+    decl.child(K::Needs)
+        .into_iter()
+        .flat_map(children)
+        .filter_map(path)
+        .any(|p| token_path(resolved, f.file, p))
         || decl
             .child(K::Ret)
             .and_then(|ret| ret.child(K::NamedRet))
@@ -275,6 +277,66 @@ pub(crate) fn is_token_step(resolved: &Resolved, checked: &Checked, f: &FnSig) -
             .flat_map(children)
             .filter_map(path)
             .any(|p| token_path(resolved, f.file, p))
+}
+
+/// Runtime ports stay in the ordinary signature. Source-only logical ports
+/// are checked against the resource telescope before the call is admitted.
+pub(crate) fn runtime_parameter(checked: &Checked, ty: proverb_types::Ty) -> bool {
+    match checked.sigs.interner.global_kind(ty) {
+        Kind::Std(Std::Token, _) | Kind::Unknown => false,
+        Kind::Adt(id, _) => !checked.sigs.adts[&id].logical,
+        _ => true,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimeResult {
+    pub count: usize,
+    pub data: Option<(usize, proverb_types::Ty)>,
+}
+
+pub(crate) fn runtime_result(
+    resolved: &Resolved,
+    checked: &Checked,
+    f: &FnSig,
+) -> Result<RuntimeResult> {
+    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    if let Some(named) = decl.child(K::Ret).and_then(|ret| ret.child(K::NamedRet)) {
+        let results = children(named);
+        let types = match checked.sigs.interner.global_kind(f.ret) {
+            Kind::Tuple(items) if results.len() != 1 => checked.sigs.interner.global_list(items),
+            _ => std::slice::from_ref(&f.ret),
+        };
+        if results.len() != types.len() {
+            return Err(unsupported(named, "this runtime token result signature"));
+        }
+        let mut data = None;
+        for (index, (entry, &ty)) in results.iter().zip(types).enumerate() {
+            if path(*entry).is_some_and(|ty| token_path(resolved, f.file, ty)) {
+                continue;
+            }
+            if !runtime_parameter(checked, ty) || data.replace((index, ty)).is_some() {
+                return Err(unsupported(
+                    *entry,
+                    "an additional data or logical result of a runtime token call",
+                ));
+            }
+        }
+        return Ok(RuntimeResult {
+            count: results.len(),
+            data,
+        });
+    }
+    if unit(checked, f.ret) {
+        return Ok(RuntimeResult {
+            count: 0,
+            data: None,
+        });
+    }
+    Ok(RuntimeResult {
+        count: 1,
+        data: (!token(checked, f.ret)).then_some((0, f.ret)),
+    })
 }
 
 /// Pure logical bodies are checked without the ordinary body call table.
@@ -399,6 +461,7 @@ fn token_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<TokenType> {
 
 // Elaboration carries types to build dependent source results. Core checks
 // whether the corresponding names are live, owned, borrowed or distinct.
+#[derive(Clone)]
 struct BoundToken {
     name: String,
     ty: Option<TokenType>,
@@ -417,7 +480,7 @@ impl BoundToken {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Bindings {
     tokens: BTreeMap<u32, BoundToken>,
     branch: Option<Vec<(u32, Option<BoundToken>)>>,
@@ -487,12 +550,18 @@ fn need_mode(item: Node<'_>) -> Mode {
 enum Output {
     Logical,
     Token,
+    Runtime,
 }
 
 enum Destination<'a> {
     Discard,
     Bind(Node<'a>),
     Return(&'a [Output]),
+    Runtime {
+        pattern: Option<Node<'a>>,
+        place: Place,
+        arguments: Vec<Arg>,
+    },
 }
 
 struct ResourceCall {
@@ -511,7 +580,7 @@ fn bind_outputs(
     cx: &mut Context<'_>,
     call: Node<'_>,
     bound: &mut Bindings,
-    destination: Destination<'_>,
+    destination: &Destination<'_>,
     shapes: &[Output],
     types: TokenCallResults,
 ) -> Result<BoundOutputs> {
@@ -519,7 +588,12 @@ fn bind_outputs(
         Destination::Discard if shapes.contains(&Output::Logical) => {
             return Err(unsupported(call, "a discarded logical resource result"));
         }
-        Destination::Bind(pattern) => {
+        Destination::Bind(pattern)
+        | Destination::Runtime {
+            pattern: Some(pattern),
+            ..
+        } => {
+            let pattern = *pattern;
             let patterns = if pattern.kind() == K::TuplePat {
                 children(pattern)
             } else {
@@ -537,7 +611,7 @@ fn bind_outputs(
                 })
                 .collect::<Result<Vec<_>>>()?
         }
-        Destination::Return(expected) if expected != shapes => {
+        Destination::Return(expected) if *expected != shapes => {
             return Err(cx.mismatch(call));
         }
         _ => vec![None; shapes.len()],
@@ -551,6 +625,7 @@ fn bind_outputs(
     for (position, (kind, binding)) in shapes.iter().zip(output_bindings).enumerate() {
         let name = format!("$resource result {} {position}", call.index());
         match kind {
+            Output::Runtime => {}
             Output::Logical => {
                 cx.parameters
                     .push((binding.unwrap_or(u32::MAX), domains.next().unwrap()));
@@ -677,7 +752,7 @@ fn call(
     for (value, p) in arguments.into_iter().zip(&callee.params) {
         if token(cx.checked, p.ty) {
             tokens.push(supply(cx, value, mode(p.mode))?);
-        } else {
+        } else if callee.resource_step || !runtime_parameter(cx.checked, p.ty) {
             logical.push(cx.expr(value)?);
         }
     }
@@ -707,7 +782,14 @@ fn call(
         vec![]
     };
     let bind_tokens = calls.track_token_types
-        && matches!(destination, Destination::Bind(_))
+        && matches!(
+            destination,
+            Destination::Bind(_)
+                | Destination::Runtime {
+                    pattern: Some(_),
+                    ..
+                }
+        )
         && !signature.gives.is_empty();
     let result_types = if !bind_tokens && signature.results.is_empty() {
         TokenCallResults {
@@ -730,8 +812,21 @@ fn call(
         names: results,
         logical: logical_results,
         tokens: token_results,
-    } = bind_outputs(cx, call, bound, destination, &header.outputs, result_types)?;
-    let operation = if generic {
+    } = bind_outputs(cx, call, bound, &destination, &header.outputs, result_types)?;
+    let operation = if let Destination::Runtime {
+        place, arguments, ..
+    } = destination
+    {
+        if generic || callee.resource_step {
+            return Err(unsupported(call, "this runtime token call target"));
+        }
+        TokenStep::RuntimeCall(place, name, arguments, logical, tokens, results)
+    } else if !callee.resource_step {
+        return Err(unsupported(
+            call,
+            "a runtime token call without a runtime result place",
+        ));
+    } else if generic {
         TokenStep::CallInstance(
             CallTarget::Function(name, ordinary, vec![]),
             logical,
@@ -837,6 +932,14 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     {
         return Err(unsupported(decl, "this signature of a token helper"));
     }
+    let runtime = if f.resource_step {
+        None
+    } else {
+        if !f.generics.is_empty() || !f.logical_results.is_empty() {
+            return Err(unsupported(decl, "a generic runtime token signature"));
+        }
+        Some(runtime_result(cx.resolved, cx.checked, f)?)
+    };
     let bounds = bind_signature_witnesses(cx, f, decl)?;
     let entry = cx.parameters.len();
     let mut pending = vec![];
@@ -855,6 +958,9 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
                 annotation
             };
             pending.push((p.name.clone(), Some(p.decl), mode(p.mode), path));
+        } else if runtime.is_some() && runtime_parameter(cx.checked, p.ty) {
+            // Ordinary parameters are already represented by the function's
+            // runtime place signature.
         } else if mode(p.mode) == Mode::Val {
             let ty = cx.ty(annotation)?;
             cx.remember_model(p.decl, Some(annotation), None);
@@ -907,7 +1013,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
     let mut results = vec![];
     let mut gives = vec![];
     let mut outputs = vec![];
-    if !unit(cx.checked, f.ret) {
+    if runtime.map_or_else(|| !unit(cx.checked, f.ret), |shape| shape.count != 0) {
         let result = one(decl
             .child(K::Ret)
             .ok_or_else(|| unsupported(decl, "a missing result type"))?)?;
@@ -920,8 +1026,13 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
             vec![(result, None)]
         };
         let depth = cx.parameters.len();
-        for (ty, binding) in parameters {
-            if token_path(cx.resolved, cx.file, ty) || token(cx.checked, f.ret) {
+        for (index, (ty, binding)) in parameters.into_iter().enumerate() {
+            if runtime
+                .and_then(|shape| shape.data)
+                .is_some_and(|(data, _)| index == data)
+            {
+                outputs.push(Output::Runtime);
+            } else if token_path(cx.resolved, cx.file, ty) || token(cx.checked, f.ret) {
                 outputs.push(Output::Token);
                 gives.push(token_type(cx, ty)?);
             } else {
@@ -940,6 +1051,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
         let mut tokens = gives.iter_mut();
         for output in &outputs {
             match output {
+                Output::Runtime => {}
                 Output::Logical => remaining -= 1,
                 Output::Token => {
                     let token = tokens.next().unwrap();
@@ -962,7 +1074,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
             name: cx.names.fns[&cx.function_id()].clone(),
             trusted: None,
             intrinsic: None,
-            resource_step: true,
+            resource_step: f.resource_step,
             token_contract: Some(TokenContract {
                 domains,
                 needs,
@@ -1001,6 +1113,7 @@ fn statement(
     tokens: &mut Bindings,
     node: Node<'_>,
     inputs: Option<&ProofInputs<'_>>,
+    runtime: Option<&RuntimeTokenSite>,
 ) -> Result<Stmt> {
     let (expr, destination) = match node.kind() {
         K::ExprStmt => (one(node)?, Destination::Discard),
@@ -1013,7 +1126,41 @@ fn statement(
         }
         _ => return Err(unsupported(node, "this statement in a token helper")),
     };
+    let destination = match runtime {
+        Some(RuntimeTokenSite::Call(place, arguments)) => Destination::Runtime {
+            pattern: match destination {
+                Destination::Bind(pattern) => Some(pattern),
+                _ => None,
+            },
+            place: place.clone(),
+            arguments: arguments.clone(),
+        },
+        Some(RuntimeTokenSite::Return) => unreachable!("a return is handled at its terminator"),
+        None => destination,
+    };
     Ok(call(calls, cx, expr, tokens, destination, inputs)?.statement)
+}
+
+fn returned_tokens(
+    cx: &Context<'_>,
+    header: &Header,
+    bound: &Bindings,
+    value: Node<'_>,
+) -> Result<Vec<String>> {
+    let values = if header.outputs.len() == 1 {
+        vec![value]
+    } else {
+        children(value)
+    };
+    if values.len() != header.outputs.len() {
+        return Err(cx.mismatch(value));
+    }
+    values
+        .into_iter()
+        .zip(&header.outputs)
+        .filter(|(_, output)| **output == Output::Token)
+        .map(|(value, _)| Ok(argument(cx, value, Mode::Val, bound)?.name.clone()))
+        .collect()
 }
 
 fn body(
@@ -1046,7 +1193,7 @@ fn body(
     };
     let mut steps = vec![];
     for node in statements {
-        steps.push(statement(cx, calls, &mut bound, *node, None)?);
+        steps.push(statement(cx, calls, &mut bound, *node, None, None)?);
     }
     if header.outputs.is_empty() {
         if let Some(value) = tail
@@ -1126,6 +1273,9 @@ fn body(
                     logical.push(term);
                 }
                 Output::Token => tokens.push(argument(cx, value, Mode::Val, &bound)?.name.clone()),
+                Output::Runtime => {
+                    return Err(unsupported(value, "a runtime value in an erased result"));
+                }
             }
         }
         (logical, tokens)
@@ -1177,6 +1327,9 @@ pub(super) fn elaborate(
             continue;
         };
         let f = &checked.sigs.fns[id as usize];
+        if !f.resource_step {
+            continue;
+        }
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let mut cx = Context::new(
             resolved,
@@ -1246,6 +1399,11 @@ pub(super) fn elaborate(
             continue;
         };
         let mut cx = Context::new(resolved, checked, names, traits, *id, None, environment);
+        let entry = headers.get(&id.0);
+        if let Some(entry) = entry {
+            target.definition_mut(program).token_contract =
+                entry.declaration.definition.token_contract.clone();
+        }
         let lowered = (|| {
             let scope = target.scope(program);
             // The logical terms below must use the exact model and evidence
@@ -1265,6 +1423,7 @@ pub(super) fn elaborate(
                 sites,
                 &mut core_body,
                 &ProofBridges::default(),
+                entry,
             )
         })();
         environment = cx.environment;

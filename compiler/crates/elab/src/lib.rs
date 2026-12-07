@@ -363,7 +363,7 @@ fn run(
     names
         .token_steps
         .extend(sigs.fns.iter().enumerate().filter_map(|(i, f)| {
-            (emit_function(i) && logic::resource::is_token_step(resolved, checked, f))
+            (emit_function(i) && logic::resource::has_token_signature(resolved, checked, f))
                 .then_some(i as u32)
         }));
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
@@ -936,7 +936,7 @@ fn run(
             return (None, None);
         };
         let id = FnId(i as u32);
-        if f.logic && !f.resource_step || names.token_steps.contains(&id.0) {
+        if f.logic && !f.resource_step || f.resource_step && names.token_steps.contains(&id.0) {
             return (None, None);
         }
         let empty = proverb_types::Body::default();
@@ -1003,7 +1003,9 @@ fn run(
                 if let Some(markers) = lowered.source_scopes {
                     source_scopes.push((FnId(i as u32), markers));
                 }
-                if !lowered.resource_sites.is_empty() {
+                if !lowered.resource_sites.is_empty()
+                    || !f.resource_step && names.token_steps.contains(&(i as u32))
+                {
                     resource_sites.push((FnId(i as u32), lowered.resource_sites));
                 }
                 if !lowered.proofs.events.is_empty() {

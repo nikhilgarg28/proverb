@@ -273,7 +273,7 @@ impl Primitive {
             }
             _ => return Err(cx.mismatch(call)),
         };
-        let result = bind_outputs(cx, call, bound, destination, shapes, result_types)?;
+        let result = bind_outputs(cx, call, bound, &destination, shapes, result_types)?;
         let step = operands.finish(result.names);
         Ok(ResourceCall {
             statement: Stmt::TokenStep(Box::new(step)),

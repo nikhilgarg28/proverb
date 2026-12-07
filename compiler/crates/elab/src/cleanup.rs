@@ -186,11 +186,7 @@ impl Cleanup<'_> {
                 if let c::RVal::CallPtr(o, _) = r {
                     self.operand(o);
                 }
-                for a in args {
-                    if let c::Arg::Val(o) = a {
-                        self.operand(o);
-                    }
-                }
+                self.arguments(args);
             }
             c::RVal::Struct(_, fs) | c::RVal::Construct(_, fs) => {
                 for (_, o) in fs {
@@ -205,6 +201,41 @@ impl Cleanup<'_> {
             _ => {}
         }
     }
+    fn arguments(&mut self, args: &[c::Arg]) {
+        for arg in args {
+            if let c::Arg::Val(operand) = arg {
+                self.operand(operand);
+            }
+        }
+    }
+
+    fn assigned(&mut self, place: &c::Place) {
+        let Some(&i) = self.ids.get(place.root()) else {
+            return;
+        };
+        match place {
+            c::Place::Loc(_) => self.set(i, Value::Whole),
+            c::Place::Field(_, field) => {
+                if let Value::Opened {
+                    missing,
+                    destructed,
+                } = &self.values[i]
+                {
+                    let mut missing = missing.clone();
+                    missing.remove(field);
+                    self.set(
+                        i,
+                        Value::Opened {
+                            missing,
+                            destructed: *destructed,
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn fields(&mut self, ty: &c::Ty) -> Option<Vec<(String, c::Ty)>> {
         match self.env.normalize(&self.scope, ty).ok()? {
             c::Ty::Named(n) | c::Ty::Indexed(n, _) => {
@@ -371,31 +402,16 @@ impl Cleanup<'_> {
                 self.add(n.clone(), t.clone(), true, Value::Empty);
                 (s.clone(), true)
             }
-            c::Stmt::Assign(p, r) => {
-                self.rval(r);
-                if let Some(&i) = self.ids.get(p.root()) {
-                    match p {
-                        c::Place::Loc(_) => self.set(i, Value::Whole),
-                        c::Place::Field(_, field) => {
-                            if let Value::Opened {
-                                missing,
-                                destructed,
-                            } = &self.values[i]
-                            {
-                                let mut missing = missing.clone();
-                                missing.remove(field);
-                                self.set(
-                                    i,
-                                    Value::Opened {
-                                        missing,
-                                        destructed: *destructed,
-                                    },
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+            c::Stmt::Assign(place, value) => {
+                self.rval(value);
+                self.assigned(place);
+                (s.clone(), true)
+            }
+            c::Stmt::TokenStep(step)
+                if let c::TokenStep::RuntimeCall(place, _, args, ..) = step.as_ref() =>
+            {
+                self.arguments(args);
+                self.assigned(place);
                 (s.clone(), true)
             }
             c::Stmt::End(n) => {
