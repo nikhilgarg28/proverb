@@ -869,6 +869,34 @@ fn a_token_validation_result_is_an_ordinary_proof() {
 }
 
 #[test]
+fn a_combined_validation_result_is_an_ordinary_proof() {
+    use proverb_core::{Stmt, TokenStep};
+
+    let source = include_str!("token-pair-proof-runtime.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let main = core.program.fns.iter().find(|f| f.name == "main").unwrap();
+    let Some(Stmt::Block(body)) = &main.body else {
+        panic!("missing main body");
+    };
+    assert!(body.iter().any(|stmt| matches!(stmt, Stmt::TokenStep(step)
+        if matches!(step.as_ref(), TokenStep::ValidateTwoProof(..)))));
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    assert!(specialized.retains_resource_proofs());
+
+    let forged = source.replace(
+        "prove(Flag::valid(Flag::join(Flag::Off, Flag::On)))",
+        "prove(0 === 1)",
+    );
+    let (_, diagnostics) = elaborate(&forged);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("the expression is `valid`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
     let free = include_str!("token-runtime.prvb");
     let (helpers, rest) = free

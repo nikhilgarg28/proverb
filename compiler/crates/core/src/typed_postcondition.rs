@@ -680,13 +680,13 @@ impl Derivation<'_> {
                 )?;
             }
             if let Stmt::TokenStep(step) = statement
-                && let crate::TokenStep::ValidateProof(_, name, predicate) = step.as_ref()
+                && let Some((name, predicate)) = step.exported_proof()
             {
                 let premise = self.resource_premise(predicate)?;
                 if TRACE {
                     trace.as_mut().expect("trace enabled").intro(
                         premise.clone(),
-                        control::Origin::ResourceProof(name.clone()),
+                        control::Origin::ResourceProof(name.to_owned()),
                     );
                 }
                 let inputs = inputs

@@ -223,6 +223,10 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("ValidateTwo", payload) =>
       let a ← args payload 4
       return .tokenStep (.validateTwo (← a[0]!.getStr?) (← a[1]!.getStr?) (← fromJson? a[2]!) (← a[3]!.getStr?))
+    | ("ValidateTwoProof", payload) =>
+      let a ← args payload 5
+      return .tokenStep (.validateTwoProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← fromJson? a[2]!)
+        (← a[3]!.getStr?) (← fromJson? a[4]!))
     | ("Call", payload) =>
       let a ← args payload 4
       return .tokenStep (.call (← a[0]!.getStr?) (← list fromJson? a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!))

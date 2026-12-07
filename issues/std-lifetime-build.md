@@ -739,3 +739,22 @@ values, proof exports in certified loops, and ordinary use of the result
 of `validate_two` still need coverage across both proof contexts. Runtime
 signature token ports and passing ordinary proof facts into the ledger
 also remain open.
+
+### 2026-12-07, exporting combined resource validity
+
+A named result from `Token<R>::validate_two` can also supply an ordinary
+proof. Core checks that the two borrowed tokens have the same carrier
+and location, checks the distinctness proof, then derives the premise
+for the selected witness's joined contribution. The source regression
+uses two distinct contributions from a checked Resource implementation.
+It uses the result first in an ordinary proof and then as an input to
+another resource action.
+
+Both validation operations now support export of propositions closed
+over a declaration's models and witnesses. Results that mention
+resource-local values and exports in certified loops remain open.
+
+The paired source regression's serialized witness reaches the JSON
+recursion limit in `xtask check-core`. The source pipeline checks the
+same Core in memory, and the Lean reference decodes and checks it
+independently. Native validation uses the source pipeline.

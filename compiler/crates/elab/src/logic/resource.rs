@@ -38,7 +38,7 @@ pub(super) fn requested_exports(
             let signature = &cx.checked.sigs.fns[target.0 as usize];
             if !matches!(
                 Primitive::of(cx.resolved, cx.checked, signature),
-                Some(Primitive::Validate)
+                Some(Primitive::Validate | Primitive::ValidateTwo)
             ) {
                 return None;
             }

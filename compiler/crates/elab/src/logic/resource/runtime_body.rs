@@ -136,7 +136,10 @@ impl Body<'_, '_> {
                     let mut action = action?;
                     if !self.exports.is_empty()
                         && let Stmt::TokenStep(step) = &mut action
-                        && let TokenStep::Validate(token, name) = step.as_ref()
+                        && matches!(
+                            step.as_ref(),
+                            TokenStep::Validate(..) | TokenStep::ValidateTwo(..)
+                        )
                         && let Some((binding, domain)) = self.cx.parameters.last()
                         && self.exports.contains(binding)
                     {
@@ -153,10 +156,25 @@ impl Body<'_, '_> {
                             .iter()
                             .rev()
                             .fold(domain, |body, (_, ty)| lam(ty.clone(), body));
-                        self.cx
-                            .resource_proof_sources
-                            .insert(name.clone(), *binding);
-                        **step = TokenStep::ValidateProof(token.clone(), name.clone(), predicate);
+                        let (name, operation) = match step.as_ref() {
+                            TokenStep::Validate(token, name) => (
+                                name.clone(),
+                                TokenStep::ValidateProof(token.clone(), name.clone(), predicate),
+                            ),
+                            TokenStep::ValidateTwo(first, second, distinct, name) => (
+                                name.clone(),
+                                TokenStep::ValidateTwoProof(
+                                    first.clone(),
+                                    second.clone(),
+                                    distinct.clone(),
+                                    name.clone(),
+                                    predicate,
+                                ),
+                            ),
+                            _ => unreachable!("a validation action"),
+                        };
+                        self.cx.resource_proof_sources.insert(name, *binding);
+                        **step = operation;
                     }
                     *stmt = if steps.is_empty() {
                         action

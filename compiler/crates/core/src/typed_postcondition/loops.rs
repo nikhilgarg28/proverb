@@ -442,9 +442,7 @@ fn walk<'a>(
                 }
                 continue;
             }
-            Stmt::TokenStep(step)
-                if matches!(step.as_ref(), crate::TokenStep::ValidateProof(..)) =>
-            {
+            Stmt::TokenStep(step) if step.exported_proof().is_some() => {
                 return Err(
                     "exported resource proofs in loop certificates are not represented".into(),
                 );
