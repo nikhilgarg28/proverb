@@ -22,7 +22,7 @@ proposes, and how should the choices it leaves open be settled?
    - no implementation of the bound and no method shorthand;
    - dictionary compilation of code reached from a destructure, in every profile.
 
-   Recommendation: accept, after a fresh review of the rewrite.
+   **Decided by the owner, 2026-12-07: accepted.** Items 4, 8 and 9, tuple structs and frame-local dictionaries stay separate work; acceptance does not settle them.
 
 2. **Durable dictionaries.** A trait value keeps its dictionary addresses
    after the code that packed it returns. A dictionary for an
@@ -273,3 +273,6 @@ Two reviewers read the rewrite.
 - The owner asked for a standalone Lean model in the PR, kept out of `lean/`. It is in [spikes/any-lean](../spikes/any-lean/README.md). It checks soundness of construction and destructuring, `gen.any.prebuilt` under instantiation, `gen.any.keys`, and `gen.any.layout`. The earlier rules that the reviews broke are each refuted there by a counterexample. It found no new problem with the current rules.
 - The owner asked to test decision 13 with the model. The result is recorded under decision 13. The opaque `Held` rejects even trait values whose bound is `Discard`, as soon as the body holds an arena block. The dictionary rule covers only bounds that name `Dissolve`. The transparent rule covers both, and rejects only what must be rejected. It is recommended, with a narrower wording of freshness. Not decided.
 - The owner chose (c) for decision 13, as the only rule that releases both cases. `gen.any.held` was added; `gen.any.model` and `gen.any.destructure.fresh` were revised; three package cases were added.
+
+### 2026-12-07, acceptance
+- The owner accepted RFC 0012 (decision 1) and asked for implementation to start in a build PR. The RFC is marked `accepted`, chapter 23 loses its proposed marker, and the revisions of `gen.no-dyn` and `core.syntax.none` are applied. The task is [trait-values-impl](trait-values-impl.md).
