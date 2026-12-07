@@ -167,6 +167,9 @@ partial def stmt : Stmt → String
   | .tokenStep (.call name arguments tokens results) =>
       con "TokenStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
         jarr (tokens.map larg), strs results]]
+  | .tokenStep (.callInstance f arguments tokens results) =>
+      con "TokenStep" [con "CallInstance" [target f, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
+        jarr (tokens.map larg), strs results]]
   | .tokenStep (.return_ values tokens) =>
       con "TokenStep" [con "Return" [jarr (values.map fun value => (Lean.toJson value).compress), strs tokens]]
   | .take k p => con "Take" [jstr k, place p]

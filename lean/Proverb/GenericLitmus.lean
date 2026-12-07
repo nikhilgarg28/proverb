@@ -1357,7 +1357,64 @@ private def tokenResultCases : List Test :=
     test .malformedDomain "typed resource signature validates each logical result type" false,
     test .untypedReturn "typed token return needs a typed signature" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ ([32,64].flatMap fun width => [
+inductive GenericTokenCallCase where
+  | create | forward | missingResource | incorrectProof | wrongArity | untypedCall | cycle
+  deriving BEq, Inhabited
+
+def genericTokenCallProgram (which : GenericTokenCallCase) : Program := Id.run do
+  let base := tokenPairProgram .pair
+  let carrier := Ty.param "R"
+  let parameters : List TypeParameter := [{name := "R"}]
+  let bounds : List TraitApplication := [{name := resourceDecl.name, receiver := carrier}]
+  let scope : Generics.Scope := {parameters, bounds}
+  let model := ProofKernel.Term.bound 1
+  let .ok (_,valid) := LogicalWitness.createRequirement base scope [model] carrier (.bound 0)
+    | panic! "missing Resource validity in the generic call fixture"
+  let .ok (_,_,location) := LogicalWitness.tokenDomains base scope [model,valid] carrier
+    | panic! "missing Resource location in the generic call fixture"
+  let contract : TokenContract := {
+    domains := [model,valid]
+    needs := []
+    results := [location]
+    gives := [{carrier, location := .bound 0, contribution := .bound 2}] }
+  let returnToken := Stmt.tokenStep (.return_ [.bound 0] ["token"])
+  let factory : GenericFnDecl := {parameters, bounds, definition := {
+    name := "make generic token"
+    resourceStep := true
+    tokenContract := some contract
+    body := some (blk [.tokenStep (.create carrier (.bound 1) (.bound 0) "location" "token"), returnToken]) }}
+  let useRelay := which == .forward || which == .cycle
+  let relay : GenericFnDecl := {factory with definition := {factory.definition with
+    name := "relay generic token"
+    body := some (blk [.tokenStep (.callInstance
+      (.function (if which == .cycle then "relay generic token" else factory.definition.name) [carrier] [])
+      [.bound 1,.bound 0] [] ["location","token"]), returnToken]) }}
+  let name := if useRelay then relay.definition.name else factory.definition.name
+  let target := CallTarget.function name
+    (if which == .wrongArity then [] else if which == .missingResource then [.unit] else [.bool]) []
+  let proof := if which == .incorrectProof then .constant "True.intro" [] else boolRefl tokenTrue
+  let call := if which == .untypedCall then Stmt.stepInstance target [] []
+    else .tokenStep (.callInstance target [tokenTrue,proof] [] ["location","token"])
+  let validate := if which == .untypedCall then [] else [Stmt.tokenStep (.validate "token" "valid")]
+  let main : FnDecl := {
+    name := "main"
+    ret := u32
+    body := some (blk ([call] ++ validate ++ [.ret (.nat 42) []])) }
+  return {base with fns := [main], genericFns := [factory] ++ if useRelay then [relay] else []}
+
+private def genericTokenCallCases : List Test :=
+  let test which name accept : Test := {
+    name, rule := "core.check.step", prog := genericTokenCallProgram which, accept,
+    run := if accept then some (.returned "42") else none }
+  [test .create "generic resource call instantiates a checked Resource witness" true,
+    test .forward "generic resource caller forwards its abstract checked Resource witness" true,
+    test .missingResource "generic token call requires evidence of its Resource bound" false,
+    test .incorrectProof "generic resource call checks its proof against the selected Resource" false,
+    test .wrongArity "generic token call supplies all ordinary type arguments" false,
+    test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
+    test .cycle "typed generic resource calls participate in the erased resource call graph" false]
+
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

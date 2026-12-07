@@ -68,6 +68,7 @@ private def stmtQueries : Stmt → List Query
     [enter,exit].flatMap fun t => let q := targetQuery t; q :: q.arguments.flatMap typeQueries
   | .step n _ _ => [⟨.function n,[]⟩]
   | .stepInstance target _ _ => [targetQuery target]
+  | .tokenStep (.callInstance target ..) => [targetQuery target]
   | _ => []
 private def armQueries : Arms → List Query
   | .nil => []

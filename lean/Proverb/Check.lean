@@ -1671,6 +1671,8 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
 /-- Runtime operations cannot be hidden in a body erased at its call. -/
 private def resourceCallees : Stmt → Option (List String)
   | .tokenStep (.call name ..) => some [name]
+  | .tokenStep (.callInstance (.function name _ []) ..) => some [name]
+  | .tokenStep (.callInstance ..) => none
   | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
   | .step name _ _ => some [name]
   | .stepInstance (.function name _ _) _ _ => some [name]
@@ -1678,10 +1680,10 @@ private def resourceCallees : Stmt → Option (List String)
   | _ => none
 
 private def checkResourceSteps (prog : Program) : Chk Unit := do
-  for f in prog.fns do
+  let fns := prog.fns ++ prog.genericFns.map (·.definition)
+  for f in fns do
     if let some signature := f.tokenContract then
-      unless (prog.fns.filter (·.name == f.name)).length == 1 &&
-          !(prog.genericFns.any (·.definition.name == f.name)) do
+      unless (fns.filter (·.name == f.name)).length == 1 do
         err "typed resource call needs a unique free function"
       unless f.resourceStep && f.body.isSome && f.trusted.isNone &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
@@ -1689,10 +1691,9 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
           signature.needs.all (·.mode != .mut) &&
           !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
         err s!"{f.name}: invalid typed token signature"
-  if (prog.genericFns ++ prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
+  if (prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)).any
       (·.definition.tokenContract.isSome) then
-    err "typed token signatures currently require free monomorphic resource steps"
-  let fns := prog.fns ++ prog.genericFns.map (·.definition)
+    err "typed token signatures currently require free resource steps"
   let steps := fns.filter (·.resourceStep)
   let edges ← steps.mapM fun f => do
     if !f.params.isEmpty || f.ret != .unit || f.retMode != .val || f.linkage != .internal ||
