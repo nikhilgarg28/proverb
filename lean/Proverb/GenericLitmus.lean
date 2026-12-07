@@ -842,6 +842,141 @@ def createInput (count : Nat) (value : ProofKernel.Term) (passProof : Bool) : Pr
   | .ok definition => {program with logicalDefinitions := [definition]}
   | .error message => panic! message
 
+private abbrev LT := ProofKernel.Term
+
+private def instantiateOne (argument : LT) (body : LT) : LT :=
+  let rec go (depth : Nat) : LT → LT
+    | .bound index =>
+      if index == depth then LogicalWitness.liftTerm depth argument
+      else .bound (if index > depth then index - 1 else index)
+    | .app f x => .app (go depth f) (go depth x)
+    | .lam d b => .lam (go depth d) (go (depth + 1) b)
+    | .pi d b => .pi (go depth d) (go (depth + 1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth + 1) b)
+    | t => t
+  go 0 body
+
+private def resourceUnit : LT := .constant "PUnit" [1]
+private def unitPiece : LT := .constant "PUnit.unit" [1]
+
+private def unitResourceWitness : Except String LT := do
+  let applications name levels (arguments : List LT) := arguments.foldl ProofKernel.Term.app (.constant name levels)
+  let equal value := applications "Eq" [1] [resourceUnit, unitPiece, value]
+  let reflexive := applications "Eq.refl" [1] [resourceUnit, unitPiece]
+  let unique value := applications "PUnit.rec" [0,1]
+    [.lam resourceUnit (equal (.bound 0)), reflexive, value]
+  let overUnit := ProofKernel.Term.lam resourceUnit
+  let fields := [overUnit (overUnit unitPiece), overUnit (equal (.bound 0)), unitPiece,
+    overUnit (overUnit reflexive), overUnit (overUnit (overUnit reflexive)),
+    overUnit (unique (.bound 0)), overUnit (overUnit (.lam (equal unitPiece) (unique (.bound 2)))),
+    reflexive]
+  let rec pack (type : LT) : List LT → Except String LT
+    | [] => pure (.constant "True.intro" [])
+    | value :: rest => do
+      let .app (.app (.constant "PSigma" levels) domain) (.lam binder body) := type
+        | throw "malformed Resource test witness"
+      let tail ← pack (instantiateOne value body) rest
+      return applications "PSigma.mk" levels [domain,.lam binder body,value,tail]
+  let .lam _ body := LogicalWitness.resourceInterface | throw "malformed Resource test family"
+  pack (instantiateOne resourceUnit body) fields
+
+inductive TokenStepCase where
+  | accept | missing | duplicateLocation | duplicateToken | unrelatedProof | wrongCarrier
+  | roundTrip | differentLocations | alias | consumed | wrongSplit
+  deriving BEq, Inhabited
+
+def tokenStepProgram (test : TokenStepCase) : Program := Id.run do
+  let .ok witness := unitResourceWitness | return resourceProgram []
+  let validity := [resourceUnit,unitPiece].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+  let create location token := Stmt.tokenStep (.create .unit unitPiece validity location token)
+  let first := create "location" "token"
+  let splitThenJoin := test == .roundTrip || test == .consumed || test == .wrongSplit
+  let proof := Stmt.tokenStep (.validate (if test == .missing then "location"
+    else if test == .roundTrip then "joined" else "token") "valid")
+  let second := .tokenStep (.create .unit unitPiece
+    (if test == .unrelatedProof then .constant "True.intro" [] else .bound 0)
+    (if test == .duplicateLocation then "location" else "new location")
+    (if test == .duplicateToken then "token" else "new token"))
+  let first := if test == .wrongCarrier then
+    .tokenStep (.create .unit (.constant "Bool.true" []) validity "location" "token") else first
+  let splitSteps := if test == .alias then [Stmt.tokenStep (.join "token" "token" "joined")]
+    else if splitThenJoin then [
+      .tokenStep (.split "token" (if test == .wrongSplit then .constant "Bool.true" [] else unitPiece)
+        unitPiece "first" "second"),
+      .tokenStep (.join "first" "second" "joined")]
+    else []
+  let finalSteps := if test == .differentLocations then [.tokenStep (.join "token" "new token" "joined")] else []
+  let body := blk ([first] ++ splitSteps ++ [proof,second] ++ finalSteps ++ [.ret (.nat 42) []])
+  return {
+    traits := [resourceDecl]
+    impls := [{
+      name := "Unit resource"
+      application := {name := resourceDecl.name, receiver := .unit}
+      logicalWitness := some witness }]
+    fns := [{name := "main", ret := u32, body := some body}] }
+
+private def resourceField (family witness : LT) (index : Nat) : Except String LT := do
+  let .app (.app (.constant "PSigma" levels) domain) (.lam binder body) := family
+    | throw "malformed Resource test family"
+  let projection name := [domain,.lam binder body,witness].foldl ProofKernel.Term.app (.constant name levels)
+  match index with
+  | 0 => pure (projection "PSigma.fst")
+  | i + 1 =>
+    -- Reuse the field binder in the tail's type. Substituting a nested
+    -- projection into every occurrence would duplicate its telescope.
+    let next ← resourceField (LogicalWitness.liftTerm 1 body) (.bound 0) i
+    return .letE domain (projection "PSigma.fst")
+      (.letE body (LogicalWitness.liftTerm 1 (projection "PSigma.snd")) next)
+termination_by index
+
+private def genericTokenSteps : Program := Id.run do
+  let p := tokenStepProgram .accept
+  let .lam _ body := LogicalWitness.resourceInterface | panic! "malformed Resource test interface"
+  let family := LogicalWitness.liftTerm 1 body
+  let .ok empty := resourceField family (.bound 0) 2 | panic! "missing Resource empty test field"
+  let .ok validEmpty := resourceField family (.bound 0) 7 | panic! "missing Resource valid_empty test field"
+  let carrier := Ty.param "R"
+  let body := blk [
+    .tokenStep (.create carrier empty validEmpty "location" "token"),
+    .tokenStep (.validate "token" "valid"),
+    .tokenStep (.create carrier (LogicalWitness.liftTerm 1 empty) (.bound 0) "another location" "another token"),
+    .ret (.nat 42) []]
+  let worker : GenericFnDecl := {
+    parameters := [{name := "R"}]
+    bounds := [{name := resourceDecl.name, receiver := carrier}]
+    definition := {name := "worker", ret := u32, body := some body} }
+  let main : FnDecl := {name := "main", ret := u32, body := some (blk [
+    letv "result" u32 (.instance (.function "worker" [.unit] []) [] [] []),
+    .ret (cp "result") []])}
+  return {p with fns := [main], genericFns := [worker]}
+
+private def tokenStepCases : List Test := [
+  { name := "token creation can use the typed result of validation", rule := "perm.rules",
+    accept := true, prog := tokenStepProgram .accept, run := some (.returned "42") },
+  { name := "validation needs a token and rejects a location binding", rule := "perm.rules",
+    accept := false, prog := tokenStepProgram .missing },
+  { name := "create cannot rebind a live location", rule := "core.check.step",
+    accept := false, prog := tokenStepProgram .duplicateLocation },
+  { name := "create cannot rebind an owned token", rule := "core.check.step",
+    accept := false, prog := tokenStepProgram .duplicateToken },
+  { name := "primitive create rejects an unrelated proof", rule := "perm.rules",
+    accept := false, prog := tokenStepProgram .unrelatedProof },
+  { name := "primitive create rejects a value of a different carrier", rule := "perm.rules",
+    accept := false, prog := tokenStepProgram .wrongCarrier },
+  { name := "split join and validate preserve one owned location", rule := "perm.rules",
+    accept := true, prog := tokenStepProgram .roundTrip, run := some (.returned "42") },
+  { name := "join rejects two separately created locations", rule := "perm.rules",
+    accept := false, prog := tokenStepProgram .differentLocations },
+  { name := "join rejects consuming one token twice", rule := "perm.rules",
+    accept := false, prog := tokenStepProgram .alias },
+  { name := "validate rejects a token consumed by split", rule := "perm.rules",
+    accept := false, prog := tokenStepProgram .consumed },
+  { name := "split rejects a piece of the wrong carrier", rule := "perm.rules",
+    accept := false, prog := tokenStepProgram .wrongSplit },
+  { name := "token steps in a generic body use its selected Resource bound", rule := "perm.rules",
+    accept := true, prog := genericTokenSteps, run := some (.returned "42") }
+]
+
 private def resourceInterfaceCases : List Test :=
   [
     { name := "a resource interface advertises its complete checked law layout", rule := "perm.resource",
@@ -862,7 +997,7 @@ private def resourceInterfaceCases : List Test :=
       accept := false, prog := createInput 2 (.bound 2) false }
   ]
 
-def tests : List Test := resourceInterfaceCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

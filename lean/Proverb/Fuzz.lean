@@ -309,6 +309,11 @@ def genWidePrimitive (seed : Nat) : Program :=
   prog (if bad == 1 then .bool else ty) [letv "r" (if bad == 1 then .bool else ty) (.prim name x y), .ret (cp "r") []]
 
 def genProgram (seed : Nat) : Program :=
+  if seed % 163 == 0 then
+    let test := pick [GenericLitmus.TokenStepCase.accept, .missing, .duplicateLocation, .duplicateToken,
+      .unrelatedProof, .wrongCarrier, .roundTrip, .differentLocations, .alias, .consumed, .wrongSplit] (seed / 163)
+    GenericLitmus.tokenStepProgram test
+  else
   if seed % 127 == 0 then
     let g : Gen := { seed := seed * 7919 + 17 }
     let (count,g) := g.rand 6

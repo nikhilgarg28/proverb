@@ -392,7 +392,7 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
   | 0, _, _ => .error .fuel
   | n + 1, s, st =>
     match s with
-    | .skip | .step _ _ _ | .stepInstance .. | .take _ _ | .put _ _ | .unpack _ | .destruct _ | .pack _ | .let_ _ _ =>
+    | .skip | .step _ _ _ | .stepInstance .. | .tokenStep _ | .take _ _ | .put _ _ | .unpack _ | .destruct _ | .pack _ | .let_ _ _ =>
         pure (.next, st)
     | .seq a b => do
         match ← exec prog n a st with
