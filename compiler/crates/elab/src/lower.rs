@@ -110,6 +110,15 @@ pub(crate) struct ResourceSite {
     pub source: u32,
     // IDs are private to the lowered body and omit the root scope.
     pub scopes: Vec<u32>,
+    #[serde(default)]
+    pub snapshots: Vec<ResourceSnapshot>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ResourceSnapshot {
+    pub source: u32,
+    pub local: String,
+    pub ty: CTy,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -4104,6 +4113,8 @@ impl<'a> Lw<'a> {
                 "a typed token call in a trait default or a runtime function with logical parameters",
             ));
         }
+        let mut snapshots = Vec::new();
+        self.resource_snapshots(call, &mut snapshots)?;
         let sites = self.resource_sites.as_mut().expect("resource caller");
         let name = format!("$token call {}", sites.len());
         assert!(self.taken.insert(name.clone()));
@@ -4111,9 +4122,49 @@ impl<'a> Lw<'a> {
             marker: name.clone(),
             source: statement.index(),
             scopes: self.proof_scopes[1..].to_vec(),
+            snapshots,
         });
         self.emit(Stmt::Var(name, CTy::Unit));
         Ok(true)
+    }
+
+    fn resource_snapshots(
+        &mut self,
+        node: Node<'a>,
+        snapshots: &mut Vec<ResourceSnapshot>,
+    ) -> R<()> {
+        if node.kind() == K::SnapExpr {
+            let mut operand = node.children().find(|child| !child.is_token());
+            while let Some(inner) = operand.filter(|inner| inner.kind() == K::ParenExpr) {
+                operand = first_expr(inner);
+            }
+            if let Some(operand) = operand.filter(|operand| operand.kind() == K::PathExpr)
+                && let Some(decl) = self.local_of(operand)
+                && self.names.contains_key(&decl)
+                && let Some(ty) = self
+                    .body
+                    .locals
+                    .get(&decl)
+                    .and_then(|local| self.tys.core_ty(local.ty))
+                && matches!(
+                    ty,
+                    CTy::Bool | CTy::Unit | CTy::Int(_) | CTy::SInt(_) | CTy::TargetInt(..)
+                )
+                && let Place::Loc(local) = self.place(operand)?
+            {
+                self.check_use(&Place::Loc(local.clone()), Use::Read, operand.span())?;
+                snapshots.push(ResourceSnapshot {
+                    source: node.index(),
+                    local,
+                    ty,
+                });
+            }
+        } else {
+            for child in node.children().filter(|child| !child.is_token()) {
+                self.resource_snapshots(child, snapshots)?;
+            }
+        }
+        Ok(())
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<bool> {

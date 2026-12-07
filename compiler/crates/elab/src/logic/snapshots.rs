@@ -253,6 +253,15 @@ impl Context<'_> {
             .ok_or_else(|| unsupported(place, "a snapshot of this place type"))
     }
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
+        if let Some((_, position)) = self
+            .resource_snapshots
+            .iter()
+            .find(|(node, _)| *node == at.index())
+        {
+            return Ok(Term::Bound {
+                index: (self.parameters.len() - 1 - position) as u32,
+            });
+        }
         let place = one(at)?;
         let receiver = match self.snapshot_source(place)? {
             SnapshotSource::LogicalValue => return self.expr(place),

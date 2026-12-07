@@ -551,6 +551,7 @@ struct Context<'a> {
     /// Snapshot projections use the declaration's snapshot field types.
     snapshot_values: BTreeMap<u32, Receiver>,
     snapshot_bindings: std::collections::BTreeSet<u32>,
+    resource_snapshots: Vec<(u32, usize)>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -604,6 +605,7 @@ impl<'a> Context<'a> {
             model_values: BTreeMap::new(),
             snapshot_values: BTreeMap::new(),
             snapshot_bindings: std::collections::BTreeSet::new(),
+            resource_snapshots: vec![],
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,

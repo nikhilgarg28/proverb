@@ -450,7 +450,7 @@ pub fn snapshot_type(program: Option<&Program>, ty: &Ty) -> Result<Term> {
     derive::<true>(program, &Models::new(), ty, &[], &[])
 }
 
-fn scalar_snapshot(ty: &Ty) -> Result<Term> {
+pub fn scalar_snapshot(ty: &Ty) -> Result<Term> {
     let (width, signed) = match ty {
         Ty::Bool => return Ok(c("Bool", &[])),
         Ty::Unit => return Ok(c("PUnit", &[1])),

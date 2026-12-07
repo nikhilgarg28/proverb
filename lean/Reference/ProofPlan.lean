@@ -197,6 +197,9 @@ private partial def statement (j : Json) : Except String Stmt := do
     return .stepInstance (← target a[0]!) (← list larg a[1]!) (← list Json.getStr? a[2]!)
   | ("TokenStep", v) =>
     match ← tag v with
+    | ("Snapshot", payload) =>
+      let a ← args payload 2
+      return .tokenStep (.snapshot (← a[0]!.getStr?) (← ty a[1]!))
     | ("Create", payload) =>
       let a ← args payload 5
       return .tokenStep (.create (← ty a[0]!) (← fromJson? a[1]!) (← fromJson? a[2]!)

@@ -151,6 +151,7 @@ partial def stmt : Stmt → String
   | .assign p r => con "Assign" [place p, rval r]
   | .step g largs binds => con "Step" [jstr g, jarr (largs.map larg), strs binds]
   | .stepInstance f largs binds => con "StepInstance" [target f, jarr (largs.map larg), strs binds]
+  | .tokenStep (.snapshot name t) => con "TokenStep" [con "Snapshot" [jstr name, ty t]]
   | .tokenStep (.create carrier value validity location token) =>
       con "TokenStep" [con "Create" [ty carrier, (Lean.toJson value).compress,
         (Lean.toJson validity).compress, jstr location, jstr token]]

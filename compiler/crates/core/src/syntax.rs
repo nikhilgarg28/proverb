@@ -244,6 +244,8 @@ pub struct Arm {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TokenStep {
+    /// Read a scalar local at this point and bind its logical snapshot.
+    Snapshot(String, Ty),
     /// Carrier, contribution, validity proof, and fresh result names.
     Create(
         Ty,

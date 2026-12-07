@@ -128,6 +128,11 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     (s : State) (operation : TokenStep) : Except String State := do
   let some env := env | throw "token steps require the proof kernel environment"
   match operation with
+  | .snapshot _ ty =>
+    -- Each read binds the snapshot of the place at that execution point.
+    -- The ledger checks the continuation for an arbitrary snapshot of
+    -- this type. The ownership checker verifies the read separately.
+    return {s with domains := s.domains ++ [← RuntimeModel.scalarSnapshot ty]}
   | .create carrier value validity location token =>
     let s ← declare s [location,token]
     let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value

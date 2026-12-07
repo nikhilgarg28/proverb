@@ -64,7 +64,7 @@ private def boundedSnapshot (width : Nat) (signed : Bool) : Except String Term :
   let (domain,range) := integerSnapshot width signed
   return [domain,range].foldl ProofKernel.Term.app (.constant "PSigma" [1,0])
 
-private def scalarSnapshot : Ty → Except String Term
+def scalarSnapshot : Ty → Except String Term
   | .bool => pure (c "Bool")
   | .unit => pure unit
   | .int width => boundedSnapshot width false

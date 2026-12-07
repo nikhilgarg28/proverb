@@ -33,10 +33,15 @@ available at the call. Implicit proof search uses facts from the current
 source scope, and continuing paths must agree on live tokens.
 The same function can capture runtime snapshots and prove ordinary typed
 obligations. A token action leaves the runtime model unchanged and the
-resource ledger still checks it at that point in control flow. Passing a
-runtime snapshot to a resource action, using a resource-produced proof
-in a runtime certificate, trait defaults, and token ports on runtime
-signatures remain outside this fragment.
+resource ledger still checks it at that point in control flow. A call to
+a resource action can read `snap!(x)` for a scalar local. The ownership
+checker validates the read and its type. Within the resource check, each
+call observes the current version of the local and can reuse that
+observation inside the call. The action must be valid for every value of
+that snapshot type. Named snapshots captured earlier, proof facts from
+the runtime certificate, resource-produced proofs in runtime
+certificates, trait defaults, and token ports on runtime signatures
+remain outside this fragment.
 
 ## Input and output
 

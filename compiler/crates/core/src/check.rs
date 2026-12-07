@@ -2479,6 +2479,13 @@ impl<'a, 'p> Cx<'a, 'p> {
         let lists = self.lists;
         match stmt {
             IStmt::Skip => Ok(true),
+            IStmt::TokenSnapshot(name, ty) => {
+                let (_, actual) = self.eval_op(s, IOperand::Copy(IPlace::Loc(*name)))?;
+                if actual != *ty {
+                    return Err("token snapshot type does not match its place".into());
+                }
+                Ok(true)
+            }
             IStmt::SourceLocation(id, body) => self
                 .stmt(lists.stmt(*body), s)
                 .map_err(|e| format!("source site {id}: {e}")),

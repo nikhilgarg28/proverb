@@ -90,12 +90,40 @@ impl Body<'_, '_> {
             Stmt::Var(name, Ty::Unit) => {
                 if let Some(site) = self.sites.remove(name.as_str()) {
                     self.lexical_at(&site.scopes);
-                    *stmt = statement(
+                    let mut steps = Vec::new();
+                    let mut places = BTreeMap::new();
+                    for snapshot in &site.snapshots {
+                        let position = match places.entry(snapshot.local.as_str()) {
+                            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                            std::collections::btree_map::Entry::Vacant(entry) => {
+                                let position = self.cx.parameters.len();
+                                let domain =
+                                    proverb_core::runtime_model::scalar_snapshot(&snapshot.ty)
+                                        .map_err(|_| self.lost_position())?;
+                                self.cx.parameters.push((u32::MAX, domain));
+                                steps.push(Stmt::TokenStep(Box::new(TokenStep::Snapshot(
+                                    snapshot.local.clone(),
+                                    snapshot.ty.clone(),
+                                ))));
+                                *entry.insert(position)
+                            }
+                        };
+                        self.cx.resource_snapshots.push((snapshot.source, position));
+                    }
+                    let action = statement(
                         self.cx,
                         self.calls,
                         &mut self.tokens,
                         self.tree.node(site.source),
-                    )?;
+                    );
+                    self.cx.resource_snapshots.clear();
+                    let action = action?;
+                    *stmt = if steps.is_empty() {
+                        action
+                    } else {
+                        steps.push(action);
+                        Stmt::Block(steps)
+                    };
                 }
             }
             _ => {}
