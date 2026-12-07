@@ -294,6 +294,9 @@ kinds! {
         WitnessExpr,
         Args,
         ComputeProof,
+        // `|S: B, T| Body`, the argument of `Any` (gen.any.type)
+        ExistType,
+        ExistBinder,
     }
 }
 
@@ -309,6 +312,7 @@ impl Kind {
                 | Self::TupleType
                 | Self::FnType
                 | Self::ClosureType
+                | Self::ExistType
                 | Self::NeverType
                 | Self::ArrowType
                 | Self::QualifiedType

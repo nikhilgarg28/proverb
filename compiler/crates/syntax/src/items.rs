@@ -727,7 +727,7 @@ impl P<'_> {
     }
 
     /// `A + ?B + !C`
-    fn bounds(&mut self) {
+    pub(crate) fn bounds(&mut self) {
         let m = self.open();
         loop {
             let b = self.open();

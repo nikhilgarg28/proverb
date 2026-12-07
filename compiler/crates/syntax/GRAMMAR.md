@@ -91,11 +91,16 @@ type1       = path-type | `!`
             | `(` list(type) `)`
             | `extern`? `fn` `(` list(type) `)` (`->` type)?
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
+            | `|` list(name (`:` bounds)?) `|` type      -- binders and body of a trait value type
             | `<` type `as` type `>` (`::` name generic-args?)*
 path-type   = segment (`::` segment)* (`(` list(expr) `)`)?   -- with logical indices
 segment     = (name | `Self`) generic-args?
 generic-args = `<` list( type | literal | `-` number | block ) `>`
 ```
+
+A `|` starts the binders of a trait value type when it holds names with
+bounds and its closing `|` is followed by a type (`Any<|S: Show| Box<S>>`);
+otherwise it starts a closure type.
 
 ## Patterns
 

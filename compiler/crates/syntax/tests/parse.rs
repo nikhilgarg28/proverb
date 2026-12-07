@@ -469,3 +469,22 @@ fn proof_bang_takes_a_proposition_and_an_optional_witness() {
         check(&text, &parsed);
     }
 }
+
+/// gen.any.type: `|S: B| Body` inside `Any<..>` is a trait value type, and a
+/// closure type keeps its own reading.
+#[test]
+fn trait_value_types_parse_apart_from_closure_types() {
+    fn count(n: proverb_syntax::Node<'_>, kind: Kind) -> usize {
+        usize::from(n.kind() == kind) + n.children().map(|c| count(c, kind)).sum::<usize>()
+    }
+    let text = "type A = Any<|S: Show + ?Discard, T| Pair<S, T>>;\n\
+                type B = Any<|S: Show| Box<S>>;\n\
+                fn f(g: |u32| -> u32, h: |x: u32| -> bool) {}\n\
+                type C = Vec<|u32| -> u32>;\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let root = parsed.tree.root();
+    assert_eq!(count(root, Kind::ExistType), 2);
+    assert_eq!(count(root, Kind::ExistBinder), 3);
+    assert_eq!(count(root, Kind::ClosureType), 3);
+}

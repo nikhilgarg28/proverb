@@ -129,6 +129,24 @@ impl P<'_> {
                 }
                 FnType
             }
+            Pipe if self.at_exist_type() => {
+                // the binders and body of a trait value type: `|S: A + B| Body`
+                self.list_here(
+                    Pipe,
+                    "the binders of a trait value type",
+                    |p| p.at(Ident),
+                    |p| {
+                        let m = p.open();
+                        p.bump();
+                        if p.eat(Colon) {
+                            p.bounds();
+                        }
+                        p.close(m, ExistBinder);
+                    },
+                );
+                self.ty();
+                ExistType
+            }
             Pipe => {
                 // the type of a closure: `|x: A, B| -> C`
                 self.list_here(
@@ -169,6 +187,37 @@ impl P<'_> {
             }
         };
         self.close(m, kind)
+    }
+
+    /// Whether a `|` opens the binders of a trait value type rather than a
+    /// closure type: the matching `|` is followed by a type, not by `->`
+    /// or the end of the type, and every binder is a name with bounds.
+    fn at_exist_type(&self) -> bool {
+        let mut depth = 0usize;
+        let mut i = 1;
+        loop {
+            match self.nth(i) {
+                Lt | LParen | LBracket => depth += 1,
+                Gt | RParen | RBracket => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Pipe if depth == 0 => break,
+                Eof | LBrace | Semi => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        // a binder list starts with a name, then `:` or `,` or the closing `|`
+        if self.nth(1) != Ident || !matches!(self.nth(2), Colon | Comma | Pipe) {
+            return false;
+        }
+        matches!(
+            self.nth(i + 1),
+            Ident | SelfUpper | Amp | LBracket | LParen | Fn | Extern | At | Bang
+        )
     }
 
     fn path_type(&mut self) {
