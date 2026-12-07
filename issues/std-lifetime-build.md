@@ -1216,3 +1216,28 @@ reports one diagnostic for it.
 
 Shared local alias bindings, mutable record borrows and field assignment
 remain open.
+
+### 2026-12-07, named shared aliases of token records
+
+`let view = &record` binds an ordinary shared hold. Resource elaboration
+resolves the alias and any reborrows to the record's original checked
+slots. Reading a data field uses the held place. A token-field validation
+or shared call uses the same location, carrier and contribution as a
+direct borrow. The original record owns the slots throughout the hold.
+
+Source rejects moving the owner while the hold lasts and moving the
+record through the alias. The independent Core cases accept a call
+through a named hold and reject moving the owner during that hold.
+Disabling Lean's shared-hold write check admits the negative case. The
+passing fixture has the same executable operations as the data-only
+alias. The source fixture reborrows an alias, uses it in a shared call,
+then moves the owner once the block ends. It checks at both target widths
+and returns 42 on C, Cranelift and LLVM in development and release. The
+alias also works across a manifest dependency in Cranelift development.
+
+Eight matched controls range from −0.003% to +0.006% in instruction count
+against `7de5772c`. The alias fixture uses 1.53 billion elaboration
+instructions. The base reports two diagnostics for it.
+
+Local aliases of individual erased token fields, mutable record borrows
+and field assignment remain open.

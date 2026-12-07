@@ -849,8 +849,8 @@ fn call(
                 value
             };
             let binding = record::local_binding(cx, place)?;
-            let local = records.get(&binding).ok_or_else(|| cx.mismatch(value))?;
             if parameter.layout.mode == Mode::Shr {
+                let (binding, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
                 local.borrow(
                     binding,
                     call.index(),
@@ -860,7 +860,12 @@ fn call(
                     &mut tokens,
                 );
             } else {
-                local.extract(binding, value, cx.parameters.len(), &mut transfer)?;
+                records.owned(binding, value)?.extract(
+                    binding,
+                    value,
+                    cx.parameters.len(),
+                    &mut transfer,
+                );
                 logical.append(&mut transfer.logical);
                 tokens.extend(transfer.tokens.drain(..).map(LArg::Own));
             }

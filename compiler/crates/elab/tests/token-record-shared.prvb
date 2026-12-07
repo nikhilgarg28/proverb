@@ -26,7 +26,8 @@ fn inspect<R: ?Discard + Resource>(record: &Wrapped<R>) -> u32 {
 }
 
 fn inspect_twice<R: ?Discard + Resource>(left: &Wrapped<R>, right: &Wrapped<R>) -> u32 {
-    let first = inspect<R>(&left);
+    let left_ref = &left;
+    let first = inspect<R>(&left_ref);
     let second = inspect<R>(&right);
     if first == second { first } else { 0 }
 }
@@ -46,8 +47,13 @@ fn inspect_across_regions<R: ?Discard + Resource>(record: Wrapped<R>, repeat: bo
 
 fn main() -> u32 {
     let wrapped = make_wrapped<Piece>(42);
-    let directly = Token<Piece>::validate(&wrapped.owned);
-    let observed = inspect_twice<Piece>(&wrapped, &wrapped);
+    let observed = {
+        let view = &wrapped;
+        let other = &view;
+        let directly = Token<Piece>::validate(&other.owned);
+        let via_aliases = inspect_twice<Piece>(&view, &other);
+        if via_aliases == view.value { via_aliases } else { 0 }
+    };
     let extracted = inspect_across_regions<Piece>(wrapped, true);
     if observed == extracted { observed } else { 0 }
 }

@@ -1446,6 +1446,15 @@ fn shared_token_record_arguments_keep_their_owned_fields() {
         diagnostics.contains("P0202") && diagnostics.contains("cannot move a shared token record"),
         "{diagnostics}"
     );
+    let held = source.replace(
+        "        let other = &view;",
+        "        let other = &view;\n        let taken = unpack<Piece>(wrapped);",
+    );
+    let (_, diagnostics) = elaborate(&held);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("view"),
+        "{diagnostics}"
+    );
 }
 
 #[test]
