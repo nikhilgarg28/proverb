@@ -609,3 +609,7 @@ workload. Matched samples are in the performance log.
 
 Source invocation of primitive operations, binding a helper's pure
 logical call result, and runtime permission transfer remain open.
+
+With the source declaration installed, the existing `Token::create`
+litmus reaches member lookup. Its recorded progress message reflects
+that boundary. The required P0230 rejection remains unchanged.
