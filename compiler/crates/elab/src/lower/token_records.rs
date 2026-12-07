@@ -120,7 +120,7 @@ impl<'a> Lw<'a> {
                 .ok_or_else(|| ny(pattern.span(), "this binding", "this token record pattern"))?;
             if init.kind() == K::StructExpr {
                 self.build_token_record(init, item, binding)?;
-                RuntimeTokenSite::RecordConstruct(item, binding.index())
+                RuntimeTokenSite::RecordConstruct(binding.index())
             } else if let Some(source) = self.local_of(init) {
                 let source_name = self.name_of(source, init.span())?;
                 let core = self.runtime_token_ty(self.ty_of(init)?, init.span())?;

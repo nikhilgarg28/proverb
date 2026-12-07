@@ -648,7 +648,17 @@ fn run(
         let item = resolved.world.item(*id);
         let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
         let linkage = linkage(decl, item.vis, &item.name);
-        if let Some(span) = pending_bounds(resolved, adt.file, decl, false, &adt.generics) {
+        let resource_bounds = names.token_records.contains(id)
+            && !adt.bounds.is_empty()
+            && adt.bounds.iter().all(|bound| {
+                bound.arguments.is_empty()
+                    && matches!(sigs.interner.global_kind(bound.receiver), Kind::Param(_))
+                    && resolved
+                        .world
+                        .is_std_item(bound.interface, "perm", "Resource")
+            });
+        if let Some(span) = pending_bounds(resolved, adt.file, decl, resource_bounds, &adt.generics)
+        {
             diags.push((
                 adt.file,
                 codes::not_yet(
@@ -658,6 +668,22 @@ fn run(
                 ),
             ));
             continue;
+        }
+        let mut shape_bounds = Vec::new();
+        if resource_bounds {
+            let Some(bounds) = adt
+                .bounds
+                .iter()
+                .map(|bound| lw.application(bound))
+                .collect::<Option<Vec<_>>>()
+            else {
+                diags.push((
+                    adt.file,
+                    codes::not_yet(at, "this token record", "the record's resource bounds"),
+                ));
+                continue;
+            };
+            shape_bounds = bounds;
         }
         // a type is plain when it needs nothing done at the end of its
         // life: not linear, no `Drop`, and every part plain
@@ -763,7 +789,7 @@ fn run(
                             .push(proverb_core::syntax::GenericStructDecl {
                                 parameters: generic_parameters(&adt.generics),
                                 indices: logical_parameters(&adt.generics),
-                                bounds: vec![],
+                                bounds: shape_bounds,
                                 definition,
                             });
                     }

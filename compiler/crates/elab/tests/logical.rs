@@ -1381,6 +1381,27 @@ fn generic_payload_token_records_move_and_check_their_fields() {
 }
 
 #[test]
+fn generic_resource_token_records_keep_the_selected_witness_and_location() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-record-generic-carrier.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_location = source.replace(
+        "    let wrapped = Wrapped { location, owned, value };",
+        "    let (other, unused) = Token<R>::create(R::empty(), R::valid_empty());\n    let wrapped = Wrapped { location: other, owned, value };",
+    );
+    let (_, diagnostics) = elaborate(&wrong_location);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("location of `owned`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

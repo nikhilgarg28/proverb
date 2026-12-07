@@ -1255,13 +1255,11 @@ impl Traits {
                 f.trait_owner.into_iter().collect()
             }
             Receiver::Local(decl) => {
-                let Some(f) = cx.scope() else {
+                let (generics, bounds) = cx.generic_signature();
+                let Some(index) = generics.iter().position(|g| g.decl == *decl) else {
                     return vec![];
                 };
-                let Some(index) = f.generics.iter().position(|g| g.decl == *decl) else {
-                    return vec![];
-                };
-                f.bounds.iter().filter(|b|self.interfaces.contains_key(&b.interface)&&b.arguments.is_empty()&&matches!(cx.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(p) if p as usize==index)).map(|b|b.interface).collect()
+                bounds.iter().filter(|b|self.interfaces.contains_key(&b.interface)&&b.arguments.is_empty()&&matches!(cx.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(p) if p as usize==index)).map(|b|b.interface).collect()
             }
             _ => cx
                 .checked

@@ -525,6 +525,7 @@ pub(super) fn proof_assignment_value<'a>(
 struct Context<'a> {
     traits: &'a Traits,
     current: Option<FnId>,
+    record: Option<proverb_resolve::ItemId>,
     recursive_proposition: Option<(proverb_resolve::ItemId, usize)>,
     self_impl: Option<usize>,
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
@@ -591,6 +592,7 @@ impl<'a> Context<'a> {
             names,
             traits,
             current: None,
+            record: None,
             recursive_proposition: None,
             self_impl: None,
             file,
@@ -617,6 +619,21 @@ impl<'a> Context<'a> {
     }
     fn scope(&self) -> Option<&proverb_types::FnSig> {
         self.current.map(|id| &self.checked.sigs.fns[id.0 as usize])
+    }
+    fn generic_signature(
+        &self,
+    ) -> (
+        &[proverb_types::Generic],
+        &[proverb_types::items::TraitApplication],
+    ) {
+        if let Some(item) = self.record {
+            let record = &self.checked.sigs.adts[&item];
+            (&record.generics, &record.bounds)
+        } else if let Some(function) = self.scope() {
+            (&function.generics, &function.bounds)
+        } else {
+            (&[], &[])
+        }
     }
     fn function_id(&self) -> FnId {
         self.current
@@ -1122,10 +1139,10 @@ impl<'a> Context<'a> {
                         .model(&receiver)
                         .ok_or_else(|| unsupported(n, "this logical data type"));
                 }
+                let (generics, bounds) = self.generic_signature();
                 if let Some(Def::Local(local)) = definition
-                    && let Some(scope) = self.scope()
-                    && let Some(index) = scope.generics.iter().position(|p| p.decl == local.decl)
-                    && scope.bounds.iter().any(|bound| {
+                    && let Some(index) = generics.iter().position(|p| p.decl == local.decl)
+                    && bounds.iter().any(|bound| {
                         self.checked.sigs.interner.global_kind(bound.receiver)
                             == proverb_types::Kind::Param(index as u32)
                             && self

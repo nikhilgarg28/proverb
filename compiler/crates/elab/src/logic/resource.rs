@@ -405,8 +405,8 @@ fn mode(mode: proverb_types::Mode) -> Mode {
 fn carrier(cx: &Context<'_>, receiver: &Receiver) -> Option<Ty> {
     match receiver {
         Receiver::Local(decl) => Some(Ty::Param(
-            cx.scope()?
-                .generics
+            cx.generic_signature()
+                .0
                 .iter()
                 .find(|p| p.decl == *decl && p.kind == GenericKind::Type)?
                 .name
@@ -1105,13 +1105,13 @@ fn header(
     let mut record_parameters = Vec::new();
     if runtime.is_some() && !cx.names.token_records.is_empty() {
         for (position, p) in f.params.iter().enumerate() {
-            let Some(item) = record_item(cx.checked, cx.names, p.ty) else {
+            if record_item(cx.checked, cx.names, p.ty).is_none() {
                 continue;
-            };
+            }
             if mode(p.mode) != Mode::Val {
                 return Err(unsupported(decl, "a borrowed token record parameter"));
             }
-            let layout = schemas.signature(cx, decl, item)?;
+            let layout = schemas.signature(cx, decl, p.ty)?;
             record_parameters.push(record::Parameter {
                 position,
                 binding: p.decl,
@@ -1204,7 +1204,7 @@ fn header(
             }
         }
         if let Some((_, ty)) = runtime.and_then(|shape| shape.data)
-            && let Some(record_item) = record_item(cx.checked, cx.names, ty)
+            && record_item(cx.checked, cx.names, ty).is_some()
         {
             if outputs.as_slice() != [Output::Runtime] {
                 return Err(unsupported(
@@ -1212,7 +1212,7 @@ fn header(
                     "a token record returned alongside other values",
                 ));
             }
-            let layout = schemas.signature(cx, result, record_item)?;
+            let layout = schemas.signature(cx, result, ty)?;
             results.extend(
                 cx.parameters[depth..]
                     .iter()
