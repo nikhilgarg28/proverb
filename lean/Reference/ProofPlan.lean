@@ -217,6 +217,9 @@ private partial def statement (j : Json) : Except String Stmt := do
     | ("ValidateTwo", payload) =>
       let a ← args payload 4
       return .tokenStep (.validateTwo (← a[0]!.getStr?) (← a[1]!.getStr?) (← fromJson? a[2]!) (← a[3]!.getStr?))
+    | ("Call", payload) =>
+      let a ← args payload 4
+      return .tokenStep (.call (← a[0]!.getStr?) (← list fromJson? a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!))
     | (name, _) => throw s!"unsupported token step {name}"
   | ("Hold",v) => let a ← args v 3; return .hold (← a[0]!.getStr?) (← mode a[1]!) (← place a[2]!)
   | ("HoldCall",v) =>
@@ -275,14 +278,32 @@ private def intrinsic (j : Json) : Except String Intrinsic := do
   | "FreezeMutableRef" => return .freezeMutableRef
   | name => throw s!"unsupported: intrinsic {name}"
 
+private def tokenType (j : Json) : Except String TokenType := do
+  fields j ["carrier","location","contribution"]
+  return {
+    carrier := ← ty (field j "carrier")
+    location := ← fromJson? (field j "location")
+    contribution := ← fromJson? (field j "contribution") }
+
+private def tokenContract (j : Json) : Except String TokenContract := do
+  fields j ["domains","needs","gives"]
+  let needs : List TokenParam ← items (fun param => do
+    fields param ["name","mode","ty"]
+    return {
+      name := ← (field param "name").getStr?
+      mode := ← mode (field param "mode")
+      ty := ← tokenType (field param "ty") }) j "needs"
+  return {domains := ← items fromJson? j "domains", needs, gives := ← items tokenType j "gives"}
+
 private def function (j : Json) : Except String FnDecl := do
-  fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode","trusted","intrinsic","resource_step"]
+  fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode","trusted","intrinsic","resource_step","token_contract"]
   return {
     name := ← (← j.getObjVal? "name").getStr?
     linkage := ← linkage (field j "linkage" (Json.str "Internal"))
     trusted := ← optional Json.getStr? (field j "trusted")
     intrinsic := ← optional intrinsic (field j "intrinsic")
     resourceStep := ← (field j "resource_step" (.bool false)).getBool?
+    tokenContract := ← optional tokenContract (field j "token_contract")
     params := ← items parameter j "params"
     lparams := ← items Json.getStr? j "lparams"
     needs := ← items parameter j "needs"

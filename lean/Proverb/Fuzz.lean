@@ -309,6 +309,12 @@ def genWidePrimitive (seed : Nat) : Program :=
   prog (if bad == 1 then .bool else ty) [letv "r" (if bad == 1 then .bool else ty) (.prim name x y), .ret (cp "r") []]
 
 def genProgram (seed : Nat) : Program :=
+  if seed % 197 == 0 then
+    let test := pick [GenericLitmus.TokenCallCase.forward,.borrow,.borrowedAlias,.wrongLocation,
+      .wrongContribution,.wrongArgument,.useAfterMove,.duplicateInput,.duplicateReturn,.borrowedReturn,
+      .borrowedSplit,.bypass,.cycle,.bodyless,.address,.wrongReturn,.dependent,.wrongProof,.sharedThenOwned] (seed / 197)
+    GenericLitmus.tokenCallProgram test
+  else
   if seed % 191 == 0 then
     let tests := GenericLitmus.tokenFlowCases
     (tests[seed / 191 % tests.length]?.map Test.prog).getD (genPrimitive seed)

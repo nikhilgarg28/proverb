@@ -1,18 +1,17 @@
 import Proverb.LogicalWitness
 
 /-! Typed primitive token steps. For this fragment the bindings stay local to
-the Core body, so ordinary code cannot manufacture, mutate, or transfer
-them. The resource ledger justifies issuing a fresh location
+the typed resource context. Passing a token moves or borrows the existing
+contribution under the checked signature. The resource ledger justifies issuing a fresh location
 and validating a held contribution. Neither step has a runtime action. -/
 namespace Proverb.TokenSteps
 
 private structure Owned where
-  location : Nat
-  value : ProofKernel.Term
+  ty : TokenType
   depth : Nat
+  borrowed : Bool := false
 
 private structure State where
-  locations : Array Ty := #[]
   tokens : List (String × Owned) := []
   names : List String := []
   domains : List ProofKernel.Term := []
@@ -22,11 +21,12 @@ private def declare (s : State) (names : List String) : Except String State := d
   unless names.eraseDups.length == names.length do throw "token step result name is already bound"
   return {s with names}
 
-private def valueIn (s : State) (owned : Owned) : ProofKernel.Term :=
-  LogicalWitness.liftTerm (s.domains.length - owned.depth) owned.value
+private def typeIn (s : State) (owned : Owned) : TokenType :=
+  let lift := LogicalWitness.liftTerm (s.domains.length - owned.depth)
+  {owned.ty with location := lift owned.ty.location, contribution := lift owned.ty.contribution}
 
-private def bindToken (s : State) (token : String) (location : Nat) (value : ProofKernel.Term) : State :=
-  {s with tokens := (token, {location,value,depth := s.domains.length}) :: s.tokens}
+private def bindToken (s : State) (token : String) (ty : TokenType) (borrowed := false) : State :=
+  {s with tokens := (token, {ty, depth := s.domains.length, borrowed}) :: s.tokens}
 
 private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKernel.Term)
     (term goal : ProofKernel.Term) : Except String Unit :=
@@ -34,6 +34,66 @@ private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKe
     definitions := p.logicalDefinitions
     term := domains.foldr .lam term
     type := domains.foldr .pi goal }
+
+private def equality (env : Lean.Environment) (p : Program)
+    (domains : List ProofKernel.Term) (ty a b : ProofKernel.Term) : Except String Unit :=
+  let eq := [ty,a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+  prove env p domains refl eq
+
+private def checkType (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (ty : TokenType) : Except String Unit := do
+  let (domains,model,loc) ← LogicalWitness.tokenDomains p scope s.domains ty.carrier
+  prove env p domains ty.location loc
+  prove env p domains ty.contribution model
+
+private def sameLocation (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (a b : TokenType) : Except String Unit := do
+  unless a.carrier == b.carrier do throw "primitive token carriers differ"
+  unless a.location == b.location do
+    let (domains,_,loc) ← LogicalWitness.tokenDomains p scope s.domains a.carrier
+    equality env p domains loc a.location b.location
+
+private def matchType (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (actual expected : TokenType) : Except String Unit := do
+  sameLocation env p scope s actual expected
+  unless actual.contribution == expected.contribution do
+    let (domains,model,_) ← LogicalWitness.tokenDomains p scope s.domains actual.carrier
+    equality env p domains model actual.contribution expected.contribution
+
+private def substitute (args : List ProofKernel.Term) (ty : TokenType) : Except String TokenType := do
+  return {ty with
+    location := ← RuntimeModel.substitute args ty.location
+    contribution := ← RuntimeModel.substitute args ty.contribution}
+
+private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (name : String) (args : List ProofKernel.Term) (tokens : List LArg)
+    (results : List String) : Except String State := do
+  let [callee] := p.fns.filter (·.name == name) | throw "typed resource call needs a unique free function"
+  let some contract := callee.tokenContract | throw "typed resource call needs a typed token signature"
+  unless args.length == contract.domains.length && tokens.length == contract.needs.length &&
+      results.length == contract.gives.length do throw "typed resource call has the wrong arity"
+  let witnessScope ← LogicalWitness.scope p scope.parameters scope.bounds
+  let domains := witnessScope.domains ++ s.domains
+  for ((argument,domain),i) in (args.zip contract.domains).zipIdx do
+    prove env p domains argument (← RuntimeModel.substitute (args.take i) domain)
+  let mut taken : List String := []
+  let mut shared : List String := []
+  for (argument,param) in tokens.zip contract.needs do
+    let (token,owned) ← match argument, param.mode with
+      | .own token, .val => pure (token,true)
+      | .shr token, .shr => pure (token,false)
+      | _, _ => throw "typed resource call uses the wrong permission mode"
+    let some binding := s.tokens.lookup token | throw "typed resource call needs a live token"
+    if taken.contains token || (owned && (binding.borrowed || shared.contains token)) then
+      throw "typed resource call cannot consume an aliased or borrowed token"
+    matchType env p scope s (typeIn s binding) (← substitute args param.ty)
+    if owned then taken := token :: taken else shared := token :: shared
+  let mut out ← declare s results
+  out := {out with tokens := out.tokens.filter fun (n,_) => !taken.contains n}
+  for (name,ty) in results.zip contract.gives do
+    out := bindToken out name (← substitute args ty)
+  return out
 
 private def step (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (operation : TokenStep) : Except String State := do
@@ -43,53 +103,68 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s ← declare s [location,token]
     let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value
     prove env p domains validity required
-    let result := bindToken {s with locations := s.locations.push carrier} token s.locations.size value
-    return {result with domains := s.domains ++ [locType]}
+    return bindToken {s with domains := s.domains ++ [locType]} token
+      {carrier, location := .bound 0, contribution := LogicalWitness.liftTerm 1 value}
   | .split token left right first second =>
     let some owned := s.tokens.lookup token | throw "Split needs a live resource token"
-    let some carrier := s.locations[owned.location]? | throw "invalid resource location"
-    let (domains,model,joined) ← LogicalWitness.joinedContribution p scope s.domains carrier left right
-    let current := valueIn s owned
-    let eq := [model,current,joined].foldl ProofKernel.Term.app (.constant "Eq" [1])
-    let refl := [model,current].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
-    prove env p domains refl eq
+    if owned.borrowed then throw "Split cannot consume a borrowed token"
+    let current := typeIn s owned
+    let (domains,model,joined) ← LogicalWitness.joinedContribution p scope s.domains current.carrier left right
+    equality env p domains model current.contribution joined
     let s ← declare s [first,second]
     let s := {s with tokens := s.tokens.filter (·.1 != token)}
-    return bindToken (bindToken s first owned.location left) second owned.location right
+    return bindToken (bindToken s first {current with contribution := left}) second {current with contribution := right}
   | .join first second token =>
     if first == second then throw "Join needs two owned resource tokens"
     let some a := s.tokens.lookup first | throw "Join needs two owned resource tokens"
     let some b := s.tokens.lookup second | throw "Join needs two owned resource tokens"
-    unless a.location == b.location do throw "Join needs tokens of the same location"
-    let some carrier := s.locations[a.location]? | throw "invalid resource location"
-    let (_,_,joined) ← LogicalWitness.joinedContribution p scope s.domains carrier (valueIn s a) (valueIn s b)
+    if a.borrowed || b.borrowed then throw "Join cannot consume a borrowed token"
+    let a := typeIn s a
+    let b := typeIn s b
+    (sameLocation env p scope s a b).mapError fun _ => "Join needs tokens of the same location"
+    let (_,_,joined) ← LogicalWitness.joinedContribution p scope s.domains a.carrier a.contribution b.contribution
     let s ← declare s [token]
     let s := {s with tokens := s.tokens.filter (fun (name,_) => name != first && name != second)}
-    return bindToken s token a.location joined
+    return bindToken s token {a with contribution := joined}
   | .validate token proof =>
     let some owned := s.tokens.lookup token | throw "Validate needs a live resource token"
-    let some carrier := s.locations[owned.location]? | throw "invalid resource location"
     let s ← declare s [proof]
-    let value := valueIn s owned
-    let (_,required) ← LogicalWitness.createRequirement p scope s.domains carrier value
+    let current := typeIn s owned
+    let (_,required) ← LogicalWitness.createRequirement p scope s.domains current.carrier current.contribution
     return {s with domains := s.domains ++ [required]}
   | .update token value frame result =>
     let some owned := s.tokens.lookup token | throw "Update needs a live resource token"
-    let some carrier := s.locations[owned.location]? | throw "invalid resource location"
-    let (domains, required) ← LogicalWitness.updateRequirement p scope s.domains carrier (valueIn s owned) value
+    if owned.borrowed then throw "Update cannot consume a borrowed token"
+    let current := typeIn s owned
+    let (domains, required) ← LogicalWitness.updateRequirement p scope s.domains current.carrier current.contribution value
     prove env p domains frame required
     let s ← declare s [result]
     let s := {s with tokens := s.tokens.filter (·.1 != token)}
-    return bindToken s result owned.location value
+    return bindToken s result {current with contribution := value}
   | .validateTwo first second distinct proof =>
     let some a := s.tokens.lookup first | throw "Validate-two needs two live resource tokens"
     let some b := s.tokens.lookup second | throw "Validate-two needs two live resource tokens"
-    unless a.location == b.location do throw "Validate-two needs tokens of the same location"
-    let some carrier := s.locations[a.location]? | throw "invalid resource location"
-    let (domains, required, conclusion) ← LogicalWitness.borrowedValidation p scope s.domains carrier (valueIn s a) (valueIn s b)
+    let a := typeIn s a
+    let b := typeIn s b
+    (sameLocation env p scope s a b).mapError fun _ => "Validate-two needs tokens of the same location"
+    let (domains, required, conclusion) ← LogicalWitness.borrowedValidation p scope s.domains a.carrier a.contribution b.contribution
     prove env p domains distinct required
     let s ← declare s [proof]
     return {s with domains := s.domains ++ [conclusion]}
+
+  | .call name args tokens results => call env p scope s name args tokens results
+
+private def returnTokens (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (contract : TokenContract) (s : State) (names : List String) : Except String Unit := do
+  let some env := env | throw "typed token returns require the proof kernel"
+  unless names.length == contract.gives.length && names.eraseDups.length == names.length do
+    throw "typed resource return needs distinct owned tokens for every result"
+  for (name,expected) in names.zip contract.gives do
+    let some binding := s.tokens.lookup name | throw "return needs a live token"
+    if binding.borrowed then throw "return cannot transfer a borrowed token"
+    let lift := LogicalWitness.liftTerm (s.domains.length - contract.domains.length)
+    matchType env p scope s (typeIn s binding)
+      {expected with location := lift expected.location, contribution := lift expected.contribution}
 
 /-- Leaving a control-flow region forgets its local proofs, locations and
 affine tokens. An inherited token is immutable while live, and declaring a
@@ -119,16 +194,16 @@ private structure Flow where
 
 mutual
   private def visit (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
-      (s : State) : Stmt → Except String Flow
+      (contract : Option TokenContract) (s : State) : Stmt → Except String Flow
     | .tokenStep operation => do
       return {next := some (← step env p scope s operation)}
     | .seq a b => do
-      let first ← visit env p scope s a
+      let first ← visit env p scope contract s a
       let some next := first.next | return first
-      let rest ← visit env p scope next b
+      let rest ← visit env p scope contract next b
       return {rest with transfers := first.transfers ++ rest.transfers}
     | .loop label body => do
-      let flow ← visit env p scope s body
+      let flow ← visit env p scope contract s body
       let (edges, outer) := flow.transfers.partition (·.label == label)
       let backedges := flow.next.toList ++ (edges.filter (·.back)).map (·.state)
       unless backedges.all (fun path => sameTokens s (surviving s path)) do
@@ -136,18 +211,21 @@ mutual
       let exits := (edges.filter fun edge => !edge.back).map (·.state)
       return {next := ← join s exits, transfers := outer}
     | .caseE _ arms | .casePlace _ _ arms => do
-      let (paths, transfers) ← visitArms env p scope s arms
+      let (paths, transfers) ← visitArms env p scope contract s arms
       return {next := ← join s paths, transfers}
     | .brk label => pure {transfers := [{label, back := false, state := s}]}
     | .cont label => pure {transfers := [{label, back := true, state := s}]}
-    | .ret .. | .returnPlace .. | .abort | .eliminateFalse => pure {}
+    | .ret _ names => do
+      if let some signature := contract then returnTokens env p scope signature s names
+      return {}
+    | .returnPlace .. | .abort | .eliminateFalse => pure {}
     | _ => pure {next := some s}
   private def visitArms (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
-      (s : State) : Arms → Except String (List State × List Transfer)
+      (contract : Option TokenContract) (s : State) : Arms → Except String (List State × List Transfer)
     | .nil => pure ([], [])
     | .cons _ _ body rest => do
-      let arm ← visit env p scope s body
-      let (paths, transfers) ← visitArms env p scope s rest
+      let arm ← visit env p scope contract s body
+      let (paths, transfers) ← visitArms env p scope contract s rest
       return (arm.next.toList ++ paths, arm.transfers ++ transfers)
 end
 
@@ -163,11 +241,26 @@ mutual
     | .cons _ _ body rest => containsStep body || armsContainStep rest
 end
 
-def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope) (body : Stmt) :
-    Except String Unit := do
-  unless containsStep body do return
-  unless env.isSome && p.traits.any (·.resource) do
-    throw "token steps require the checked Resource interface and body"
-  let _ ← visit env p scope {} body
+def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (contract : Option TokenContract) (body : Stmt) : Except String Unit := do
+  unless contract.isSome || containsStep body do return
+  let some checked := env | throw "token steps require the checked Resource interface and body"
+  unless p.traits.any (·.resource) do throw "token steps require the checked Resource interface and body"
+  let mut entry : State := {}
+  if let some signature := contract then
+    unless scope.parameters.isEmpty && scope.bounds.isEmpty do
+      throw "typed token signatures with generic witnesses are not represented yet"
+    for type in signature.domains do
+      prove checked p entry.domains (.lam type (.constant "True.intro" []))
+        (.pi type (.constant "True" []))
+      entry := {entry with domains := entry.domains ++ [type]}
+    for param in signature.needs do
+      checkType checked p scope entry param.ty
+      entry ← declare entry [param.name]
+      entry := bindToken entry param.name param.ty (param.mode == .shr)
+    for ty in signature.gives do
+      checkType checked p scope entry ty
+  let result ← visit env p scope contract entry body
+  if contract.isSome && result.next.isSome then throw "typed resource step reaches the end without a return"
 
 end Proverb.TokenSteps

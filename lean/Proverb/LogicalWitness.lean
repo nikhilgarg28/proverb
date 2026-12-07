@@ -190,14 +190,24 @@ def createRequirement (p : Program) (context : Generics.Scope)
   let validity ← resourceValidity
   return (domains, [carrierModel,witness,value].foldl ProofKernel.Term.app validity)
 
+private def locationType (p : Program) (model : ProofKernel.Term) : Except String ProofKernel.Term := do
+  let some resource := p.traits.find? (·.resource) | throw "missing Resource interface"
+  let some location := resource.resourceLocation | throw "a token needs a checked Loc family"
+  return .app (.constant location []) model
+
+def tokenDomains (p : Program) (context : Generics.Scope)
+    (locals : List ProofKernel.Term) (carrier : Ty) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, _) ← resourceScope p context locals carrier
+  return (domains, model, ← locationType p model)
+
 def createResult (p : Program) (context : Generics.Scope)
     (locals : List ProofKernel.Term) (carrier : Ty) (value : ProofKernel.Term) :
     Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
   let (domains, model, witness) ← resourceScope p context locals carrier
-  let some resource := p.traits.find? (·.resource) | throw "missing Resource interface"
-  let some location := resource.resourceLocation | throw "Create needs a checked Loc family"
   let required := [model,witness,value].foldl ProofKernel.Term.app (← resourceValidity)
-  return (domains, required, .app (.constant location []) model)
+  let loc ← (locationType p model).mapError fun _ => "Create needs a checked Loc family"
+  return (domains, required, loc)
 
 private def resourceJoin : Except String ProofKernel.Term := do
   let .lam carrierDomain witnessDomain := resourceInterface

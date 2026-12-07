@@ -710,6 +710,7 @@ inductive TokenStep where
   | validate (token proof : String)
   | update (token : String) (value frame : ProofKernel.Term) (result : String)
   | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
+  | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   deriving Repr, BEq, Inhabited
 
 mutual
@@ -815,6 +816,25 @@ structure Param where
   ty : Ty
   deriving Repr, Inhabited
 
+structure TokenType where
+  carrier : Ty
+  location : ProofKernel.Term
+  contribution : ProofKernel.Term
+  deriving Repr, Inhabited
+
+structure TokenParam where
+  name : String
+  mode : Mode
+  ty : TokenType
+  deriving Repr, Inhabited
+
+/-- Types of the logical arguments, then the token ports in that context. -/
+structure TokenContract where
+  domains : List ProofKernel.Term
+  needs : List TokenParam
+  gives : List TokenType
+  deriving Repr, Inhabited
+
 /-- Arguments for a checked implementation certificate. They are not part of
 its public predicate and cannot add caller obligations. -/
 structure ProofArguments where
@@ -859,6 +879,7 @@ structure FnDecl where
   trusted : Option String := none
   intrinsic : Option Intrinsic := none
   resourceStep : Bool := false
+  tokenContract : Option TokenContract := none
   linkage : Linkage := .internal
   params : List Param := []
   /-- logical parameters, found by matching the permission arguments -/

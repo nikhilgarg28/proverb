@@ -164,6 +164,9 @@ partial def stmt : Stmt → String
         (Lean.toJson frame).compress, jstr result]]
   | .tokenStep (.validateTwo first second distinct proof) =>
       con "TokenStep" [con "ValidateTwo" [jstr first, jstr second, (Lean.toJson distinct).compress, jstr proof]]
+  | .tokenStep (.call name arguments tokens results) =>
+      con "TokenStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
+        jarr (tokens.map larg), strs results]]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]
@@ -229,6 +232,13 @@ def fnDecl (f : FnDecl) : String := jobj ([
   (f.trusted.toList.map fun reason => ("trusted",jstr reason)) ++
   (f.intrinsic.toList.map fun binding => ("intrinsic",intrinsic binding)) ++
   (if f.resourceStep then [("resource_step","true")] else []) ++
+  (f.tokenContract.toList.map fun c =>
+    let port (t : TokenType) := jobj [("carrier",ty t.carrier),
+      ("location",(Lean.toJson t.location).compress),("contribution",(Lean.toJson t.contribution).compress)]
+    ("token_contract", jobj [
+      ("domains",jarr (c.domains.map fun d => (Lean.toJson d).compress)),
+      ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",port n.ty)])),
+      ("gives",jarr (c.gives.map port))])) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
