@@ -1165,16 +1165,41 @@ private def tokenProofCases : List Test := Id.run do
       run := if accept then some (.returned "42") else none}
   return [
     test "a resource validation can supply an ordinary proof premise" "perm.rules" true
-      (.tokenStep (.validateProof "token" "valid" premise)),
+      (.tokenStep (.validateProof "token" "valid" ⟨premise,[]⟩)),
     test "a resource validation cannot export a forged proof type" "perm.rules" false
-      (.tokenStep (.validateProof "token" "valid" (boolEqual tokenTrue tokenFalse)))
+      (.tokenStep (.validateProof "token" "valid" ⟨boolEqual tokenTrue tokenFalse,[]⟩))
       (boolEqual tokenTrue tokenFalse),
     test "an exported resource proof predicate cannot capture an open binder" "perm.rules" false
-      (.tokenStep (.validateProof "token" "valid" (.bound 0))),
+      (.tokenStep (.validateProof "token" "valid" ⟨.bound 0,[]⟩)),
     test "a runtime proof cannot assume an unexported resource premise" "core.check.return" false
       (.tokenStep (.validate "token" "valid")),
     test "an exported proof still needs a live resource token" "perm.rules" false
-      (.tokenStep (.validateProof "missing" "valid" premise))]
+      (.tokenStep (.validateProof "missing" "valid" ⟨premise,[]⟩))]
+
+private def tokenCapturedProofCases : List Test := Id.run do
+  let resource := tokenPairProgram .update
+  let store value := Stmt.assign (.loc "flag") (.use (.bool value))
+  let observe name := Stmt.tokenStep (.captureSnapshot "flag" .bool name)
+  let create := Stmt.tokenStep (.create .bool (.bound 0) (boolRefl (.bound 0)) "location" "token")
+  let predicate := ProofKernel.Term.lam tokenBool (boolEqual (.bound 0) (.bound 0))
+  let test (name rule : String) (accept : Bool) (setup : List Stmt)
+      (capture : String) (claimed : ProofKernel.Term) : Test :=
+    let validate := Stmt.tokenStep (.validateProof "token" "valid" ⟨predicate,[capture]⟩)
+    {name, rule, accept, prog := {resource with fns := [{
+      name := "main", ret := u32, body := some (blk (setup ++ [validate,.ret (.nat 42) []]))
+      typedPostcondition := some {
+        condition := .lam (.constant "Nat" []) claimed
+        proof := .lam claimed (.bound 0) }}]},
+      run := if accept then some (.returned "42") else none}
+  let setup := [.var "flag" .bool,store true,observe "before",create,.drop (.loc "flag"),
+    store false,observe "after"]
+  let old := boolEqual tokenTrue tokenTrue
+  let current := boolEqual tokenFalse tokenFalse
+  return [
+    test "a resource proof retains its captured value after assignment" "perm.rules" true setup "before" old,
+    test "a resource proof cannot replace its capture with a later read" "perm.rules" false setup "after" current,
+    test "a resource proof cannot refer to an unrecorded capture" "perm.rules" false setup "missing" old,
+    test "a resource proof cannot observe the new value through an old capture" "core.check.return" false setup "before" current]
 
 private def tokenPairProofCases : List Test := Id.run do
   let resource := tokenPairProgram .pair
@@ -1185,7 +1210,7 @@ private def tokenPairProofCases : List Test := Id.run do
     .tokenStep (.split "whole" tokenFalse tokenTrue "left" "right")]
   let test (name : String) (accept : Bool) (setup : List Stmt)
       (distinct claimed : ProofKernel.Term) : Test :=
-    let validate := Stmt.tokenStep (.validateTwoProof "left" "right" distinct "valid" claimed)
+    let validate := Stmt.tokenStep (.validateTwoProof "left" "right" distinct "valid" ⟨claimed,[]⟩)
     {name, rule := "perm.rules", accept, prog := {resource with fns := [{
       name := "main", ret := u32, body := some (blk (setup ++ [validate,.ret (.nat 42) []]))
       typedPostcondition := some {
@@ -1487,7 +1512,7 @@ private def genericTokenCallCases : List Test :=
     test .untypedCall "untyped generic resource call cannot bypass the typed token signature" false,
     test .cycle "typed generic resource calls participate in the erased resource call graph" false]
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ tokenCapturedProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ tokenResultCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

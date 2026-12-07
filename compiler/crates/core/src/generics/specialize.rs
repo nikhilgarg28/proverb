@@ -626,9 +626,12 @@ impl<'p> Builder<'p> {
             Stmt::StepInstance(target, needs, gives) => {
                 Stmt::Step(self.instance(target)?, needs.clone(), gives.clone())
             }
-            // Only the result premise participates in the recheck. Every
-            // ledger action was checked in the original generic body.
-            Stmt::TokenStep(step) if step.exported_proof().is_some() => {
+            // The premise and the observations it can refer to participate
+            // in the recheck. The original body has already checked the ledger.
+            Stmt::TokenStep(step)
+                if step.exported_proof().is_some()
+                    || matches!(step.as_ref(), TokenStep::CaptureSnapshot(..)) =>
+            {
                 self.resource_proofs = true;
                 s.clone()
             }
@@ -795,6 +798,7 @@ fn instantiate_resource_proofs(
             if let TokenStep::ValidateProof(_, _, predicate)
             | TokenStep::ValidateTwoProof(_, _, _, _, predicate) = step.as_mut()
             {
+                let predicate = predicate.predicate_mut();
                 let args = match args {
                     Some(args) => args,
                     None => args.insert(arguments()?),

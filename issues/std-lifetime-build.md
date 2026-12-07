@@ -758,3 +758,24 @@ The paired source regression's serialized witness reaches the JSON
 recursion limit in `xtask check-core`. The source pipeline checks the
 same Core in memory, and the Lean reference decodes and checks it
 independently. Native validation uses the source pipeline.
+
+### 2026-12-07, exporting validity that depends on a scalar observation
+
+A token validation result can refer to a scalar snapshot captured
+earlier in the function. Core identifies the read at its original
+program point. The ledger applies the exported predicate to that
+observation, and the runtime certificate applies it to the captured
+model of the same place. Integer captures include the range justified
+by the checked place type. Assignment after the read leaves the old
+proof usable and does not authorize a corresponding proof about the
+replacement value.
+
+Release specialization keeps the read and the premise through its
+certificate check, then erases both. This covers scalar observations
+of local places. Other resource-local values and certified loops still
+need to share evidence across the two contexts.
+
+The captured-integer example also reaches the existing JSON depth
+limit. Its worker certificate replays from the source proof cache.
+The deeper validity helper and whole frontend artifact are rebuilt on
+a warm check.

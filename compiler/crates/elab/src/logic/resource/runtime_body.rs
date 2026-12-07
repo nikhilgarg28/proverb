@@ -1,6 +1,8 @@
 //! Place erased resource steps in the lowered runtime control flow.
 
 use super::*;
+use crate::lower::ResourceSnapshot;
+use proverb_core::{TokenProof, typed_postcondition::join};
 use proverb_syntax::Tree;
 
 /// Source certificates describe the runtime effects. The final ledger pass
@@ -44,10 +46,15 @@ pub(super) fn lower(
         lexical: vec![],
         tokens: Bindings::new(),
         exports,
+        captures: BTreeMap::new(),
+        used_captures: BTreeSet::new(),
     };
     lowering.visit(body)?;
     if !lowering.sites.is_empty() {
         return Err(lowering.lost_position());
+    }
+    if !exports.is_empty() && sites.iter().any(|site| !site.snapshots.is_empty()) {
+        discard_unused_captures(body, &lowering.used_captures);
     }
     Ok(())
 }
@@ -60,6 +67,34 @@ struct Body<'a, 'source> {
     lexical: Vec<(u32, usize)>,
     tokens: Bindings,
     exports: &'a BTreeSet<u32>,
+    captures: BTreeMap<usize, String>,
+    used_captures: BTreeSet<String>,
+}
+
+fn discard_unused_captures(body: &mut Stmt, used: &BTreeSet<String>) {
+    match body {
+        Stmt::Block(code) => code
+            .iter_mut()
+            .for_each(|statement| discard_unused_captures(statement, used)),
+        Stmt::Ite(_, yes, no) => {
+            discard_unused_captures(yes, used);
+            discard_unused_captures(no, used);
+        }
+        Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+            for arm in arms {
+                discard_unused_captures(&mut arm.body, used);
+            }
+        }
+        Stmt::Loop(_, code) => discard_unused_captures(code, used),
+        Stmt::TokenStep(step) => {
+            if let TokenStep::CaptureSnapshot(place, ty, name) = step.as_ref()
+                && !used.contains(name)
+            {
+                **step = TokenStep::Snapshot(place.clone(), ty.clone());
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Body<'_, '_> {
@@ -68,6 +103,99 @@ impl Body<'_, '_> {
             self.cx.scope().expect("runtime source function").name_span,
             "token call lost its source position",
         ))
+    }
+
+    fn snapshot(&mut self, snapshot: &ResourceSnapshot, binding: u32) -> Result<Stmt> {
+        let domain = proverb_core::runtime_model::scalar_snapshot(&snapshot.ty)
+            .map_err(|_| self.lost_position())?;
+        let place = snapshot.local.clone();
+        let ty = snapshot.ty.clone();
+        let position = self.cx.parameters.len();
+        self.cx.parameters.push((binding, domain));
+        let operation = if self.exports.is_empty() {
+            TokenStep::Snapshot(place, ty)
+        } else {
+            let name = format!("$resource snapshot {}", snapshot.source);
+            self.captures.insert(position, name.clone());
+            TokenStep::CaptureSnapshot(place, ty, name)
+        };
+        Ok(Stmt::TokenStep(Box::new(operation)))
+    }
+
+    fn proof_predicate(&self, domain: &Term, site: &ResourceSite) -> Result<TokenProof> {
+        let depth = self.cx.parameters.len() - 1;
+        let witnesses = self.calls.witness_depth;
+        let close_witnesses = |body| {
+            self.cx.parameters[..witnesses]
+                .iter()
+                .rev()
+                .fold(body, |body, (_, ty)| lam(ty.clone(), body))
+        };
+        if let Ok(body) = join::lower(domain, depth - witnesses) {
+            return Ok(TokenProof::Closed(close_witnesses(body)));
+        }
+
+        let mut positions = BTreeSet::new();
+        let mut pending = vec![(domain, 0)];
+        while let Some((term, entered)) = pending.pop() {
+            match term {
+                Term::Bound { index } if *index >= entered => {
+                    let free = (*index - entered) as usize;
+                    if let Some(position) = depth.checked_sub(free + 1)
+                        && self.captures.contains_key(&position)
+                    {
+                        positions.insert(position);
+                    }
+                }
+                Term::App { r#fn, arg } => {
+                    pending.extend([(r#fn.as_ref(), entered), (arg.as_ref(), entered)])
+                }
+                Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                    pending.extend([(domain.as_ref(), entered), (body.as_ref(), entered + 1)])
+                }
+                Term::LetE {
+                    r#type,
+                    value,
+                    body,
+                } => pending.extend([
+                    (r#type.as_ref(), entered),
+                    (value.as_ref(), entered),
+                    (body.as_ref(), entered + 1),
+                ]),
+                _ => {}
+            }
+        }
+        let captures: Vec<_> = positions
+            .iter()
+            .map(|position| (position, &self.captures[position]))
+            .collect();
+        let mut images = vec![Term::Bound { index: 0 }; depth];
+        let count = witnesses + captures.len();
+        for (target, source) in (0..witnesses)
+            .chain(captures.iter().map(|(position, _)| **position))
+            .enumerate()
+        {
+            images[source] = Term::Bound {
+                index: (count - target) as u32,
+            };
+        }
+        // A removed slot maps to the extra binder. Removing that binder
+        // rejects propositions that still mention an unshared ledger local.
+        let body = join::substitute(&images, domain)
+            .and_then(|term| join::lower(&term, 1))
+            .map_err(|_| {
+                unsupported(
+                    self.tree.node(site.source),
+                    "a validation proof that depends on an unshared resource-local value",
+                )
+            })?;
+        let body = captures.iter().rev().fold(body, |body, (position, _)| {
+            lam(self.cx.parameters[**position].1.clone(), body)
+        });
+        Ok(TokenProof::Captured {
+            predicate: close_witnesses(body),
+            captures: captures.into_iter().map(|(_, name)| name.clone()).collect(),
+        })
     }
 
     fn visit(&mut self, stmt: &mut Stmt) -> Result<()> {
@@ -97,13 +225,7 @@ impl Body<'_, '_> {
                         let [snapshot] = site.snapshots.as_slice() else {
                             return Err(self.lost_position());
                         };
-                        let domain = proverb_core::runtime_model::scalar_snapshot(&snapshot.ty)
-                            .map_err(|_| self.lost_position())?;
-                        self.cx.parameters.push((binding, domain));
-                        *stmt = Stmt::TokenStep(Box::new(TokenStep::Snapshot(
-                            snapshot.local.clone(),
-                            snapshot.ty.clone(),
-                        )));
+                        *stmt = self.snapshot(snapshot, binding)?;
                         return Ok(());
                     }
                     let mut steps = Vec::new();
@@ -113,14 +235,7 @@ impl Body<'_, '_> {
                             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
                             std::collections::btree_map::Entry::Vacant(entry) => {
                                 let position = self.cx.parameters.len();
-                                let domain =
-                                    proverb_core::runtime_model::scalar_snapshot(&snapshot.ty)
-                                        .map_err(|_| self.lost_position())?;
-                                self.cx.parameters.push((u32::MAX, domain));
-                                steps.push(Stmt::TokenStep(Box::new(TokenStep::Snapshot(
-                                    snapshot.local.clone(),
-                                    snapshot.ty.clone(),
-                                ))));
+                                steps.push(self.snapshot(snapshot, u32::MAX)?);
                                 *entry.insert(position)
                             }
                         };
@@ -143,19 +258,10 @@ impl Body<'_, '_> {
                         && let Some((binding, domain)) = self.cx.parameters.last()
                         && self.exports.contains(binding)
                     {
-                        let depth = self.cx.parameters.len() - self.calls.witness_depth - 1;
-                        let node = self.tree.node(site.source);
-                        let domain = proverb_core::typed_postcondition::join::lower(domain, depth)
-                            .map_err(|_| {
-                                unsupported(
-                                    node,
-                                    "a validation proof that depends on a resource-local value",
-                                )
-                            })?;
-                        let predicate = self.cx.parameters[..self.calls.witness_depth]
-                            .iter()
-                            .rev()
-                            .fold(domain, |body, (_, ty)| lam(ty.clone(), body));
+                        let predicate = self.proof_predicate(domain, site)?;
+                        if let TokenProof::Captured { captures, .. } = &predicate {
+                            self.used_captures.extend(captures.iter().cloned());
+                        }
                         let (name, operation) = match step.as_ref() {
                             TokenStep::Validate(token, name) => (
                                 name.clone(),
@@ -198,6 +304,7 @@ impl Body<'_, '_> {
         self.visit(body)?;
         self.lexical = lexical;
         self.cx.parameters.truncate(depth);
+        self.captures.split_off(&depth);
         self.cx.visible_facts = facts;
         for (binding, previous) in self.tokens.branch.as_mut().unwrap().drain(changes..).rev() {
             if let Some(token) = previous {

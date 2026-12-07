@@ -897,6 +897,56 @@ fn a_combined_validation_result_is_an_ordinary_proof() {
 }
 
 #[test]
+fn resource_validation_proofs_keep_the_snapshot_at_the_read() {
+    use proverb_core::{Stmt, TokenProof, TokenStep};
+
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-captured-proof-runtime.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    let worker = &core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "worker")
+        .unwrap()
+        .definition;
+    let Some(Stmt::Block(body)) = &worker.body else {
+        panic!("missing worker body");
+    };
+    let captured = body
+        .iter()
+        .find_map(|statement| match statement {
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::CaptureSnapshot(place, _, capture) if place == "current" => {
+                    Some(capture)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the snapshot is tied to its source read");
+    assert!(body.iter().any(|statement| matches!(statement, Stmt::TokenStep(step)
+        if matches!(step.as_ref(), TokenStep::ValidateProof(_, _, TokenProof::Captured{ captures, .. })
+            if captures.as_slice() == [captured.clone()]))));
+
+    let stale = source.replace(
+        "contribution<R>(frozen))) by valid",
+        "contribution<R>(snap!(current)))) by valid",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`valid`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
     let free = include_str!("token-runtime.prvb");
     let (helpers, rest) = free

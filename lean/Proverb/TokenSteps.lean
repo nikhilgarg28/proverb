@@ -16,6 +16,7 @@ private structure State where
   tokens : List (String × Owned) := []
   names : List String := []
   domains : List ProofKernel.Term := []
+  captures : List (String × (Nat × ProofKernel.Term)) := []
 
 private def declare (s : State) (names : List String) : Except String State := do
   let names := names ++ s.names
@@ -44,20 +45,25 @@ private def equality (env : Lean.Environment) (p : Program)
 
 private def checkExport (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (domains : List ProofKernel.Term) (required : ProofKernel.Term)
-    (exported : Option ProofKernel.Term) : Except String Unit := do
-  if let some predicate := exported then
+    (exported : Option TokenProof) : Except String Unit := do
+  if let some proof := exported then
     let witnesses ← LogicalWitness.scope p scope.parameters scope.bounds
-    -- The predicate is closed over the declaration's generic witnesses.
-    -- Checking it open here could let a resource local capture a runtime binder.
-    prove env p [] predicate (witnesses.domains.foldr .pi (.sort 0))
+    let captures ← proof.captures.mapM fun name => do
+      let some capture := s.captures.lookup name | throw "resource proof needs a recorded snapshot"
+      pure capture
+    -- No binder can cross between proof contexts except through its checked
+    -- witness or recorded snapshot argument.
+    let telescope := witnesses.domains ++ captures.map Prod.snd
+    prove env p [] proof.predicate (telescope.foldr .pi (.sort 0))
     let indices := (List.range witnesses.domains.length).reverse
     let args := indices.map fun i => ProofKernel.Term.bound (s.domains.length + i)
-    let exported := args.foldl ProofKernel.Term.app predicate
+    let observed := captures.map fun (depth,_) => ProofKernel.Term.bound (s.domains.length - depth - 1)
+    let exported := (args ++ observed).foldl ProofKernel.Term.app proof.predicate
     (equality env p domains (.sort 0) required exported).mapError fun _ =>
       "exported token proof does not match the current contribution"
 
 private def validate (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (s : State) (token proof : String) (exported : Option ProofKernel.Term) : Except String State := do
+    (s : State) (token proof : String) (exported : Option TokenProof) : Except String State := do
   let some owned := s.tokens.lookup token | throw "Validate needs a live resource token"
   let s ← declare s [proof]
   let current := typeIn s owned
@@ -87,7 +93,7 @@ private def matchType (env : Lean.Environment) (p : Program) (scope : Generics.S
 
 private def validateTwo (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (first second : String) (distinct : ProofKernel.Term) (proof : String)
-    (exported : Option ProofKernel.Term) : Except String State := do
+    (exported : Option TokenProof) : Except String State := do
   let some a := s.tokens.lookup first | throw "Validate-two needs two live resource tokens"
   let some b := s.tokens.lookup second | throw "Validate-two needs two live resource tokens"
   let a := typeIn s a
@@ -171,6 +177,12 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     -- The ledger checks the continuation for an arbitrary snapshot of
     -- this type. The ownership checker verifies the read separately.
     return {s with domains := s.domains ++ [← RuntimeModel.scalarSnapshot ty]}
+  | .captureSnapshot _ ty name =>
+    let model ← RuntimeModel.scalarSnapshot ty
+    let s ← declare s [name]
+    return {s with
+      domains := s.domains ++ [model]
+      captures := (name,(s.domains.length,model)) :: s.captures}
   | .create carrier value validity location token =>
     let s ← declare s [location,token]
     let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value

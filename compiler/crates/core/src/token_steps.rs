@@ -253,6 +253,7 @@ struct State<'a> {
     tokens: FxMap<&'a str, Owned<'a>>,
     names: HashSet<&'a str>,
     domains: Vec<Term>,
+    captures: FxMap<&'a str, usize>,
     changes: Vec<Change<'a>>,
     recording: bool,
 }
@@ -296,22 +297,42 @@ impl<'a> State<'a> {
         proposition: &Term,
         step: &TokenStep,
     ) -> Result<()> {
-        let Some((_, predicate)) = step.exported_proof() else {
+        let Some((_, proof)) = step.exported_proof() else {
             return Ok(());
         };
+        let (predicate, names) = proof.parts();
+        let captures = names
+            .iter()
+            .map(|name| {
+                self.captures
+                    .get(name.as_str())
+                    .copied()
+                    .ok_or_else(|| "resource proof needs a recorded snapshot".to_owned())
+            })
+            .collect::<Result<Vec<_>>>()?;
         let witnesses = cx.witnesses()?;
-        // A closed predicate cannot capture a different local when the
-        // runtime certificate uses it in its own binder scope.
-        cx.env.check_in_context(
-            &[],
-            predicate,
-            &witnesses.close(Term::Sort { level: 0 }, false),
-        )?;
+        let goal = captures
+            .iter()
+            .rev()
+            .fold(Term::Sort { level: 0 }, |body, &index| Term::Pi {
+                domain: Box::new(self.domains[index].clone()),
+                body: Box::new(body),
+            });
+        // Only the checked witness and observation arguments can cross into
+        // the runtime certificate's different binder scope.
+        cx.env
+            .check_in_context(&[], predicate, &witnesses.close(goal, false))?;
         let mut exported = predicate.clone();
         for index in (0..witnesses.domains.len()).rev() {
             exported = Term::App {
                 r#fn: Box::new(exported),
                 arg: Box::new(bound(self.domains.len() + index)?),
+            };
+        }
+        for index in captures {
+            exported = Term::App {
+                r#fn: Box::new(exported),
+                arg: Box::new(bound(self.domains.len() - index - 1)?),
             };
         }
         equality(
@@ -370,6 +391,9 @@ impl<'a> State<'a> {
                 Change::Declare(name) => {
                     self.tokens.remove(name);
                     self.names.remove(name);
+                    if !self.captures.is_empty() {
+                        self.captures.remove(name);
+                    }
                 }
                 Change::Consume(name, owned) => {
                     self.tokens.insert(name, owned);
@@ -726,6 +750,12 @@ impl<'a> State<'a> {
             TokenStep::Snapshot(_, ty) => {
                 // The ownership checker validates the read. Here, the
                 // continuation must hold for any snapshot of the exact type.
+                self.domains
+                    .push(crate::runtime_model::scalar_snapshot(ty)?);
+            }
+            TokenStep::CaptureSnapshot(_, ty, capture) => {
+                self.declare(capture)?;
+                self.captures.insert(capture, self.domains.len());
                 self.domains
                     .push(crate::runtime_model::scalar_snapshot(ty)?);
             }

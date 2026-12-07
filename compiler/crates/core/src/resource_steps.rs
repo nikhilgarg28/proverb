@@ -81,7 +81,9 @@ fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()
             {
                 dependencies.push(name);
             }
-            crate::TokenStep::CallInstance(..) | crate::TokenStep::Snapshot(..) => return Err(()),
+            crate::TokenStep::CallInstance(..)
+            | crate::TokenStep::Snapshot(..)
+            | crate::TokenStep::CaptureSnapshot(..) => return Err(()),
             _ => {}
         },
         Stmt::Skip | Stmt::Prove(_) | Stmt::Let(..) | Stmt::Ret(Operand::Unit, _) => {}

@@ -879,6 +879,7 @@ pub fn derive(
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
         models,
         evidence,
+        resource_snapshots: Models::new(),
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;

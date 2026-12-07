@@ -632,11 +632,15 @@ impl<'p> Lower<'_, 'p> {
                 self.unchecked_token_steps |= match self.resource_checks {
                     ResourceChecks::Absent => true,
                     ResourceChecks::Ledger => false,
-                    ResourceChecks::Specialized => step.exported_proof().is_none(),
+                    ResourceChecks::Specialized => {
+                        step.exported_proof().is_none()
+                            && !matches!(step.as_ref(), crate::TokenStep::CaptureSnapshot(..))
+                    }
                 };
                 match step.as_ref() {
                     crate::TokenStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),
-                    crate::TokenStep::Snapshot(name, ty) => {
+                    crate::TokenStep::Snapshot(name, ty)
+                    | crate::TokenStep::CaptureSnapshot(name, ty, _) => {
                         let name = self.name(name);
                         let (names, scope) = (self.names, &mut *self.scope);
                         let ty = self.store.lower_ty(ty, &mut |s| scope.resolve(names, s));
