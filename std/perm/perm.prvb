@@ -7,6 +7,10 @@ pub trait Fungible: Logical {
     logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
+impl Fungible for () {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
 pub trait Resource: Logical {
     logic fn join(a: Self, b: Self) -> Self;
     logic fn valid(a: Self) -> Prop;

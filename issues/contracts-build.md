@@ -431,3 +431,23 @@ comparison, Clippy and the focused Rust checks passed. Six matched
 elaboration controls were within 0.021% in instructions against
 `87e5e772`. The new fixture uses 1.425 billion instructions. The
 base rejects the named snapshot in the erased resource body.
+
+### 2026-12-07, checked standard unit evidence
+
+The standard library supplies a checked `Fungible` implementation for
+`()`. A qualified call and a pure generic instantiation both select
+this implementation. The proof kernel checks equality of two borrowed
+unit snapshots. Source rejects an argument in the wrong borrow mode.
+Unit contract slots and synthesis of omitted unit places remain open.
+
+The independent unit witness and invalid Boolean witness in the Lean
+suite still agree with Rust. Source and emitted Core pass at both
+widths and run in Lean. C, Cranelift and LLVM return 42 in dev and
+release on the 64-bit host. Core comparison, Clippy and the focused
+Rust checks passed.
+
+Seven matched resolution, type and elaboration controls changed by
+-0.011% to +0.874% in instructions against `11290b55`. The positive
+pure-witness Core control costs +1.055% to check with the additional
+standard witness. The new unit fixture elaborates in 11.15 million
+instructions. The base rejects its unit-qualified call.

@@ -2627,6 +2627,26 @@ fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
 }
 
 #[test]
+fn the_standard_unit_fungible_witness_is_checked() {
+    let source = include_str!("unit-fungible.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(core.program.generics.impls.iter().any(|implementation| {
+        implementation.application.receiver == proverb_core::Ty::Unit
+            && implementation.application.name.ends_with("::Fungible")
+            && implementation.logical_witness.is_some()
+    }));
+    proverb_core::check_program(&core.program).unwrap();
+
+    let bad_borrow = source.replace("same(&left, &right)", "same(left, &right)");
+    let (_, diagnostics) = elaborate(&bad_borrow);
+    assert!(
+        diagnostics.contains("expected a shared borrow"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_pure_fungible_implementation_proves_snapshot_equality() {
     let source = include_str!("pure-fungible.prvb");
     let aliased = source

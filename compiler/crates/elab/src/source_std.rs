@@ -170,8 +170,19 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 )
             }
             Dependency::Trait(id) => {
-                if w.is_std_item(id, "perm", "Fungible") {
-                    selected.logical_traits.insert(id);
+                if w.is_std_item(id, "perm", "Fungible") && selected.logical_traits.insert(id) {
+                    // Unit is a built-in instance, including in pure logical
+                    // bodies that have no ordinary method call metadata.
+                    pending.extend(sigs.impls.iter().enumerate().filter_map(|(index, implementation)| {
+                        let unit_receiver = matches!(
+                            sigs.interner.global_kind(implementation.self_ty),
+                            proverb_types::Kind::Tuple(items) if sigs.interner.global_list(items).is_empty()
+                        );
+                        (unit_receiver
+                            && w.in_std(w.file(implementation.file).module)
+                            && matches!(implementation.interface, Some((Def::Item(owner), _)) if owner == id))
+                            .then_some(Dependency::Implementation(ImplId(index as u32)))
+                    }));
                 }
                 if w.is_std_item(id, "perm", "Resource") {
                     if !selected.logical_traits.insert(id) {

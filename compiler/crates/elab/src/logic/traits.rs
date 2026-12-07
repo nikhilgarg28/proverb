@@ -13,6 +13,7 @@ pub(super) enum Receiver {
     Item(ItemId),
     Applied(ItemId, Vec<Receiver>),
     Builtin(u16),
+    Unit,
 }
 pub(super) struct MethodTarget {
     pub receiver: Receiver,
@@ -342,6 +343,7 @@ fn runtime_type(
     }
     Some(match receiver {
         Receiver::Item(id) => Ty::Named(names.get(id)?.clone()),
+        Receiver::Unit => Ty::Unit,
         Receiver::Applied(id, args) => Ty::Apply(
             names.get(id)?.clone(),
             args.iter()
@@ -549,6 +551,7 @@ impl Receiver {
             Kind::Int(t) => builtin(t.name()),
             Kind::Bool => builtin("bool"),
             Kind::Char => builtin("char"),
+            Kind::Tuple(items) if view.list(items).is_empty() => Some(Self::Unit),
             _ => None,
         }
     }
@@ -626,6 +629,10 @@ impl Receiver {
                         })?,
                     )
                 })
+            }
+            Self::Unit => {
+                let items = store.mk_list(&[]);
+                store.mk(proverb_types::Kind::Tuple(items))
             }
         })
     }
@@ -949,7 +956,9 @@ impl Traits {
                 ));
                 continue;
             };
+            let fungible_unit = fungible && receiver == Receiver::Unit;
             if fungible
+                && !fungible_unit
                 && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
                 if checked.sigs.adts.get(id).is_some_and(|adt| adt.logical && adt.copy)
                     && !names.token_records.contains(id))
@@ -962,6 +971,7 @@ impl Traits {
                 continue;
             }
             if interface.logical_carrier
+                && !fungible_unit
                 && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
                     if checked.sigs.adts.get(id).is_some_and(|d| d.logical))
             {
@@ -1204,6 +1214,9 @@ impl Traits {
         result
     }
     pub fn receiver(&self, cx: &Context<'_>, n: Node<'_>) -> Result<Receiver> {
+        if n.kind() == K::TupleType && children(n).is_empty() {
+            return Ok(Receiver::Unit);
+        }
         if n.child(K::ValueArgs).is_some() {
             return Err(unsupported(n, "this indexed logical witness receiver"));
         }
@@ -1605,7 +1618,7 @@ impl Traits {
         let member = if matches!(path.kind(), K::QualifiedExpr | K::QualifiedType) {
             let parts: Vec<_> = path
                 .children()
-                .filter(|n| n.kind() == K::PathType)
+                .filter(|n| matches!(n.kind(), K::PathType | K::TupleType))
                 .collect();
             let [receiver, trait_path] = parts.as_slice() else {
                 return Err(unsupported(path, "this logical qualification"));
