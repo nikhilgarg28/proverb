@@ -16,6 +16,7 @@ logic fn relay<R: ?Discard + Resource>(right: Right<R>)
 
 logic fn keep<R: ?Discard + Resource>(right: Right<R>)
     -> (returned: Right<R>, valid: @(R::valid(R::empty())))
+    gives(checked: @(42 === 42))
 {
     (right, R::valid_empty())
 }

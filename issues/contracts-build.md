@@ -324,3 +324,24 @@ Clippy and Rust regressions passed.
 Four matched elaboration workloads stayed within 0.023% in
 instructions against `0cdb8c1e`. The new passing source uses 1.03
 billion instructions. The base rejects its proof requirement.
+
+### 2026-12-07, proved outputs from erased resource contracts
+
+Erased resource helpers can discharge proof entries in `gives` beside
+primitive token outputs. A caller can bind those proofs by name or
+position, use them through `prove ... by`, or let them become facts in
+the current block. The facts end with that block. The returned proof
+entries stay in the checked logical result telescope when a call also
+returns a record. Tests reject a false output contract and using a
+proof after its lexical scope ends.
+
+The independent Lean model checks replay of the typed proof result and
+rejects using an ordinary value as the proof. Source and emitted Core
+check at 32 and 64 bits and Lean executes both. C, Cranelift and LLVM
+return 42 in both profiles on the 64-bit host. Lean passed 1,288 fixed
+cases and 20,000 generated programs. Core comparison, Clippy and the
+focused Rust regressions passed.
+
+Five matched elaboration workloads were within 0.320% in instructions
+against `4216669b`. The new passing fixture uses 1.18 billion
+instructions. The base rejects its proof result contract.
