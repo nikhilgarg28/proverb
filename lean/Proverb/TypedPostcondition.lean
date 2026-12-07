@@ -428,12 +428,18 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
         let snapshots ← recordSnapshot holds.resourceSnapshots name captured
         return ← body {holds with resourceSnapshots := snapshots} finalNames p context models evidence
           types locals inputs post rest edit
-    if let some (_,proof) := action.exportedProof then
-      let premise ← resourcePremise context models evidence holds.resourceSnapshots proof
-      let goal ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence)
-        types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) rest
-        (edit.map (RecordEdit.OpenRecord.underBinders 1))
-      return .pi premise goal
+    if action.requiredProof.isSome || action.exportedProof.isSome then
+      let premise proof := resourcePremise context models evidence holds.resourceSnapshots proof
+      let goal ← match action.exportedProof with
+        | some (_,proof) => do
+          let next ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence)
+            types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) rest
+            (edit.map (RecordEdit.OpenRecord.underBinders 1))
+          pure (.pi (← premise proof) next)
+        | none => body holds finalNames p context models evidence types locals inputs post rest edit
+      if let some (_,proof) := action.requiredProof then
+        return andP (← premise proof) goal
+      return goal
   if let stmt :: rest := code then
     unless stmt matches .seq .. do
       if let some action := RecordEdit.transition p models types edit stmt (fun o => operandType types o p models) (fun o => value locals o p models types) then
@@ -884,11 +890,17 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         else
           let snapshots ← recordSnapshot s.resourceSnapshots name captured
           return before (← after {s with resourceSnapshots := snapshots} post edit)
-      if let some (name,proof) := action.exportedProof then
-        let premise ← resourcePremise context s.models s.evidence s.resourceSnapshots proof
-        let binder : PlanBinder := ⟨.resourceProof path name, premise⟩
-        return before (.intro binder (← after (s.enter binder) (shift 1 post)
-          (edit.map (RecordEdit.OpenRecord.underBinders 1))))
+      if action.requiredProof.isSome || action.exportedProof.isSome then
+        let premise proof := resourcePremise context s.models s.evidence s.resourceSnapshots proof
+        let continuation ← match action.exportedProof with
+          | some (name,proof) => do
+            let binder : PlanBinder := ⟨.resourceProof path name, ← premise proof⟩
+            pure (.intro binder (← after (s.enter binder) (shift 1 post)
+              (edit.map (RecordEdit.OpenRecord.underBinders 1))))
+          | none => after s post edit
+        if let some (_,proof) := action.requiredProof then
+          return before (.split (.goal (← premise proof)) continuation)
+        return before continuation
     let read (o : Operand) := match o with
       | .copy (.loc x) | .move (.loc x) => s.capture x
       | _ => value s.symbols o p s.models s.types

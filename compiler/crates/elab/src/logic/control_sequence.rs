@@ -557,6 +557,7 @@ impl Replay<'_, '_> {
             Intro(Term),
             Check(Term, Term),
             SharedCheck(usize),
+            ResourceRequirement(Term, Term),
         }
         let mut frames = vec![];
         let mut result = None;
@@ -760,6 +761,18 @@ impl Replay<'_, '_> {
                         }
                     }
                 }
+                Step::ResourceRequirement(site, goal) => {
+                    let node: u32 = site.parse().map_err(|_| {
+                        unsupported(
+                            self.block,
+                            "a resource proof obligation without a source argument",
+                        )
+                    })?;
+                    self.visible(cx, &view);
+                    let argument = cx.resolved.world.file(cx.file).parsed.tree.node(node);
+                    let proof = cx.logical_value(argument, goal, argument)?;
+                    frames.push(Frame::ResourceRequirement(goal.clone(), proof));
+                }
                 Step::Split(yes, no) => {
                     let saved = Saved::new(cx);
                     let left = if let Some((proofs, shared)) = pending_call.take() {
@@ -957,6 +970,15 @@ impl Replay<'_, '_> {
                 }
                 Frame::Check(ty, value) => {
                     certificate.proof = Recipe::Check(ty, value, Box::new(certificate.proof))
+                }
+                Frame::ResourceRequirement(goal, proof) => {
+                    certificate.proof = Recipe::Pair(
+                        goal.clone(),
+                        certificate.goal.clone(),
+                        Box::new(Recipe::Value(proof)),
+                        Box::new(certificate.proof),
+                    );
+                    certificate.goal = apps(c("And"), [goal, certificate.goal]);
                 }
                 Frame::SharedCheck(hole) => {
                     certificate.proof = Recipe::SharedCheck(hole, Box::new(certificate.proof))

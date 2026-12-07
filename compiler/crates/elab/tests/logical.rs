@@ -947,6 +947,133 @@ fn resource_validation_proofs_keep_the_snapshot_at_the_read() {
 }
 
 #[test]
+fn resource_creation_uses_an_ordinary_checked_proof() {
+    use proverb_core::{Stmt, TokenProof, TokenStep};
+
+    let fixture = include_str!("token-captured-proof-runtime.prvb").replace(
+        "    let (at, token) = Token<R>::create(contribution<R>(frozen), valid_at<R>(frozen));\n    current = replacement;",
+        "    let established = prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen);\n    current = replacement;\n    let (at, token) = Token<R>::create(contribution<R>(frozen), established);",
+    );
+    assert!(fixture.contains("let established"));
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &fixture);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    assert!(specialized.retains_resource_proofs());
+    let worker = &core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "worker")
+        .unwrap()
+        .definition;
+    let Some(Stmt::Block(body)) = &worker.body else {
+        panic!("missing worker body");
+    };
+    let expected = body
+        .iter()
+        .find_map(|stmt| match stmt {
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::CaptureSnapshot(place, _, name) if place == "current" => Some(name),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the original snapshot was retained");
+    assert!(
+        body.iter()
+            .any(|statement| matches!(statement, Stmt::TokenStep(step)
+        if matches!(step.required_proof(), Some((_, TokenProof::Captured { captures, .. }))
+            if captures.as_slice() == [expected.clone()])))
+    );
+
+    let stale = source.replace(
+        "contribution<R>(frozen), established",
+        "contribution<R>(snap!(current)), established",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`established`"),
+        "{diagnostics}"
+    );
+
+    let unrelated = source.replace(
+        "prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen)",
+        "prove(0 === 0)",
+    );
+    let (_, diagnostics) = elaborate(&unrelated);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`established`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn resource_update_and_combined_validation_use_checked_proofs() {
+    use proverb_core::{Stmt, TokenStep};
+
+    let frame_goal = "forall |f: Flag| Flag::valid(Flag::join(Flag::On, f)) ==> Flag::valid(Flag::join(Flag::On, f))";
+    let frame_proof = format!("prove({frame_goal}) by unchanged()");
+    let source = include_str!("token-pair-proof-runtime.prvb")
+        .replace(
+            "fn main()",
+            &format!("logic fn unchanged() -> @({frame_goal}) {{ |f, proof| proof }}\nfn main()"),
+        )
+        .replace(
+            "    let valid = Token<Flag>::validate_two(&left, &right, distinct);",
+            "    let different = prove(Flag::Off !== Flag::On) by distinct;\n    \
+             let valid = Token<Flag>::validate_two(&left, &right, different);",
+        )
+        .replace(
+            "    42\n}",
+            &format!(
+                "    let frame = {frame_proof};\n    \
+                 let updated = Token<Flag>::update(right, Flag::On, frame);\n    \
+                 let joined = Token<Flag>::join(left, updated);\n    42\n}}"
+            ),
+        );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    assert!(specialized.retains_resource_proofs());
+    let main = core.program.fns.iter().find(|f| f.name == "main").unwrap();
+    let Some(Stmt::Block(body)) = &main.body else {
+        panic!("missing main body");
+    };
+    let required: Vec<_> = body
+        .iter()
+        .filter_map(|statement| match statement {
+            Stmt::TokenStep(step) if step.required_proof().is_some() => Some(step.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(
+        required.as_slice(),
+        [TokenStep::ValidateTwoProof(..), TokenStep::Update(..)]
+    ));
+
+    let wrong_distinctness = source.replace(
+        "prove(Flag::Off !== Flag::On) by distinct",
+        "prove(Flag::Off === Flag::Off)",
+    );
+    let (_, diagnostics) = elaborate(&wrong_distinctness);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`different`"),
+        "{diagnostics}"
+    );
+
+    let wrong_frame = source.replace(&frame_proof, "prove(0 === 0)");
+    let (_, diagnostics) = elaborate(&wrong_frame);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`frame`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
     let free = include_str!("token-runtime.prvb");
     let (helpers, rest) = free
@@ -1128,7 +1255,7 @@ fn create_checks_inputs_against_the_selected_source_resource() {
         Stmt::TokenStep(Box::new(TokenStep::Create(
             carrier.clone(),
             contribution.clone(),
-            proof,
+            proverb_core::TokenInput::Term(proof),
             location.into(),
             token.into(),
         )))

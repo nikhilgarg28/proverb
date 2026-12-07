@@ -527,21 +527,6 @@ pub fn create_result_types(
     Ok((domains, required, location))
 }
 
-pub(crate) fn check_create_result(
-    env: &mut CheckedLogicEnv,
-    program: &Program,
-    context: &GenericScope,
-    locals: &[Term],
-    carrier: &Ty,
-    value: &Term,
-    validity: &Term,
-) -> Result<Term> {
-    let (domains, required, location) =
-        create_result_types(program, context, locals, carrier, value)?;
-    env.check_in_context(&domains, validity, &required)?;
-    Ok(location)
-}
-
 fn location_type(program: &Program, model: &Term) -> Result<Term> {
     let name = program
         .generics

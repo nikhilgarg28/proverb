@@ -414,6 +414,8 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
   | .tokenStep action :: rest => do
     if action.exportedProof.isSome then
       throw "exported resource proofs in loop certificates are not represented"
+    if action.requiredProof.isSome then
+      throw "runtime resource proof requirements in loop certificates are not represented"
     body program context state inputs post frames rest
   | .skip :: rest => body program context state inputs post frames rest
   | .var name ty :: rest => do

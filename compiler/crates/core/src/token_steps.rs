@@ -9,15 +9,15 @@ use crate::generics::{
 };
 use crate::intern::FxMap;
 use crate::logical_witness::{
-    Scope as WitnessScope, borrowed_validation, check_create_result, create_requirement,
+    Scope as WitnessScope, borrowed_validation, create_requirement, create_result_types,
     joined_contribution, selected, shifted_by, token_domains, update_requirement,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::source_fact_scope::Declaration;
 use crate::typed_postcondition::join::substitute;
 use crate::{
-    CallTarget, FnDecl, GenericFnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenStep,
-    TokenType, Ty,
+    CallTarget, FnDecl, GenericFnDecl, LArg, Mode, Program, Stmt, TokenContract, TokenInput,
+    TokenProof, TokenStep, TokenType, Ty,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -87,6 +87,7 @@ struct Context<'a, 'e> {
     contracts: &'e FxMap<&'a str, &'a TokenContract>,
     templates: &'e FxMap<&'a str, &'a GenericFnDecl>,
     contract: Option<&'a TokenContract>,
+    certified: bool,
 }
 
 impl Context<'_, '_> {
@@ -290,16 +291,7 @@ fn contains_step(statement: &Stmt) -> bool {
 }
 
 impl<'a> State<'a> {
-    fn check_export(
-        &self,
-        cx: &mut Context<'a, '_>,
-        domains: &[Term],
-        proposition: &Term,
-        step: &TokenStep,
-    ) -> Result<()> {
-        let Some((_, proof)) = step.exported_proof() else {
-            return Ok(());
-        };
+    fn applied_predicate(&self, cx: &mut Context<'a, '_>, proof: &TokenProof) -> Result<Term> {
         let (predicate, names) = proof.parts();
         let captures = names
             .iter()
@@ -335,6 +327,20 @@ impl<'a> State<'a> {
                 arg: Box::new(bound(self.domains.len() - index - 1)?),
             };
         }
+        Ok(exported)
+    }
+
+    fn check_export(
+        &self,
+        cx: &mut Context<'a, '_>,
+        domains: &[Term],
+        proposition: &Term,
+        step: &TokenStep,
+    ) -> Result<()> {
+        let Some((_, proof)) = step.exported_proof() else {
+            return Ok(());
+        };
+        let exported = self.applied_predicate(cx, proof)?;
         equality(
             cx.env,
             domains,
@@ -343,6 +349,34 @@ impl<'a> State<'a> {
             exported,
         )
         .map_err(|_| "exported token proof does not match the current contribution".into())
+    }
+
+    fn check_input(
+        &self,
+        cx: &mut Context<'a, '_>,
+        domains: &[Term],
+        proposition: &Term,
+        input: &TokenInput,
+    ) -> Result<()> {
+        match input {
+            TokenInput::Term(proof) => cx.env.check_in_context(domains, proof, proposition),
+            TokenInput::Required { proof, .. } => {
+                if !cx.certified {
+                    return Err(
+                        "resource proof requirement needs a checked runtime certificate".into(),
+                    );
+                }
+                let predicate = self.applied_predicate(cx, proof)?;
+                equality(
+                    cx.env,
+                    domains,
+                    Term::Sort { level: 0 },
+                    proposition.clone(),
+                    predicate,
+                )
+                .map_err(|_| "runtime resource proof does not match the ledger requirement".into())
+            }
+        }
     }
 
     fn declare(&mut self, name: &'a str) -> Result<()> {
@@ -762,15 +796,9 @@ impl<'a> State<'a> {
             TokenStep::Create(carrier, value, validity, location, token) => {
                 self.declare(location)?;
                 self.declare(token)?;
-                let loc_type = check_create_result(
-                    cx.env,
-                    program,
-                    scope,
-                    &self.domains,
-                    carrier,
-                    value,
-                    validity,
-                )?;
+                let (domains, required, loc_type) =
+                    create_result_types(program, scope, &self.domains, carrier, value)?;
+                self.check_input(cx, &domains, &required, validity)?;
                 self.domains.push(loc_type);
                 self.bind(
                     token,
@@ -897,7 +925,7 @@ impl<'a> State<'a> {
                     &current.contribution,
                     value,
                 )?;
-                cx.env.check_in_context(&domains, frame, &required)?;
+                self.check_input(cx, &domains, &required, frame)?;
                 self.declare(result)?;
                 self.consume(token);
                 self.bind(
@@ -924,7 +952,7 @@ impl<'a> State<'a> {
                     a.contribution,
                     b.contribution,
                 )?;
-                cx.env.check_in_context(&domains, distinct, &required)?;
+                self.check_input(cx, &domains, &required, distinct)?;
                 self.declare(proof)?;
                 self.check_export(cx, &domains, &conclusion, step)?;
                 self.domains.push(conclusion);
@@ -1110,6 +1138,13 @@ pub(crate) fn check_selected(
             contracts: &contracts,
             templates: &templates,
             contract,
+            certified: contract.is_none()
+                && decl.typed_postcondition.is_some()
+                && decl.trusted.is_none()
+                && decl.intrinsic.is_none()
+                && !decl.resource_step
+                && !program.is_enter(&decl.name)
+                && !program.is_exit(&decl.name),
         };
         let mut check = || -> Result<()> {
             let mut state = State::default();

@@ -8,20 +8,88 @@ use primitives::Primitive;
 use proverb_core::generics::{calls::member_scope, environment::Scope};
 use proverb_core::{
     CallTarget, FnDecl, GenericFnDecl, LArg, Linkage, Mode, Operand, Program, Stmt,
-    TokenCallResults, TokenContract, TokenParam, TokenStep, TokenType, Ty,
+    TokenCallResults, TokenContract, TokenInput, TokenParam, TokenProof, TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
 pub(super) use runtime_body::mask_resource_markers;
 
-pub(super) fn requested_exports(
+#[derive(Default)]
+pub(super) struct ProofBridges {
+    inputs: BTreeSet<u32>,
+    outputs: BTreeSet<u32>,
+}
+
+impl ProofBridges {
+    pub(super) fn is_empty(&self) -> bool {
+        self.inputs.is_empty() && self.outputs.is_empty()
+    }
+}
+
+pub(super) fn requested_proofs(
     cx: &Context<'_>,
     sites: &[ResourceSite],
     proofs: Option<&crate::lower::ProofSites>,
-) -> BTreeSet<u32> {
+) -> ProofBridges {
     use crate::lower::ProofEvent;
     let Some(proofs) = proofs else {
-        return BTreeSet::new();
+        return ProofBridges::default();
     };
+    let tree = &cx.resolved.world.file(cx.file).parsed.tree;
+    let body = cx.checked.bodies[cx.function_id().0 as usize]
+        .as_ref()
+        .unwrap();
+    let bindings: BTreeSet<_> = proofs
+        .events
+        .iter()
+        .filter_map(|(_, event)| {
+            let node = match event {
+                ProofEvent::Statement(node)
+                | ProofEvent::Export {
+                    statement: node, ..
+                } => *node,
+                _ => return None,
+            };
+            tree.node(node)
+                .child(K::IdentPat)?
+                .child(K::Ident)
+                .map(|name| name.index())
+        })
+        .collect();
+    let inputs = sites
+        .iter()
+        .filter_map(|site| {
+            let call = tree.node(site.source).child(K::CallExpr)?;
+            let target = body.calls.get(&call.index())?.function;
+            let signature = &cx.checked.sigs.fns[target.0 as usize];
+            let argument = match Primitive::of(cx.resolved, cx.checked, signature)? {
+                Primitive::Create => 1,
+                Primitive::Update | Primitive::ValidateTwo => 2,
+                _ => return None,
+            };
+            let source = children(call.child(K::Args)?).get(argument).copied()?;
+            let mut path = source;
+            while path.kind() == K::ParenExpr {
+                path = one(path).ok()?;
+            }
+            let name = path.child(K::PathSeg)?.child(K::Ident)?;
+            let Def::Local(local) = resolved_at(cx.resolved, cx.file, name.index())? else {
+                return None;
+            };
+            bindings.contains(&local.decl).then_some(source.index())
+        })
+        .collect();
+    ProofBridges {
+        inputs,
+        outputs: requested_exports(cx, sites, proofs),
+    }
+}
+
+pub(super) fn requested_exports(
+    cx: &Context<'_>,
+    sites: &[ResourceSite],
+    proofs: &crate::lower::ProofSites,
+) -> BTreeSet<u32> {
+    use crate::lower::ProofEvent;
     let file = cx.file;
     let tree = &cx.resolved.world.file(file).parsed.tree;
     let uses = &cx.resolved.files[file.0 as usize].uses;
@@ -74,7 +142,7 @@ pub(super) fn lower_for_certificate<'source>(
     scope: Scope,
     sites: &[ResourceSite],
     body: &mut Stmt,
-    exports: &BTreeSet<u32>,
+    bridges: &ProofBridges,
 ) -> (Context<'source>, Result<()>) {
     let tree = &cx.resolved.world.file(cx.file).parsed.tree;
     let signature = &cx.checked.sigs.fns[cx.function_id().0 as usize];
@@ -133,7 +201,7 @@ pub(super) fn lower_for_certificate<'source>(
             witness_depth: cx.parameters.len(),
             track_token_types: true,
         };
-        runtime_body::lower(&mut cx, &calls, tree, sites, body, exports)
+        runtime_body::lower(&mut cx, &calls, tree, sites, body, bridges)
     })();
     (cx, result)
 }
@@ -497,12 +565,18 @@ struct Calls<'a> {
     track_token_types: bool,
 }
 
+struct ProofInputs<'a> {
+    requested: &'a BTreeSet<u32>,
+    captures: &'a BTreeMap<usize, String>,
+}
+
 fn call(
     calls: &Calls<'_>,
     cx: &mut Context<'_>,
     expression: Node<'_>,
     bound: &mut Bindings,
     destination: Destination<'_>,
+    inputs: Option<&ProofInputs<'_>>,
 ) -> Result<ResourceCall> {
     let (call, explicit) = if expression.kind() == K::WithPerms {
         let call = children(expression)
@@ -528,7 +602,7 @@ fn call(
         if !explicit.is_empty() {
             return Err(cx.mismatch(expression));
         }
-        return primitive.lower(calls, cx, call, body, target, bound, destination);
+        return primitive.lower(calls, cx, call, body, target, bound, destination, inputs);
     }
     let header = calls
         .headers
@@ -895,6 +969,7 @@ fn statement(
     calls: &Calls<'_>,
     tokens: &mut Bindings,
     node: Node<'_>,
+    inputs: Option<&ProofInputs<'_>>,
 ) -> Result<Stmt> {
     let (expr, destination) = match node.kind() {
         K::ExprStmt => (one(node)?, Destination::Discard),
@@ -907,7 +982,7 @@ fn statement(
         }
         _ => return Err(unsupported(node, "this statement in a token helper")),
     };
-    Ok(call(calls, cx, expr, tokens, destination)?.statement)
+    Ok(call(calls, cx, expr, tokens, destination, inputs)?.statement)
 }
 
 fn body(
@@ -940,13 +1015,13 @@ fn body(
     };
     let mut steps = vec![];
     for node in statements {
-        steps.push(statement(cx, calls, &mut bound, *node)?);
+        steps.push(statement(cx, calls, &mut bound, *node, None)?);
     }
     if header.outputs.is_empty() {
         if let Some(value) = tail
             && (value.kind() != K::TupleExpr || !children(value).is_empty())
         {
-            steps.push(call(calls, cx, value, &mut bound, Destination::Discard)?.statement);
+            steps.push(call(calls, cx, value, &mut bound, Destination::Discard, None)?.statement);
         }
         steps.push(Stmt::Ret(Operand::Unit, vec![]));
         return Ok(Stmt::Block(steps));
@@ -985,6 +1060,7 @@ fn body(
             value,
             &mut bound,
             Destination::Return(&header.outputs),
+            None,
         )?;
         steps.push(output.statement);
         (output.logical, output.tokens)
@@ -1157,7 +1233,7 @@ pub(super) fn elaborate(
                 tree,
                 sites,
                 &mut core_body,
-                &BTreeSet::new(),
+                &ProofBridges::default(),
             )
         })();
         environment = cx.environment;

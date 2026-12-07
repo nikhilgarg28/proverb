@@ -178,6 +178,12 @@ private def tokenProof (j : Json) : Except String TokenProof := do
     return ⟨← fromJson? predicate, ← items Json.getStr? j "captures"⟩
   return ⟨← fromJson? j, []⟩
 
+private def tokenInput (j : Json) : Except String TokenInput := do
+  if let .ok site := j.getObjVal? "required" then
+    fields j ["required","proof"]
+    return .required (← site.getStr?) (← tokenProof (← j.getObjVal? "proof"))
+  return .term (← fromJson? j)
+
 private partial def statement (j : Json) : Except String Stmt := do
   let cases (value : Json) : Except String Arms := do
     let arms ← (← value.getArr?).toList.mapM fun arm => do
@@ -211,7 +217,7 @@ private partial def statement (j : Json) : Except String Stmt := do
       return .tokenStep (.captureSnapshot (← a[0]!.getStr?) (← ty a[1]!) (← a[2]!.getStr?))
     | ("Create", payload) =>
       let a ← args payload 5
-      return .tokenStep (.create (← ty a[0]!) (← fromJson? a[1]!) (← fromJson? a[2]!)
+      return .tokenStep (.create (← ty a[0]!) (← fromJson? a[1]!) (← tokenInput a[2]!)
         (← a[3]!.getStr?) (← a[4]!.getStr?))
     | ("Validate", payload) =>
       let a ← args payload 2
@@ -228,13 +234,13 @@ private partial def statement (j : Json) : Except String Stmt := do
       return .tokenStep (.join (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?))
     | ("Update", payload) =>
       let a ← args payload 4
-      return .tokenStep (.update (← a[0]!.getStr?) (← fromJson? a[1]!) (← fromJson? a[2]!) (← a[3]!.getStr?))
+      return .tokenStep (.update (← a[0]!.getStr?) (← fromJson? a[1]!) (← tokenInput a[2]!) (← a[3]!.getStr?))
     | ("ValidateTwo", payload) =>
       let a ← args payload 4
-      return .tokenStep (.validateTwo (← a[0]!.getStr?) (← a[1]!.getStr?) (← fromJson? a[2]!) (← a[3]!.getStr?))
+      return .tokenStep (.validateTwo (← a[0]!.getStr?) (← a[1]!.getStr?) (← tokenInput a[2]!) (← a[3]!.getStr?))
     | ("ValidateTwoProof", payload) =>
       let a ← args payload 5
-      return .tokenStep (.validateTwoProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← fromJson? a[2]!)
+      return .tokenStep (.validateTwoProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← tokenInput a[2]!)
         (← a[3]!.getStr?) (← tokenProof a[4]!))
     | ("Call", payload) =>
       let a ← args payload 4
