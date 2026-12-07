@@ -2791,8 +2791,7 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
             return Err(unsupported(item, "a conditional typed contract"));
         }
         if crate::permissions::permission_contract_item(cx.resolved, cx.file, clause.kind(), item)
-            || clause.kind() == K::Needs
-                && cx.names.token_steps.contains(&cx.function_id().0)
+            || cx.names.token_steps.contains(&cx.function_id().0)
                 && resource::token_need(cx.resolved, cx.file, item)
         {
             continue;

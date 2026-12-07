@@ -400,20 +400,6 @@ impl Schema {
         arguments
     }
 
-    fn token_at(
-        cx: &Context<'_>,
-        at: Node<'_>,
-        declared: &TokenType,
-        arguments: &[Term],
-    ) -> Result<TokenType> {
-        Ok(TokenType {
-            carrier: declared.carrier.clone(),
-            location: substitute(arguments, &declared.location).map_err(|_| cx.mismatch(at))?,
-            contribution: substitute(arguments, &declared.contribution)
-                .map_err(|_| cx.mismatch(at))?,
-        })
-    }
-
     /// Replace the type models, evidence and stable indices. Logical siblings
     /// remain binders for later record initialization or transfer.
     fn instantiate(
@@ -515,6 +501,19 @@ impl Schema {
             linear_logical: self.linear_logical,
         })
     }
+}
+
+pub(super) fn instantiate_token_type(
+    cx: &Context<'_>,
+    at: Node<'_>,
+    declared: &TokenType,
+    arguments: &[Term],
+) -> Result<TokenType> {
+    Ok(TokenType {
+        carrier: declared.carrier.clone(),
+        location: substitute(arguments, &declared.location).map_err(|_| cx.mismatch(at))?,
+        contribution: substitute(arguments, &declared.contribution).map_err(|_| cx.mismatch(at))?,
+    })
 }
 
 impl Schemas {
@@ -983,7 +982,7 @@ pub(super) fn construct(
     let mut equalities = vec![];
     for (label, field, value, pure) in fields {
         let field = if let Field::Token(declared) = field {
-            let expected = Schema::token_at(cx, value, declared, &arguments)?;
+            let expected = instantiate_token_type(cx, value, declared, &arguments)?;
             let original = argument(cx, value, Mode::Val, tokens)?;
             if original.ty.is_none() {
                 return Err(cx.mismatch(value));
@@ -1073,7 +1072,7 @@ pub(super) fn ascribe(
                 if was != label {
                     return Err(cx.mismatch(annotation));
                 }
-                let expected = Schema::token_at(cx, annotation, ty, &arguments)?;
+                let expected = instantiate_token_type(cx, annotation, ty, &arguments)?;
                 let proof = prove_indices(cx, &actual, &expected, input, annotation)?;
                 if proof.location.is_some() || proof.contribution.is_some() {
                     equalities.push((label.clone(), proof));

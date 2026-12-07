@@ -1029,6 +1029,63 @@ fn reindex<k: Loc<Piece>, j: Loc<Piece>>(right: Right(k), same: @(k === j)) -> R
 }
 
 #[test]
+fn a_runtime_token_contract_returns_a_live_owned_permission() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-contract-gives.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let borrowed = source
+        .replace("needs(held: Token<R>", "needs(held: &Token<R>")
+        .replace("        let carried = held;\n", "")
+        .replace("validate(&carried)", "validate(&held)")
+        .replace("# (original)", "# (&original)");
+    let (_, diagnostics) = elaborate(&borrowed);
+    assert!(
+        diagnostics.contains("this return needs a live owned token"),
+        "{diagnostics}"
+    );
+    let inconsistent = source.replace("        return data;\n", "");
+    assert_ne!(inconsistent, source);
+    let (_, diagnostics) = elaborate(&inconsistent);
+    assert!(
+        diagnostics.contains("paths that merge must agree on which resource tokens are still held"),
+        "{diagnostics}"
+    );
+    let wrong = source.replace(
+        "    let data # returned = relay<Piece, key>(42) # (original);",
+        "    let (other, unused) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let data # returned = relay<Piece, other>(42) # (original);",
+    );
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("cannot satisfy a token call"),
+        "{diagnostics}"
+    );
+
+    let mut ambiguous = source.clone();
+    ambiguous.push_str(
+        r#"
+fn choose<k: Loc<Piece>>(data: u32) -> u32
+    needs(first: Token<Piece>(k, Piece::empty()), second: Token<Piece>(k, Piece::empty()))
+    gives(Token<Piece>(k, Piece::empty()))
+{
+    data
+}
+"#,
+    );
+    let (_, diagnostics) = elaborate(&ambiguous);
+    assert!(
+        diagnostics.contains("more than one live token matches a returned permission"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
