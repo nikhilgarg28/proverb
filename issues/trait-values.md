@@ -177,3 +177,9 @@ Decisions 6 and 7 were added.
 - He asked whether the binder notation extends to other quantifiers, such as for-all and exists.
 - The owner settled the type spelling as `Any<|S: B| Body>`, with `Some<|S: B| Body>` for the static form and `One` as the fallback (3g). He chose `Some` over `One` for Swift's `any`/`some` precedent.
 - He asked to revisit the rest of the surface syntax for ergonomics.
+- Later, the owner favoured the closure form of unpacking as the only form, with the mode marked on the trait value (`unpack!(&mut d, |T, b| ..)`).
+- He decided against a special rule for closures inside `pack!`; a helper with a bounded type parameter is used instead.
+- He decided against an explicit hidden type `pack!::<C>`.
+- He decided against an `unpack!` over several trait values at once.
+- The method shorthand `d.m()` is still being considered, framed as a question of `Deref`.
+- He asked whether `pack` and `unpack` could be methods on `Any` and `Some` instead of built-in forms.
