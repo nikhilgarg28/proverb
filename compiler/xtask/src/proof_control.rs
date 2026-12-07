@@ -580,7 +580,7 @@ fn rust(request: &Value) -> Result<Value, String> {
         let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable,"exclusive_parent":c.exclusive_parent.as_deref()})).collect::<Vec<_>>();
         let models=s.models.iter().map(|(n,t)|json!([n,t])).collect::<Vec<_>>();
         let facts=p.source.facts.iter().map(|f|{
-            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::NamedValue(id)=>json!({"kind":"namedValue","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
+            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::ResourceProof(_)=>"resource",control::Origin::ResourceSnapshotRange=>"resourceRange",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::NamedValue(id)=>json!({"kind":"namedValue","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
             json!({"origin":origin,"owner":f.owner,"type":f.ty,"proof":f.proof})
         }).collect::<Vec<_>>();
         let rewrites=p.source.rewrites.iter().map(|r|json!({"id":r.id,"owner":r.owner,"model":r.model,"left":r.left,"right":r.right,"proof":r.proof})).collect::<Vec<_>>();
@@ -670,6 +670,39 @@ fn persistent(seed: usize) -> (Value, bool) {
     (r, valid)
 }
 
+fn resource_continuations() -> [(Value, bool); 2] {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../litmus-core/a-resource-proof-retains-its-captured-value-after-assignment.accept.json"
+    )).unwrap();
+    let program = &fixture["program"];
+    let function = &program["fns"][0];
+    let truth = constant("Bool.true");
+    let boolean = constant("Bool");
+    [true, false].map(|valid| {
+        let right = if valid {
+            truth.clone()
+        } else {
+            constant("Bool.false")
+        };
+        let witness = event(
+            &[8],
+            "before",
+            json!({
+                "kind":"boundProof", "id":7,
+                "type":equal(boolean.clone(), truth.clone(), right), "proof":bound(0)
+            }),
+        );
+        (
+            json!({
+                "program":program, "function":function, "parameters":[], "bounds":[],
+                "events":[site(&[7], "before", 0), witness, site(&[8], "before", 1)],
+                "join_mode":"persistent"
+            }),
+            valid,
+        )
+    })
+}
+
 pub fn compare(root: &Path, count: usize) -> bool {
     let result = (|| -> Result<(usize, usize), String> {
         let mut child=Adapter(Command::new(root.join("lean/.lake/build/bin/proof-control")).current_dir(root.join("lean")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().map_err(|e|format!("build the independent adapter with `cd lean && lake build proof-control`: {e}"))?);
@@ -746,6 +779,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
             }
         }
         requests.extend(conditional_cases());
+        requests.extend(resource_continuations());
         requests.extend((0..3).map(generic));
         requests.extend((0..count / 2).map(common));
         requests.extend((0..count / 2).map(persistent));

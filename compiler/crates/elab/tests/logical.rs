@@ -1011,6 +1011,47 @@ fn resource_creation_uses_an_ordinary_checked_proof() {
 }
 
 #[test]
+fn resource_proofs_follow_branch_local_bindings_and_joined_captures() {
+    let fixture = include_str!("token-branch-proof-runtime.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    assert!(specialized.retains_resource_proofs());
+
+    // The pure proof and its capture can also cross an explicit proof-value
+    // join before the ledger derives the requirement at the token operation.
+    let joined = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-joined-proof-runtime.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&joined);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let stale = source.replace(
+        "contribution<R>(frozen), established",
+        "contribution<R>(snap!(current)), established",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("`established`"),
+        "{diagnostics}"
+    );
+
+    let sibling = source.replace(
+        "    } else {\n        current",
+        "    } else {\n        prove(R::valid(contribution<R>(frozen)));\n        current",
+    );
+    let (_, diagnostics) = elaborate(&sibling);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("R::valid(contribution<R>(frozen))"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn resource_update_and_combined_validation_use_checked_proofs() {
     use proverb_core::{Stmt, TokenStep};
 

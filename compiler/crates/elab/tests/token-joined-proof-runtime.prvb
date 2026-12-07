@@ -1,0 +1,21 @@
+use std::perm::Token;
+logic fn contribution<R: ?Discard + Resource>(at: Snap<u32>) -> R { R::empty() }
+logic fn valid_at<R: ?Discard + Resource>(at: Snap<u32>) -> @(R::valid(contribution<R>(at))) {
+    rewrite contribution<R>(at) => R::empty() using unfold!(contribution<R>(at));
+    R::valid_empty()
+}
+
+fn worker<R: ?Discard + Resource>(entry: u32, replacement: u32, choose: bool) -> u32 {
+    let mut current = entry;
+    let frozen = snap!(current);
+    let established = if choose {
+        prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen)
+    } else {
+        prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen)
+    };
+    current = replacement;
+    let (at, token) = Token<R>::create(contribution<R>(frozen), established);
+    current
+}
+
+fn main() -> u32 { worker<Piece>(7, 42, true) }

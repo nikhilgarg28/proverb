@@ -60,6 +60,7 @@ pub(crate) enum ProofEvent {
     MatchNames(PatternNames),
     Statement(u32),
     CaptureArgument(u32),
+    ResourceRequirement(u32),
     CallProofs {
         call: Box<RVal>,
         proofs: CallWitnesses,
@@ -92,7 +93,7 @@ pub(crate) enum ProofEvent {
     Locate(u32),
     EndLocation(u32),
 }
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProofSites {
     pub events: Vec<(
         proverb_core::typed_postcondition::control::Boundary,

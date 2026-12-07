@@ -23,6 +23,19 @@ impl ProofBridges {
     pub(super) fn is_empty(&self) -> bool {
         self.inputs.is_empty() && self.outputs.is_empty()
     }
+
+    pub(super) fn attach_input_sites(
+        &self,
+        body: &Stmt,
+        sites: Option<&crate::lower::ProofSites>,
+    ) -> Option<crate::lower::ProofSites> {
+        if self.inputs.is_empty() {
+            return None;
+        }
+        let mut sites = sites?.clone();
+        runtime_body::attach_input_sites(body, &mut sites);
+        Some(sites)
+    }
 }
 
 pub(super) fn requested_proofs(

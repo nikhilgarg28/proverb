@@ -2323,6 +2323,7 @@ pub(crate) fn elaborate(
                 let (mut core, scope) = target.data(program);
                 let mut preparation = Ok(());
                 let mut exports = false;
+                let mut resource_proof_sites = None;
                 if matches!(part, Certificate(_)) {
                     core.typed_postcondition = source_predicates.get(&id).cloned();
                     if let Ok(i) = resource_sites.binary_search_by_key(&fid.0, |(id, _)| id.0)
@@ -2343,6 +2344,10 @@ pub(crate) fn elaborate(
                                 body,
                                 &requested,
                             );
+                            if preparation.is_ok() {
+                                resource_proof_sites =
+                                    requested.attach_input_sites(body, proof_sites.get(&fid));
+                            }
                             let sources = std::mem::take(&mut cx.resource_proof_sources);
                             cx = Context::new(
                                 resolved,
@@ -2366,7 +2371,9 @@ pub(crate) fn elaborate(
                             &mut core,
                             program,
                             &scope,
-                            proof_sites.get(&fid),
+                            resource_proof_sites
+                                .as_ref()
+                                .or_else(|| proof_sites.get(&fid)),
                             matches!(part, Predicate(_)),
                         )
                     })

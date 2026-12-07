@@ -801,3 +801,20 @@ runtime code. General resource-call arguments, replay after source
 joins, certified loops, and sharing other resource-local values across
 the two proof contexts remain open. Token ports in runtime signatures,
 permission fields and the lifetime migration are separate remaining work.
+
+### 2026-12-07, replaying token proofs through branches
+
+A named proof established in a branch can satisfy a primitive token
+operation in that branch. An explicit proof result from both arms
+can also supply the operation after the arms join. Elaboration replays
+the proof at the operation's actual statement, after any scalar
+observations already emitted for its operands.
+
+The Rust and Lean proof join checkers transport validation results and
+snapshot range facts with their original statement identities. A fact
+is available in the shared source context only when it is visible on
+every represented continuation. The branch regression rejects both a
+different scalar snapshot and a proof sought in a sibling arm.
+
+Certified loops, other resource-local values, and runtime signature
+and field transfer still need implementation.
