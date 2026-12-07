@@ -892,15 +892,18 @@ impl Traits {
             let Some((Def::Item(tr), _)) = &imp.interface else {
                 continue;
             };
+            let fungible = resolved.world.is_std_item(*tr, "perm", "Fungible");
             for declared in &checked.sigs.traits[tr].methods {
                 let declaration = &checked.sigs.fns[declared.0 as usize];
-                if let Some(provided) = imp
+                let Some(provided) = imp
                     .methods
                     .iter()
                     .map(|id| &checked.sigs.fns[id.0 as usize])
                     .find(|f| f.name == declaration.name)
-                    && provided.logic != declaration.logic
-                {
+                else {
+                    continue;
+                };
+                if provided.logic != declaration.logic {
                     diags.push((
                         provided.file,
                         Diagnostic::new(
@@ -912,6 +915,27 @@ impl Traits {
                         .help("use the same `logic fn` or `fn` declaration as the trait"),
                     ));
                     continue 'implementations;
+                }
+                if fungible {
+                    let source = resolved
+                        .world
+                        .file(provided.file)
+                        .parsed
+                        .tree
+                        .node(provided.node);
+                    if provided.receiver.is_some()
+                        || provided.params.len() != 2
+                        || provided
+                            .params
+                            .iter()
+                            .any(|p| p.mode != proverb_types::Mode::Shr || p.ty != imp.self_ty)
+                        || provided.ret_mode != proverb_types::Mode::Val
+                        || source.child(K::TrustedNote).is_some()
+                    {
+                        diags.push((provided.file, *unsupported(source,
+                            "this Fungible method without the borrowed Self signature and a checked body")));
+                        continue 'implementations;
+                    }
                 }
             }
             let Some(interface) = result.interfaces.get(tr) else {
@@ -925,6 +949,18 @@ impl Traits {
                 ));
                 continue;
             };
+            if fungible
+                && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
+                if checked.sigs.adts.get(id).is_some_and(|adt| adt.logical && adt.copy)
+                    && !names.token_records.contains(id))
+            {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(decl, "a Fungible implementation outside Copy logical data"),
+                ));
+                continue;
+            }
             if interface.logical_carrier
                 && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
                     if checked.sigs.adts.get(id).is_some_and(|d| d.logical))

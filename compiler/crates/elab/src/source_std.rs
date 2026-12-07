@@ -170,6 +170,9 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 )
             }
             Dependency::Trait(id) => {
+                if w.is_std_item(id, "perm", "Fungible") {
+                    selected.logical_traits.insert(id);
+                }
                 if w.is_std_item(id, "perm", "Resource") {
                     if !selected.logical_traits.insert(id) {
                         continue;

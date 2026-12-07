@@ -143,7 +143,7 @@ impl Context<'_> {
     }
     // Use the declared source type. A runtime u32 also has Nat as its model,
     // but its snapshot requires a range proof.
-    fn identity_snapshot_type(&self, annotation: Node<'_>) -> bool {
+    pub(super) fn identity_snapshot_type(&self, annotation: Node<'_>) -> bool {
         if annotation.kind() == K::ProofType
             || annotation.kind() == K::TupleType && children(annotation).is_empty()
         {
@@ -156,11 +156,28 @@ impl Context<'_> {
             .children()
             .filter(|n| n.kind() == K::PathSeg)
             .last()
-            .and_then(|segment| segment.child(K::Ident))
+            .and_then(|segment| {
+                segment
+                    .child(K::Ident)
+                    .or_else(|| segment.child(K::SelfUpper))
+            })
         else {
             return false;
         };
         match resolved_at(self.resolved, self.file, token.index()) {
+            Some(Def::SelfType) => self.scope().is_some_and(|scope| {
+                let owner = scope.trait_owner.or_else(|| {
+                    match self.checked.sigs.impls[scope.owner?.0 as usize]
+                        .interface
+                        .as_ref()?
+                        .0
+                    {
+                        Def::Item(id) => Some(id),
+                        _ => None,
+                    }
+                });
+                owner.is_some_and(|id| self.resolved.world.is_std_item(id, "perm", "Fungible"))
+            }),
             Some(Def::Builtin(i)) => matches!(
                 proverb_resolve::names::BUILTIN[i as usize].0,
                 "Nat" | "Int" | "Prop" | "Snap"

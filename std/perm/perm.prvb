@@ -3,6 +3,10 @@
 use std::class::{Copy, Logical};
 use std::logical::Nat;
 
+pub trait Fungible: Logical {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
 pub trait Resource: Logical {
     logic fn join(a: Self, b: Self) -> Self;
     logic fn valid(a: Self) -> Prop;

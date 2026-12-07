@@ -701,6 +701,17 @@ impl<'a> Context<'a> {
         tr: proverb_resolve::ItemId,
         at: Node<'_>,
     ) -> Result<()> {
+        if self.resolved.world.is_std_item(tr, "perm", "Fungible")
+            && !matches!(receiver, Receiver::Local(decl) if self.scope().is_some_and(|scope| {
+                scope.generics.iter().any(|p| p.decl == decl && p.copy
+                    && logical_carrier(self.resolved, scope.file, p))
+            }))
+        {
+            return Err(unsupported(
+                at,
+                "a Fungible witness without known pure logical inputs",
+            ));
+        }
         let interface = &self.traits.interfaces[&tr];
         if interface.self_model && self.model(&receiver).is_none() {
             self.bind_model(receiver.clone());
@@ -1047,6 +1058,18 @@ impl<'a> Context<'a> {
                         ));
                     }
                     actual.push(ty);
+                    if !required.is_empty() {
+                        if !self.identity_snapshot_type(a) {
+                            return Err(unsupported(
+                                a,
+                                "a type argument without pure Copy logical values",
+                            ));
+                        }
+                        let receiver = self.traits.receiver(self, a)?;
+                        for tr in required {
+                            actual.push(self.traits.witness(self, &receiver, tr, a)?);
+                        }
+                    }
                 }
                 let _ = name;
                 Ok(apps(c(&self.traits.function_name(*id, self.names)), actual))
@@ -1279,8 +1302,22 @@ impl<'a> Context<'a> {
                         .local_fns
                         .get(&(self.file, local.decl))
                         .copied(),
+                    Def::Member => self
+                        .traits
+                        .method_target(self, target)
+                        .ok()?
+                        .map(|method| method.function),
                     _ => None,
                 }
+            })
+            .or_else(|| {
+                if target.kind() != K::QualifiedExpr {
+                    return None;
+                }
+                self.traits
+                    .method_target(self, target)
+                    .ok()?
+                    .map(|method| method.function)
             })?;
         Some(&self.checked.sigs.fns[id.0 as usize])
     }
@@ -2805,7 +2842,10 @@ fn signature<'s>(
             }
             continue;
         }
-        if !trait_bounds.is_empty() {
+        if trait_bounds
+            .iter()
+            .any(|tr| !cx.resolved.world.is_std_item(*tr, "perm", "Fungible"))
+        {
             return Err(unsupported(
                 generic,
                 "a logical carrier with trait evidence",
@@ -2820,7 +2860,15 @@ fn signature<'s>(
                 "a pure logical type parameter without Logical and Copy bounds",
             ));
         }
+        let position = cx.parameters.len();
         cx.parameters.push((token.index(), Term::Sort { level: 1 }));
+        if !trait_bounds.is_empty() {
+            let receiver = Receiver::Local(token.index());
+            cx.runtime_models.push((receiver.clone(), position));
+            for tr in trait_bounds {
+                cx.bind_witness(receiver.clone(), tr, generic)?;
+            }
+        }
     }
     for param in decl.child(K::Params).map(children).unwrap_or_default() {
         if param.kind() != K::Param {

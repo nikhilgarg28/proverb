@@ -2546,6 +2546,44 @@ fn main() -> u32 {"#,
 }
 
 #[test]
+fn a_pure_fungible_implementation_proves_snapshot_equality() {
+    let source = include_str!("pure-fungible.prvb");
+    let aliased = source
+        .replace("Fungible;", "Fungible as EqualViews;")
+        .replace("impl Fungible", "impl EqualViews")
+        .replace("+ Fungible>", "+ EqualViews>")
+        .replace("as Fungible>", "as EqualViews>");
+    for source in [source, aliased.as_str()] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    let without_proof = source
+        .replace("enum Marker { Only }", "enum Marker { Only, Other }")
+        .replace(
+            "match a { Marker::Only => match b { Marker::Only => _ } }",
+            "_",
+        );
+    let (_, diagnostics) = elaborate(&without_proof);
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+
+    let wrong_mode = source.replace("a: &Self", "a: Self");
+    let (_, diagnostics) = elaborate(&wrong_mode);
+    assert!(
+        diagnostics.contains("borrowed Self signature"),
+        "{diagnostics}"
+    );
+
+    let omitted_borrow = source.replace("same(&m, &m)", "same(m, &m)");
+    let (_, diagnostics) = elaborate(&omitted_borrow);
+    assert!(
+        diagnostics.contains("expected a shared borrow"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn shared_token_record_arguments_keep_their_owned_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

@@ -220,7 +220,9 @@ pub(crate) fn pending_bounds(
                     return Some(b.span());
                 }
                 let represented = traits
-                    && matches!(def,Some(Def::Item(id)) if resolved.world.item(id).kind==proverb_resolve::ItemKind::Interface);
+                    && matches!(def, Some(Def::Item(id)) if
+                        resolved.world.item(id).kind == proverb_resolve::ItemKind::Interface
+                        && !resolved.world.is_std_item(id, "perm", "Fungible"));
                 if !matches!(named, Some("Copy" | "Discard")) && !represented {
                     return Some(b.span());
                 }
