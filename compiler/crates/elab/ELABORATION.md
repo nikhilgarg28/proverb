@@ -14,7 +14,10 @@ owned token result can bind a local or flow directly into the caller's
 return. A single logical result, including a proof, binds a fresh local
 at its call site or flows directly into a return. The local has the
 instantiated type from the signature. The call contributes no equality
-with the callee's implementation.
+with the callee's implementation. Named result tuples may combine a
+location, value, proof and owned token. The token's indices and a later
+proof's type can refer to earlier logical results. Destructuring the
+tuple creates those bindings at the call site.
 
 ## Input and output
 
