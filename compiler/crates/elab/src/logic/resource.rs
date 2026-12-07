@@ -177,6 +177,7 @@ pub(super) fn lower_for_certificate<'source>(
     body: &mut Stmt,
     bridges: &ProofBridges,
 ) -> (Context<'source>, Result<()>) {
+    let schemas = record::Schemas::default();
     let tree = &cx.resolved.world.file(cx.file).parsed.tree;
     let signature = &cx.checked.sigs.fns[cx.function_id().0 as usize];
     let checked_body = cx.checked.bodies[cx.function_id().0 as usize]
@@ -210,7 +211,7 @@ pub(super) fn lower_for_certificate<'source>(
             None,
             cx.environment,
         );
-        let result = header(&mut helper, signature, declaration);
+        let result = header(&mut helper, &schemas, signature, declaration);
         cx.environment = helper.environment;
         match result {
             Ok(header) => {
@@ -230,6 +231,7 @@ pub(super) fn lower_for_certificate<'source>(
         let calls = Calls {
             program,
             headers: &headers,
+            schemas: &schemas,
             scope,
             witness_depth: cx.parameters.len(),
             track_token_types: true,
@@ -702,6 +704,7 @@ fn bind_outputs(
 struct Calls<'a> {
     program: &'a Program,
     headers: &'a BTreeMap<u32, Header>,
+    schemas: &'a record::Schemas,
     scope: Scope,
     witness_depth: usize,
     track_token_types: bool,
@@ -1031,7 +1034,12 @@ fn bind_runtime_witnesses(
     Ok(())
 }
 
-fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
+fn header(
+    cx: &mut Context<'_>,
+    schemas: &record::Schemas,
+    f: &FnSig,
+    decl: Node<'_>,
+) -> Result<Header> {
     if f.owner.is_some()
         || f.trait_owner.is_some()
         || mode(f.ret_mode) != Mode::Val
@@ -1103,7 +1111,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
             if mode(p.mode) != Mode::Val {
                 return Err(unsupported(decl, "a borrowed token record parameter"));
             }
-            let layout = record::signature(cx, decl, item)?;
+            let layout = schemas.signature(cx, decl, item)?;
             record_parameters.push(record::Parameter {
                 position,
                 binding: p.decl,
@@ -1204,7 +1212,7 @@ fn header(cx: &mut Context<'_>, f: &FnSig, decl: Node<'_>) -> Result<Header> {
                     "a token record returned alongside other values",
                 ));
             }
-            let layout = record::signature(cx, result, record_item)?;
+            let layout = schemas.signature(cx, result, record_item)?;
             results.extend(
                 cx.parameters[depth..]
                     .iter()
@@ -1549,6 +1557,7 @@ pub(super) fn elaborate(
     let generic = program.generics.functions.len();
     let start = diags.len();
     let mut headers = BTreeMap::new();
+    let schemas = record::Schemas::default();
     for id in names.token_steps.iter().copied().map(FnId) {
         let f = &checked.sigs.fns[id.0 as usize];
         if Primitive::of(resolved, checked, f).is_some() {
@@ -1556,7 +1565,7 @@ pub(super) fn elaborate(
         }
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let mut cx = Context::new(resolved, checked, names, traits, id, None, environment);
-        let result = header(&mut cx, f, decl);
+        let result = header(&mut cx, &schemas, f, decl);
         environment = cx.environment;
         match result {
             Ok(header) => {
@@ -1619,6 +1628,7 @@ pub(super) fn elaborate(
         let calls = Calls {
             program,
             headers: &headers,
+            schemas: &schemas,
             scope: member_scope(&Scope::default(), &header.declaration),
             witness_depth: header.witness_depth,
             track_token_types,
@@ -1670,6 +1680,7 @@ pub(super) fn elaborate(
             let calls = Calls {
                 program,
                 headers: &headers,
+                schemas: &schemas,
                 scope,
                 witness_depth: cx.parameters.len(),
                 track_token_types: true,
