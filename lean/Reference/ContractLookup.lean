@@ -28,6 +28,14 @@ def discharge [BEq α] (scope : List (Candidate α)) (taken : List (String × Mo
     let later ← discharge scope ((name, mode) :: taken) rest
     pure (name :: later)
 
+/-- Partial explicit binding uses the names in the selected declaration. -/
+def labels (declaration : List String) (written : List (String × α)) :
+    Option (List (Option α)) :=
+  let names := written.map Prod.fst
+  if names.Nodup && names.all (declaration.contains ·) then
+    some (declaration.map fun label => (written.find? (·.1 == label)).map Prod.snd)
+  else none
+
 def cases : Bool :=
   let newest : Candidate Nat := ⟨"new", 0, true, false⟩
   let earlier : Candidate Nat := ⟨"unnamed", 0, true, true⟩
@@ -37,9 +45,15 @@ def cases : Bool :=
     some ["unnamed", "new", "old"] &&
   discharge [newest, earlier, oldest] [("unnamed", .shr)] [(.val, 0), (.shr, 0)] ==
     some ["new", "unnamed"] &&
+  discharge [newest, oldest] [("new", .val)] [(.shr, 0)] == some ["old"] &&
   (discharge [newest, oldest] [] [(.shr, 0), (.val, 0)]).isNone &&
   (discharge [other] [] [(.shr, 0)]).isNone
 
 example : cases = true := by decide
+
+example : labels ["read", "take"] [("take", "new")] = some [none, some "new"] := by decide
+
+example : labels ["read", "take"] [("take", "new"), ("take", "old")] =
+    (none : Option (List (Option String))) := by decide
 
 end Reference.ContractLookup

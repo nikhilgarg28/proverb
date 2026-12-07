@@ -998,6 +998,11 @@ partial def letStmt (n : Nat) : M Unit := do
     else if f.kind c == "PermBinds" then
       for t in f.children c do
         if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
+      if let some named := f.child c "NamedPerms" then
+        for entry in f.nodes named do
+          let names := (f.children entry).filter (fun t => f.kind t == "Ident")
+          if let some binding := names[1]? then
+            held := held.push (f.text binding, binding, "held")
     else visit c
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)

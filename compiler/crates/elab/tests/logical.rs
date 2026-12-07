@@ -1227,6 +1227,40 @@ fn competing<k: Loc<Piece>>(data: u32) -> u32
 }
 
 #[test]
+fn primitive_contracts_use_sparse_named_inputs_and_outputs() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-contract-named.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (changed, expected) in [
+        (
+            source.replace("{take: newer}", "{unknown: newer}"),
+            "no contract entry of this name",
+        ),
+        (
+            source.replace("{take: newer}", "{take: newer, take: newer}"),
+            "same contract entry is supplied twice",
+        ),
+        (
+            source.replace("{out: returned}", "{unknown: returned}"),
+            "no contract entry of this name",
+        ),
+        (
+            source.replace("{second: kept}", "{second: kept, second: other}"),
+            "same contract entry is supplied twice",
+        ),
+    ] {
+        assert_ne!(changed, source);
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+    }
+}
+
+#[test]
 fn erased_token_helpers_select_and_return_primitive_permissions() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

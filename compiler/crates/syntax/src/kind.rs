@@ -294,6 +294,8 @@ kinds! {
         WitnessExpr,
         Args,
         ComputeProof,
+        NamedPerms,
+        PermEntry,
     }
 }
 
