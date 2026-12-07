@@ -4,7 +4,7 @@ open Proverb Proverb.Litmus
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
-  let reports := (tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ EnumModelLitmus.tests ++ EnumMatchLitmus.tests ++ EnumLoopLitmus.tests ++ TypedPostconditionLitmus.tests ++ TypedRequirementLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests).map (runTest · (some env))
+  let reports := (tests ++ GenericLitmus.tests ++ TraitValueLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ EnumModelLitmus.tests ++ EnumMatchLitmus.tests ++ EnumLoopLitmus.tests ++ TypedPostconditionLitmus.tests ++ TypedRequirementLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests).map (runTest · (some env))
   for r in reports do IO.println r.line
   let bad := reports.filter (!·.ok)
   IO.println s!"\n{reports.length - bad.length} of {reports.length} litmus programs behave as specified"
@@ -34,6 +34,8 @@ def main : IO UInt32 := do
   IO.println s!"generated enum match certificates: 1000; expectations agree: {enumMatches}"
   let enumLoops := EnumLoopLitmus.generatedChecks env 1000
   IO.println s!"generated enum loop certificates: 1000; expectations agree: {enumLoops}"
+  let traitValueReasons := TraitValueLitmus.reasonsAgree
+  IO.println s!"trait value rejections for their stated reasons: {traitValueReasons.isEmpty} {traitValueReasons}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && traitValueReasons.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)

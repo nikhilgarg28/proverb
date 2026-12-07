@@ -40,6 +40,10 @@ private partial def writeTy : Ty → Json
   | .fnPtr parameters result => con "FnPtr" (toJson [toJson (parameters.map fun (mode,ty) => toJson [
       Json.str (match mode with | .val => "Val" | .shr => "Shr" | .mut => "Mut"),writeTy ty]),writeTy result])
   | .externFn parameters result => con "ExternFn" (toJson [toJson (parameters.map writeTy),writeTy result])
+  | .exist bs bounds body => con "Exist" (toJson [
+      toJson (bs.map fun b => Json.mkObj [("name",.str b.name),("copy",.bool b.copy),("discard",.bool b.discard)]),
+      toJson (bounds.map fun (n,r,ts) => Json.mkObj [("name",.str n),("receiver",writeTy r),("types",toJson (ts.map writeTy))]),
+      writeTy body])
 private def writeApplication (a : TraitApplication) : Json := Json.mkObj [
   ("name",.str a.name),("receiver",writeTy a.receiver),("types",toJson (a.types.map writeTy)),
   ("indices",toJson (a.indices.map writeLegacy))]

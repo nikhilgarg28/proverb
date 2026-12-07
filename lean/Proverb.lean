@@ -3,6 +3,7 @@ import Proverb.Check
 import Proverb.Dyn
 import Proverb.Litmus
 import Proverb.GenericLitmus
+import Proverb.TraitValueLitmus
 import Proverb.TypedPostconditionLitmus
 import Proverb.TypedRequirementLitmus
 import Proverb.Ledger

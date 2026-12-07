@@ -1147,3 +1147,26 @@ new address. The same lifetime key indexes the result, so End excludes a
 live read of the projected view. The model assumes the original Read
 premise. It does not establish arbitrary user model representations, caller
 possession of a permission, or preservation by source elaboration.
+
+### 2026-12-07 — trait values in the core (RFC 0012, stage 1)
+
+The core gains `Ty.exist binders bounds body`, its introduction
+`RVal.existIntro ty witnesses content` and a by-value elimination
+`Stmt.existOpen names x src body`. The checker requires one witness for each
+binder, the binders' classes and bounds at the witnesses, and content of the
+body's type at them. A destructure checks its block with the names as new
+type parameters bounded as declared. It rejects names already in scope, and
+it rejects a block that ends with a local or permission whose type mentions
+them, including in the state carried by a `break` or `continue`. Equality of
+existential types is syntactic: elaboration chooses binder names. Substitution
+shadows binders and renames one that a substituted type would capture. The
+interpreter carries the witnesses with the value and substitutes them into
+the block, as it does for generic calls.
+
+`TraitValueLitmus` has 5 accepted programs, which run to their expected
+results, and 14 rejected ones. Each rejection must come for its stated reason.
+Turning off each new check (scope, bound evidence, content type, freshness,
+witness classes, binder count) makes at least one case fail. Not in this
+slice: shared and exclusive destructures, logical binders, `Held`
+(`gen.any.held`), and the compiler's core checker. The trait value programs
+are not yet exported to `litmus-core`, since the Rust core cannot read them yet.

@@ -515,6 +515,12 @@ def matchT (vars : List String) : Term → Term → List (String × Term) → Op
 
 end Term
 
+structure TypeParameter where
+  name : String
+  copy : Bool := false
+  discard : Bool := true
+  deriving Repr, BEq, Inhabited
+
 inductive Ty where
   /-- A declaration-bound ordinary type parameter, never a runtime tag. -/
   | param (name : String)
@@ -547,6 +553,11 @@ inductive Ty where
   | fnPtr (params : List (Mode × Ty)) (ret : Ty)
   /-- `extern fn(T, ..) -> T` -/
   | externFn (params : List Ty) (ret : Ty)
+  /-- A trait value type `Any<|S: B| Body>` (gen.any.type): its binders, the
+  bounds on them as (trait, receiver, trait type arguments), and the body.
+  Equality is syntactic; elaboration chooses binder names so that equal
+  source types are equal here. -/
+  | exist (binders : List TypeParameter) (bounds : List (String × Ty × List Ty)) (body : Ty)
   deriving Repr, BEq, Inhabited
 
 namespace Ty
@@ -562,6 +573,8 @@ partial def substIdx (m : List (String × Term)) : Ty → Ty
   | slice t => slice (substIdx m t)
   | fnPtr ps r => fnPtr (ps.map fun (mode,t) => (mode,substIdx m t)) (substIdx m r)
   | externFn ps r => externFn (ps.map (substIdx m)) (substIdx m r)
+  | exist bs bounds b => exist bs (bounds.map fun (n, r, ts) => (n, substIdx m r, ts.map (substIdx m)))
+      (substIdx m b)
   | t => t
 def isPerm : Ty → Bool
   | perm _ _ => true
@@ -574,12 +587,6 @@ def declName? : Ty → Option String
   | named n | indexed n _ => some n
   | _ => none
 end Ty
-
-structure TypeParameter where
-  name : String
-  copy : Bool := false
-  discard : Bool := true
-  deriving Repr, BEq, Inhabited
 
 structure TraitApplication where
   name : String
@@ -701,6 +708,9 @@ inductive RVal where
   | len (p : Place)
   /-- `call o(args)`: a call through a function pointer -/
   | callPtr (o : Operand) (args : List Arg)
+  /-- `Ty(o)` for a trait value type `Ty`, with the witness of each binder
+  written out (gen.any.construct) -/
+  | existIntro (ty : Ty) (witnesses : List Ty) (o : Operand)
   deriving Repr, Inhabited
 
 mutual
@@ -746,6 +756,9 @@ inductive Stmt where
   /-- `enter v := f(&x) -> (binds)` (core.check.enter): declares `v` -/
   | enter (v : String) (f : String) (x : String) (binds : List String)
   | enterInstance (v : String) (enter exit : CallTarget) (x : String) (binds : List String)
+  /-- `{ let Any::<names>(x) = src; body }` by value (gen.any.destructure):
+  the names are new type parameters with the bounds, in scope in `body` only. -/
+  | existOpen (names : List String) (x : String) (src : Operand) (body : Stmt)
 inductive Arms where
   | nil
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)

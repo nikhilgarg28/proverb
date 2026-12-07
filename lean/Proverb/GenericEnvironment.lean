@@ -16,6 +16,21 @@ structure Scope extends QueryContext where
   evidenceQueries : List (TraitApplication × QueryContext) := []
   deriving Inhabited
 
+/-- The bounds of a trait value type as trait applications. -/
+def existBounds (bounds : List (String × Ty × List Ty)) : List TraitApplication :=
+  bounds.map fun (n,r,ts) => {name := n,receiver := r,types := ts}
+
+/-- The scope inside a trait value type, or inside a destructure: its binders
+are type parameters with its bounds. A binder shadows an outer parameter of
+the same name, and an outer bound on such a parameter does not apply. -/
+def Scope.enterExist (s : Scope) (bs : List TypeParameter)
+    (bounds : List (String × Ty × List Ty)) : Scope :=
+  let shadowed (n : String) := bs.any (·.name == n)
+  {s with
+    parameters := s.parameters.filter (fun p => !shadowed p.name) ++ bs
+    bounds := s.bounds.filter (fun b => match b.receiver with
+      | .param n => !shadowed n | _ => true) ++ existBounds bounds}
+
 structure Classes where
   copy : Bool := false
   discard : Bool := false
@@ -126,6 +141,11 @@ partial def normalize (p : Program) (s : Scope) (t : Ty) : Except String Ty := d
     let ps ← ps.mapM fun (m,u) => do return (m,← normalize p s u)
     return .fnPtr ps (← normalize p s r)
   | .externFn ps r => return .externFn (← ps.mapM (normalize p s)) (← normalize p s r)
+  | .exist bs bounds body =>
+    let inner := s.enterExist bs bounds
+    let bounds ← bounds.mapM fun (n,r,ts) => do
+      return (n,← normalize p inner r,← ts.mapM (normalize p inner))
+    return .exist bs bounds (← normalize p inner body)
   | .indexed n is => return .indexed n (is.map (rewriteIndex s.rewrites))
   | .perm n i => return .perm n (rewriteIndex s.rewrites i)
   | _ => pure t
@@ -182,6 +202,10 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
     let some a := tr.associated.find? (·.name == member) | throw s!"unknown associated type {member}"
     return {copy := a.copy,discard := a.discard,plain := false}
   | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => pure atomicClasses
+  | .exist bs bounds body =>
+    -- gen.any.class: the classes of the body, each binder a parameter so bounded
+    let c ← classes p (s.enterExist (bs.map fun b => {b with copy := false}) bounds) seen body
+    return {copy := false,discard := c.discard,plain := false}
   | .perm name _ => return {discard := !(p.perms.lookup name).getD true}
   | .array u _ => classes p s seen u
   | .slice _ | .str => return {}
@@ -326,6 +350,12 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
   | .float w =>
     if ![32,64].contains w then throw "unsupported floating-point width"
   | .unit | .bool | .str | .char => pure ()
+  | .exist bs bounds body =>
+    if bs.isEmpty then throw "a trait value type has at least one binder"
+    if !(bs.map (·.name)).Nodup then throw "a trait value type names a binder twice"
+    let inner := s.enterExist bs bounds
+    for a in existBounds bounds do applicationWellFormed p inner a
+    wellFormed p inner body
 
 partial def applicationWellFormed (p : Program) (s : Scope) (a : TraitApplication) : Except String Unit := do
   let some d := p.traits.find? (·.name == a.name) | throw s!"unknown trait {a.name}"

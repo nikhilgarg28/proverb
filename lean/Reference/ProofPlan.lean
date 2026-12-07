@@ -416,6 +416,10 @@ private partial def writeTy : Ty → Json
   | .fnPtr ps r => con "FnPtr" (toJson [toJson (ps.map fun (m,t) => toJson [
       Json.str (match m with | .val => "Val" | .shr => "Shr" | .mut => "Mut"),writeTy t]),writeTy r])
   | .externFn ps r => con "ExternFn" (toJson [toJson (ps.map writeTy),writeTy r])
+  | .exist bs bounds body => con "Exist" (toJson [
+      toJson (bs.map fun b => Json.mkObj [("name",Json.str b.name),("copy",.bool b.copy),("discard",.bool b.discard)]),
+      toJson (bounds.map fun (n,r,ts) => Json.mkObj [("name",Json.str n),("receiver",writeTy r),("types",toJson (ts.map writeTy))]),
+      writeTy body])
 private def writeApplication (a : TraitApplication) : Json := Json.mkObj [
   ("name",Json.str a.name),("receiver",writeTy a.receiver),("types",toJson (a.types.map writeTy)),("indices",toJson (a.indices.map writeLegacy))]
 private def writePoint (index : Nat) (s : PointState) : Json := Json.mkObj [

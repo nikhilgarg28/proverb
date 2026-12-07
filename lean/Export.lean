@@ -73,6 +73,10 @@ partial def ty : Ty → String
   | .str => jstr "Str"
   | .fnPtr ps r => con "FnPtr" [jarr (ps.map fun (m, t) => jarr [mode m, ty t]), ty r]
   | .externFn ps r => con "ExternFn" [jarr (ps.map ty), ty r]
+  | .exist bs bounds body => con "Exist" [
+      jarr (bs.map fun a => jobj [("name",jstr a.name),("copy",jbool a.copy),("discard",jbool a.discard)]),
+      jarr (bounds.map fun (n,r,ts) => jobj [("name",jstr n),("receiver",ty r),("types",jarr (ts.map ty))]),
+      ty body]
 
 def application (a : TraitApplication) : String := jobj [
   ("name",jstr a.name),("receiver",ty a.receiver),
@@ -142,6 +146,7 @@ def rval : RVal → String
   | .arrayRepeat o n => con "ArrayRepeat" [operand o, toString n]
   | .len p => con "Len" [place p]
   | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
+  | .existIntro t ws o => con "ExistIntro" [ty t, jarr (ws.map ty), operand o]
 
 mutual
 partial def stmt : Stmt → String
@@ -174,6 +179,7 @@ partial def stmt : Stmt → String
   | .enter v f x binds => con "Enter" [jstr v, jstr f, jstr x, strs binds]
   | .enterInstance v enter exit x binds =>
       con "EnterInstance" [jstr v, target enter, target exit, jstr x, strs binds]
+  | .existOpen names x src body => con "ExistOpen" [strs names, jstr x, operand src, stmt body]
 /-- A chain of `seq` as a list. -/
 partial def flat : Stmt → List String
   | .seq a b => flat a ++ flat b

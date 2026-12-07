@@ -45,3 +45,8 @@ them land.
 ### 2026-12-07, after acceptance of RFC 0012
 - Opened when the owner accepted RFC 0012 and asked for a build PR. The
   first build PR starts with stage 1.
+
+### 2026-12-07, stage 1, first slice
+- The Lean core has the existential type, its introduction and a by-value elimination, with the checks of `gen.any.construct`, `gen.any.destructure`, `gen.any.destructure.fresh`, `gen.any.scope` and `gen.any.class`, interpreter support and 19 core litmus programs. See `lean/LOG.md`.
+- Least committal choice: equality of trait value types in the core is syntactic, and elaboration chooses binder names. This does not change any rule.
+- Still to do in stage 1: destructuring through `&` and `&mut`, logical binders, and `gen.any.held` in the logic. Exporting the new programs to `litmus-core` waits for stage 2.

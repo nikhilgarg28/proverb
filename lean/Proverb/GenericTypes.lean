@@ -19,7 +19,29 @@ partial def replaceType (a b t : Ty) : Ty :=
   | .slice u => .slice (replaceType a b u)
   | .fnPtr ps r => .fnPtr (ps.map fun (m,u) => (m,replaceType a b u)) (replaceType a b r)
   | .externFn ps r => .externFn (ps.map (replaceType a b)) (replaceType a b r)
+  | .exist bs bounds body =>
+    -- an equality about a type parameter a binder shadows does not apply inside
+    if bs.any (fun p => a == .param p.name) then t else
+    .exist bs (bounds.map fun (n,r,ts) => (n,replaceType a b r,ts.map (replaceType a b)))
+      (replaceType a b body)
   | t => t
+
+/-- The type parameters a type mentions, other than binders of a trait value
+type around them. -/
+partial def typeVariables : Ty → List String
+  | .param n => [n]
+  | .apply _ ts _ => ts.flatMap typeVariables
+  | .assoc _ s ts _ _ _ => typeVariables s ++ ts.flatMap typeVariables
+  | .ptr u | .array u _ | .slice u => typeVariables u
+  | .fnPtr ps r => typeVariables r ++ ps.flatMap (fun (_,t) => typeVariables t)
+  | .externFn ps r => typeVariables r ++ ps.flatMap typeVariables
+  | .exist bs bounds body =>
+    ((body :: bounds.flatMap (fun (_,r,ts) => r :: ts)).flatMap typeVariables).filter
+      fun n => !bs.any (·.name == n)
+  | _ => []
+
+private partial def freshBinder (used : List String) (candidate : String) : String :=
+  if used.contains candidate then freshBinder used (candidate ++ "'") else candidate
 
 /-- Simultaneous, capture-free substitution of declaration-owned parameters.
 Ordinary and logical binders inhabit separate maps. -/
@@ -34,6 +56,21 @@ partial def subst (types : Types) (indices : Indices) : Ty → Ty
   | .slice t => .slice (subst types indices t)
   | .fnPtr ps r => .fnPtr (ps.map fun (m,t) => (m,subst types indices t)) (subst types indices r)
   | .externFn ps r => .externFn (ps.map (subst types indices)) (subst types indices r)
+  | .exist bs bounds body =>
+    -- binders shadow; a binder that a substituted type mentions is renamed
+    let outer := types.filter fun (n,_) => !bs.any (·.name == n)
+    let incoming := outer.flatMap fun (_,t) => typeVariables t
+    let used := incoming ++ outer.map (·.1) ++ bs.map (·.name) ++
+      ((body :: bounds.flatMap (fun (_,r,ts) => r :: ts)).flatMap typeVariables)
+    let (renames, _) := bs.foldl (fun (acc, used) p =>
+      if incoming.contains p.name then
+        let n := freshBinder used (p.name ++ "'")
+        (acc ++ [(p.name, n)], n :: used)
+      else (acc, used)) (([] : List (String × String)), used)
+    let inner := renames.map (fun (a,b) => (a, Ty.param b)) ++ outer
+    let bs := bs.map fun p => {p with name := (renames.lookup p.name).getD p.name}
+    .exist bs (bounds.map fun (n,r,ts) => (n,subst inner indices r,ts.map (subst inner indices)))
+      (subst inner indices body)
   | .indexed n is => .indexed n (is.map (·.substMany indices))
   | .perm n i => .perm n (i.substMany indices)
   | t => t
@@ -74,6 +111,8 @@ def substRVal (types : Types) (indices : Indices) : RVal → RVal
   | .arrayRepeat o n => .arrayRepeat (substOperand types indices o) n
   | .len p => .len p
   | .callPtr o as => .callPtr (substOperand types indices o) (as.map (substArg types indices))
+  | .existIntro t ws o => .existIntro (subst types indices t) (ws.map (subst types indices))
+      (substOperand types indices o)
 
 mutual
 def substStmt (types : Types) (indices : Indices) : Stmt → Stmt
@@ -90,6 +129,10 @@ def substStmt (types : Types) (indices : Indices) : Stmt → Stmt
   | .holdCallInstance x f as ls bs => .holdCallInstance x (substTarget types indices f) (as.map (substArg types indices)) ls bs
   | .enterInstance v enter exit x bs =>
     .enterInstance v (substTarget types indices enter) (substTarget types indices exit) x bs
+  | .existOpen names x o b =>
+    -- the opened names shadow; the checker rejects names already in scope
+    let types := types.filter fun (n,_) => !names.contains n
+    .existOpen names x (substOperand types indices o) (substStmt types indices b)
   | s => s
 def substArms (types : Types) (indices : Indices) : Arms → Arms
   | .nil => .nil
@@ -112,15 +155,6 @@ def substFn (types : Types) (indices : Indices) (f : FnDecl) : FnDecl :=
     ret := subst types indices f.ret
     body := f.body.map (substStmt types indices) }
 
-partial def typeVariables : Ty → List String
-  | .param n => [n]
-  | .apply _ ts _ => ts.flatMap typeVariables
-  | .assoc _ s ts _ _ _ => typeVariables s ++ ts.flatMap typeVariables
-  | .ptr u | .array u _ | .slice u => typeVariables u
-  | .fnPtr ps r => typeVariables r ++ ps.flatMap (fun (_,t) => typeVariables t)
-  | .externFn ps r => typeVariables r ++ ps.flatMap typeVariables
-  | _ => []
-
 def termVariables : Term → List String
   | .var n => [n]
   | .app a b => termVariables a ++ termVariables b
@@ -133,6 +167,8 @@ partial def indexVariables : Ty → List String
   | .ptr u | .array u _ | .slice u => indexVariables u
   | .fnPtr ps r => indexVariables r ++ ps.flatMap (fun (_,t) => indexVariables t)
   | .externFn ps r => indexVariables r ++ ps.flatMap indexVariables
+  | .exist _ bounds body => indexVariables body ++
+      bounds.flatMap (fun (_,r,ts) => indexVariables r ++ ts.flatMap indexVariables)
   | .indexed _ is => is.flatMap termVariables
   | .perm _ i => termVariables i
   | _ => []
@@ -212,6 +248,7 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
       return .node "fn" (args ++ [← pattern parameters r])
   | .externFn ps r => do return .node "extern" ((← ps.mapM (pattern parameters)) ++ [← pattern parameters r])
   | .assoc .. => none
+  | .exist .. => none
 
 def head (d : ImplDecl) : Option (List GenericHead.Pattern) :=
   (d.application.receiver :: d.application.types).mapM (pattern (d.parameters.map (·.name)))

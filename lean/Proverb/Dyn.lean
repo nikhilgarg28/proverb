@@ -43,6 +43,10 @@ inductive Val where
   | ref (address : StorageAddress)
   /-- a cell that holds nothing -/
   | empty
+  /-- A trait value: its content with the witness of each binder. The witness
+  types stand for the dictionaries (gen.any.compile); the interpreter passes
+  types, as it does for generic calls. -/
+  | pack (witnesses : List Ty) (v : Val)
   deriving Inhabited
 
 partial def Val.show : Val → String
@@ -57,6 +61,7 @@ partial def Val.show : Val → String
   | .instance target => s!"fn {repr target}"
   | .ref addr => s!"&{addr.origin.2.name}@{addr.origin.1}"
   | .empty => "<empty>"
+  | .pack _ v => "Any(" ++ v.show ++ ")"
 
 def Val.isEmpty : Val → Bool
   | .empty => true
@@ -399,6 +404,10 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
         | (.next, st1) => exec prog n b st1
         | r => pure r
     | .var x _ => pure (.next, st.bind x (.own .empty))
+    | .existOpen names x src body => do
+        let .pack ws v ← evalOperand st src | stuck "a destructure of a value that is not a trait value"
+        unless ws.length == names.length do stuck "a destructure with the wrong number of names"
+        exec prog n (Generics.substStmt (names.zip ws) [] body) (st.bind x (.own v))
     | .assign p r => do
         let (v, st1) ← evalRV prog n r st
         let st2 ← writePlace st1 p v
@@ -495,6 +504,7 @@ def evalRV (prog : Program) : Nat → RVal → MState → Run (Val × MState)
   | n + 1, r, st =>
     match r with
     | .use o => do let v ← evalOperand st o; pure (v, st)
+    | .existIntro _ ws o => do let v ← evalOperand st o; pure (.pack ws v, st)
     | .unary _ o => do let v ← evalOperand st o; pure (v, st)
     | .prim op a b => do
         let x ← evalOperand st a
