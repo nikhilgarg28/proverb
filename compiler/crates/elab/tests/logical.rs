@@ -2586,6 +2586,47 @@ fn an_erased_record_snapshot_keeps_checked_logical_fields() {
 }
 
 #[test]
+fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-erased-record-snapshot.prvb"),
+    );
+    let with_bindings = source.replace(
+        "    _\n}\n\nfn main()",
+        "    let saved = snap!(value);\n    let valid = Token<R>::validate(&value.owned);\n    let unused = count_is_42();\n    let checked = prove(saved === snap!(value));\n    checked\n}\n\nfn main()",
+    );
+    assert_ne!(source, with_bindings);
+    let (core, diagnostics) = elaborate(&with_bindings);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let inspect = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "inspect")
+        .expect("checked resource helper");
+    let Some(proverb_core::Stmt::Block(steps)) = &inspect.definition.body else {
+        panic!("expected the checked resource body");
+    };
+    assert_eq!(
+        steps
+            .iter()
+            .filter(|step| matches!(step,
+                proverb_core::Stmt::TokenStep(operation)
+                    if matches!(operation.as_ref(), proverb_core::TokenStep::ExportProof(..))
+            ))
+            .count(),
+        3
+    );
+
+    let invalid =
+        with_bindings.replace("let unused = count_is_42();", "let unused = prove(false);");
+    let (_, diagnostics) = elaborate(&invalid);
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+}
+
+#[test]
 fn a_pure_fungible_implementation_proves_snapshot_equality() {
     let source = include_str!("pure-fungible.prvb");
     let aliased = source
