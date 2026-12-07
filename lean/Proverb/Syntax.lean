@@ -711,6 +711,7 @@ inductive TokenStep where
   | update (token : String) (value frame : ProofKernel.Term) (result : String)
   | validateTwo (first second : String) (distinct : ProofKernel.Term) (proof : String)
   | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
+  | callInstance (target : CallTarget) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
   | return_ (values : List ProofKernel.Term) (tokens : List String)
   deriving Repr, BEq, Inhabited
 
