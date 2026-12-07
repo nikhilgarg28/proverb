@@ -66,7 +66,7 @@ The model found no new problem. It confirms the three fixes made after review:
 the closed `Prebuilt` class, keys taken from the source type on a re-hide, and
 the checked marker. Each of the earlier forms is refuted by a concrete counterexample.
 
-For decision 13 the model points to `transparent`. `opaque` is sound but
+For decision 13 the model points to `transparent`, which the owner chose on 2026-12-07 (`gen.any.held`). `opaque` is sound but
 rejects the commonest case: a trait value whose body holds an arena block
 (`BoxIn<a, S>`) has a linear `Held` even when `S` is `Discard`, because the
 block is linear. `dictDissolve` is sound but covers only bounds that name
