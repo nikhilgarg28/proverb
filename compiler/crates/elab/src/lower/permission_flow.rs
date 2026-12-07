@@ -439,7 +439,10 @@ impl<'a> Lw<'a> {
                     .child(clause)
                     .into_iter()
                     .flat_map(|n| n.children())
-                    .filter(|n| n.kind() == K::ContractItem)
+                    .filter(|n| {
+                        n.kind() == K::ContractItem
+                            && (clause != K::Needs || proverb_types::items::unit_need(*n).is_none())
+                    })
                     .count();
                 if let Some(written) = written
                     && total != covered
@@ -468,7 +471,24 @@ impl<'a> Lw<'a> {
                 "a mixed data and permission argument list",
             ));
         }
-        let explicit = arguments.map(exprs);
+        let explicit = arguments.map(|list| {
+            let mut unit = self.checked.sigs.fns[id.0 as usize]
+                .unit_needs
+                .iter()
+                .peekable();
+            exprs(list)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(position, value)| {
+                    if unit.peek().is_some_and(|slot| slot.position == position) {
+                        unit.next();
+                        None
+                    } else {
+                        Some(value)
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
         if explicit
             .as_ref()
             .is_some_and(|args| args.len() != needs.len() - ordinary.inputs)

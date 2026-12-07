@@ -899,28 +899,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(name) = entry.child(K::Ident) else {
                 continue;
             };
-            let Some(path) = entry
-                .child(K::PathType)
-                .or_else(|| entry.child(K::RefType)?.child(K::PathType))
-            else {
-                continue;
+            let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
+                (mode, self.common.unit)
+            } else {
+                let Some(path) = entry
+                    .child(K::PathType)
+                    .or_else(|| entry.child(K::RefType)?.child(K::PathType))
+                else {
+                    continue;
+                };
+                let represented_permission = last_segment(path)
+                    .and_then(|token| self.cx.reader.def(self.file, token.index()))
+                    .is_some_and(|def| {
+                        matches!(def, Def::Item(id)
+                        if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive")
+                            || self.cx.reader.resolved.world.is_std_item(id, "perm", "Token"))
+                    });
+                if !represented_permission {
+                    continue;
+                }
+                let mode = match entry.child(K::RefType) {
+                    Some(reference) if reference.child(K::Mut).is_some() => Mode::Mut,
+                    Some(_) => Mode::Shr,
+                    None => Mode::Val,
+                };
+                (mode, self.lower(path))
             };
-            let represented_permission = last_segment(path)
-                .and_then(|token| self.cx.reader.def(self.file, token.index()))
-                .is_some_and(|def| {
-                    matches!(def, Def::Item(id)
-                    if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive")
-                        || self.cx.reader.resolved.world.is_std_item(id, "perm", "Token"))
-                });
-            if !represented_permission {
-                continue;
-            }
-            let mode = match entry.child(K::RefType) {
-                Some(reference) if reference.child(K::Mut).is_some() => Mode::Mut,
-                Some(_) => Mode::Shr,
-                None => Mode::Val,
-            };
-            let ty = self.lower(path);
             self.locals.insert(
                 name.index(),
                 Local {
@@ -2143,6 +2147,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
                     let t = self.check(e, None);
+                    if n.kind() == K::WithPerms
+                        && let Some((_, target, _)) = self.calls.last().filter(|c| c.0 == e.index())
+                        && !self.cx.sigs.fns[target.0 as usize].unit_needs.is_empty()
+                    {
+                        self.check_unit_arguments(n, *target);
+                    }
                     if n.kind() != K::TryExpr {
                         return t;
                     }
@@ -3179,50 +3189,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, f.file, f.name_span, "declared here".to_string());
             self.report(d);
         }
-        for (a, (pname, mode, ty, span, file)) in args.iter().zip(&params) {
-            let is_ref = a.kind() == K::RefExpr;
-            let is_mut = is_ref && a.child(K::Mut).is_some();
-            // a string literal is passed by `&` with no `&` (`text.lit.bare`)
-            let bare = a.kind() == K::Lit && a.child(K::Str).is_some();
-            let written = match (is_ref, is_mut) {
-                (false, _) if bare && *mode == Mode::Shr => Mode::Shr,
-                (false, _) => Mode::Val,
-                (true, false) => Mode::Shr,
-                (true, true) => Mode::Mut,
-            };
-            let inner = if is_ref {
-                exprs(*a).first().copied()
-            } else {
-                Some(*a)
-            };
-            let exp = Exp {
-                ty: *ty,
-                why: Some(Why {
-                    file: *file,
-                    span: *span,
-                    reason: Reason::Param(pname),
-                }),
-            };
-            if written != *mode {
-                self.wrong_mode(*a, inner, &f.name, pname, *mode, written, *file, *span);
-            }
-            if let Some(e) = inner {
-                if is_ref && !self.is_place(e) {
-                    self.report(
-                        Diagnostic::new(
-                            codes::NOT_A_PLACE,
-                            "only a place can be borrowed",
-                            e.span(),
-                            "a value, not a place",
-                        )
-                        .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
-                    );
-                }
-                self.check(e, Some(&exp));
-                if written == Mode::Mut && *mode == Mode::Mut {
-                    self.require_mutable(e, "borrowed by `&mut`");
-                }
-            }
+        for (&argument, &(name, mode, ty, span, file)) in args.iter().zip(&params) {
+            self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         if self.cx.locals {
@@ -3237,10 +3205,114 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
-        if self.cx.locals || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
+        if self.cx.locals
+            || !f.generics.is_empty()
+            || self.f.ret_mode != Mode::Val
+            || !f.unit_needs.is_empty()
+        {
             self.calls.push((n.index(), fid, targs.clone()));
         }
         self.tys.subst(f.ret, &targs)
+    }
+
+    fn check_unit_arguments(&mut self, call: Node<'r>, target: FnId) {
+        let Some(list) = call.child(K::Args) else {
+            return;
+        };
+        let f = &self.cx.sigs.fns[target.0 as usize];
+        let tree = self.cx.reader.tree(f.file);
+        let expected = tree
+            .node(f.node)
+            .child(K::Needs)
+            .into_iter()
+            .flat_map(|clause| clause.children())
+            .filter(|entry| entry.kind() == K::ContractItem)
+            .count();
+        let arguments = exprs(list);
+        if arguments.len() != expected {
+            let count = if expected == 2 {
+                "two".to_owned()
+            } else {
+                expected.to_string()
+            };
+            self.report(
+                Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!("`{}` expects {count} contract arguments", f.name),
+                    list.span(),
+                    format!(
+                        "expected {count} contract arguments, got {}",
+                        arguments.len()
+                    ),
+                )
+                .help("supply every entry in declaration order in a positional list"),
+            );
+            return;
+        }
+        for need in &f.unit_needs {
+            let arg = arguments[need.position];
+            let entry = tree.node(need.node);
+            let label = entry
+                .child(K::Ident)
+                .map(|n| n.text(self.cx.reader.text(f.file)))
+                .unwrap_or("()");
+            self.check_parameter_argument(
+                arg,
+                &f.name,
+                (label, need.mode, self.common.unit, entry.span(), f.file),
+            );
+        }
+    }
+
+    fn check_parameter_argument(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
+    ) {
+        let is_ref = a.kind() == K::RefExpr;
+        let is_mut = is_ref && a.child(K::Mut).is_some();
+        // a string literal is passed by `&` with no `&` (`text.lit.bare`)
+        let bare = a.kind() == K::Lit && a.child(K::Str).is_some();
+        let written = match (is_ref, is_mut) {
+            (false, _) if bare && mode == Mode::Shr => Mode::Shr,
+            (false, _) => Mode::Val,
+            (true, false) => Mode::Shr,
+            (true, true) => Mode::Mut,
+        };
+        let inner = if is_ref {
+            exprs(a).first().copied()
+        } else {
+            Some(a)
+        };
+        let exp = Exp {
+            ty,
+            why: Some(Why {
+                file,
+                span,
+                reason: Reason::Param(pname),
+            }),
+        };
+        if written != mode {
+            self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
+        }
+        if let Some(e) = inner {
+            if is_ref && !self.is_place(e) {
+                self.report(
+                    Diagnostic::new(
+                        codes::NOT_A_PLACE,
+                        "only a place can be borrowed",
+                        e.span(),
+                        "a value, not a place",
+                    )
+                    .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
+                );
+            }
+            self.check(e, Some(&exp));
+            if written == Mode::Mut && mode == Mode::Mut {
+                self.require_mutable(e, "borrowed by `&mut`");
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

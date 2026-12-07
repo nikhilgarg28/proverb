@@ -759,6 +759,32 @@ def partTests : List Test := [
       .end_ "u", retU ] }
 ]
 
+private def unitArguments : FnDecl := {
+  name := "unit_arguments"
+  params := [⟨"by_value", .val, .unit⟩, ⟨"shared", .shr, .unit⟩,
+    ⟨"first", .mut, .unit⟩, ⟨"second", .mut, .unit⟩]
+  body := some (.seq (.drop (.loc "first")) (.seq (.assign (.loc "first") (.use .unit)) retU)) }
+
+private def unitArgumentProgram (arguments : List Arg) (initializeSecond : Bool) : Program :=
+  withFns [unitArguments, mainFn u32 [
+    letv "shared" .unit (.use .unit), letv "first" .unit (.use .unit),
+    if initializeSecond then letv "second" .unit (.use .unit) else .var "second" .unit,
+    letv "result" .unit (call "unit_arguments" arguments), .end_ "result",
+    .end_ "second", .end_ "first", .end_ "shared", .ret (.nat 42) []]]
+
+private def unitArgumentTests : List Test :=
+  let arguments : List Arg := [.val .unit, .shr (.loc "shared"),
+    .mut (.loc "first"), .mut (.loc "second")]
+  [ { name := "unit slots borrow distinct initialized places", rule := "core.check.apart",
+      accept := true, prog := unitArgumentProgram arguments true, run := some (.returned "42") },
+    { name := "two unit slots cannot borrow the same place exclusively", rule := "core.check.apart",
+      accept := false, prog := unitArgumentProgram
+        (arguments.take 3 ++ [.mut (.loc "first")]) true },
+    { name := "a unit borrow still requires initialization", rule := "core.check.call",
+      accept := false, prog := unitArgumentProgram arguments false },
+    { name := "a call cannot drop its final unit slot", rule := "core.check.call",
+      accept := false, prog := unitArgumentProgram (arguments.take 3) true } ]
+
 private def writeAtHeldIndex (claimIndex : Nat) : Program := withCore u32 [
   arr3, letv "i" u32 (.use (.nat 0)), .hold "cell" .mut (el "a" (.loc "i")),
   .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
@@ -1599,7 +1625,7 @@ def floatTests : List Test := [
       retU ] }
 ]
 
-def tests : List Test := floatTests ++ charTests ++ textTests ++ previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
+def tests : List Test := floatTests ++ charTests ++ textTests ++ previousTests ++ unitArgumentTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
 
 structure Report where
   test : Test

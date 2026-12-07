@@ -489,6 +489,7 @@ struct Lw<'a> {
     proof_markers: proof_sites::Markers,
     captured_arguments: std::collections::BTreeSet<u32>,
     pending_call_proofs: Option<(u32, CallWitnesses)>,
+    call_unit_temporaries: Vec<String>,
     proof_scopes: Vec<u32>,
     proof_loops: Vec<u32>,
     proof_root: Option<u32>,
@@ -732,6 +733,21 @@ pub(crate) fn function(
     let member = f.trait_owner.is_some()
         || f.owner
             .is_some_and(|i| checked.sigs.impls[i.0 as usize].interface.is_some());
+    if !f.unit_needs.is_empty()
+        && (f.logic
+            || f.owner.is_some()
+            || member
+            || decl.child(K::Extern).is_some()
+            || f.ret_mode != Mode::Val
+            || typed_contract
+            || names.token_steps.contains(&id.0))
+    {
+        return Err(ny(
+            decl.span(),
+            "this contract",
+            "unit inputs on this kind of function",
+        ));
+    }
     let ordinary_permissions = names
         .ordinary_permissions
         .get(&id)
@@ -925,6 +941,7 @@ pub(crate) fn function(
         proof_markers: proof_sites::Markers::default(),
         captured_arguments: Default::default(),
         pending_call_proofs: None,
+        call_unit_temporaries: Vec::new(),
         proof_origins: Vec::new(),
         resource_sites: has_resource_sites.then(Vec::new),
         runtime_token_result,
@@ -1008,6 +1025,22 @@ pub(crate) fn function(
             name,
             mode: core_mode(p.mode),
             ty,
+        });
+    }
+    for need in &f.unit_needs {
+        let name = match tree.node(need.node).child(K::Ident) {
+            Some(name) => lw.declare(name.index(), name.text(lw.text)),
+            None => lw.fresh_name(),
+        };
+        match need.mode {
+            Mode::Mut => lw.borrowed.push(name.clone()),
+            Mode::Shr => lw.shared.push(name.clone()),
+            Mode::Val => {}
+        }
+        params.push(Param {
+            name,
+            mode: core_mode(need.mode),
+            ty: CTy::Unit,
         });
     }
     let ret_span = f.ret_span.unwrap_or(f.name_span);
@@ -1101,6 +1134,13 @@ pub(crate) fn function(
             decl.span(),
             "here",
             "an explicit proof without its runtime call",
+        ));
+    }
+    if !lw.call_unit_temporaries.is_empty() {
+        return Err(ny(
+            decl.span(),
+            "here",
+            "a unit contract temporary without its call",
         ));
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
@@ -3260,6 +3300,14 @@ impl<'a> Lw<'a> {
     fn emit_assignment(&mut self, source: Node<'a>, dst: Place, value: RVal) -> R<()> {
         self.attach_call_proofs(source, &value)?;
         self.emit(Stmt::Assign(dst, value));
+        if !self.call_unit_temporaries.is_empty() {
+            for temporary in std::mem::take(&mut self.call_unit_temporaries)
+                .into_iter()
+                .rev()
+            {
+                self.emit(Stmt::End(temporary));
+            }
+        }
         Ok(())
     }
 
@@ -3538,7 +3586,10 @@ impl<'a> Lw<'a> {
             ));
         }
         let ordinary_needs = self.ordinary_needs_at_call(fid, e)?;
-        let (args, ordinary_permissions) = self.args(e, f, &ordinary_needs)?;
+        let (mut args, ordinary_permissions) = self.args(e, f, &ordinary_needs)?;
+        let unit_temporaries = self.unit_arguments(f, permission_arguments, &mut args)?;
+        let permission_arguments = permission_arguments
+            .filter(|list| f.unit_needs.is_empty() || exprs(*list).len() != f.unit_needs.len());
         let (permissions, outputs) = self.call_permissions(
             fid,
             e,
@@ -3547,7 +3598,7 @@ impl<'a> Lw<'a> {
             ordinary_permission_result,
             Some(ordinary_permissions),
         )?;
-        if !f.generics.is_empty()
+        let value = if !f.generics.is_empty()
             || f.trait_owner.is_some()
             || f.owner
                 .is_some_and(|i| self.checked.sigs.impls[i.0 as usize].interface.is_some())
@@ -3559,19 +3610,78 @@ impl<'a> Lw<'a> {
                     "a generic call without retained type arguments",
                 )
             })?;
-            return Ok(RVal::Instance(
+            RVal::Instance(
                 self.call_target(call, e.span())?,
                 args,
                 permissions,
                 outputs,
-            ));
+            )
+        } else {
+            RVal::Call(self.tys.names.fns[&fid].clone(), args, permissions, outputs)
+        };
+        // The ordinary assignment consumes this call right after lowering it.
+        // End its synthesized places there without an extra result copy.
+        if !unit_temporaries.is_empty() {
+            debug_assert!(self.call_unit_temporaries.is_empty());
+            self.call_unit_temporaries = unit_temporaries;
         }
-        Ok(RVal::Call(
-            self.tys.names.fns[&fid].clone(),
-            args,
-            permissions,
-            outputs,
-        ))
+        Ok(value)
+    }
+
+    fn unit_arguments(
+        &mut self,
+        f: &FnSig,
+        written: Option<Node<'a>>,
+        args: &mut Vec<Arg>,
+    ) -> R<Vec<String>> {
+        if f.unit_needs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let written = written.map(exprs);
+        let mut temporaries = Vec::new();
+        for need in &f.unit_needs {
+            let arg = if let Some(written) = &written {
+                let expression = written.get(need.position).copied().ok_or_else(|| {
+                    ny(
+                        f.name_span,
+                        "this contract",
+                        "an incomplete positional contract list",
+                    )
+                })?;
+                let arg = self.arg(expression, need.mode)?;
+                let conflict = |a: &Arg, b: &Arg| match (a, b) {
+                    (Arg::Mut(a), Arg::Mut(b) | Arg::Shr(b)) | (Arg::Shr(a), Arg::Mut(b)) => a == b,
+                    _ => false,
+                };
+                if args.iter().any(|earlier| conflict(earlier, &arg)) {
+                    return Err(Box::new(
+                        Diagnostic::new(
+                            crate::codes::OVERLAPS_ALIAS,
+                            "overlapping mutable contract arguments",
+                            expression.span(),
+                            "this place is already borrowed by the same call",
+                        )
+                        .help("pass distinct unit places or omit the argument list"),
+                    ));
+                }
+                arg
+            } else if need.mode == Mode::Val {
+                Arg::Val(Operand::Unit)
+            } else {
+                let temporary = self.fresh_name();
+                let place = Place::Loc(temporary.clone());
+                self.emit(Stmt::Var(temporary.clone(), CTy::Unit));
+                self.emit(Stmt::Assign(place.clone(), RVal::Use(Operand::Unit)));
+                temporaries.push(temporary);
+                match need.mode {
+                    Mode::Shr => Arg::Shr(place),
+                    Mode::Mut => Arg::Mut(place),
+                    Mode::Val => unreachable!("value entries need no temporary"),
+                }
+            };
+            args.push(arg);
+        }
+        Ok(temporaries)
     }
 
     fn lifetime_substitution(
@@ -4998,6 +5108,9 @@ impl<'a> Lw<'a> {
     /// The propositions of a `needs` or `gives` clause.
     fn contract(&mut self, clause: Node<'a>, out: &mut Vec<Term>) -> R<()> {
         for item in clause.children().filter(|c| c.kind() == K::ContractItem) {
+            if clause.kind() == K::Needs && proverb_types::items::unit_need(item).is_some() {
+                continue;
+            }
             if crate::permissions::permission_contract_item(
                 self.resolved,
                 self.file,
