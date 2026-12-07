@@ -185,7 +185,9 @@ only on the trait value type.
 
 - Equal snapshots have equal models, and nothing else is known.
 - After a construction, and after an exclusive or by-value destructure
-  ends, the content is a new term with no facts about it.
+  ends, the content is a new term with no facts about it. As after any
+  write, facts about the earlier content, and snapshots captured before the
+  destructure, stay true of that earlier content.
 - A shared destructure leaves the content as it was, because a `&` access
   returns what went in.
 
@@ -215,15 +217,19 @@ Bare `Any(e)` needs an expected trait value type. It can come from:
 
 The rest of the check:
 
-- **Finding the hidden type.** The type of `e` is matched against the body
-  to find each hidden type `C`, using only occurrences outside projections.
-  A projection is never reversed, for the reason `ops.try.target` gives.
-- **What `C` must satisfy**, where the constructor is written:
+- **Finding the witnesses.** The type of `e` is matched against the body
+  to find a witness for each binder: a type `C` for a type binder, or a
+  logical value for a logical binder (an `AllocId`, a `Lifetime`). Only
+  occurrences outside projections are used, so a projection is never
+  reversed, for the reason `ops.try.target` gives.
+- **What a type witness `C` must satisfy**, where the constructor is written:
   - its implementations of the bound;
   - the bound's associated-type equalities;
   - `Discard`, unless the bound says `?Discard`. Otherwise a linear value
     could be wrapped in a value that may be dropped.
 - **Ownership.** The constructor takes `e` by value.
+- **What may be a witness.** Prebuilt dictionaries and the visibility of
+  keys restrict this further, as set out below.
 
 **Upcasting is construction again.** A destructured hidden type satisfies
 any supertrait of its bound:
@@ -248,48 +254,77 @@ hs.push(handler(move |ev| { .. }));
 
 ### Prebuilt dictionaries
 
-A trait value keeps the address of a dictionary for as long as it lives.
-Every such dictionary must therefore exist for the whole run. It is either
-a constant in the program, or a dictionary that another trait value already
-refers to. That holds when each hidden type `C` given to a constructor is
-**prebuilt**:
+A trait value keeps the address of a dictionary for as long as it lives, so
+every such dictionary must exist for the whole run. It is either a constant
+in the program, or a dictionary that another trait value already refers
+to. That holds when each type witness `C` given to a constructor is one of
+these:
 
-- a type that mentions no type introduced by a destructure is prebuilt, and
-  its dictionaries are constants;
-- a type introduced by a destructure is prebuilt as itself, and its
-  dictionaries are the ones its trait value refers to;
-- a type parameter is prebuilt only when its bound includes the class
-  `Prebuilt`;
-- nothing else is prebuilt. `Pair<T>` for a destructured `T` is not, and
-  neither is a `move` closure that captures a value of type `T`. Their
-  dictionaries would have to be built at run time.
+- **exactly a type introduced by a destructure**: its dictionaries are the
+  ones its trait value refers to. This is how upcasting and re-wrapping
+  work;
+- **a type whose dictionaries are constants**: one that mentions no
+  destructured type, and no type parameter except parameters bounded by
+  `Prebuilt`.
 
-```
-fn wrap<C: Show + Prebuilt>(c: C) -> AnyShow { AnyShow(Box::new(c)) }    // accepted
-fn wrap2<C: Show>(c: C) -> AnyShow { AnyShow(Box::new(c)) }             // rejected: C is not Prebuilt
-```
+Nothing else is a witness. `Pair<T>` for a destructured `T` is not, and
+neither is a `move` closure that captures a value of type `T`: their
+dictionaries would have to be built at run time.
 
-**How `Prebuilt` is checked.** It is a class: the compiler decides
-membership, and a bound requests it. It is checked where a generic function
+**`Prebuilt` is a class for closed types.** A type has it when it mentions
+no destructured type, no `using` key, and no type parameter that lacks it.
+It is Rust's `T: 'static` extended to hidden types: nothing local to a
+block. A bound requests it, and it is checked where a generic declaration
 is instantiated:
-- a concrete type satisfies it;
-- a destructured `T` itself satisfies it;
-- `Pair<T>` does not.
 
-A dictionary passed for a `Prebuilt` parameter is always a constant or an
-existing one, so development builds, which pass dictionaries, never store
-a temporary.
+- **Concrete types without keys** satisfy it: `Point`, `Vec<u32>`, and
+  `Logged<Point>`.
+- **A destructured `T` does not**, and neither does anything built around
+  it.
+- **A type that mentions a `using` key does not**, such as `Keep<k>`.
 
-**Decorators.** A decorator wraps the trait value, not its contents:
-`struct Logging { inner: AnyHandler }` is a closed type with a constant
-dictionary. The cost is one more dispatch per call.
+```
+fn wrap<C: Show + Prebuilt>(c: C) -> AnyShow { AnyShow(Box::new(c)) }          // accepted
+fn wrap2<C: Show>(c: C) -> AnyShow { AnyShow(Box::new(c)) }                   // rejected: C is not Prebuilt
 
-**Why reject rather than build.** Building such dictionaries at run time
-would need a runtime cache with global state and no way to free memory, or a
-dictionary stored with each value. A loop that wraps a value in `Pair`
-again on every pass would grow types without bound, which `gen.recursion`
-already rejects at compile time. The language can relax this later without
-changing any accepted program.
+fn logged<H: Handler<Needs = ()> + Prebuilt>(h: H) -> AnyHandler {
+    AnyHandler(Box::new(Logged { inner: h, calls: 0 }))                       // accepted: Logged<H> is closed
+}
+```
+
+The class closes two routes through which generic code could otherwise hide
+what its callers pass in:
+
+- **`Pair<C>` for a `C` that is secretly a destructured `T`.** A generic
+  helper `pair_up<C: Prebuilt>` cannot be called with `T`, so no dictionary
+  for `Pair<T>` is ever needed.
+- **A caller's `using` key.** `wrap(Keep { r, .. })` is rejected, because
+  `Keep<k>` is not `Prebuilt`. Without this, `wrap` would hide `k` in an
+  `AnyShow`.
+
+A destructured value can still be re-wrapped directly where it was opened:
+`AnyShow(b)`.
+
+**Compilation follows from closedness.** A dictionary passed for a
+`Prebuilt` parameter is a constant. A generic function that builds a trait
+value whose witness mentions a type parameter, such as `logged` above, is
+specialized in every profile. Its witness is then a closed concrete type
+with a constant dictionary.
+
+**Decorators.** In generic code, a decorator wraps a `Prebuilt` parameter
+(`Logged<H>`). Around an opened value, it wraps the trait value instead
+(`Logged<AnyHandler>`), at the cost of one more dispatch per call.
+
+**Why reject rather than build.** Building dictionaries at run time would
+need one of two things: a runtime cache, with global state and memory that
+is never freed, or a dictionary stored with each value. A loop that wraps a
+value in `Pair` again on every pass would also grow types without bound,
+which `gen.recursion` already rejects at compile time. The language can
+relax this later without changing any accepted program. One such
+relaxation is recorded as planned
+([issues/frame-local-dictionaries.md](../../issues/frame-local-dictionaries.md)).
+A trait value confined to a key's block in the current function cannot
+outlive that frame, so it could use dictionaries built on the stack.
 
 ### Keys hidden in a type
 
@@ -308,10 +343,24 @@ fn leak(v: &mut Vec<AnyShow>, set: &Set<u32>) {
 }
 ```
 
-Every key, and every destructured type, that a hidden type mentions must
-therefore be mentioned by the trait value type itself. A key gets into the
-type through the bound, as in `Handler<Needs = Alive(k)>`. The ordinary
-rule then confines the trait value to that key's block.
+So every **dependency** of a witness must be mentioned by the trait value
+type being constructed. The dependencies of a type are the `using` keys and
+destructured types it mentions. A witness that is exactly a destructured
+type is the one exception: its dependencies are those of the trait value
+type it came from. Three things follow:
+
+- **Re-wrapping and upcasting work.** The destructured type itself is being
+  hidden again, so it need not appear.
+- **A borrow it may carry stays visible.** Upcasting
+  `Any<|S: Handler<Needs = Alive(k)> + Show| Box<S>>` to
+  `Any<|S: Show| Box<S>>` inside `k`'s block is rejected, because the
+  hidden value may hold `k`.
+- **A `using` key cannot itself be hidden** as the witness of a logical
+  binder.
+
+A key gets into the type through the bound, as in
+`Handler<Needs = Alive(k)>`, and the ordinary rule then confines the trait
+value to that key's block.
 
 **Permissions and lifetimes.** A hidden type that must be *given* `Alive(k)`
 says so in `Needs`. A hidden type may instead *own* the permissions it uses,
@@ -322,7 +371,9 @@ as any struct may.
 The pattern `Any(p)`, or `Alias(p)`, matches every trait value, so it is
 irrefutable. It may appear in `let`, in `match` and nested inside other
 patterns. `Any::<T>(p)` also names the hidden types and logical values,
-with one name per binder, in order.
+with one name per binder, in order. `_` leaves a binder unnamed. A named
+logical value is a new logical variable, of which nothing is known beyond
+its type.
 
 ```
 let AnyShow(b) = &d;                     // shared: b aliases d's body; hidden type unnamed
@@ -346,6 +397,19 @@ govern them:
 When an exclusive or by-value destructure ends, the trait value's content
 is a new opaque term.
 
+**A hidden logical value inside the scope** works like a logical
+parameter. For example, a destructured allocator identity `b` ties the
+destructured allocator to the vector it allocates for:
+
+```
+type Pool = Any<|a: AllocId, A: Allocator<a>| (Box<A>, VecIn<a, u32>)>;
+
+fn add(p: &mut Pool, x: u32) {
+    let Any::<b, B>((alloc, v)) = p;     // b: a new AllocId; alloc: &mut Box<B>, B: Allocator<b>; v: &mut VecIn<b, u32>
+    v.push(&mut *alloc, x);
+}
+```
+
 **The hidden type inside the scope** satisfies its bound exactly as a type
 parameter so bounded does inside a generic body. Its methods, contracts,
 laws, associated types and logic functions are all available, and generic
@@ -363,8 +427,8 @@ them existential, is an enum with trait value payloads.
 
 ### Scope
 
-A destructured type is in scope until the end of the block that contains the
-`let`, or the end of the `match` arm.
+A destructured type or logical value is in scope until the end of the block
+that contains the `let`, or the end of the `match` arm.
 
 - **Nothing mentions it afterwards:** no type, term, fact, capture or
   inferred type.
@@ -445,6 +509,11 @@ value with one trait is two words. A dictionary holds:
 **Upcasting.** With one address per trait, upcasting to a subset or a
 supertrait reads an existing dictionary and never builds one.
 
+**Layout of a dictionary.** It is implementation-defined. A later
+interoperability specification may fix it: member order, how generic
+methods receive their arguments' dictionaries, the layout, drop and
+supertrait slots, and the identity word that downcasting will add.
+
 **Relation to development builds.** These dictionaries extend the ones that
 development builds pass to generic code (`elab.dictionary`). The erased form
 there uses layout callbacks per instance, and drop comes from a type's
@@ -458,8 +527,10 @@ class, so drop and the supertrait links are additions.
 - A specialized instance of a function that contains a destructure keeps
   that scope in dictionary form.
 - Other code is specialized in a release build as `elab.specialize` says.
-- A dictionary passed for a `Prebuilt` parameter is a constant or an existing
-  one.
+- A dictionary passed for a `Prebuilt` parameter is a constant.
+- A generic function that builds a trait value whose witness mentions a type
+  parameter is specialized in every profile, so the witness's dictionary is
+  a constant.
 
 **The core** gains three things:
 - an existential type;
@@ -516,15 +587,15 @@ The drafts' revisions of `ops.using` and `builtin.syntax` are withdrawn.
 | `gen.any.layout.marker` | `litmus-packages/trait-values/user-holder.accept.json`, `litmus-packages/trait-values/erased-only-holder.accept.json`, `litmus-packages/trait-values/marker-false-claim.reject.json` |
 | `gen.any.class` | `litmus-packages/trait-values/drop-discard.accept.json`, `litmus-packages/trait-values/drop-linear.reject.json` |
 | `gen.any.model` | `litmus-packages/trait-values/shared-destructure-keeps-model.accept.json`, `litmus-packages/trait-values/two-values-equal-models.reject.json` |
-| `gen.any.construct` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/needs-names-lifetime.accept.json`, `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/needs-hides-lifetime.reject.json`, `litmus-packages/trait-values/construct-missing-impl.reject.json`, `litmus-packages/trait-values/construct-linear-into-discard.reject.json`, `litmus-packages/trait-values/bare-any-without-expected-type.reject.json` |
-| `gen.any.prebuilt` | `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/construct-generic-prebuilt.accept.json`, `litmus-packages/trait-values/prebuilt-call-with-hidden.accept.json`, `litmus-packages/trait-values/construct-generic-unmarked.reject.json`, `litmus-packages/trait-values/compound-around-hidden.reject.json` |
-| `gen.any.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/trait-values/key-in-hidden-type.reject.json`, `litmus-packages/trait-values/key-through-signature.reject.json` |
-| `gen.any.destructure` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/one-shot-job.accept.json`, `litmus-packages/trait-values/nested-in-enum.accept.json`, `litmus-packages/trait-values/generic-method-under-destructure.accept.json`, `litmus-packages/trait-values/binder-count-mismatch.reject.json` |
+| `gen.any.construct` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/needs-names-lifetime.accept.json`, `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/logical-witness-arena.accept.json`, `litmus-packages/trait-values/needs-hides-lifetime.reject.json`, `litmus-packages/trait-values/construct-missing-impl.reject.json`, `litmus-packages/trait-values/construct-linear-into-discard.reject.json`, `litmus-packages/trait-values/bare-any-without-expected-type.reject.json` |
+| `gen.any.prebuilt` | `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/construct-generic-prebuilt.accept.json`, `litmus-packages/trait-values/generic-decorator.accept.json`, `litmus-packages/trait-values/construct-generic-unmarked.reject.json`, `litmus-packages/trait-values/compound-around-hidden.reject.json`, `litmus-packages/trait-values/generic-pair-around-hidden.reject.json`, `litmus-packages/trait-values/generic-wrapper-hides-key.reject.json` |
+| `gen.any.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/key-in-hidden-type.reject.json`, `litmus-packages/trait-values/key-through-signature.reject.json`, `litmus-packages/trait-values/upcast-drops-key.reject.json`, `litmus-packages/trait-values/key-as-witness.reject.json` |
+| `gen.any.destructure` | `litmus-packages/trait-values/mixed-handlers.accept.json`, `litmus-packages/trait-values/one-shot-job.accept.json`, `litmus-packages/trait-values/nested-in-enum.accept.json`, `litmus-packages/trait-values/generic-method-under-destructure.accept.json`, `litmus-packages/trait-values/logical-witness-arena.accept.json`, `litmus-packages/trait-values/binder-count-mismatch.reject.json` |
 | `gen.any.destructure.fresh` | `litmus-packages/trait-values/self-twice-one-destructure.accept.json`, `litmus-packages/trait-values/two-destructures-differ.reject.json`, `litmus-packages/trait-values/name-already-in-scope.reject.json` |
-| `gen.any.scope` | `litmus-packages/trait-values/facts-inside-scope.accept.json`, `litmus-packages/trait-values/facts-after-scope.reject.json`, `litmus-packages/trait-values/hidden-value-escapes.reject.json`, `litmus-packages/trait-values/closure-captures-hidden.reject.json` |
+| `gen.any.scope` | `litmus-packages/trait-values/facts-inside-scope.accept.json`, `litmus-packages/trait-values/logical-witness-arena.accept.json`, `litmus-packages/trait-values/facts-after-scope.reject.json`, `litmus-packages/trait-values/hidden-value-escapes.reject.json`, `litmus-packages/trait-values/closure-captures-hidden.reject.json` |
 | `gen.any.fn-address` | `litmus-packages/trait-values/fn-address-concrete.accept.json`, `litmus-packages/trait-values/fn-address-under-destructure.reject.json` |
 | `gen.any.no-impl` | `litmus-packages/trait-values/generic-after-destructure.accept.json`, `litmus-packages/trait-values/newtype-forwarding.accept.json`, `litmus-packages/trait-values/generic-takes-trait-value.reject.json`, `litmus-packages/trait-values/method-call-on-trait-value.reject.json` |
-| `gen.any.compile` | `litmus-packages/trait-values/column-vec.accept.json`, `litmus-packages/trait-values/generic-method-under-destructure.accept.json` |
+| `gen.any.compile` | `litmus-packages/trait-values/column-vec.accept.json`, `litmus-packages/trait-values/generic-method-under-destructure.accept.json`, `litmus-packages/trait-values/generic-decorator.accept.json` |
 
 Two rules have no rejected example, for different reasons:
 - `gen.any.compile` says how accepted programs are compiled, not which are
@@ -540,15 +611,15 @@ by a path, so that the type checker can say what to write instead.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | A new type former with a binder, in the prelude. A new derived marker, `LayoutIndependent(P)`, checked against fields. A new class, `Prebuilt`, for type parameters. Traits gain no new kind of member. What a caller can use follows from the scope rules. |
-| Patterns | One new pattern, `Any::<T..>(p)`: irrefutable, and the only pattern that binds types. It works in `let`, `match` and nested patterns, with the scrutinee's mode. |
+| Types and interfaces | A new type former with a binder, in the prelude. A new derived marker, `LayoutIndependent(P)`, checked against fields. A new class, `Prebuilt`, for closed types: nothing destructured, no `using` key. Traits gain no new kind of member. What a caller can use follows from the scope rules. |
+| Patterns | One new pattern, `Any::<T..>(p)`: irrefutable, and the only pattern that binds types and hidden logical values. It works in `let`, `match` and nested patterns, with the scrutinee's mode. |
 | Contracts, logic and proofs | Inside a destructure, contracts and laws apply to the hidden type as to a type parameter. Facts mentioning it end with its scope, with no projection. Snapshots, models and `Held` of trait values are opaque. |
-| Ownership and permissions | A hidden type may hold permissions and borrows. What it must be given is in `Needs`. Every key or destructured type it mentions must be mentioned by the trait value type. The class follows the body, and construction requires `Discard` unless the bound says `?Discard`. |
+| Ownership and permissions | A hidden type may hold permissions and borrows. What it must be given is in `Needs`. Every dependency of a witness must be mentioned by the trait value type; a witness that is exactly a destructured type carries the dependencies of the trait value it came from. A `using` key cannot itself be hidden. The class follows the body, and construction requires `Discard` unless the bound says `?Discard`. |
 | Erasure and runtime behavior | A boxed trait value with one trait is two words, and each further trait adds one. Dispatch is an indirect call. Every dictionary is a constant or an existing one, so there is no runtime cache and no allocation of dictionaries. |
-| Modules, compilation and caching | Release builds keep dictionary-compiled code for what is reached from a destructure, and specialize the rest. Constant dictionaries are emitted once per implementation instance across the build. |
-| C interoperability | No rule here admits a trait value into an `extern` signature, and `trust.abi` admits only the types it lists. |
-| Diagnostics | Errors name the hidden type the programmer wrote, or "the hidden type of `d`" when unnamed, and the scope that introduced it. A layout error names the field or the type without the marker. A durability error names the compound type and suggests decorating the trait value instead. A method call on a trait value suggests destructuring. |
-| Trust model and Lean model | The Lean core gains an existential type, its introduction, and a statement-level elimination binding type variables. The soundness statement extends to them, with opaque snapshots interpreted semantically. No trusted runtime component is added. |
+| Modules, compilation and caching | Release builds keep dictionary-compiled code for what is reached from a destructure, and specialize the rest. Generic functions that build a trait value from a witness mentioning a type parameter are specialized in every profile. Constant dictionaries are emitted once per implementation instance across the build. |
+| C interoperability | No rule here admits a trait value into an `extern` signature, and `trust.abi` admits only the types it lists. An interoperability bridge would need a rule of its own, and a fixed dictionary layout. Because `gen.any.no-impl` forbids implementations naming a trait value type, a bridge's conversion traits for trait values must be derived traits with one blanket implementation, unless implementations on `Any` types are allowed later. |
+| Diagnostics | Errors name the hidden type the programmer wrote, or "the hidden type of `d`" when unnamed, and the scope that introduced it. A layout error names the field or the type without the marker. A `Prebuilt` error names the destructured type or the key that makes a type not closed, and suggests decorating the trait value instead. A method call on a trait value suggests destructuring. |
+| Trust model and Lean model | The Lean core gains an existential type, its introduction, and a statement-level elimination binding type variables and logical variables. The soundness statement extends to them, with opaque snapshots interpreted semantically. The first Lean slice should cover logical binders and `Held` (unresolved question 3). No trusted runtime component is added. |
 
 ## Alternatives
 
@@ -652,15 +723,26 @@ Zig. Proverb has no casts, so every use would be trusted code.
 
 All are in [issues/trait-values.md](../../issues/trait-values.md).
 
-1. **The `Prebuilt` class** (decided). A bound requests it, and it is checked
-   where a function is instantiated. Its name was chosen over `Durable`,
-   `Static`, `Closed` and `Storable`; `Static` is left unclaimed for later
-   uses. Blocks nothing now.
+1. **The `Prebuilt` class** (decided). It is a class for closed types,
+   requested by a bound and checked where a declaration is instantiated.
+   The name was chosen over `Durable`, `Static`, `Closed` and `Storable`;
+   `Static` is left unclaimed for later uses.
 2. **Several binders** (decided). A trait value type may have more than one
    binder, including logical ones, and the pattern names them in order.
-3. **Inline storage.** A body that stores a small hidden type inline, with a
+3. **`Held` and `abandon`.** With an opaque `Held`, an arena that holds a
+   linear trait value cannot be dissolved by its erased walk. The likely
+   answer: when the bound includes `Dissolve`, the dictionary carries it,
+   and `abandon` discharges the trait value through it. To be settled with
+   the first Lean slice.
+4. **Dictionaries local to a frame.** A trait value whose type mentions a
+   key from a block in the current function cannot outlive that frame, so
+   it could use dictionaries built on the stack. That would let short-lived
+   trait values hide compound types and types that are not closed. It is
+   planned as a later extension
+   ([issues/frame-local-dictionaries.md](../../issues/frame-local-dictionaries.md)).
+5. **Inline storage.** A body that stores a small hidden type inline, with a
    proof at construction that it fits. A separate RFC.
-4. **Later work that builds on this RFC**, each in its own RFC:
+6. **Later work that builds on this RFC**, each in its own RFC:
    - `Some<|S: B| Body>`, the static form, and how its hidden type is named
      at module level;
    - type-equality propositions with a cast along them;
@@ -676,7 +758,7 @@ All are in [issues/trait-values.md](../../issues/trait-values.md).
    programs.
 2. The compiler's core checker, checked against it.
 3. Elaboration: the constructor, the pattern, the scope rules, layout and
-   durability.
+   `Prebuilt`.
 4. Erasure and the dictionary layout in both profiles.
 
 Each package case here becomes a compiler test once the stage it needs is

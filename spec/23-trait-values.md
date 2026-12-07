@@ -56,7 +56,9 @@ The snapshot, the model and the `Held` of a trait value are values of opaque
 logical types that depend only on the trait value type. Equal snapshots have
 equal models. Nothing else is known about them. After a construction, and
 after an exclusive or owning destructure ends, the content of the trait
-value is a new term about which no fact is known.
+value is a new term about which no fact is known. As after any write, facts
+about the earlier content, and snapshots captured before the destructure,
+remain true of that earlier content.
 
 ## Construction
 
@@ -65,24 +67,34 @@ r[gen.any.construct]
 called with one argument as a tuple struct's constructor is: `AnyShow(e)`.
 Bare `Any(e)` requires an expected trait value type, from a type annotation,
 a declaration, the type of a parameter at a call or the result type of the
-enclosing function. The type of `e` must be the body with each bound type
-name replaced by a type `C`, found by matching occurrences outside
-projections. Each `C` must satisfy its bound where the constructor is
-written: its implementations, its associated-type equalities, and `Discard`
-unless the bound includes `?Discard`. The constructor takes `e` by value. It
-is the type's only constructor.
+enclosing function. The type of `e` must be the body with each binder
+replaced by a witness: a type `C` for a type binder, or a logical value for a
+logical binder, each found by matching occurrences outside projections. Each
+type witness must satisfy its bound where the constructor is written: its
+implementations, its associated-type equalities, and `Discard` unless the
+bound includes `?Discard`. The constructor takes `e` by value. It is the
+type's only constructor.
 
 r[gen.any.prebuilt]
-Each hidden type `C` given to a constructor is prebuilt. A type is prebuilt
-when it mentions no type introduced by a destructure, or when it is exactly
-such a type. A type parameter is prebuilt only when its bound includes
-`Prebuilt`. `Pair<T>` for a destructured `T` is not prebuilt, and neither is a
-`move` closure that captures a value of such a type.
+Each type witness `C` given to a constructor is one of: exactly a type
+introduced by a destructure; or a type that mentions no type introduced by a
+destructure and no type parameter except parameters whose bound includes
+`Prebuilt`. `Prebuilt` is a class: a type has it when it mentions no type
+introduced by a destructure, no `using` key and no type parameter whose
+bound does not include `Prebuilt`. It is checked where a generic declaration
+is instantiated. `Pair<T>` for a destructured `T` is not a witness, and
+neither is a `move` closure that captures a value of such a type. `Keep<k>`
+for a `using` key `k` is not `Prebuilt`.
 
 r[gen.any.keys]
-Every `using` key and every type introduced by a destructure that a hidden
-type `C` mentions must be mentioned by the trait value type itself, for
-example through an associated-type equality such as `Needs = Alive(k)`.
+Every dependency of a witness must be mentioned by the trait value type
+being constructed, for example through an associated-type equality such as
+`Needs = Alive(k)`. The dependencies of a type are the `using` keys and the
+types introduced by a destructure that it mentions. When the witness is
+exactly a type introduced by a destructure, its dependencies are instead
+those of the trait value type it came from, so hiding it again is allowed
+while the keys it may carry stay visible. A `using` key cannot be the
+witness of a logical binder.
 
 ## Destructuring
 
@@ -90,23 +102,25 @@ r[gen.any.destructure]
 The pattern `Any(p)`, or `Alias(p)` for an alias, matches every value of a
 trait value type and is irrefutable. It may appear in `let`, in `match` and
 nested in other patterns. `Any::<T>(p)`, with one name for each binder in
-order, also names the hidden types and logical values. The mode of the
-scrutinee applies. By value, the trait value is consumed and `p` binds the
-body. Under `&` or `&mut`, `p` binds aliases of the body by the alias rules
+order, also names the hidden types and logical values; `_` leaves one
+unnamed. The mode of the scrutinee applies. By value, the trait value is
+consumed and `p` binds the body. Under `&` or `&mut`, `p` binds aliases of the body by the alias rules
 ([values.alias](03-values-and-places.md)). In the scope of the binding,
 each named or unnamed hidden type satisfies its bound, with the members,
-contracts, laws and associated types the bound gives a type parameter.
+contracts, laws and associated types the bound gives a type parameter, and
+each hidden logical value is a logical variable of its declared type.
 
 r[gen.any.destructure.fresh]
 A type a destructure introduces is distinct from every other type, including
-the type introduced by another destructure of the same trait value. A name
-in `Any::<..>` always introduces a new name. A name already in scope as a
-type is rejected there.
+the type introduced by another destructure of the same trait value. A
+logical value it introduces is a new logical variable, of which nothing is
+known beyond its type. A name in `Any::<..>` always introduces a new name. A
+name already in scope as a type or logical value is rejected there.
 
 r[gen.any.scope]
-A type introduced by a destructure is in scope only until the end of the
-block that contains the `let`, or of the `match` arm. After that, no type,
-term, fact, capture or inferred type mentions it. A term mentions it if its
+A type or logical value introduced by a destructure is in scope only until
+the end of the block that contains the `let`, or of the `match` arm. After
+that, no type, term, fact, capture or inferred type mentions it. A term mentions it if its
 type does or if it uses one of its members. A `move` closure mentions it if a
 capture's type or its body does. The facts known after the scope are those
 known before it, those established in it that mention neither the type nor
@@ -136,9 +150,12 @@ dictionaries, the addresses of its supertraits' dictionaries, the
 dictionaries that the trait's associated-type bounds require, the layout and
 drop of the hidden type, and the layout and drop of each associated type the
 bound does not fix. Every dictionary a trait value refers to is a constant
-or a dictionary another trait value already refers to. Code checked with a
+or a dictionary another trait value already refers to. The layout of a
+dictionary is implementation-defined. Code checked with a
 type introduced by a destructure, and every generic function reached from it
 with that type among its arguments, directly or through other generic
 functions, is compiled with dictionaries in every build profile. A
-dictionary passed for a parameter bounded by `Prebuilt` is a constant or one
-a trait value already refers to.
+dictionary passed for a parameter bounded by `Prebuilt` is a constant. A
+generic function that constructs a trait value whose witness mentions a type
+parameter is specialized in every build profile, so the witness's dictionary
+is a constant.
