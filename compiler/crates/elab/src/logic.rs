@@ -1038,6 +1038,7 @@ impl<'a> Context<'a> {
     }
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
+            K::TupleType if children(n).is_empty() => Ok(cu("PUnit", vec![1])),
             K::ProofType => self.proposition(one(n)?),
             K::QualifiedType => self
                 .traits
@@ -1230,6 +1231,7 @@ impl<'a> Context<'a> {
                 .method(self, n)?
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
+            K::TupleExpr if children(n).is_empty() => Ok(cu("PUnit.unit", vec![1])),
             K::FieldExpr => self.model_field(n),
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
