@@ -1,4 +1,84 @@
 use super::*;
+use proverb_resolve::ItemId;
+
+pub(crate) enum OpaqueType {
+    Ready(Definition),
+    Location(LocationRepresentation),
+}
+
+/// Construct the representation only after the carrier's Core model is
+/// available. The source type must also supply a checked Resource witness.
+pub(crate) struct LocationRepresentation {
+    pub name: String,
+    pub declaration: ItemId,
+    pub location: ItemId,
+    pub carrier: proverb_types::Ty,
+    pub source_type: u32,
+}
+
+impl LocationRepresentation {
+    pub(crate) fn definitions(
+        &self,
+        resolved: &Resolved,
+        checked: &Checked,
+        names: &Names,
+        program: &proverb_core::Program,
+    ) -> Result<Vec<Definition>> {
+        let adt = &checked.sigs.adts[&self.declaration];
+        let at = resolved
+            .world
+            .file(adt.file)
+            .parsed
+            .tree
+            .node(self.source_type);
+        let location = names
+            .logical_types
+            .get(&self.location)
+            .ok_or_else(|| unsupported(at, "this resource location's type family"))?;
+        let types = crate::lower::Types {
+            sigs: &checked.sigs,
+            names,
+            never_type_used: &names.never_type_used,
+            local: None,
+            parameters: &[],
+        };
+        let carrier = types
+            .core_ty(self.carrier)
+            .ok_or_else(|| unsupported(at, "this resource location's carrier"))?;
+        let carrier =
+            proverb_core::runtime_model::model_type(Some(program), &Default::default(), &carrier)
+                .map_err(|_| unsupported(at, "this resource location's carrier model"))?;
+        // A carrier model can be large. Name the field type once so the
+        // sealed telescope and its projections share the same checked term.
+        let representation = Definition {
+            name: format!("{} field type", self.name),
+            r#type: Term::Sort { level: 1 },
+            value: app(c(location), carrier),
+            opaque_body: false,
+        };
+        let nominal = Definition {
+            name: self.name.clone(),
+            r#type: Term::Sort { level: 1 },
+            value: c(&representation.name),
+            opaque_body: true,
+        };
+        let mut definitions = vec![representation];
+        definitions.extend(opaque_definitions(nominal));
+        Ok(definitions)
+    }
+
+    pub(super) fn check_source(&self, cx: &mut Context<'_>) -> Result<()> {
+        let node = cx
+            .resolved
+            .world
+            .file(cx.file)
+            .parsed
+            .tree
+            .node(self.source_type);
+        cx.ty(node)?;
+        Ok(())
+    }
+}
 
 fn pack(name: &str) -> String {
     format!("{name} pack")

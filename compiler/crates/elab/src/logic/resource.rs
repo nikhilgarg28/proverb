@@ -3620,6 +3620,10 @@ fn erased_logical_statement(cx: &Context<'_>, statement: Node<'_>) -> bool {
     };
     match expression.kind() {
         K::ProveExpr | K::SnapExpr | K::ModelExpr | K::UnfoldExpr => true,
+        K::StructExpr => expression
+            .child(K::PathExpr)
+            .and_then(|path| cx.traits.receiver(cx, path).ok())
+            .is_some_and(|receiver| cx.opaque_struct(&receiver).is_some()),
         K::CallExpr => cx.checked.bodies[cx.function_id().0 as usize]
             .as_ref()
             .and_then(|body| body.calls.get(&expression.index()))

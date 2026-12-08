@@ -26,7 +26,7 @@ mod sequence;
 mod snapshots;
 mod totality;
 mod traits;
-pub(crate) use opaque::opaque_definitions;
+pub(crate) use opaque::{LocationRepresentation, OpaqueType, opaque_definitions};
 use traits::{Receiver, Traits};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -37,17 +37,18 @@ fn c(name: &str) -> Term {
     cu(name, vec![])
 }
 
-/// A copyable, opaque logical struct with one scalar field has the field's
+/// A copyable, opaque logical struct with one supported field has the field's
 /// representation inside its checked type definition. Clients see a distinct
 /// opaque type, with construction and projection guarded by field visibility.
 pub(crate) fn opaque_type(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
     adt: &proverb_types::AdtSig,
-) -> Option<Definition> {
+) -> Option<OpaqueType> {
     let [field] = adt.fields.as_slice() else {
         return None;
     };
+    let field_type = field.ty;
     let location_family = resolved.world.is_std_item(adt.item, "perm", "Loc")
         && adt.generics.len() == 1
         && adt.generics[0].kind == proverb_types::GenericKind::Type
@@ -103,9 +104,31 @@ pub(crate) fn opaque_type(
     let [field] = fields.as_slice() else {
         return None;
     };
-    let representation = match builtin(field.child(K::PathType)?)? {
-        "Nat" => c("Nat"),
-        "Int" => c("Int"),
+    let source_type = field.child(K::PathType)?;
+    let name = format!("$source opaque type {}", adt.item.0);
+    let representation = match builtin(source_type) {
+        Some("Nat") => c("Nat"),
+        Some("Int") => c("Int"),
+        _ if !location_family => {
+            let proverb_types::Kind::Adt(location, arguments) =
+                sigs.interner.global_kind(field_type)
+            else {
+                return None;
+            };
+            if !resolved.world.is_std_item(location, "perm", "Loc") {
+                return None;
+            }
+            let [carrier] = sigs.interner.global_list(arguments) else {
+                return None;
+            };
+            return Some(OpaqueType::Location(LocationRepresentation {
+                name,
+                declaration: adt.item,
+                location,
+                carrier: *carrier,
+                source_type: source_type.index(),
+            }));
+        }
         _ => return None,
     };
     let universe = Term::Sort { level: 1 };
@@ -119,12 +142,12 @@ pub(crate) fn opaque_type(
     } else {
         (universe, representation)
     };
-    Some(Definition {
-        name: format!("$source opaque type {}", adt.item.0),
+    Some(OpaqueType::Ready(Definition {
+        name,
         r#type,
         value,
         opaque_body: true,
-    })
+    }))
 }
 fn cu(name: &str, levels: Vec<u32>) -> Term {
     Term::Constant {
@@ -2223,6 +2246,7 @@ pub(crate) struct BodyInputs<'a> {
     pub proofs: &'a crate::HashMap<FnId, crate::lower::ProofSites>,
     pub typed_contracts: &'a [Option<bool>],
     pub resource_sites: &'a [(FnId, Vec<crate::lower::ResourceSite>)],
+    pub location_representations: &'a [LocationRepresentation],
 }
 
 /// Returns exactly the function declarations handled here, including failures
@@ -2241,6 +2265,7 @@ pub(crate) fn elaborate(
         proofs: proof_sites,
         typed_contracts,
         resource_sites,
+        location_representations,
     } = inputs;
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
@@ -2353,6 +2378,16 @@ pub(crate) fn elaborate(
         }
     }
     let mut environment = CheckedLogicEnv::new(program.logical_definitions.clone());
+    for location in location_representations {
+        environment = environment.map(|admitted| {
+            let file = checked.sigs.adts[&location.declaration].file;
+            let mut cx = Context::at_file(resolved, checked, names, &traits, file, admitted);
+            if let Err(diagnostic) = location.check_source(&mut cx) {
+                diags.push((file, *diagnostic));
+            }
+            cx.environment
+        });
+    }
     while !dependencies.is_empty() {
         let ready = dependencies
             .iter()
