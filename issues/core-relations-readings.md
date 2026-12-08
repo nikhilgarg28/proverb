@@ -3,13 +3,14 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** nothing yet; each reading is the least committal one, and the executable checker of `core-conformance` step 2 will follow whatever is decided
-- **Rules:** `core.check.closure`, `core.syntax.places`, `core.check.case`, `core.check.join`, `core.check.step`, `core.check.call`, `core.syntax.statements`, `core.check.accessor.pass`, `core.check.accessor-def`, `core.check.return`, `core.check.end`, `core.check.pack`, `core.check.put`
+- **Rules:** `core.check.closure`, `core.syntax.places`, `core.check.case`, `core.check.join`, `core.check.step`, `core.check.call`, `core.syntax.statements`, `core.check.accessor.pass`, `core.check.accessor-def`, `core.check.return`, `core.check.end`, `core.check.pack`, `core.check.put`, `core.syntax.steps`, `logic.fn.step.calls`
 
 ## Question
 
 Writing "Checking statements" of chapter 13 as Lean relations
 (`lean/Proverb/CoreSpec`, [core-conformance](core-conformance.md) step 1)
-met ten places where the text allows more than one rule. The relation takes
+met ten places where the text allows more than one rule, and two more
+when the checker was run over the proof kernel. The relation takes
 one reading of each, listed in `lean/LOG.md`. Each needs the owner's answer
 before the reading is relied on.
 
@@ -79,6 +80,24 @@ before the reading is relied on.
     relation accepts the same at `return`. Options: keep; or require `end`'s
     stricter form of words in both.
 
+11. **The body of a permission step.** `core.syntax.steps` says a logic fn
+    whose signature mentions a permission is a step, and `core.check.step`
+    checks a call of it from its signature. No rule says how its body is
+    checked, how a body with no runtime result returns (`return (o; t..)`
+    has an operand), or which rule rejects a step that calls itself
+    (`logic.fn.step.calls` allows calls between steps; chapter 5 limits
+    recursion for logic fns). Options: a step's body is checked as a
+    function with no runtime parameters and the result `()`, by the same
+    rules, and a step may call only steps declared before it
+    (recommended); or state a separate judgement for step bodies.
+
+12. **Equal permission types.** `core.check.call` and `core.check.step`
+    ask that a permission's type "equal the declared type given the proofs
+    in scope". The model's kernel instance takes this as: same name, and
+    indices the kernel converts pairwise; an equality that needs a proof
+    is a `cast`. Options: keep (recommended); or also rewrite with the
+    equalities in `L`.
+
 Two smaller points need wording, not a choice: `core.check.case` writes
 `G[p@Vi -> ti.payload]` though `G` maps locals, and `core.check.put` and
 `core.check.pack` use type equality "given proofs" without naming the
@@ -91,3 +110,8 @@ kernel judgement.
 Raised while stating the rules for fields, elements, `pack` and `unpack`,
 accessors, function pointers, statics and generics as relations. The
 relation takes the reading named in each item.
+
+### 2026-12-08, core-conformance stage A
+
+Readings 11 and 12 added while converting the model's deed litmus programs
+to chapter 13 form (`lean/Proverb/CoreSpec/DeedLitmus.lean`).
