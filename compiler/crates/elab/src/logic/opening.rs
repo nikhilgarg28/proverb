@@ -2,6 +2,7 @@
 //! in the untrusted core helper; only checked equalities enter this scope.
 use super::*;
 use search::spine;
+use std::collections::HashSet;
 use traits::shifted;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -16,6 +17,63 @@ pub(super) struct Rewrite {
 
 fn eq(level: u32, ty: Term, left: Term, right: Term) -> Term {
     apps(cu("Eq", vec![level]), [ty, left, right])
+}
+
+fn callee_name(target: Node<'_>) -> Option<Node<'_>> {
+    match target.kind() {
+        K::QualifiedExpr => target.child(K::Ident),
+        K::PathExpr => target
+            .children()
+            .filter(|node| node.kind() == K::PathSeg)
+            .last()
+            .and_then(|segment| segment.child(K::Ident)),
+        _ => None,
+    }
+}
+
+/// Proof-valued bodies already have checked opaque definitions. Generate
+/// their explicit unfolding equations only when an opening can name them.
+/// Deferred member resolution conservatively retains every matching member.
+pub(super) fn requested_equations(resolved: &Resolved, checked: &Checked) -> HashSet<FnId> {
+    let mut requests = HashSet::new();
+    let mut members = BTreeSet::new();
+    for (index, file) in resolved.world.files.iter().enumerate() {
+        if !file.text.contains("unfold") {
+            continue;
+        }
+        let file_id = FileId(index as u32);
+        for opening in file
+            .parsed
+            .tree
+            .all()
+            .filter(|node| node.kind() == K::UnfoldExpr)
+        {
+            let Ok(call) = one(opening) else { continue };
+            if call.kind() != K::CallExpr {
+                continue;
+            }
+            let Some(name) = children(call)
+                .into_iter()
+                .find(|node| node.kind() != K::Args)
+                .and_then(callee_name)
+            else {
+                continue;
+            };
+            if let Some(Def::Item(item)) = resolved_at(resolved, file_id, name.index())
+                && let Some(&function) = checked.sigs.fn_of_item.get(&item)
+            {
+                requests.insert(function);
+            } else {
+                members.insert(name.text(&file.text));
+            }
+        }
+    }
+    if !members.is_empty() {
+        requests.extend(checked.sigs.fns.iter().enumerate().filter_map(|(i, f)| {
+            (f.logic && members.contains(f.name.as_str())).then_some(FnId(i as u32))
+        }));
+    }
+    requests
 }
 
 /// A rewrite compares the same needle at every expression at a given binder
@@ -353,15 +411,7 @@ impl Context<'_> {
             return Err(self.denied(at, "an opening must name one logical declaration", None));
         }
         let target = target.unwrap();
-        let token = if target.kind() == K::QualifiedExpr {
-            target.child(K::Ident)
-        } else {
-            target
-                .children()
-                .filter(|n| n.kind() == K::PathSeg)
-                .last()
-                .and_then(|n| n.child(K::Ident))
-        };
+        let token = callee_name(target);
         if token.is_some_and(|t| {
             matches!(
                 resolved_at(self.resolved, self.file, t.index()),

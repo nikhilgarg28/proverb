@@ -330,6 +330,52 @@ fn source_resource_laws_are_checked_and_available_to_generic_code() {
 }
 
 #[test]
+fn standard_lifetime_resource_creates_and_ends_the_same_location() {
+    let app = "use std::lifetime::exercise_resource; fn main() -> u32 { exercise_resource(42) }";
+    let body = r#"
+pub fn exercise_resource(value: u32) -> u32 {
+    let (at, live) = new_live();
+    let ended = end_live<at>(live);
+    let _valid = Token<State>::validate(&ended);
+    value
+}
+"#;
+    let run = |body: &str| {
+        let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+        let std = packages.iter_mut().find(|p| p.standard).unwrap();
+        let (_, text) = std
+            .files
+            .iter_mut()
+            .find(|(path, _)| path == "lifetime/lifetime.prvb")
+            .unwrap();
+        text.push_str(body);
+        let resolved = resolve(packages);
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let mut diagnostics = format!("{}{}", resolved.render(), checked.render(&resolved));
+        let compiled = proverb_elab::elaborate(&resolved, &checked, 1);
+        diagnostics.push_str(&compiled.render(&resolved));
+        (compiled.program, diagnostics)
+    };
+    let (program, diagnostics) = run(body);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&program).unwrap();
+    assert!(program.generics.impls.iter().any(|implementation| {
+        implementation.logical_witness.is_some()
+            && implementation
+                .application
+                .receiver
+                .decl_name()
+                .is_some_and(|name| name.ends_with("::State"))
+    }));
+
+    let (_, diagnostics) = run(&body.replace("validate(&ended)", "validate(&live)"));
+    assert!(
+        diagnostics.contains("this function uses a token after transferring it"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
@@ -8646,6 +8692,56 @@ fn unfolding_equations_use_ordinary_proof_values_and_equality_lemmas() {
     let (core, diagnostics) = elaborate(include_str!("unfold-equations.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn proof_bodies_get_equations_for_aliases_and_deferred_members() {
+    let source = r#"
+// file: example/definitions.prvb
+pub logic fn opened(n: Nat) -> @(n === n) { _ }
+logic fn unused_proof(n: Nat) -> @(n === n) { _ }
+
+// file: example/uses.prvb
+use example::opened as aliased;
+
+logic fn alias_proof(n: Nat) -> @(n === n) {
+    let evidence = unfold!(aliased(n));
+    aliased(n)
+}
+
+struct State {}
+trait Claims {
+    logic fn member(n: Nat) -> @(n === n);
+}
+impl Claims for State {
+    logic fn member(n: Nat) -> @(n === n) { _ }
+}
+impl State {
+    logic fn member_proof(n: Nat) -> @(n === n) {
+        let evidence = unfold!(<State as Claims>::member(n));
+        <State as Claims>::member(n)
+    }
+}
+
+fn main() -> u32 { 42 }
+"#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let definitions = &core.program.logical_definitions;
+    for opened in ["opened", "member"] {
+        assert!(definitions.iter().any(|definition| {
+            definition.name.starts_with("$unfold equation ") && definition.name.ends_with(opened)
+        }));
+    }
+    assert!(definitions.iter().any(|definition| {
+        definition.name.ends_with("unused_proof")
+            && definition.opaque_body
+            && !definition.name.starts_with("$unfold")
+    }));
+    assert!(!definitions.iter().any(|definition| {
+        definition.name.starts_with("$unfold") && definition.name.contains("unused_proof")
+    }));
 }
 
 #[test]

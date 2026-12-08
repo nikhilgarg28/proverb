@@ -211,6 +211,37 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 (item.file, w.file(item.file).parsed.tree.node(item.node))
             }
             Dependency::TypeDeclaration(id) => {
+                // Typed token contracts can depend on a concrete resource
+                // through their carrier type even without an ordinary method
+                // call that records the implementation in Body.
+                let implementations = sigs.impls_of.get(&id).map_or(&[][..], Vec::as_slice);
+                let mut resource = false;
+                for &implementation in implementations {
+                    if matches!(sigs.impls[implementation.0 as usize].interface,
+                        Some((Def::Item(interface), _))
+                            if w.is_std_item(interface, "perm", "Resource"))
+                    {
+                        pending.push(Dependency::Implementation(implementation));
+                        resource = true;
+                    }
+                }
+                if resource {
+                    // Pure logical bodies defer member resolution to
+                    // elaboration. Keep the carrier's inherent proof helpers
+                    // with its laws so their declarations can be resolved.
+                    for &implementation in implementations {
+                        let implementation = &sigs.impls[implementation.0 as usize];
+                        if implementation.interface.is_none() {
+                            pending.extend(implementation.methods.iter().copied().filter_map(
+                                |id| {
+                                    sigs.fns[id.0 as usize]
+                                        .logic
+                                        .then_some(Dependency::Function(id))
+                                },
+                            ));
+                        }
+                    }
+                }
                 let item = w.item(id);
                 (item.file, w.file(item.file).parsed.tree.node(item.node))
             }

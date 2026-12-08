@@ -2333,6 +2333,7 @@ pub(crate) fn elaborate(
         dependencies.remove(invalid);
     }
     let mut source_predicates = BTreeMap::new();
+    let requested_equations = opening::requested_equations(resolved, checked);
     if let Some(cache) = cache.as_deref_mut() {
         for definition in &program.logical_definitions {
             cache.observe(definition);
@@ -2624,12 +2625,16 @@ pub(crate) fn elaborate(
                         },
                     )
                 });
-                let definitions = if let Some(arity) = source_arity {
-                    unfold::result_level(&mut next, &d.0, arity)
-                        .and_then(|level| unfold::definition(&d.0, d.1, level, arity))
-                } else {
-                    Ok(vec![d.0])
-                };
+                let proof_opened = task
+                    .function
+                    .is_some_and(|function| requested_equations.contains(&function));
+                let definitions =
+                    if let Some(arity) = source_arity.filter(|_| d.1 != 0 || proof_opened) {
+                        unfold::result_level(&mut next, &d.0, arity)
+                            .and_then(|level| unfold::definition(&d.0, d.1, level, arity))
+                    } else {
+                        Ok(vec![d.0])
+                    };
                 environment = definitions.and_then(|definitions| {
                     for definition in definitions {
                         next = next.with_definition(definition.clone())?;

@@ -899,6 +899,13 @@ impl Traits {
         }
         let mut next = checked.sigs.fns.len() as u32;
         'implementations: for (i, imp) in checked.sigs.impls.iter().enumerate() {
+            if resolved.world.in_std(resolved.world.file(imp.file).module)
+                && !names
+                    .std_implementations
+                    .contains(&proverb_types::ImplId(i as u32))
+            {
+                continue;
+            }
             let Some((Def::Item(tr), _)) = &imp.interface else {
                 continue;
             };
@@ -1791,6 +1798,9 @@ impl Traits {
         let Some(tr) = target.owner.as_ref() else {
             if !cx.checked.sigs.fns[fid.0 as usize].logic {
                 return Err(unsupported(path, "a runtime member in pure logical code"));
+            }
+            if !cx.names.fns.contains_key(fid) {
+                return Err(unsupported(path, "this logical member's source body"));
             }
             return Ok(Some(c(&self.function_name(*fid, cx.names))));
         };
