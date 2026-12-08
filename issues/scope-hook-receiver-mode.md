@@ -98,6 +98,37 @@ wrapper that forwards either without duplicating its body. The exact
 grammar, constraints on abstract borrowing, and ABI lowering still need
 to be specified and checked.
 
+## Proposed initial abstract borrow boundary
+
+An unresolved mode covers both existing modes. It can be read through and
+forwarded with the same mode. A write through it requires the signature or
+an associated equality to establish exclusive mode. A call that could
+write through it uses the existing exclusive-call fact invalidation and
+restoration rules.
+
+For example, suppose `run<M>(borrow<M> S)` forwards the receiver to the two
+hooks. In a generic caller, should `run<M>(borrow<M> owned)` work when
+`owned` is a mutable local and `M` is still abstract?
+
+- **Allow creation from an exclusive place.** An owned mutable place or
+  an exclusive alias can supply either mode. Check its extent and overlap
+  as potentially exclusive until the loan ends. A shared alias needs an
+  established shared mode. This makes a generic caller able to construct
+  and scope a local descriptor. It also rejects overlapping borrows when
+  a separately checked generic body does not know the mode.
+- **Allow forwarding only.** An abstract borrow originates at a site where
+  the mode is known and generic code only reborrows a place already
+  supplied at that mode. This simplifies abstract loan creation. A
+  generic caller that owns a descriptor cannot scope it directly without
+  learning the mode or moving the operation to a mode-specific caller.
+
+The recommended first rule is creation from an exclusive place with
+conservative overlap. Check the concrete pair of modes in Lean before
+fixing the grammar. Both options target the existing one-pointer ABI for
+borrowed runtime parameters. Dictionary builds should not carry a runtime
+mode or test ownership. An implementation's concrete behavior still
+comes from its checked method body.
+
 ## Log
 
 ### 2026-12-06, RFC 0015 adversarial review
