@@ -1349,3 +1349,34 @@ source typing and 0.083% for its elaboration. Indexed packing uses
 0.458% more typing and 0.009% more elaboration instructions. Generic
 relay elaboration is within 0.001%. The previous revision cannot
 measure the newly accepted named call.
+
+### Omitted shared record requirements
+
+When the written arguments and generic arguments determine the type and
+key of a shared record requirement, the call may omit that entry. Among
+matching live places the checker selects the newest eligible record.
+The ordinary and explicit arguments reserve any record being consumed
+or exclusively borrowed through one of its fields. A moved record can
+only be selected at its new binding, and an unpacked record leaves the
+candidate set. A named shared requirement can supply a later call in
+the same body.
+
+A source test checks the actual emitted record choices after an explicit
+exclusive field argument, a move and a destructure. Reversing the search
+order changes the second emitted choice and fails that test. The source
+also rejects a request for a different live key and a call after both
+matching records have been unpacked. The independent Lean lookup checks
+confirm the same choice order using keyed record types. The full Lean
+frontend comparison still omits resource bodies and logical index
+metadata.
+
+The emitted program passes Lean Core checking and returns 42 at 32 and
+64 bits in the model. The host executable returns 42 on C, Cranelift
+and LLVM in dev and release with the control's object instructions.
+
+Against `2064088b`, checking the same explicit record call uses 0.007%
+more elaboration instructions. Ordinary typing and elaboration change
+by +0.016% and −0.019%, indexed packing changes by −0.147% and −0.012%,
+and generic relay elaboration changes by +0.003%. The call with an
+omitted entry first becomes measurable in this revision. The benchmark
+includes both the written and omitted calls in the same program.

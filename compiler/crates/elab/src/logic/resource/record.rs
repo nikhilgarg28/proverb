@@ -54,6 +54,31 @@ impl Records {
         self.locals.get(&root).map(|record| (root, record))
     }
 
+    pub fn select_shared(
+        &self,
+        bound: &Bindings,
+        expected: &Ty,
+        loans: &Loans,
+        moving: &BTreeSet<u32>,
+    ) -> Option<(u32, &Rc<LocalRecord>)> {
+        let live = bound.live.as_ref()?;
+        // Nominal layouts name the original ledger binders for their keys.
+        // A source alias of a logical key retains that binder.
+        self.locals
+            .iter()
+            .filter(|&(root, record)| {
+                record.permission.as_ref() == Some(expected)
+                    && !moving.contains(root)
+                    && !loans
+                        .bindings
+                        .keys()
+                        .any(|(binding, _, exclusive)| binding == root && *exclusive)
+            })
+            .filter_map(|(&root, record)| Some((live.get(&name(root))?.order, root, record)))
+            .max_by_key(|(order, _, _)| *order)
+            .map(|(_, root, record)| (root, record))
+    }
+
     pub fn owned(&self, binding: u32, at: Node<'_>) -> Result<&Rc<LocalRecord>> {
         if self.aliases.contains_key(&binding) {
             return Err(shared_record_move(at));

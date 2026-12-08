@@ -116,4 +116,18 @@ private def exclusiveCases : Bool :=
 
 example : exclusiveCases = true := by decide
 
+private def sharedRecordCases : Bool :=
+  let need := Ty.apply "Right" [Ty.named "Carrier"] [Term.var "key"]
+  let wrong := Ty.apply "Right" [Ty.named "Carrier"] [Term.var "other key"]
+  let older : Candidate Ty := ⟨"older", need, .val, false, false⟩
+  let newer : Candidate Ty := ⟨"newer", need, .val, true, false⟩
+  let unrelated : Candidate Ty := ⟨"unrelated", wrong, .val, false, false⟩
+  -- The exclusive field borrow reserves its parent against a whole-record loan.
+  discharge [unrelated, newer, older] [("newer", .mut)] [(.shr, need)] == some ["older"] &&
+  discharge [unrelated, {newer with name := "moved"}, older] [] [(.shr, need)] == some ["moved"] &&
+  discharge [unrelated, older] [] [(.shr, need)] == some ["older"] &&
+  (discharge [unrelated] [] [(.shr, need)]).isNone
+
+#guard sharedRecordCases
+
 end Reference.ContractLookup
