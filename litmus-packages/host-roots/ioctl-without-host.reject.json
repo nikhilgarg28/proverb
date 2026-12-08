@@ -1,0 +1,16 @@
+{
+  "question": "May a function without Host call an import that names Host?",
+  "spec": [
+    "trust.import.roots.host"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::host::{Host};\nuse \"reset.h\" {\n    trusted \"resets a device through ioctl\"\n    fn reset_device(fd: i32) -> i32 needs(&Host);\n}\nfn reset(fd: i32) -> i32 { reset_device(fd) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no permission of type Host"
+  }
+}

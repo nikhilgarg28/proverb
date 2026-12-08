@@ -1,0 +1,16 @@
+{
+  "question": "May a function without Heap call an import that maps fresh pages?",
+  "spec": [
+    "perm.root.host"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::host::{Heap};\nuse \"pages.h\" {\n    trusted \"maps one fresh page from the operating system\"\n    fn map_page() -> u64 needs(&Heap);\n}\nfn fresh() -> u64 { map_page() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no permission of type Heap"
+  }
+}
