@@ -1147,3 +1147,23 @@ new address. The same lifetime key indexes the result, so End excludes a
 live read of the projected view. The model assumes the original Read
 premise. It does not establish arbitrary user model representations, caller
 possession of a permission, or preservation by source elaboration.
+
+## Chapter 13 as relations (`Proverb/CoreSpec`)
+
+Step 1 of `issues/core-conformance.md`. `CoreSpec.Syntax` is the core of
+chapter 13 as the spec writes it (one contract per function, one `step`
+form, no lifetimes or holes), not the syntax `Check.lean` runs on.
+`CoreSpec.Rules` states `D; J; G; L |- s : R` as an inductive relation,
+parametric in the logic: the kernel enters only through `Logic.hasType`,
+`snap`, `subst` and `isPerm`. `CoreSpec.Examples` instantiates a toy logic
+and proves one accepted program and two rejected ones (a permission used
+twice, a borrowed permission left in `L` at `return`).
+
+What stating the rules forced:
+
+- A pinned token leaves through `exit` alone, so `exit`'s call is its own
+  case of `RValOk` rather than an ordinary call with a side condition.
+- The first cut covers locals only. Fields and elements, pack and unpack,
+  closures, pointers, statics, `&mut` snapshot versions, and the agreement
+  check of `Check.lean` against these relations on the litmus corpus are
+  step 1b.
