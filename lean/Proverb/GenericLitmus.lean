@@ -2936,12 +2936,12 @@ def generatedDeedTransferChecks (env : Lean.Environment) (count : Nat) : Bool :=
     let program := deedTransferProgram which (sample / 5 % 2 == 0)
     (checkProgram program (some env)).isOk == (which == .correct)
 
-private inductive DeedRecordCase where
+inductive DeedRecordCase where
   | correct | stale | empty | filled | alreadyTaken | packed | localArms | escaped
   | moved | reusedAfterMove | movedWhileOpen | moveIntoUsedBinding
   deriving BEq
 
-private def deedRecordProgram (which : DeedRecordCase) : Program := Id.run do
+def deedRecordProgram (which : DeedRecordCase) : Program := Id.run do
   let base := deedPairProgram .pair
   let holder (operation : DeedRecordStep) := Stmt.deedStep (.record operation)
   let declared : DeedType := {carrier := .bool, asset := .bound 1, stake := deedTrue}
