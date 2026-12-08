@@ -20,7 +20,8 @@ namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
 open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase
   DeedTransferCase DeedRecordCase RuntimeDeedResultCase RecordCallCase
-  RuntimeDeedInstanceCase RecordCarrierCase RecordBorrowCase)
+  RuntimeDeedInstanceCase RecordCarrierCase RecordBorrowCase
+  GenericDeedCallCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -799,6 +800,46 @@ def sharedCases : List (String × RecordBorrowCase) :=
    ("earlyRelease", .earlyRelease),
    ("asymmetricRelease", .asymmetricRelease), ("jumpRelease", .jumpRelease),
    ("abortLoan", .abortLoan)]
+
+/-- `GenericLitmus.genericDeedCallProgram`: the permission step
+`make<R: Charter; s: R, h: @valid(s)>() -> (at: Asset<R>, out: Deed<R>(at, s))`
+has a body, and in two cases a second step `relay` calls it, or itself, at
+its own type parameter. `main` calls one of them at `bool`. -/
+def genericCallProgram (base : Program) (which : GenericDeedCallCase) : Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let sig : StepSig KTy :=
+    { typeParams := charterParam
+      generic := [("s", .ty atR.C), ("h", .ty (Deeds.valid atR.C atR.W (v "s")))]
+      args := []
+      gives := [("at", .ty (asset atR.C)), ("out", deed atR.C atR.W (v "at") (v "s"))] }
+  let give : S := .ret (.const .unit) [.term (v "asset"), own "deed"]
+  let makeBody : S := atR.create (v "s") (v "h") "asset" "deed" give
+  let useRelay := which == .forward || which == .cycle
+  let relayBody : S :=
+    .step ["asset", "deed"]
+      { callee := .fn (if which == .cycle then "relay" else "make"), types := [.param "R"]
+        indices := [v "s", v "h"] } [] give
+  let target : Target KTm KTy :=
+    { callee := .fn (if useRelay then "relay" else "make")
+      types := if which == .wrongArity then [] else if which == .missingCharter then [.tuple []]
+        else [.bool]
+      indices := if which == .untypedCall then []
+        else [yes, if which == .incorrectProof then Kernel.c "True.intro" else refl boolTy yes] }
+  let call : S → S := .step (if which == .untypedCall then [] else ["asset", "deed"]) target []
+  let body : S :=
+    call ((if which == .untypedCall then id else c.validate "asset" yes "deed" "valid") finish)
+  { base with
+    impls := [{ ty := .bool, trait := "Charter", witness := c.W }]
+    fns := [("main", mainSig)]
+    bodies := [("main", body)]
+    stepDefs := [("make", sig, some makeBody)] ++
+      if useRelay then [("relay", sig, some relayBody)] else [] }
+
+def genericCallCases : List (String × GenericDeedCallCase) :=
+  [("create", .create), ("forward", .forward), ("missingCharter", .missingCharter),
+   ("incorrectProof", .incorrectProof), ("wrongArity", .wrongArity),
+   ("untypedCall", .untypedCall), ("cycle", .cycle)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),
