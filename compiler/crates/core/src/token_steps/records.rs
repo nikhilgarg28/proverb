@@ -770,6 +770,7 @@ pub(super) fn check_layouts(env: &mut CheckedLogicEnv, program: &Program) -> Res
         let signature = TokenContract {
             index_inputs: declaration.indices.clone(),
             shared_records: vec![],
+            post_record_domains: vec![],
             domains: layout
                 .indices
                 .iter()

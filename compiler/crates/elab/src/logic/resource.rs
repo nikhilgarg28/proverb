@@ -1919,7 +1919,7 @@ fn call(
                 types: &ordinary,
                 indices: &indices,
                 logical: &logical,
-                record_fields: &[],
+                record_fields: &record_fields,
                 depth: cx.parameters.len() - calls.witness_depth,
             },
         )
@@ -2736,12 +2736,6 @@ fn header(
     let before_record_needs = cx.parameters.len();
     let mut record_needs = Vec::new();
     for (position, binding, ty, annotation) in pending_record_needs {
-        if !proof_needs.is_empty() {
-            return Err(unsupported(
-                annotation,
-                "a record requirement alongside a proof requirement",
-            ));
-        }
         let (layout, schema) =
             schemas.signature(cx, annotation, ty, Mode::Shr, true, &index_inputs)?;
         let permission = layout.shared_permission().ok_or_else(|| {
@@ -2762,6 +2756,7 @@ fn header(
     }
     // Proof requirements can read logical state from shared record
     // parameters, so their telescope follows those record fields.
+    let before_proofs = cx.parameters.len();
     for (binding, proof) in proof_needs {
         let domain = cx.ty(proof)?;
         cx.parameters
@@ -2802,6 +2797,14 @@ fn header(
         .iter()
         .map(|(_, ty)| ty.clone())
         .collect();
+    let post_record_domains = if shared_records || !record_needs.is_empty() {
+        cx.parameters[before_proofs..input_depth]
+            .iter()
+            .map(|(_, ty)| ty.clone())
+            .collect()
+    } else {
+        vec![]
+    };
     let mut results = vec![];
     let mut gives = vec![];
     let mut outputs = vec![];
@@ -2964,6 +2967,7 @@ fn header(
                         ))
                     })
                     .collect(),
+                post_record_domains,
                 results,
                 gives,
             }),

@@ -456,9 +456,18 @@ pub struct TokenContract {
     /// Their logical fields extend the input telescope in declaration order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_records: Vec<(String, Ty)>,
+    /// Explicit inputs whose types can refer to fields of a shared record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post_record_domains: Vec<crate::proof_kernel::Term>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub results: Vec<crate::proof_kernel::Term>,
     pub gives: Vec<TokenType>,
+}
+
+impl TokenContract {
+    pub(crate) fn logical_arity(&self) -> usize {
+        self.domains.len() + self.post_record_domains.len()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -228,13 +228,22 @@ pub fn token_call_argument_type(
     callee: &GenericFnDecl,
     arguments: TokenCallInputs<'_>,
 ) -> Result<Term> {
-    let domain = callee
+    let contract = callee
         .definition
         .token_contract
         .as_ref()
-        .and_then(|contract| contract.domains.get(arguments.logical.len()))
+        .ok_or("typed resource call needs a typed token signature")?;
+    let position = arguments.logical.len();
+    let domain = contract
+        .domains
+        .get(position)
+        .or_else(|| {
+            contract
+                .post_record_domains
+                .get(position - contract.domains.len())
+        })
         .ok_or("typed resource call has no such logical formal")?;
-    let (images, _) = token_call_images(program, scope, callee, arguments)?;
+    let (images, _) = token_call_images(program, scope, callee, contract, arguments)?;
     substitute(&images, domain)
 }
 
@@ -242,13 +251,18 @@ fn token_call_images<'a>(
     program: &Program,
     scope: &Scope,
     callee: &GenericFnDecl,
+    contract: &TokenContract,
     arguments: TokenCallInputs<'a>,
 ) -> Result<(Cow<'a, [Term]>, Option<Substitution>)> {
+    let (before, after) = arguments
+        .logical
+        .split_at(arguments.logical.len().min(contract.domains.len()));
+    let inputs = [before, arguments.record_fields, after];
     if callee.parameters.is_empty() && callee.bounds.is_empty() && arguments.indices.is_empty() {
         let inputs = if arguments.record_fields.is_empty() {
             Cow::Borrowed(arguments.logical)
         } else {
-            Cow::Owned([arguments.logical, arguments.record_fields].concat())
+            Cow::Owned(inputs.concat())
         };
         return Ok((inputs, None));
     }
@@ -260,8 +274,9 @@ fn token_call_images<'a>(
         arguments.indices,
         arguments.depth,
     )?;
-    witnesses.extend_from_slice(arguments.logical);
-    witnesses.extend_from_slice(arguments.record_fields);
+    for input in inputs {
+        witnesses.extend_from_slice(input);
+    }
     Ok((Cow::Owned(witnesses), Some(substitution)))
 }
 
@@ -278,14 +293,14 @@ pub fn token_call_needs(
         .token_contract
         .as_ref()
         .ok_or("typed resource call needs a typed token signature")?;
-    if arguments.logical.len() != contract.domains.len() {
+    if arguments.logical.len() != contract.logical_arity() {
         return Err("typed resource call has the wrong logical arity".into());
     }
     let needs = contract
         .needs
         .get(slots)
         .ok_or("typed resource call has no such permission formals")?;
-    let (images, substitution) = token_call_images(program, scope, callee, arguments)?;
+    let (images, substitution) = token_call_images(program, scope, callee, contract, arguments)?;
     let mut environment = Environment::new(program);
     needs
         .iter()
@@ -316,10 +331,10 @@ pub fn token_call_results(
         .token_contract
         .as_ref()
         .ok_or("typed resource call needs a typed token signature")?;
-    if arguments.logical.len() != contract.domains.len() {
+    if arguments.logical.len() != contract.logical_arity() {
         return Err("typed resource call has the wrong logical arity".into());
     }
-    let (inputs, substitution) = token_call_images(program, scope, callee, arguments)?;
+    let (inputs, substitution) = token_call_images(program, scope, callee, contract, arguments)?;
     let logical = contract
         .results
         .iter()
@@ -751,6 +766,9 @@ impl<'a> State<'a> {
     }
 
     fn seed(&mut self, cx: &mut Context<'a, '_>, signature: &'a TokenContract) -> Result<()> {
+        if !signature.post_record_domains.is_empty() && signature.shared_records.is_empty() {
+            return Err("post-record inputs need a shared record port".into());
+        }
         let witness = cx.witnesses()?;
         self.domains.extend_from_slice(&signature.domains);
         cx.env
@@ -764,6 +782,12 @@ impl<'a> State<'a> {
         }
         for (name, ty) in &signature.shared_records {
             self.seed_shared_permission(cx, name, ty)?;
+        }
+        if !signature.post_record_domains.is_empty() {
+            self.domains
+                .extend_from_slice(&signature.post_record_domains);
+            cx.env
+                .check_telescope(&self.with_witnesses(&witness.domains))?;
         }
         self.input_depth = self.domains.len();
         for param in &signature.needs {
@@ -801,7 +825,7 @@ impl<'a> State<'a> {
         results: &'a [String],
     ) -> Result<()> {
         let signature = callee.contract;
-        if arguments.len() != signature.domains.len()
+        if arguments.len() != signature.logical_arity()
             || tokens.len() != signature.needs.len() + signature.shared_records.len()
             || results.len() != signature.results.len() + signature.gives.len()
         {
@@ -810,12 +834,13 @@ impl<'a> State<'a> {
         let witness = cx.witnesses()?;
         let domains = self.with_witnesses(&witness.domains);
         let witness_count = callee.witness_arguments.len();
+        let (before, after) = arguments.split_at(signature.domains.len());
         let mut inputs = if witness_count == 0 {
-            Cow::Borrowed(arguments)
+            Cow::Borrowed(before)
         } else {
-            Cow::Owned([callee.witness_arguments, arguments].concat())
+            Cow::Owned([callee.witness_arguments, before].concat())
         };
-        for (i, (argument, domain)) in arguments.iter().zip(&signature.domains).enumerate() {
+        for (i, (argument, domain)) in before.iter().zip(&signature.domains).enumerate() {
             cx.env.check_in_context(
                 domains.iter(),
                 argument,
@@ -837,6 +862,11 @@ impl<'a> State<'a> {
                 });
             let values = self.shared_permission_values(cx, name, &permission)?;
             inputs.to_mut().extend(values);
+        }
+        for (argument, domain) in after.iter().zip(&signature.post_record_domains) {
+            cx.env
+                .check_in_context(domains.iter(), argument, &substitute(&inputs, domain)?)?;
+            inputs.to_mut().push(argument.clone());
         }
         let scope = cx.scope;
         let mut generics = Environment::new(cx.program);
