@@ -1,0 +1,8 @@
+//~ question: Is a language item declared outside std rejected?
+//~ spec: mod.std.lang.outside, mod.attr.std
+//~ rfc: 0018
+
+#[lang = "deed"]                            //~ error[P0116]: `#[lang]` is written only in `std`
+struct Mine {}
+
+fn main() -> u32 { 0u32 }

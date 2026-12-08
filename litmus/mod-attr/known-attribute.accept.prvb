@@ -1,0 +1,14 @@
+//~ question: Is an attribute from the table, written where its row allows, accepted?
+//~ spec: mod.attr.closed
+//~ rfc: 0018
+
+#[derive(Copy)]
+struct Point { x: u32, y: u32 }
+
+fn main() -> u32 {
+    let p = Point { x: 1u32, y: 2u32 };
+    let q = p;
+    p.x + q.y
+}
+
+//~ run: main() => 3

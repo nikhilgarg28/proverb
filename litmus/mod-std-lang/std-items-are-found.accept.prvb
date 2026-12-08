@@ -1,0 +1,17 @@
+//~ question: Does a program that uses a declaration of std named by a rule find it through std's language items?
+//~ spec: mod.std.lang.check
+//~ rfc: 0018
+
+// `assert` is the lang item `assert` of std::ops (ops.assert). The program is
+// accepted only if std declares it once, with the contract ops.assert states.
+fn get(xs: &[u8], i: usize) -> u8 {
+    assert(i < xs.len());
+    xs[i]
+}
+
+fn main() -> u8 {
+    let xs = [4u8, 5u8];
+    get(&xs, 1usize)
+}
+
+//~ run: main() => 5
