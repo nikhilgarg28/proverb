@@ -1620,3 +1620,24 @@ instructions. Clippy for Core and elaboration passes.
 Against `b53ef96b`, Core checking uses 0.076% more instructions on the
 5,000-call trait control. Ordinary elaboration uses 0.067% more, and the
 contract elaboration controls change by −0.015% to +0.005%.
+
+### Whole-record transfers across control flow
+
+A checked call or return can take a packed record that was introduced
+outside its current branch or loop. At a join, every continuing path must
+agree on which inherited records it consumed. Loop exits carry that
+ownership forward. A backedge preserves the records held at loop entry.
+
+The source test exercises both branches, an early return and a loop
+exit. A single-arm transfer and a backedge that loses a record reject.
+Lean checks 1,434 fixed programs and 64 generated cases. Removing the
+record agreement check admits the single-arm transfer. Rust agrees on the
+fixed cases and generated differential suites. Core's tests and Clippy
+pass. The emitted program checks and returns 42 in Lean at 32 and 64 bits.
+C, Cranelift and LLVM in dev and release return 42 and match the control's
+object instructions.
+
+Against `253f617d`, Core uses 0.009% fewer instructions on the 5,000-call
+trait benchmark. Ordinary and indexed-output elaboration use 0.041% and
+0.002% more instructions. Unpacking or changing fields of an inherited
+record still uses the existing within-region rules.
