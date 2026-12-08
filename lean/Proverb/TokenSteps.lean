@@ -39,6 +39,7 @@ private structure State where
   region : Nat := 0
   names : List String := []
   domains : List ProofKernel.Term := []
+  indexValues : List (String × Nat) := []
   captures : List (String × Nat) := []
   certified : Bool := false
 
@@ -273,15 +274,16 @@ private def resultImages (args : List ProofKernel.Term) (count : Nat) : List Pro
   args.map (LogicalWitness.liftTerm count) ++ (List.range count).reverse.map .bound
 
 private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (s : State) (contract : TokenContract) (types : Generics.Types) (witnessArguments : List ProofKernel.Term)
+    (s : State) (contract : TokenContract) (types : Generics.Types) (indices : Generics.Indices)
+    (witnessArguments : List ProofKernel.Term)
     (args : List ProofKernel.Term) (tokens : List LArg) (results : List String) : Except String State := do
   unless args.length == contract.domains.length && tokens.length == contract.needs.length &&
       results.length == contract.results.length + contract.gives.length do
     throw "typed resource call has the wrong arity"
   let instantiate := fun images (ty : TokenType) => do
     let ty ← substitute images ty
-    if types.isEmpty then pure ty else
-      return {ty with carrier := ← Generics.normalize p scope (Generics.subst types [] ty.carrier)}
+    if types.isEmpty && indices.isEmpty then pure ty else
+      return {ty with carrier := ← Generics.normalize p scope (Generics.subst types indices ty.carrier)}
   let witnessScope ← LogicalWitness.scope p scope.parameters scope.bounds
   let domains := witnessScope.domains ++ s.domains
   for ((argument,domain),i) in (args.zip contract.domains).zipIdx do
@@ -304,16 +306,18 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   let taken := (used.filter (·.2 == .val)).map Prod.fst
   let mut out ← declare s results
   out := {out with tokens := out.tokens.filter fun (n,_) => !taken.contains n}
-  for (type,count) in contract.results.zipIdx do
+  for ((type,name),count) in (contract.results.zip results).zipIdx do
     let type ← RuntimeModel.substitute (resultImages images count) type
-    out := {out with domains := out.domains ++ [type]}
+    out := {out with
+      domains := out.domains ++ [type]
+      indexValues := (name,out.domains.length) :: out.indexValues}
   let images := resultImages images contract.results.length
   for (name,ty) in (results.drop contract.results.length).zip contract.gives do
     out := bindToken out name (← instantiate images ty)
   return out
 
 private def witnessImages (p : Program) (callerScope calleeScope : Generics.Scope)
-    (types : Generics.Types) : Except String (List ProofKernel.Term) := do
+    (types : Generics.Types) (indices : Generics.Indices) : Except String (List ProofKernel.Term) := do
   let caller ← LogicalWitness.scope p callerScope.parameters callerScope.bounds
   let callee ← LogicalWitness.scope p calleeScope.parameters calleeScope.bounds
   let models ← calleeScope.parameters.mapM fun parameter => do
@@ -321,15 +325,16 @@ private def witnessImages (p : Program) (callerScope calleeScope : Generics.Scop
     LogicalWitness.modelUsing caller.models (← Generics.normalize p callerScope ty) p
   let witnesses ← callee.evidence.mapM fun (bound,_) =>
     LogicalWitness.selected p callerScope caller.models caller.evidence
-      (Generics.substApplication types [] bound)
+      (Generics.substApplication types indices bound)
   return models ++ witnesses
 
 private def memberContractShape (p : Program) (scope : Generics.Scope) (types : Generics.Types)
-    (witnesses : List ProofKernel.Term) (contract : TokenContract) : Except String TokenContract := do
+    (indices : Generics.Indices) (witnesses : List ProofKernel.Term)
+    (contract : TokenContract) : Except String TokenContract := do
   let term locals := RuntimeModel.substitute (resultImages witnesses locals)
   let token locals (ty : TokenType) : Except String TokenType := do
     return {
-      carrier := ← Generics.normalize p scope (Generics.subst types [] ty.carrier)
+      carrier := ← Generics.normalize p scope (Generics.subst types indices ty.carrier)
       location := ← term locals ty.location
       contribution := ← term locals ty.contribution }
   let inputs := contract.domains.length
@@ -343,10 +348,17 @@ private def memberContractShape (p : Program) (scope : Generics.Scope) (types : 
 private def tokenInputShape (input : TokenParam) : Mode × TokenType :=
   (input.mode, input.ty)
 
+private def indexValue (s : State) : Term → Except String ProofKernel.Term
+  | .var name => do
+    let some position := s.indexValues.lookup name
+      | throw "typed resource trait index needs a live logical value"
+    pure (.bound (s.domains.length - position - 1))
+  | _ => throw "typed resource trait index needs a live logical binder"
+
 private def callInstance (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (runtime : Bool) (target : CallTarget) (args : List ProofKernel.Term) (tokens : List LArg)
     (results : List String) : Except String State := do
-  let (contract, calleeScope, typeArguments) ← match target with
+  let (contract, calleeScope, typeArguments, indices, indexArgs) ← match target with
     | .function name types [] => do
       let [callee] := p.genericFns.filter (·.definition.name == name)
         | throw "typed resource call needs a unique free function"
@@ -355,7 +367,7 @@ private def callInstance (env : Lean.Environment) (p : Program) (scope : Generic
       let some contract := callee.definition.tokenContract
         | throw "typed resource call needs a typed token signature"
       discard <| Generics.instantiate p scope callee types []
-      pure (contract, Generics.memberScope {} callee, types)
+      pure (contract, Generics.memberScope {} callee, types, [], [])
     | .member application name types _ => do
       let resolved ← Generics.resolveCall p scope target
       unless resolved.logical == !runtime && resolved.signature.resourceStep == !runtime do
@@ -364,12 +376,14 @@ private def callInstance (env : Lean.Environment) (p : Program) (scope : Generic
       let some member := interface.members.find? (·.definition.name == name) | throw "unknown member"
       let some contract := member.definition.tokenContract | throw "typed token member needs a contract"
       let calleeScope := Generics.memberScope (Generics.traitScope interface) member
-      pure (contract, calleeScope, application.receiver :: application.types ++ types)
+      let indexArgs ← application.indices.mapM (indexValue s)
+      pure (contract, calleeScope, application.receiver :: application.types ++ types,
+        interface.indices.zip application.indices, indexArgs)
     | _ => throw "typed resource instance needs ordinary type arguments"
   let types := (calleeScope.parameters.map (·.name)).zip typeArguments
-  let witnesses ← witnessImages p scope calleeScope types
+  let witnesses ← witnessImages p scope calleeScope types indices
   let witnessArguments := witnesses.map (LogicalWitness.liftTerm s.domains.length)
-  call env p scope s contract types witnessArguments args tokens results
+  call env p scope s contract types indices witnessArguments (indexArgs ++ args) tokens results
 
 private def step (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (operation : TokenStep) : Except String State := do
@@ -390,7 +404,9 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s ← declare s [location,token]
     let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value
     checkInput env p scope s domains required validity
-    return bindToken {s with domains := s.domains ++ [locType]} token
+    return bindToken {s with
+      domains := s.domains ++ [locType]
+      indexValues := (location,s.domains.length) :: s.indexValues} token
       {carrier, location := .bound 0, contribution := LogicalWitness.liftTerm 1 value}
   | .split token left right first second =>
     let some owned := s.tokens.lookup token | throw "Split needs a live resource token"
@@ -466,12 +482,12 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let [callee] := p.fns.filter (·.name == name) | throw "typed resource call needs a unique free function"
     unless callee.resourceStep do throw "an erased call needs an erased declaration"
     let some contract := callee.tokenContract | throw "typed resource call needs a typed token signature"
-    call env p scope s contract [] [] args tokens results
+    call env p scope s contract [] [] [] args tokens results
   | .runtimeCall _ name _ args tokens results => do
     let [callee] := p.fns.filter (·.name == name) | throw "typed runtime call needs a unique free function"
     if callee.resourceStep then throw "a runtime token call needs an ordinary declaration"
     let some contract := callee.tokenContract | throw "typed runtime call needs a typed token signature"
-    call env p scope s contract [] [] args tokens results
+    call env p scope s contract [] [] [] args tokens results
   | .callInstance target args tokens results => callInstance env p scope s false target args tokens results
   | .runtimeCallInstance _ target _ args tokens results =>
     callInstance env p scope s true target args tokens results
@@ -606,11 +622,15 @@ end
 private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (signature : TokenContract) (certified : Bool) : Except String State := do
   let mut entry : State := {certified}
+  unless signature.indexInputs.length ≤ signature.domains.length do
+    throw "typed token signature lacks index input domains"
   let witness ← LogicalWitness.scope p scope.parameters scope.bounds
   for type in signature.domains do
     prove env p (witness.domains ++ entry.domains) (.lam type (.constant "True.intro" []))
       (.pi type (.constant "True" []))
     entry := {entry with domains := entry.domains ++ [type]}
+  entry ← declare entry signature.indexInputs
+  entry := {entry with indexValues := signature.indexInputs.zipIdx}
   for param in signature.needs do
     checkType env p scope entry param.ty
     entry ← declare entry [param.name]
@@ -648,15 +668,18 @@ def checkMembers (env : Option Lean.Environment) (p : Program) : Except String U
         let declaredScope := Generics.memberScope (Generics.traitScope interface) declared
         let actualScope := Generics.memberScope (Generics.implScope implementation) member
         let application := implementation.application
+        unless application.indices == implementation.indices.map Term.var do
+          throw "typed token implementation must preserve the index input order"
         let parameters := declared.parameters.map (·.name)
         let types := ("Self", application.receiver) ::
           (interface.parameters.map (·.name)).zip application.types ++
           parameters.zip (member.parameters.map (fun param => Ty.param param.name))
-        let witnesses ← witnessImages p actualScope declaredScope types
-        let expected ← memberContractShape p actualScope types witnesses expected
+        let indices := interface.indices.zip application.indices
+        let witnesses ← witnessImages p actualScope declaredScope types indices
+        let expected ← memberContractShape p actualScope types indices witnesses expected
         let identity := actualScope.parameters.map fun parameter => (parameter.name, Ty.param parameter.name)
-        let actualWitnesses ← witnessImages p actualScope actualScope identity
-        let actual ← memberContractShape p actualScope identity actualWitnesses actual
+        let actualWitnesses ← witnessImages p actualScope actualScope identity []
+        let actual ← memberContractShape p actualScope identity [] actualWitnesses actual
         unless expected.domains == actual.domains && expected.results == actual.results &&
             expected.gives == actual.gives &&
             expected.needs.map tokenInputShape == actual.needs.map tokenInputShape do

@@ -78,9 +78,15 @@ can refer to the full input and output telescope.
 `TokenStep.CallInstance` has the same arguments and results, with a free
 `CallTarget.Function` in place of the name. Its ordinary type arguments
 select the checked models and logical trait witnesses in declaration order.
-Logical arguments are carried in the typed telescope. The checker uses
-the instantiated ordinary carrier and checks its indices in the caller's
-kernel context.
+For `CallTarget.Member`, the optional `token_contract.index_inputs` names
+the telescope prefix corresponding to the declaration's erased trait or
+implementation indices. A call supplies that prefix through the trait
+application. Each index must name a live logical binder. The Core checker
+uses its typed value directly. The remaining logical arguments are supplied
+in the call's typed argument list. An overriding implementation currently
+passes its own index binders in order to the trait. Renaming those binders
+preserves the contract. The checker instantiates the ordinary carrier and
+verifies the token's indices in the caller's kernel context.
 
 `TokenStep.Return` is `[logical_values, token_names]`. It ends the helper
 and checks each logical output and the types of the actual owned tokens.
@@ -90,8 +96,8 @@ borrows may use one token. A move conflicts with any other use of that
 token in the call. The call consumes moved inputs, binds fresh logical
 results with the declared types, then binds tokens with indices instantiated
 from those results. The call is included in the erased call graph. This
-fragment represents free resource signatures with by-value and shared
-permission inputs. Runtime calls use the separately checked `RuntimeCall`
+fragment supports by-value, shared and exclusive permission inputs.
+Indexed trait calls in this fragment are erased. Runtime calls use the separately checked `RuntimeCall`
 and `RuntimeCallInstance` operations.
 
 A trait declaration may set `resource` to mark the program's `Resource`

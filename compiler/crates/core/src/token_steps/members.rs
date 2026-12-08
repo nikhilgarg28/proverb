@@ -27,7 +27,12 @@ fn member_types(
                     .zip(arguments),
             )
             .collect(),
-        ..Substitution::default()
+        indices: interface
+            .indices
+            .iter()
+            .cloned()
+            .zip(application.indices.iter().cloned())
+            .collect(),
     }
 }
 
@@ -98,6 +103,7 @@ fn shape(
     };
     let inputs = contract.domains.len();
     Ok(TokenContract {
+        index_inputs: vec![],
         domains: contract
             .domains
             .iter()
@@ -138,6 +144,18 @@ fn check_contract(
     expected: &TokenContract,
     actual: &TokenContract,
 ) -> Result<()> {
+    if !implementation
+        .application
+        .indices
+        .iter()
+        .map(|term| match term {
+            crate::Term::Var(name) => Some(name),
+            _ => None,
+        })
+        .eq(implementation.indices.iter().map(Some))
+    {
+        return Err("typed token implementation must preserve the index input order".into());
+    }
     let declaration = member_scope(&trait_scope(interface), declared);
     let scope = member_scope(&impl_scope(implementation), member);
     let arguments = member.parameters.iter().map(|p| Ty::Param(p.name.clone()));

@@ -36,6 +36,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         "a typed resource member supplies evidence through an abstract bound",
         "an erased helper dispatches to a typed resource override",
         "an erased helper dispatches to a typed resource default",
+        "a typed resource member uses the selected trait index as its logical input",
     ]
     .into_iter()
     .map(|name| {
@@ -58,7 +59,11 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-indexed-owner.prvb"),
     );
-    let sources = [text, relay, indexed_owner].map(|text| {
+    let indexed_trait = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-indexed-trait.prvb"),
+    );
+    let sources = [text, relay, indexed_owner, indexed_trait].map(|text| {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());

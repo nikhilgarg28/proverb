@@ -981,3 +981,42 @@ elaboration and typed resource receiver controls used -0.171% and
 234.017 to 229.367 ms across three interleaved samples. The indexed
 source uses 1,045.233M elaboration instructions and a median of
 195.357 ms. The base reports two diagnostics on that source.
+
+### 2026-12-08, checked indices on erased trait calls
+
+An erased resource member can use its trait's logical indices in the
+typed contract. A qualified call names the checked logical values in
+the trait application. Core derives the typed argument prefix from
+those live binders and checks the carrier, location and contribution
+of each token against the selected signature. The override may rename
+the binders. This slice represents an implementation that forwards
+its index binders in declaration order.
+
+The source client uses an override that renames its key and a default
+that calls the override through its abstract `Self` evidence. Both
+return proofs used by later token operations. Selecting another
+live key while passing the original token fails with P0224. Both
+Core checkers also reject that change in the emitted program. The
+Lean suite passed 1,355 fixed cases and 64 generated indexed calls
+with varying numbers of intervening locations. Removing Lean's
+declaration check admitted the fixture with forged index port names.
+The fixed Core corpus and the generated comparisons selected by
+`xtask diff-core --fuzz 32` agreed.
+
+The exact emitted program checks in Lean at both pointer widths.
+The source returns 42 on C, Cranelift and LLVM in both profiles and
+matches the corresponding constant program's object instructions.
+The existing wrong-carrier source test now checks the earlier type
+diagnostic. Both the base and this build reject those two calls
+during typing.
+This comparison checks the emitted Core and its execution. Frontend
+comparison for the index contract and a preservation proof remain
+outside that validation.
+
+Against `bd0bdf4d`, the matched 5,000-call Core check used +0.090%
+instructions. Matched ordinary and typed resource receiver
+elaboration used -0.227% and +0.020%. The new source used 1,030.291M
+elaboration instructions and a 243.852 ms median. The base reports
+five diagnostics on that source. The remaining indexed cases include
+keys derived from an implementation's receiver type, indexed runtime
+members and abstract permission-backed `Fungible` evidence.

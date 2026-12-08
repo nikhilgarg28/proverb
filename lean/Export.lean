@@ -305,7 +305,8 @@ def fnDecl (f : FnDecl) : String := jobj ([
       ("domains",jarr (c.domains.map fun d => (Lean.toJson d).compress)),
       ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",tokenType n.ty)])),
       ("gives",jarr (c.gives.map tokenType))] ++
-      (if c.results.isEmpty then [] else [("results",jarr (c.results.map fun t => (Lean.toJson t).compress))])))) ++
+      (if c.results.isEmpty then [] else [("results",jarr (c.results.map fun t => (Lean.toJson t).compress))]) ++
+      (if c.indexInputs.isEmpty then [] else [("index_inputs",strs c.indexInputs)])))) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([

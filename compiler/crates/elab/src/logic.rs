@@ -583,6 +583,7 @@ struct Context<'a> {
     snapshot_bindings: std::collections::BTreeSet<u32>,
     resource_snapshots: Vec<(u32, usize)>,
     resource_proof_sources: BTreeMap<String, u32>,
+    resource_index_sources: BTreeMap<u32, String>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -640,6 +641,7 @@ impl<'a> Context<'a> {
             snapshot_bindings: std::collections::BTreeSet::new(),
             resource_snapshots: vec![],
             resource_proof_sources: BTreeMap::new(),
+            resource_index_sources: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,

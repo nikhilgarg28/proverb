@@ -61,6 +61,7 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
     for (f, generic) in functions {
         if let Some(signature) = &f.token_contract
             && (f.body.is_none()
+                || !signature.index_inputs.is_empty()
                 || f.trusted.is_some()
                 || !has_resource
                 || !f.needs.is_empty()
@@ -123,7 +124,7 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
     for interface in &program.generics.traits {
         for member in &interface.members {
             if let Some(dependencies) =
-                check_member(member, interface.indices.is_empty(), true, has_resource)?
+                check_member(member, &interface.indices, true, has_resource)?
             {
                 requests.insert(
                     Step::Default(&interface.name, &member.definition.name),
@@ -136,12 +137,9 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
     }
     for implementation in &program.generics.impls {
         for member in &implementation.members {
-            if let Some(dependencies) = check_member(
-                member,
-                implementation.indices.is_empty(),
-                false,
-                has_resource,
-            )? {
+            if let Some(dependencies) =
+                check_member(member, &implementation.indices, false, has_resource)?
+            {
                 requests.insert(
                     Step::Implementation(&implementation.name, &member.definition.name),
                     Requests::new(dependencies, || {
@@ -249,7 +247,7 @@ fn selected_members<'a>(
 
 fn check_member<'a>(
     member: &'a GenericFnDecl,
-    without_indices: bool,
+    parent_indices: &[String],
     declared: bool,
     has_resource: bool,
 ) -> Result<Option<Vec<Dependency<'a>>>, String> {
@@ -276,7 +274,8 @@ fn check_member<'a>(
         && f.intrinsic.is_none()
         && f.lparams.is_empty()
         && f.lresults.is_empty()
-        && without_indices
+        && signature.index_inputs == parent_indices
+        && (parent_indices.is_empty() || f.resource_step)
         && has_resource
         && (declared || f.body.is_some()))
         || (signature.needs.is_empty()

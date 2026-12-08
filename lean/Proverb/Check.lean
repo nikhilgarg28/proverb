@@ -1807,7 +1807,8 @@ private def checkResourceMember (prog : Program) (member : GenericFnDecl)
       f.retMode == .val && f.trusted.isNone &&
       f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
       f.intrinsic.isNone && f.lparams.isEmpty && f.lresults.isEmpty &&
-      parentIndices.isEmpty &&
+      signature.indexInputs == parentIndices &&
+      (parentIndices.isEmpty || f.resourceStep) &&
       !(signature.needs.isEmpty && signature.gives.isEmpty && signature.results.isEmpty) &&
       prog.traits.any (·.resource) && (declared || f.body.isSome) do
     err s!"{f.name}: invalid typed resource member"
@@ -1819,6 +1820,7 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
       unless (fns.filter (·.name == f.name)).length == 1 do
         err "typed resource call needs a unique free function"
       unless f.body.isSome && f.trusted.isNone &&
+          signature.indexInputs.isEmpty &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams.isEmpty && f.lresults.isEmpty &&
           !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
