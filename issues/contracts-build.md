@@ -1317,3 +1317,35 @@ The indexed case pays for checking its dependent layout and retaining
 the exact carrier and key. The fixed and generated Core comparisons
 still agree after batching and the three source programs still return
 42 on all six backend and profile combinations.
+
+### Explicit shared record requirements
+
+An erased free helper can declare `needs(value: &CapturedRight<R>(key))`
+and borrow a whole nominal permission record through a positional or
+named `#` entry. Normal type inference can take the carrier from the
+written argument, and elaboration can take the key from its checked
+layout. A call with no way to determine its key rejects before searching
+for a permission. The source checker requires the applicable checked
+`Fungible::same` law at the declared permission type. This path covers
+shared requirements with direct logical index binders and Resource
+prerequisites. Omitted entries, additional proof requirements,
+owned and exclusive records, and runtime callees remain follow-ups.
+
+The positional and inferred named calls elaborate through checked Core.
+The negative source cases reject a different live key, an undetermined
+key, and a missing `Fungible` law. The independent Lean Core checker
+accepts both emitted programs at 32 and 64 bits and interprets each to
+42. Rust and Lean Core check the record layout, type, key, share mode,
+logical field values and law body. Selecting the law for the source
+contract is currently checked in Rust. The Lean frontend comparison
+reports two disagreements per width because resource bodies and logical
+index metadata are not represented there. These checks do not prove
+source-to-Core preservation.
+
+The inferred case returns 42 on C, Cranelift and LLVM in dev and
+release, with the same instructions as the constant-return control.
+Against `5a6b2d5c`, instruction counts increase 0.290% for ordinary
+source typing and 0.083% for its elaboration. Indexed packing uses
+0.458% more typing and 0.009% more elaboration instructions. Generic
+relay elaboration is within 0.001%. The previous revision cannot
+measure the newly accepted named call.

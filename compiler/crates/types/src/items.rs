@@ -166,6 +166,9 @@ pub struct FnSig {
     pub params: Vec<ParamSig>,
     /// Unconditional unit entries in `needs`, in written contract order.
     pub unit_needs: Vec<UnitNeed>,
+    /// Token record entries in `needs`, with types in this signature's scope.
+    #[serde(default)]
+    pub record_needs: Vec<RecordNeed>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
     pub ret: Ty,
@@ -186,6 +189,14 @@ pub struct UnitNeed {
     pub position: usize,
     pub node: u32,
     pub mode: Mode,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RecordNeed {
+    pub position: usize,
+    pub node: u32,
+    pub mode: Mode,
+    pub ty: Ty,
 }
 
 pub fn unit_need(entry: Node<'_>) -> Option<Mode> {
@@ -1616,7 +1627,11 @@ pub(crate) fn collect_with_cache(
             if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
                 matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Token, _)))))
     };
-    for f in sigs.fns.iter_mut().filter(|f| f.logic && !f.resource_step) {
+    for f in &mut sigs.fns {
+        f.record_needs.retain(|need| has_token_record(need.ty));
+        if !f.logic || f.resource_step {
+            continue;
+        }
         let returns_record = match sigs.interner.global_kind(f.ret) {
             Kind::Tuple(items) => sigs
                 .interner
@@ -1626,7 +1641,9 @@ pub(crate) fn collect_with_cache(
                 .any(has_token_record),
             _ => has_token_record(f.ret),
         };
-        f.resource_step = returns_record || f.params.iter().any(|p| has_token_record(p.ty));
+        f.resource_step = returns_record
+            || !f.record_needs.is_empty()
+            || f.params.iter().any(|p| has_token_record(p.ty));
     }
     (sigs, reuse)
 }
@@ -2003,6 +2020,9 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
         for mut f in part.fns {
             for p in &mut f.params {
                 p.ty = mv(p.ty);
+            }
+            for need in &mut f.record_needs {
+                need.ty = mv(need.ty);
             }
             f.ret = mv(f.ret);
             f.self_ty = f.self_ty.map(&mut mv);
@@ -2482,6 +2502,32 @@ fn function(
                     )
                 }));
     let bounds = lower.bounds();
+    let record_needs = contract_entries(n, K::Needs)
+        .enumerate()
+        .filter_map(|(position, entry)| {
+            let annotation = entry
+                .child(K::RefType)
+                .or_else(|| entry.child(K::PathType))?;
+            let (mode, path) = mode_of(annotation);
+            let path = path?;
+            let name = last_segment(path)?;
+            let Def::Item(item) = reader.def(file, name.index())? else {
+                return None;
+            };
+            if !matches!(
+                reader.resolved.world.item(item).kind,
+                ItemKind::Struct | ItemKind::Type
+            ) {
+                return None;
+            }
+            Some(RecordNeed {
+                position,
+                node: entry.index(),
+                mode,
+                ty: lower.ty(path),
+            })
+        })
+        .collect();
     let unit_needs = contract_entries(n, K::Needs)
         .enumerate()
         .filter_map(|(position, entry)| {
@@ -2506,6 +2552,7 @@ fn function(
         written_receiver,
         params,
         unit_needs,
+        record_needs,
         ret,
         ret_mode,
         ret_span,
