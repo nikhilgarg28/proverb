@@ -40,3 +40,27 @@ from entry points, naming `Abort`, the system heap and the host, and
 expecting more. The list was put to the owner in a document with five
 recommendations, and the owner agreed with all five. RFC 0019 drafts them.
 The acceptance of RFC 0019 itself remains the owner's.
+
+### 2026-12-08, fresh-session review
+
+A review in a separate session found three blockers and seven should-fix
+items. Fixed in the draft: each root has its own language item
+(`root.fs` and so on), since RFC 0018 gives an item to one declaration;
+the rows say what a root authorizes rather than what a function depends
+on, the determinism claim is kept only for every root out of reach, and
+an operation two rows describe needs both; `Heap` covers memory the
+caller receives or that outlives the call; `Stdio` excepts `abort`'s
+diagnostic; `Env` covers changing as well as reading; the revision table
+gains `perm.token`/`perm.define`/`mod.std.builtin`,
+`perm.fungible.builtin`, `mem.alloc.heap`/`mem.alloc.sys`, `mod.prelude`,
+`trust.abi.pointer`, `trust.import.contract` and RFC 0018's table; three
+rejected examples were added and one corrected.
+
+Put to the owner, with the draft written on the recommendation: I/O
+through a permission obtained under a root needs no further root, and a
+raw descriptor needs `Host`; an import that lists a root has no function
+value (`trust.import.roots.address`), which also closes the gap for
+RFC 0003's roots; a root-free import's result depends only on its
+arguments and permissions, with C library state under `Globals`; no
+trusted declaration may create a thread until `Threads` exists; every
+root is in the prelude.

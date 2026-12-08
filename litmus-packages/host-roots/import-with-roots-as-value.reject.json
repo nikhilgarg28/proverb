@@ -1,0 +1,16 @@
+{
+  "question": "May an import that lists a root be used as a function value?",
+  "spec": [
+    "trust.import.roots.address"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use \"stdio.h\" {\n    trusted \"writes one byte to standard output\"\n    fn putchar(c: i32) -> i32 needs(&Stdio);\n}\nfn pick() -> extern fn(i32) -> i32 { putchar }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an import that lists a root has no function value"
+  }
+}

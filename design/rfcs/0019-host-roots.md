@@ -22,8 +22,8 @@ stack exhaustion and true trusted contracts, it reads and writes what it
 was handed, it ends only by returning, and it returns the same result for
 the same inputs. Each root out of reach gives one narrower conclusion.
 
-It depends on RFC 0003 (accepted), on RFC 0018 (draft) for the mark, and
-on RFC 0017 for the `perm` spelling of the declarations.
+It depends on RFC 0003 (accepted) and on RFC 0018 (draft, PR #113) for
+the mark.
 Nothing here has been run; the examples are paper examples.
 
 ## Motivation
@@ -63,28 +63,41 @@ permission.
 
 ### The roots
 
-| Root | Guards | Covers | Not in reach: the function |
-|---|---|---|---|
-| `Abort` | Ending the process other than by returning from the entry | `abort`, `assert`, `exit`, `_exit`, ending signals | does not end the process |
-| `Heap` | Memory from the operating system | `System`'s allocation; `mmap`, `brk`, page allocators | obtains no memory from the system that it can hand back |
-| `Globals` | Mutable global state | `acquire` of a `static mut` | touches no `static mut` |
-| `Stdio` | The standard streams | reading standard input; writing standard output and error, other than by `debug` | reads no input and prints nothing |
-| `Fs` | The file system | opening, creating, removing and inspecting files, directories and links | touches no file it was not handed |
-| `Net` | The network | sockets, name resolution, listening, connecting | sends and receives nothing |
-| `Env` | What the launcher passed | arguments, environment variables, the working directory | does not depend on how the program was started |
-| `Clock` | Time | reading clocks, sleeping, timers | does not depend on time and does not wait |
-| `Random` | Entropy from the system | `getrandom`, `/dev/urandom`, hardware generators | uses no entropy from the system |
-| `Process` | Other processes and code | spawning, `exec`, waiting, signals sent to other processes, loading code (`dlopen`) | starts, stops and loads nothing |
-| `Host` | Any other effect on the host | a raw system call, `ioctl`, an import whose effect no other root covers | performs no other effect on the host |
+The rows are operations: what holding the root authorizes, and what a
+function with it out of reach does not do. Holding several roots reaches
+more than each row says, since a file can be a device (`/dev/urandom`,
+`/proc/self/environ`) and a spawned process can read the clock; so only
+the claim for *every* root out of reach is about determinism.
+
+| Root | Authorizes | Not in reach: the function does not |
+|---|---|---|
+| `Abort` | Ending the process other than by returning from the entry | end the process |
+| `Heap` | Obtaining memory the caller receives or that outlives the call: `System`'s allocation, `mmap`, `brk` | obtain such memory |
+| `Globals` | `acquire` of a `static mut`; C library state kept between calls | touch global mutable state |
+| `Stdio` | Reading standard input; writing standard output and error, other than by `debug` or `abort`'s diagnostic | read standard input or print |
+| `Fs` | Opening, creating, removing and inspecting files, directories, links and special files | touch a file it was not handed |
+| `Net` | Sockets, name resolution, listening, connecting | use the network |
+| `Env` | Reading or changing arguments, environment variables and the working directory | read or change them |
+| `Clock` | Reading clocks, sleeping, timers | read a clock or wait |
+| `Random` | Calling an entropy source of the system | call one |
+| `Process` | Spawning, `exec`, waiting, signals sent to other processes, loading code | start, stop or load anything |
+| `Host` | Any other effect on the host: process identity and limits, raw descriptors, `ioctl` | have any other effect on the host |
+
+An operation that two rows describe needs both: a timer whose signal ends
+the process needs `Clock` and `Abort`, and an import that makes arbitrary
+system calls borrows every root. An operation on a host object through a
+permission the call borrows, such as reading a file opened under `Fs`,
+needs no further root; nor does returning what was given.
 
 `Threads` is reserved for spawning threads. It is added with threads
 ([chapter 12](../../spec/12-deferred.md)), and a spawned thread then
-borrows its roots from its parent; no thread is granted new ones.
+borrows its roots from its parent. Until then no trusted declaration may
+create a thread, so that the claims above stay true of sequential code.
 
 A seeded random generator is ordinary code and needs no root. Arguments
 are reached through `Env` rather than as parameters of `main`, so that
 they are one grant like the others. `debug` stays ambient (RFC 0003,
-F21).
+F21). Every root is in the prelude, as `Abort` is.
 
 ### Declaration
 
@@ -93,29 +106,41 @@ core's own `abort` and `acquire` take them. `Heap` and the host roots are
 declared in `std::host` and marked as roots:
 
 ```
-#[attr(Lang { item: "root" })]
+#[attr(Lang { item: "root.fs" })]
 pub perm Fs;
 ```
 
-(`perm` is the declaration form of permission types after RFC 0017.)
+Each root has its own item (`root.heap`, `root.stdio`, `root.fs`,
+`root.net`, `root.env`, `root.clock`, `root.random`, `root.process`,
+`root.host`), since RFC 0018 gives each item to exactly one declaration;
+the rows are added to RFC 0018's table.
 
 The mark is RFC 0018's: its field is private to `std`, so user code
-cannot declare a root. A type marked `root` must have no parameters and
+cannot declare a root. A type marked `root.*` must have no parameters and
 no fields, and `perm.root`'s other properties apply to it unchanged: it is
 never `Copy`, it is `Discard`, it is borrowed by `&`, and it may be a
 field. The entry rule (`fn.entry.roots`), `trust.import.roots` and
 `trust.import.roots.give` recognize roots by this mark, so a root added
-later is a change to `std` and to the table above, not to the core.
+later is a change to `std`, to the table above and to the Lean reference's
+table of roots, not to the core's syntax or checker.
 
 ### Trusted imports
 
 `trust.import.roots` already requires a trusted import to borrow the root
 of each operation it performs. With `Host` as the catch-all, every import
-has a root to name. Two clauses are added to what a trusted declaration
-asserts. It borrows `Host` only for an effect that no other root covers.
-An import whose `needs` block borrows no root performs no effect on the
-host. That second clause is what makes a plain `strlen` mean what it
-says, and it is shown in the build's trust report.
+has a root to name. A trusted declaration now also asserts that it
+borrows `Host` only for what no other root covers; that, borrowing no
+root, it has no effect on the host beyond the permissions it borrows; and
+that its result depends only on its arguments and those permissions, so C
+library state such as `rand`'s or `errno` is reached under `Globals`.
+These are trusted, like the rest of a C contract, and appear in the
+build's trust report; no example can test them.
+
+What is checked is that roots are not lost. A function value cannot be
+made from an import whose `needs` block lists a root
+(`trust.import.roots.address`): `trust.abi.pointer` would otherwise let a
+call through the value skip them. This also closes the same gap for
+RFC 0003's `Abort` and `Heap`.
 
 ### Example
 
@@ -135,27 +160,31 @@ fn main() -> u32 needs(Stdio) { greet(); 0u32 }
 
 ## Rules
 
-`perm.root` is revised as chapter 24 says; the other three rules are new.
+`perm.root` and the rules in chapter 24's table are revised as it says;
+the other four rules are new. The three assertions of
+`trust.import.roots.host` are trusted and have no example; its examples
+show only that a listed `Host` is needed at a call.
 
 | Rule | Examples |
 |---|---|
 | `perm.root` | `litmus-packages/host-roots/main-lists-host-roots.accept.json`, `litmus-packages/host-roots/print-without-stdio.reject.json` |
 | `perm.root.host` | `litmus-packages/host-roots/print-with-stdio.accept.json`, `litmus-packages/host-roots/print-without-stdio.reject.json`, `litmus-packages/host-roots/map-pages-needs-heap.accept.json`, `litmus-packages/host-roots/map-pages-without-heap.reject.json` |
-| `perm.root.mark` | `litmus-packages/host-roots/main-lists-host-roots.accept.json`, `litmus-packages/host-roots/user-root-mark.reject.json` |
+| `perm.root.mark` | `litmus-packages/host-roots/main-lists-host-roots.accept.json`, `litmus-packages/host-roots/user-root-mark.reject.json`, `litmus-packages/host-roots/root-built-by-literal.reject.json`, `litmus-packages/host-roots/import-gives-fs.reject.json` |
 | `trust.import.roots.host` | `litmus-packages/host-roots/ioctl-needs-host.accept.json`, `litmus-packages/host-roots/ioctl-without-host.reject.json` |
+| `trust.import.roots.address` | `litmus-packages/host-roots/import-without-roots-as-value.accept.json`, `litmus-packages/host-roots/import-with-roots-as-value.reject.json` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Nine permission types in `std::host` (eight roots and `Heap`). `Threads` is reserved |
+| Types and interfaces | Nine permission types in `std::host` (`Heap` and the eight host roots), each `Fungible` and in the prelude. `Threads` is reserved |
 | Contracts, logic and proofs | None beyond RFC 0003: roots are found and passed as any `needs` entry is |
 | Ownership and permissions | `perm.root` lists the roots by its table and the mark, rather than by name |
 | Erasure and runtime behavior | Roots are zero-sized and erase; the launcher creates nothing at run time |
 | Modules, compilation and caching | `std::host` is a new module of `std` |
-| C interoperability | Every trusted import names the roots of its effects; `Host` covers the rest. Existing imports in `std` gain `needs` entries |
+| C interoperability | Every trusted import names the roots of its effects; `Host` covers the rest. Existing imports in `std` gain `needs` entries, and `trust.import.contract`'s `read` takes its descriptor's permission. An import that lists a root has no function value |
 | Diagnostics | No new code: a missing root is the existing missing-permission error, and a user root mark is RFC 0018's visibility error |
-| Trust model and Lean model | `assumed.c-contracts` widens by the two clauses on imports. The Lean model gains the root table as data |
+| Trust model and Lean model | `assumed.c-contracts` widens by the three assertions of `trust.import.roots.host`, recorded in `design/TRUST.md` at acceptance. The Lean model gains the root table as data |
 
 ## Alternatives
 

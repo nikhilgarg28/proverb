@@ -1,0 +1,17 @@
+{
+  "question": "May user code build a root of std::host by a literal?",
+  "spec": [
+    "perm.root.mark",
+    "perm.root"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn forge() -> u32 needs(&Fs) { 0u32 }\nfn use_forged() -> u32 { let fs = Fs {}; forge() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a root permission cannot be built"
+  }
+}

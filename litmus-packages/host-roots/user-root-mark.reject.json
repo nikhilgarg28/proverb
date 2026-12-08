@@ -1,5 +1,5 @@
 {
-  "question": "May user code mark its own type as a root?",
+  "question": "May user code mark its own permission type as a root?",
   "spec": [
     "perm.root.mark",
     "mod.vis.fields"
@@ -8,10 +8,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::lang::{Lang};\n#[attr(Lang { item: \"root\" })]\nstruct Mine {}\n"
+    "app/src/lib.prvb": "use std::lang::{Lang};\n#[attr(Lang { item: \"root.fs\" })]\npub perm Mine;\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "field is private"
+    "contains": "is not visible here"
   }
 }
