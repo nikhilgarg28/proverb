@@ -3852,6 +3852,77 @@ def generatedRecordOutputChecks (env : Lean.Environment) (count : Nat) : Bool :=
       (checkProgram program (some env)).isOk == accept &&
         (!accept || runMain program == .returned (toString sample))
 
+private inductive RecordResultIndexCase where
+  | checked | differentReturn | differentRead | absentIndex | badPosition
+  deriving BEq, Inhabited
+
+private def resultIndexedRecordProgram (which : RecordResultIndexCase)
+    (number := 42) : Except String Program := do
+  let base ← packedPermissionProgram .checked number
+  let [entry] := base.fns | throw "expected the record example entry"
+  let some (.seq (.tokenStep (.create carrier value validity _ _)) _) := entry.body
+    | throw "expected a token creation"
+  let [permission] := base.genericPermissions.filter (·.name == "Right")
+    | throw "expected a nominal permission"
+  let some layout := permission.layout | throw "expected a checked permission layout"
+  let [locationType] := layout.indices | throw "expected one opaque location type"
+  let permissionAt := fun key => Ty.apply permission.name [] [.var key]
+  let record := fun r => Stmt.tokenStep (.record r)
+  let create := fun key token => Stmt.tokenStep (.create carrier value validity key token)
+  let body := blk <| [
+    create "made key" "made token",
+    record (.declare "ready" [("held",{carrier,location := .bound 0,contribution := value})]),
+    record (.put "ready" "held" "made token"),
+    record (.packAs "ready" (permissionAt "made key") [.nat (toString number)] [])] ++
+    (if which == .differentReturn then [create "other key" "other contribution"] else []) ++
+    [.tokenStep (.return_ [.bound 0] ["ready"])]
+  let make : FnDecl := {
+    name := "make indexed record", ret := .unit, resourceStep := true
+    tokenContract := some {
+      domains := [], needs := [], results := [locationType], gives := []
+      recordGives := [permissionAt "result key"]
+      recordResultIndices := if which == .absentIndex then [] else
+        [("result key", if which == .badPosition then 1 else 0)]}
+    body := some body}
+  let caller := blk <|
+    [.tokenStep (.call make.name [] [] ["received key","received record"])] ++
+    (if which == .differentRead then [create "unrelated key" "unrelated token"] else []) ++ [
+      record (.borrowAs "received record"
+        (permissionAt (if which == .differentRead then "unrelated key" else "received key"))
+        "held" "loan" .shr),
+      .tokenStep (.validate "loan" "valid"),
+      record (.release "loan"),
+      record (.unpack "received record"),
+      record (.take "received record" "held" "recovered"),
+      .ret (.nat number) []]
+  return {base with
+    fns := [{entry with body := some caller},make],
+    genericPermissions := base.genericPermissions.map fun p => {p with discard := false}}
+
+private def recordResultIndexCases : List Test :=
+  let test which name accept : Test := {
+    name,rule := "fn.contract",accept,
+    prog := match resultIndexedRecordProgram which with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .checked "a new permission record is indexed by the actual logical result" true,
+   test .differentReturn "a permission result cannot accompany a different returned key" false,
+   test .differentRead "a caller cannot borrow a returned record under an unrelated key" false,
+   test .absentIndex "a result port cannot refer to an undeclared logical result index" false,
+   test .badPosition "a result index cannot select a nonexistent logical result" false]
+
+def generatedRecordResultIndexChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[RecordResultIndexCase.checked,.differentReturn,.differentRead,.absentIndex,.badPosition][sample % 5]!
+    match resultIndexedRecordProgram which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .checked
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
+
 def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -4153,7 +4224,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ recordResultIndexCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

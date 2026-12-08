@@ -939,6 +939,8 @@ structure TokenContract where
   gives : List TokenType
   /-- Packed permissions transferred to the caller after primitive results. -/
   recordGives : List Ty := []
+  /-- Names of logical result binders used by the returned records. -/
+  recordResultIndices : List (String × Nat) := []
   deriving Repr, Inhabited
 
 def TokenContract.hasRecordInputs (contract : TokenContract) : Bool :=

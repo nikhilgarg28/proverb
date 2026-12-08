@@ -4222,6 +4222,64 @@ logic fn relay_pair<R: ?Discard + Resource, key: Loc<R>>()
 }
 
 #[test]
+fn a_contract_record_output_uses_the_actual_returned_key() {
+    let base = include_str!("token-fungible-record.prvb");
+    let declarations = base.split_once("fn main()").unwrap().0;
+    let client = format!(
+        "{declarations}{}{}{}",
+        include_str!("token-record-result-index.prvb"),
+        include_str!("token-record-need.prvb"),
+        r#"
+fn main() -> u32 {
+    let key # {returned: right} = make_right<Piece>();
+    let valid = checked_count<Piece, key>() #{value: &right};
+    let CapturedRight { count, owned, evidence } = right;
+    42
+}
+"#,
+    );
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let contract = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "make_right")
+        .and_then(|function| function.definition.token_contract.as_ref())
+        .unwrap();
+    assert_eq!(contract.record_result_indices.len(), 1);
+    assert_eq!(contract.record_result_indices[0].1, 0);
+    proverb_core::check_program(&core.program).unwrap();
+
+    let runtime = source
+        .replace(
+            "logic fn make_right<R: ?Discard + Resource>() -> (key: Loc<R>)",
+            "fn make_right<R: ?Discard + Resource>(number: u32) -> (key: Loc<R>, answer: u32)",
+        )
+        .replace("    location\n}", "    (location, number)\n}")
+        .replace(
+            "let key # {returned: right} = make_right<Piece>();",
+            "let (key, answer) # {returned: right} = make_right<Piece>(42);",
+        )
+        .replace("    42\n}", "    answer\n}");
+    let (core, diagnostics) = elaborate(&runtime);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_key = source.replace(
+        "    location\n}",
+        "    let (unrelated, extra) = Token<R>::create(R::empty(), R::valid_empty());\n    unrelated\n}",
+    );
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(
+        diagnostics.contains("this return needs a live owned permission record"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

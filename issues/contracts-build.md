@@ -1598,3 +1598,25 @@ This path handles logical indices already determined on entry. Using a
 new logical result as a record's index is the next step for creating
 `Lifetime` and returning its `Alive`. Trait member record ports and the
 independent source comparison for resource signatures remain open.
+
+### Permission records indexed by a logical result
+
+A function can return a logical key and give a permission record
+indexed by that result. The ledger checks the record against the actual
+returned key. The caller receives the record at its own binding of that
+key, so a different live key of the same type cannot borrow it. The
+source test creates a key and passes its permission to a checked helper.
+Both erased and runtime bodies work, including an ordinary runtime
+result alongside the logical key.
+
+Lean checks 1,429 fixed programs and 64 generated cases. Weakening the
+returned-key equality check admits a mismatched key and fails the model
+tests. Wrong caller keys and malformed result-index declarations reject.
+Rust agrees on the fixed programs and generated differential suites.
+The emitted runtime case checks in Lean at 32 and 64 bits. C, Cranelift
+and LLVM return 42 in dev and release and match the control's object
+instructions. Clippy for Core and elaboration passes.
+
+Against `b53ef96b`, Core checking uses 0.076% more instructions on the
+5,000-call trait control. Ordinary elaboration uses 0.067% more, and the
+contract elaboration controls change by −0.015% to +0.005%.

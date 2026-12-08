@@ -141,6 +141,7 @@ impl Records {
         at: Node<'_>,
         header: &Header,
         bound: &Bindings,
+        values: &[Term],
         names: &mut Vec<String>,
     ) -> Result<()> {
         let contract = header
@@ -154,7 +155,28 @@ impl Records {
         }
         let mut reserved = BTreeMap::new();
         let loans = Loans::default();
+        let substitution = if contract.record_result_indices.is_empty() {
+            None
+        } else {
+            let indices = contract
+                .record_result_indices
+                .iter()
+                .map(|(name, position)| {
+                    let value = values.get(*position).ok_or_else(|| cx.mismatch(at))?;
+                    Ok((
+                        name.clone(),
+                        resource_index_argument(Some(header), cx, at, value)?,
+                    ))
+                })
+                .collect::<Result<_>>()?;
+            Some(Substitution {
+                indices,
+                ..Substitution::default()
+            })
+        };
         for expected in &contract.record_gives {
+            let substituted = substitution.as_ref().map(|subst| subst.ty(expected));
+            let expected = substituted.as_ref().unwrap_or(expected);
             let root = self
                 .select(cx, bound, expected, Mode::Val, &loans, &reserved)
                 .ok_or_else(|| {

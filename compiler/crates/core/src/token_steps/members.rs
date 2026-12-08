@@ -140,6 +140,7 @@ fn shape(
             .map(|ty| token(inputs + contract.results.len(), ty))
             .collect::<Result<_>>()?,
         record_gives: vec![],
+        record_result_indices: vec![],
     })
 }
 

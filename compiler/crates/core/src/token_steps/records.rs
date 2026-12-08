@@ -291,6 +291,7 @@ impl<'a> State<'a> {
         &'s self,
         cx: &mut Context<'a, '_>,
         permission: &Ty,
+        result_indices: &[(&str, Term)],
     ) -> Result<AppliedPermission<'a, 's>> {
         let mut environment = Environment::new(cx.program);
         environment.well_formed(cx.scope, permission)?;
@@ -337,11 +338,16 @@ impl<'a> State<'a> {
             let crate::Term::Var(key) = key else {
                 return Err("a permission index must name a live logical binder".into());
             };
-            let position = self
-                .index_values
-                .get(key.as_str())
-                .ok_or("a permission index must be live")?;
-            let value = bound(self.domains.len() - position - 1)?;
+            let value =
+                if let Some((_, value)) = result_indices.iter().find(|(name, _)| *name == key) {
+                    value.clone()
+                } else {
+                    let position = self
+                        .index_values
+                        .get(key.as_str())
+                        .ok_or("a permission index must be live")?;
+                    bound(self.domains.len() - position - 1)?
+                };
             let expected = substitute(&images, domain)?;
             cx.env.check_in_context(domains.iter(), &value, &expected)?;
             images.push(value.clone());
@@ -366,7 +372,7 @@ impl<'a> State<'a> {
         values: &[Term],
         proofs: &[(String, TokenEquality)],
     ) -> Result<()> {
-        let mut application = self.permission_application(cx, permission)?;
+        let mut application = self.permission_application(cx, permission, &[])?;
         let record = self.record(name)?;
         record.open("pack")?;
         if !record.fields.iter().map(|(name, _)| *name).eq(application
@@ -437,7 +443,7 @@ impl<'a> State<'a> {
             .permission
             .as_ref()
             .ok_or("typed borrow needs a packed nominal permission")?;
-        self.match_permission(cx, actual, expected)?;
+        self.match_permission(cx, actual, expected, &[])?;
         self.borrow_field(name, label, destination, mode)
     }
 
@@ -446,11 +452,13 @@ impl<'a> State<'a> {
         cx: &mut Context<'a, '_>,
         actual: &PermissionInstance,
         expected: &Ty,
+        result_indices: &[(&str, Term)],
     ) -> Result<()> {
         // Packing already checked this application. Reborrowing the same
         // nominal head at the same live binders needs no new proof context.
-        if let (Ty::Apply(name, types, keys), Ty::Apply(head, arguments, _)) =
-            (expected, &actual.head)
+        if result_indices.is_empty()
+            && let (Ty::Apply(name, types, keys), Ty::Apply(head, arguments, _)) =
+                (expected, &actual.head)
             && name == head
             && types == arguments
             && keys.len() == actual.indices.len()
@@ -467,7 +475,7 @@ impl<'a> State<'a> {
         {
             return Ok(());
         }
-        let application = self.permission_application(cx, expected)?;
+        let application = self.permission_application(cx, expected, result_indices)?;
         if actual.head != application.head {
             return Err("borrowed permission has a different nominal type".into());
         }
@@ -491,6 +499,7 @@ impl<'a> State<'a> {
         name: &str,
         expected: &Ty,
         mode: Mode,
+        result_indices: &[(&str, Term)],
     ) -> Result<Vec<Term>> {
         let record = self
             .records
@@ -500,7 +509,7 @@ impl<'a> State<'a> {
             .permission
             .as_ref()
             .ok_or("a record port needs a packed nominal permission")?;
-        self.match_permission(cx, actual, expected)?;
+        self.match_permission(cx, actual, expected, result_indices)?;
         match mode {
             Mode::Val => {
                 if record.mode != Mode::Val {
@@ -547,7 +556,7 @@ impl<'a> State<'a> {
             arguments,
             images,
             ..
-        } = self.permission_application(cx, ty)?;
+        } = self.permission_application(cx, ty, &[])?;
         let witness = cx.witnesses()?;
         self.declare(name)?;
         for (index, (_, domain)) in layout.values.iter().enumerate() {
@@ -633,9 +642,10 @@ impl<'a> State<'a> {
         &self,
         cx: &mut Context<'a, '_>,
         permissions: &[Ty],
+        result_indices: &[(&str, Term)],
     ) -> Result<()> {
         for permission in permissions {
-            self.permission_application(cx, permission)?;
+            self.permission_application(cx, permission, result_indices)?;
         }
         Ok(())
     }
@@ -847,6 +857,7 @@ pub(super) fn check_layouts(env: &mut CheckedLogicEnv, program: &Program) -> Res
             results: vec![],
             gives: vec![],
             record_gives: vec![],
+            record_result_indices: vec![],
         };
         let mut context = Context {
             program,
