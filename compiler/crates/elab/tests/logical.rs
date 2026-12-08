@@ -3922,6 +3922,92 @@ fn shared_permissions_are_available_in_certified_runtime_bodies() {
 }
 
 #[test]
+fn runtime_requirements_can_depend_on_shared_permission_values() {
+    let client = include_str!("token-fungible-record.prvb")
+        .replace(
+            "    let repeated = CapturedRight::same(&value, &value);",
+            r#"    let supplied = proof_checked<key>(42, 42) #{exact: count_is_42()};
+    let observed = proof_checked<key>(supplied, 42);
+    prove(supplied === 42);
+    prove(observed === supplied);"#,
+        )
+        .replace("    42\n}", "    observed\n}")
+        + include_str!("token-record-proof-need.prvb")
+        + r#"
+fn proof_checked<key: Loc<Piece>>(number: u32, wanted: Nat) -> (r: u32)
+    needs(value: &CapturedRight<Piece>(key), exact: @(value.count === wanted))
+    gives(@(r === number))
+{
+    let checked = count_at<Piece, key>(wanted) #{exact: exact};
+    number
+}
+"#;
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let function = &core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "proof_checked")
+        .unwrap()
+        .definition;
+    assert_eq!(
+        function
+            .token_contract
+            .as_ref()
+            .unwrap()
+            .post_record_domains
+            .len(),
+        1
+    );
+    assert!(
+        function
+            .typed_postcondition
+            .as_ref()
+            .unwrap()
+            .requirement
+            .is_none()
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_proof = source.replace(
+        "proof_checked<key>(42, 42) #{exact: count_is_42()}",
+        "proof_checked<key>(42, 41) #{exact: count_is_42()}",
+    );
+    let (_, diagnostics) = elaborate(&wrong_proof);
+    assert!(
+        diagnostics.contains("this logical expression does not have the required type"),
+        "{diagnostics}"
+    );
+
+    let missing_proof = source.replace(
+        "proof_checked<key>(supplied, 42)",
+        "proof_checked<key>(supplied, 41)",
+    );
+    let (_, diagnostics) = elaborate(&missing_proof);
+    assert!(
+        diagnostics.contains("cannot prove this resource call's requirement"),
+        "{diagnostics}"
+    );
+
+    let mixed = source.replace(
+        "exact: @(value.count === wanted))\n    gives",
+        "exact: @(value.count === wanted), @(number === 42))\n    gives",
+    );
+    let (core, diagnostics) = elaborate(&mixed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let wrong_number = mixed.replace(
+        "proof_checked<key>(42, 42) #{exact: count_is_42()}",
+        "proof_checked<key>(41, 42) #{exact: count_is_42()}",
+    );
+    let (_, diagnostics) = elaborate(&wrong_number);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
