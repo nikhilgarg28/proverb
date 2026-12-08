@@ -3,13 +3,13 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** nothing yet; each reading is the least committal one, and the executable checker of `core-conformance` step 2 will follow whatever is decided
-- **Rules:** `core.check.closure`, `core.syntax.places`, `core.check.case`, `core.check.join`, `core.check.step`, `core.check.call`, `core.syntax.statements`, `core.check.accessor.pass`, `core.check.accessor-def`, `core.check.return`, `core.check.end`, `core.check.pack`, `core.check.put`, `core.syntax.steps`, `logic.fn.step.calls`
+- **Rules:** `core.check.closure`, `core.syntax.places`, `core.check.case`, `core.check.join`, `core.check.step`, `core.check.call`, `core.syntax.statements`, `core.check.accessor.pass`, `core.check.accessor-def`, `core.check.return`, `core.check.end`, `core.check.pack`, `core.check.put`, `core.syntax.steps`, `logic.fn.step.calls`, `core.check.trait`
 
 ## Question
 
 Writing "Checking statements" of chapter 13 as Lean relations
 (`lean/Proverb/CoreSpec`, [core-conformance](core-conformance.md) step 1)
-met ten places where the text allows more than one rule, and two more
+met ten places where the text allows more than one rule, and four more
 when the checker was run over the proof kernel. The relation takes
 one reading of each, listed in `lean/LOG.md`. Each needs the owner's answer
 before the reading is relied on.
@@ -98,6 +98,29 @@ before the reading is relied on.
     is a `cast`. Options: keep (recommended); or also rewrite with the
     equalities in `L`.
 
+13. **A type parameter in a logical term.** `core.check.trait` says an
+    abstract receiver uses its declared bound and a concrete one its
+    implementation, and that logical members share this selection; the
+    chapter does not say what a type parameter is inside a term of `L`.
+    The model's kernel instance takes it as: a type parameter `a` in scope
+    is a variable `a : Type`, the snapshot type of its values, and each
+    bound `a: I` is a variable of the type of `I`'s logical members and
+    laws at `a`; a type argument replaces the first by its snapshot type
+    and the second by what its implementation gives, or by its own
+    variable when it is a parameter in scope. This is how the deed rules
+    already take a charter (carrier and witness). Options: keep
+    (recommended); or state trait members as declared constants applied
+    to a type, with no dictionary term.
+
+14. **A written type whose arguments miss their bounds.** No rule of
+    "Checking statements" checks a type as written (`var x: S<bool>` where
+    `S<R: Charter>`). The model's kernel instance gives such a type no
+    fields and no snapshot type, so the first statement that opens it or
+    describes it is rejected, with a cause that names that statement and
+    not the bound. Options: add a rule that every type written in a
+    function meets the bounds of the declarations it names, checked where
+    it is written (recommended); or keep the late rejection.
+
 Two smaller points need wording, not a choice: `core.check.case` writes
 `G[p@Vi -> ti.payload]` though `G` maps locals, and `core.check.put` and
 `core.check.pack` use type equality "given proofs" without naming the
@@ -115,3 +138,8 @@ relation takes the reading named in each item.
 
 Readings 11 and 12 added while converting the model's deed litmus programs
 to chapter 13 form (`lean/Proverb/CoreSpec/DeedLitmus.lean`).
+
+### 2026-12-08, core-conformance stage A, type parameters
+
+Readings 13 and 14 added with type parameters, traits and implementations
+in the kernel instance (`lean/Proverb/CoreSpec/Kernel.lean`).

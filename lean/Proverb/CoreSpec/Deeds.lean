@@ -116,6 +116,7 @@ law that keeps `perm.invariant` when one is. -/
 def withDeeds (P : Program) : Program :=
   { P with
     definitions := assetDefinition :: P.definitions
+    traits := { name := "Charter", interface := embed LogicalWitness.charterInterface } :: P.traits
     perms := ("Deed", false) :: P.perms
     steps := rules ++ [("Deed::cast", cast)] ++ P.steps }
 
