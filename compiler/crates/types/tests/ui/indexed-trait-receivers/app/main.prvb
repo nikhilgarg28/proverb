@@ -1,0 +1,33 @@
+use std::logical::Nat;
+
+trait ByIndex<key: Nat> {
+    fn value(self) -> u32;
+
+    fn relay(self) -> u32 {
+        <Self as ByIndex<key>>::value(self)
+    }
+}
+
+impl<key: Nat> ByIndex<key> for bool {
+    fn value(self) -> u32 { 1 }
+}
+
+impl<key: Nat> ByIndex<key> for u32 {
+    fn value(self) -> u32 { self }
+}
+
+fn from_bool<key: Nat>(value: bool) -> u32 {
+    <bool as ByIndex<key>>::relay(value)
+}
+
+fn from_missing_receiver<key: Nat>(value: char) -> u32 {
+    <char as ByIndex<key>>::relay(value)
+}
+
+fn from_other_index<key: Nat, other: Nat, T: ?Discard + ByIndex<key>>(value: T) -> u32 {
+    <T as ByIndex<other>>::relay(value)
+}
+
+fn with_wrong_value<key: Nat>(value: u32) -> u32 {
+    <bool as ByIndex<key>>::relay(value)
+}

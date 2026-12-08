@@ -704,7 +704,19 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if self.reader.resolved.world.item(interface).kind != ItemKind::Interface {
                 continue;
             }
-            let arguments = self.args(path);
+            let arguments = if let Some(written) = last_args(path)
+                && self.generics.iter().any(|p| p.kind == GenericKind::Logical)
+            {
+                let parameters = generics_of(self.reader, interface);
+                written
+                    .children()
+                    .filter(|argument| !argument.is_token())
+                    .enumerate()
+                    .map(|(i, argument)| self.trait_argument(argument, parameters.get(i)))
+                    .collect()
+            } else {
+                self.args(path)
+            };
             out.push(TraitApplication {
                 interface,
                 receiver,
@@ -712,6 +724,30 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             });
         }
         out
+    }
+
+    pub(crate) fn trait_argument(&mut self, node: Node<'r>, parameter: Option<&Generic>) -> Ty {
+        if parameter.is_some_and(|p| p.kind == GenericKind::Logical) {
+            if matches!(node.kind(), K::PathType | K::PathExpr)
+                && node.children().filter(|n| n.kind() == K::PathSeg).count() == 1
+                && last_args(node).is_none()
+                && node.child(K::ValueArgs).is_none()
+                && let Some(Def::Local(local)) =
+                    last_segment(node).and_then(|name| self.reader.def(self.file, name.index()))
+                && let Some(index) = self
+                    .generics
+                    .iter()
+                    .position(|p| p.kind == GenericKind::Logical && p.decl == local.decl)
+            {
+                return self.mk(Kind::Param(index as u32));
+            }
+            return self.unknown();
+        }
+        if is_type_node(node.kind()) {
+            self.ty(node)
+        } else {
+            self.unknown()
+        }
     }
     fn bounds(&mut self) -> Vec<TraitApplication> {
         let mut out = vec![];
