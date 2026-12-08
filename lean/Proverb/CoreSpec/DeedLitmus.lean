@@ -864,4 +864,25 @@ def pairCases : List (String × DeedPairCase) :=
    ("wrongProof", .wrongProof), ("wrongConclusion", .wrongConclusion),
    ("preservesAsset", .preservesAsset)]
 
+/-- Every program of this file, named by its generator and case. -/
+def programs (base : Program) : List (String × Program) :=
+  let named {α : Type} (group : String) (cases : List (String × α)) (program : α → Program) :
+      List (String × Program) :=
+    cases.map fun (name, t) => (s!"{group}, {name}", program t)
+  let entry (body : S) : Program := { base with fns := [("main", mainSig)], bodies := [("main", body)] }
+  named "deed steps" stepCases (entry ∘ stepProgram) ++
+  named "deed pairs" pairCases (entry ∘ pairProgram) ++
+  named "deed calls" callCases (callProgram base) ++
+  named "runtime deed calls" runtimeCases (runtimeProgram base) ++
+  named "deed results" resultCases (resultProgram base) ++
+  named "deed transfers" transferCases (transferProgram base) ++
+  named "deed records" recordCases (recordProgram base) ++
+  (fieldLoanPrograms base).mapIdx (fun i P => (s!"deed field loans, {i}", P)) ++
+  named "runtime deed results" runtimeResultCases (runtimeResultProgram base) ++
+  named "record calls" recordCallCases (fun t => recordCallProgram base t.1 t.2) ++
+  named "generic runtime deed calls" instanceCases (instanceProgram base) ++
+  named "records with a generic charter" carrierCases (carrierProgram base) ++
+  named "shared record loans" sharedCases (sharedProgram base) ++
+  named "generic permission steps" genericCallCases (genericCallProgram base)
+
 end Proverb.CoreSpec.Kernel.DeedLitmus

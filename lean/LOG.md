@@ -1304,6 +1304,16 @@ use `typedPostcondition` and required proofs (stages D to F). This is the agreem
 `issues/core-conformance.md` asks for, on the first programs converted;
 the rest of the corpus follows as each stage converts its generators.
 
+`CoreSpec.Export` gives a `Kernel.Program` one JSON form, the externally
+tagged form serde derives, for comparing the compiler's core with this
+checker (question 7 of `issues/core-conformance-stages.md`). The instances
+are derived, except the term family's, where the deriving handler fails on
+the mutual family. `CoreSpecKernelTests.lean` writes each of the 122
+programs as text, reads it back, and asks for the same JSON and the same
+result with the same message; with the reader made to drop the
+implementations, 32 programs fail. No file is written to the repository
+until the compiler reads the form.
+
 This is stage A of `issues/core-conformance-stages.md`. Still to come:
 enums, sequences, pointers, a permission field whose type depends on a
 value of its record, and the runtime members of traits.
