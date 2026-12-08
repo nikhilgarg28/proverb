@@ -26,20 +26,20 @@ A logic fn is one of two kinds, decided by its signature.
 - A logic fn with no permission in its parameters, results, `needs` or
   `gives` is *pure*. A call of it is a term of the logic: it may appear in
   propositions and types, and two calls with equal arguments are equal.
-- A logic fn with a permission anywhere in its signature is a *resource
+- A logic fn with a permission anywhere in its signature is a *permission
   step*. A call of it is not a term. It is an erased action that takes
   permissions from the caller and gives permissions back, and it may
   produce fresh logical values. It cannot appear in a proposition or a
   type. Two calls with equal arguments are two actions.
 
 r[logic.fn.step.results]
-A logical value returned by a resource step is bound to a new name where
+A logical value returned by a permission step is bound to a new name where
 the call stands. The name is not equal to the call, and nothing is known of
 it except what the step's `gives` block says.
 
 r[logic.fn.step.calls]
-A resource step may call pure logic fns and other resource steps. A pure
-logic fn may not call a resource step.
+A permission step may call pure logic fns and other permission steps. A pure
+logic fn may not call a permission step.
 
 r[logic.fn.lemma]
 There is no separate notion of lemma or law. A lemma is a logic fn whose
@@ -341,18 +341,18 @@ A kept binding that a loop assigns must prove its template on the path into
 the loop and on every path back to the top. The body is checked assuming it
 at the top.
 
-r[logic.kept.token]
+r[logic.kept.deed]
 A permission may be kept the same way. A permission has no hole: it must be
 assigned explicitly, and its type may differ from the template only in
 indices that are proved equal ([perm.index-eq](08-permissions.md)).
 
 ```
 let mut cur = head;
-let mut toks: Chain<T>(cur) = chain;      // the type mentions cur
+let mut deeds: Chain<T>(cur) = chain;      // the type mentions cur
 loop {
     ..
     cur = node.next;
-    toks = rest;                          // checked against Chain<T>(cur) at the new cur
+    deeds = rest;                          // checked against Chain<T>(cur) at the new cur
 }
 ```
 

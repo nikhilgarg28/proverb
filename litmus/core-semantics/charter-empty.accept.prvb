@@ -1,9 +1,9 @@
-//~ question: Can a resource prove that its empty contribution is valid?
-//~ spec: perm.resource.empty, perm.invariant
-use std::perm::{Resource};
+//~ question: Can a charter prove that its empty stake is valid?
+//~ spec: perm.charter.empty, perm.invariant
+use std::perm::{Charter};
 #[derive(Logical)]
 struct Trivial {}
-impl Resource for Trivial {
+impl Charter for Trivial {
     logic fn empty() -> Trivial { Trivial {} }
     logic fn join(a: Trivial, b: Trivial) -> Trivial { Trivial {} }
     logic fn valid(a: Trivial) -> Prop { True }

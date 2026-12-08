@@ -15,9 +15,9 @@ places, in which every logical value is an explicit term.
   are sub-places. Mutation is assignment to a place.
 - **Logical values are immutable.** Proofs, permissions and snapshots are
   bound once and never assigned.
-- **Terms and resource steps are separate.** A pure logical value is a term
+- **Terms and permission steps are separate.** A pure logical value is a term
   of the logic, checked by the kernel. A permission is never produced by a
-  term: it changes hands only in a resource step, which the core checks as
+  term: it changes hands only in a permission step, which the core checks as
   a transition of the ownership context.
 - **The checker runs a symbolic store.** For each place it tracks a logical
   term describing the place's current content. A write replaces the term.
@@ -58,7 +58,7 @@ M ::= val | & | &mut                          modes
 width. The core and its proofs do not defer a `size` width to a backend.
 Source declaration/instance identities are retained wherever needed
 independently of shared numeric representation. `char` is a Unicode scalar
-value whose snapshot is a `Nat`. `Lifetime`, `Loc` and `Addr` are logical types
+value whose snapshot is a `Nat`. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
 r[core.syntax.terms]
@@ -69,7 +69,7 @@ permission type and never mentions a permission variable, except to read
 its snapshot.
 
 r[core.syntax.steps]
-A resource step `g` is one of: the token rules; the construction or
+A permission step `g` is one of: the deed rules; the construction or
 taking apart of a logical struct or enum that contains a permission; `cast`
 on a permission; or a logic fn whose signature mentions a permission. A
 step is checked by the rule `core.check.step`, not by the kernel.
@@ -105,7 +105,7 @@ r[core.syntax.statements]
 s ::= var x: T; s                             declare a place, uninitialized
     | p := r; s                               initialize a moved-out place
     | let x.. := t; s                         bind pure logical values: a term of the logic
-    | step x.. := g<T..; t..>(a..); s         a resource step: takes and gives permissions, may bind fresh names
+    | step x.. := g<T..; t..>(a..); s         a permission step: takes and gives permissions, may bind fresh names
     | take k := p; s                          move the permission held in the place p into the logical context
     | put p := k; s                           move the permission k into the moved-out place p
     | unpack p; s                             open a struct place
@@ -247,7 +247,7 @@ accounts for.
 r[core.ctx.own.cell]
 The permission for a cell and what the cell's value holds are different
 things in different homes. `PointsTo<T>(a, f)` is the right to reach the
-cell at `a`; it is in `L` or in a place like any token. What the stored
+cell at `a`; it is in `L` or in a place like any deed. What the stored
 value holds is in the cell. `init` moves it there from the value passed in;
 `take` moves it out with the value returned; `abandon` moves it into the
 `Held` returned. Splitting and joining fractions of `PointsTo` move
@@ -401,7 +401,7 @@ pack p using (t..)   leaves  G[p -> S { fi = ti }]
 ```
 
 `pack` gathers the fields' holdings back into the place. It is the inverse
-of `unpack`, so opening a struct, taking a token out, putting it back and
+of `unpack`, so opening a struct, taking a deed out, putting it back and
 packing leaves exactly the permissions there were at the start.
 
 `pack` is the only place where the index equalities of
@@ -435,7 +435,7 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   fresh variable for that argument, and the result replaced by the new
   content of `p0`.
 - A function that implements `Scope::enter` or `Scope::exit` is not called
-  this way, except as [core.check.enter.token](#checking-statements) allows
+  this way, except as [core.check.enter.deed](#checking-statements) allows
   for `exit`.
 
 r[core.check.call.part]
@@ -523,7 +523,7 @@ Only then are the `gives` entries mentioning `final` bound to `zs`, with
 those component contents and argument variables substituted. A single
 component cannot release the parent or establish its final facts. No
 permission pinned to `x` remains in `L`
-([core.check.enter.token](#checking-statements)).
+([core.check.enter.deed](#checking-statements)).
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
@@ -548,12 +548,12 @@ r[core.check.enter]
 implementation of the trait `Scope` ([ops.using](06-operations.md))
 names for `enter`, for the type of `x`. `x` must be a name bound by a hold
 of mode `&`, and the hold must not have been entered before. `v` is bound to
-the runtime result, and `ys` to the key and the token, as for a call. A
+the runtime result, and `ys` to the key and the deed, as for a call. A
 function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
 ([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
 
-r[core.check.enter.token]
+r[core.check.enter.deed]
 The token that `enter` gives is *pinned* to the hold `x`. It may be passed
 by `&` or `&mut`. It is passed by value only to the function the same
 implementation names for `exit`, called with `&x`, and that is the only way
@@ -561,10 +561,10 @@ a function implementing `Scope::exit` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
 
-The rule is stricter than "the token is back before the scope ends". A
-helper that takes the token by value and gives it back is rejected; a
+The rule is stricter than "the deed is back before the scope ends". A
+helper that takes the deed by value and gives it back is rejected; a
 helper that borrows it is accepted. That is deliberate: the checker never
-follows the token through calls, fields or other values, and `exit` is the
+follows the deed through calls, fields or other values, and `exit` is the
 only function that can consume it.
 
 r[core.check.case]
@@ -812,7 +812,7 @@ ledger is valid and agrees with the heap, and the permission of each
 
 r[core.ghost]
 To state soundness the semantics is extended with a ledger that maps each
-location to the join of all token values that exist for it. The token rules
+asset to the join of all deed values that exist for it. The deed rules
 of [perm.rules](08-permissions.md) are its only transitions. The ledger is
 not part of the run-time state.
 
@@ -826,15 +826,15 @@ ownership. This accounting belongs to checking and the soundness model
 and introduces no runtime ownership flags.
 
 r[core.ghost.homes]
-The tokens that exist are exactly those in the homes of
+The deeds that exist are exactly those in the homes of
 [core.ctx.own](#contexts), over all frames, all initialized cells and all
 `static mut`s, each counted once. The ledger's heap value records, for each initialized cell,
 what its stored value holds. Checking
-preserves this: `unpack`, `pack`, `take` and `put` move tokens between
+preserves this: `unpack`, `pack`, `take` and `put` move deeds between
 homes without creating or losing any.
 
 r[core.ghost.heap]
-One location holds the heap resource. Its ledger value determines, for each
+One asset holds the heap charter. Its ledger value determines, for each
 allocated cell, the cell's content and whether its block is live. The
 *heap agreement* invariant says the ledger's heap value and the machine's
 heap agree on every allocated cell.
@@ -864,20 +864,20 @@ the heap:
 
 r[core.sound.trusted]
 The proof obligations for the trusted parts are separate and finite: each
-of the token rules preserves validity; each memory primitive of
+of the deed rules preserves validity; each memory primitive of
 [mem.trusted](09-memory.md) preserves heap agreement and satisfies its
 contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the token a scope's `enter` gives is passed to its
-`exit` before then ([core.check.enter.token](#checking-statements)). Among
+`release` and that the deed a scope's `enter` gives is passed to its
+`exit` before then ([core.check.enter.deed](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
 
 r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,
 procedures and stored proofs produce terms that the kernel checks; none is
-trusted. Resource steps are checked by `core.check.step`, and the only
-steps whose effect is assumed are the token rules and the trusted
+trusted. Permission steps are checked by `core.check.step`, and the only
+steps whose effect is assumed are the deed rules and the trusted
 declarations.

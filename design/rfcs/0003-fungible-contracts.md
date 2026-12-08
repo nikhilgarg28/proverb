@@ -68,7 +68,7 @@ its `Budget` becomes a parameter. The memory primitives that leave `f`,
 `lo`, `hi` and `n` to the permission found (`mem.trusted`), and
 `Scope::exit`, keep their declarations, and each call fixes them with a
 generic argument or by passing the permission. One decided example is
-retired and four have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Token<k>` gain a
+retired and four have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Deed<k>` gain a
 bound. From the second part: the checked column of `ops.split` joins the
 proved column, which reverses the decision that arithmetic is checked at
 run time; `ops.checked.elide`, `compile.overflow` and `mem.containers.sys`
@@ -191,7 +191,7 @@ A permission has the property for one of three reasons.
 
 | Reason | Permissions | How `same` is proved |
 |---|---|---|
-| The type says everything | `Token<R>(loc, v)`; a struct with no state, as `Uninit<T>(a)`, `UninitRange`, `UninitCells`, `Block(by, a, n)` and `Alive(k)` are | The snapshot is the unit value |
+| The type says everything | `Deed<R>(asset, v)`; a struct with no state, as `Uninit<T>(a)`, `UninitRange`, `UninitCells`, `Block(by, a, n)` and `Alive(k)` are | The snapshot is the unit value |
 | Two cannot exist together | `PointsTo<T>(a, 1)`, `Range<T>(a, lo, hi, 1)` | Validate-two gives the validity of a join that is not valid |
 | Two may exist together, and agree | `PointsTo<T>(a, f)` and `Range<T>(a, lo, hi, f)` at a fraction | Validate-two gives the validity of the join, and a valid join of two fractions has one value |
 
@@ -205,17 +205,17 @@ For the memory permissions the last two rows are one proof.
 impl<T: ?Discard> Fungible for PointsTo<T>(a, f) {
     logic fn same(x: &Self, y: &Self) -> @(snap(x) === snap(y)) {
         // Equal values: nothing to show. Different values: the two are
-        // different tokens, Validate-two gives valid(join(..)) of their
-        // cells, and the heap resource makes that false or the values one.
+        // different deeds, Validate-two gives valid(join(..)) of their
+        // cells, and the heap charter makes that false or the values one.
     }
 }
 ```
 
-No implementation is trusted. Every permission is defined from `Token` in
+No implementation is trusted. Every permission is defined from `Deed` in
 a library (`perm.define`), and `same` is proved from Validate-two
-(`perm.rules.validate-two.borrowed`) and the resource's own `valid`.
+(`perm.rules.validate-two.borrowed`) and the charter's own `valid`.
 
-`Token`, proof types and tuples of `Fungible` types are `Fungible` with
+`Deed`, proof types and tuples of `Fungible` types are `Fungible` with
 nothing written (`perm.fungible.builtin`). A logical struct or enum
 implements it. A struct whose fields are all `Fungible` derives it by the
 existing mechanism (`gen.derive.impl`): the library implements `Fungible`
@@ -259,7 +259,7 @@ spend(&pool, 5, &mut b2);       // the caller says which budget pays
 
 An interface that lets a method need an associated permission type bounds
 it: `type Needs: Fungible` in `Iterator` and `Pred`, and
-`type Token<k>: Fungible` in `Scope`. A `move` closure's `Needs` is a
+`type Deed<k>: Fungible` in `Scope`. A `move` closure's `Needs` is a
 tuple of the permissions its body borrows, which is `Fungible` when they
 are.
 
@@ -316,7 +316,7 @@ of the signature, so the type is still read from the declaration and the
 call.
 
 ```
-fn double<A: Assurance = Proved>(x: u32) -> (r: u32) needs(&A::Token, ..)
+fn double<A: Assurance = Proved>(x: u32) -> (r: u32) needs(&A::Deed, ..)
 
 double(x)                       // A is Proved
 double<Asserted>(x)             // written, so the default is not used
@@ -519,10 +519,10 @@ written.
 ### Root permissions
 
 `Abort`, `Heap` and `Globals` are permission types declared by the
-specification, beside `Token` (`perm.root`). They take no parameters and
+specification, beside `Deed` (`perm.root`). They take no parameters and
 have no fields.
 
-- No token rule mentions them, so no Create, Split or Update yields one.
+- No deed rule mentions them, so no Create, Split or Update yields one.
 - They are not structs, so no literal builds one.
 - No function, trusted or not, returns one that it was not given.
 
@@ -544,7 +544,7 @@ fn parse_port(s: &str) -> u16 needs(&Abort) {
 ```
 
 A capability of a program's own is not a root. It is an ordinary
-permission that the program's code creates with the token rules, and it
+permission that the program's code creates with the deed rules, and it
 needs nothing from an entry.
 
 Each root authorizes one abstract operation. What the operation does
@@ -554,7 +554,7 @@ inside the host is part of it and needs no second root.
 |---|---|---|
 | `Abort` | Ending the process abnormally | The core's `abort`, and a trusted import that may end the process |
 | `Heap` | Obtaining a block from the system allocator | The trusted import of the allocating function |
-| The block token `Block(SYS, a, n)` | Returning that block | The trusted import of `free`. No root: giving back what is owned needs no new authority |
+| The block deed `Block(SYS, a, n)` | Returning that block | The trusted import of `free`. No root: giving back what is owned needs no new authority |
 | `Globals` | Acquiring a `static mut` | `acquire` |
 | None | Writing a diagnostic line to standard error | `debug`, the one exception (below) |
 
@@ -623,7 +623,7 @@ library.
 
 With trusted import contracts assumed, a run from the selected executable
 entry can reach controlled abort only when that entry receives `Abort`.
-Resource transfer and storage cannot produce an additional root grant.
+Charter transfer and storage cannot produce an additional root grant.
 Stack exhaustion and non-termination are outside this claim.
 
 ### No built-in operation tests at run time
@@ -664,22 +664,22 @@ library interface (`ops.assurance`).
 
 ```
 trait Assurance {
-    type Token: ?Discard + Fungible;         // what handling a failure needs
+    type Deed: ?Discard + Fungible;         // what handling a failure needs
     logic fn exempt() -> Prop;               // whether a false bound is handled at run time
-    fn fail() -> ! needs(&Token, @(exempt()));
+    fn fail() -> ! needs(&Deed, @(exempt()));
 }
 
 struct Proved;                               // the bound is proved
 struct Asserted;                             // the bound is tested, and a failure aborts
 
 impl Assurance for Proved {
-    type Token = ();
+    type Deed = ();
     logic fn exempt() -> Prop { False }
     fn fail() -> ! needs(&(), no: @(Proved::exempt())) { unreachable(no) }
 }
 
 impl Assurance for Asserted {
-    type Token = Abort;
+    type Deed = Abort;
     logic fn exempt() -> Prop { True }
     fn fail() -> ! needs(&Abort, @(Asserted::exempt())) { abort() }
 }
@@ -694,7 +694,7 @@ An operation with the bound `p` needs a proof of `A::exempt() || p`.
 ```
 impl u32 {
     pub fn add<A: Assurance>(self, b: u32) -> (r: u32)
-        needs(&A::Token, @(A::exempt() || self + b < pow2(32)))
+        needs(&A::Deed, @(A::exempt() || self + b < pow2(32)))
         gives(@(r === self + b))
     {
         let (r, over) = self.overflowing_add(b);
@@ -714,7 +714,7 @@ the interface bounds and a proof, so both are `Fungible`.
 |---|---|---|
 | `a.add<Proved>(b)`, or `a + b` | `&()`, and `Proved::exempt() \|\| p` | A hole proves `p`; `linear` then has the disjunction, with `Proved::exempt()` an atom it need not know |
 | `a.add<Asserted>(b)` | `&Abort`, and `Asserted::exempt() \|\| p` | The fact `Asserted::exempt()`, stated once in the function with the lemma `Asserted::exempted` |
-| `a.add<A>(b)`, in a function with its own `A` | `&A::Token`, and `A::exempt() \|\| p` | `linear`, from the function's own bound `A::exempt() \|\| q` and what relates `q` to `p` |
+| `a.add<A>(b)`, in a function with its own `A` | `&A::Deed`, and `A::exempt() \|\| p` | `linear`, from the function's own bound `A::exempt() \|\| q` and what relates `q` to `p` |
 
 `a + b` is `a.add<Proved>(b)`, and each operator likewise. The language
 knows which method each operator names. It knows nothing else of
@@ -725,7 +725,7 @@ A function over numbers, written once:
 
 ```
 fn sum<A: Assurance>(xs: &[u32]) -> (t: u32)
-    needs(&A::Token, @(A::exempt() || total(xs) < pow2(32)))
+    needs(&A::Deed, @(A::exempt() || total(xs) < pow2(32)))
     gives(@(t === total(xs)))
 {
     let mut t = 0u32;
@@ -838,7 +838,7 @@ fn main() -> u32 needs(Heap) {
 
 `alloc: &mut A` determines `A`, so `&A::Needs` is determined
 (`fn.contract.determined`), and a function that takes an allocator states
-the allocator's need. `free` needs none: the block token is the authority
+the allocator's need. `free` needs none: the block deed is the authority
 to give memory back. The root is borrowed and not held by the allocator so
 that it can be lent to any number at once: a second `System`, or another
 allocator with the same need.
@@ -893,7 +893,7 @@ fn slurp<I: Fs, a: AllocId, A: Allocator<a>>(io: &mut I, file: &File, alloc: &mu
 | (2) on failure | An error value. Nothing aborts | Nothing: `slurp` has no `Abort` in its `needs` block |
 | `chunk[0..n]` | Proved: `read` gives `n <= chunk.len()` | Nothing |
 | (3) | Whatever the closure does | What the closure's writer lent it. If that includes `Abort`, this call of `slurp` can stop the process |
-| Each early return | `out` is emptied and returned to `alloc` by hand | The block token `out` holds |
+| Each early return | `out` is emptied and returned to `alloc` by hand | The block deed `out` holds |
 
 ### The operating system
 
@@ -943,7 +943,7 @@ contains no test that it does not write.
 
 ### Order of work
 
-Start with the independent model for resource operations, generic
+Start with the independent model for charter operations, generic
 permission argument admission, retained unit arguments and exclusive tuple
 places. Reuse the existing generic Core and checked trait law machinery.
 Build declaration checks and determinacy, then positional and sparse named
@@ -966,7 +966,7 @@ to existing rules that acceptance would make.
 |---|---|
 | `perm.fungible` | `litmus-packages/perm-fungible/agreeing-state.accept.json`, `litmus-packages/perm-fungible/independent-state.reject.json` |
 | `perm.fungible.same.kind` | `litmus-packages/perm-fungible/pure-concrete-law.accept.json`, `litmus-packages/perm-fungible/abstract-law-as-term.reject.json` |
-| `perm.fungible.builtin` | `litmus-packages/perm-fungible/token-proof-tuple.accept.json`, `litmus-packages/perm-fungible/struct-not-declared.reject.json` |
+| `perm.fungible.builtin` | `litmus-packages/perm-fungible/deed-proof-tuple.accept.json`, `litmus-packages/perm-fungible/struct-not-declared.reject.json` |
 | `fn.contract.fungible` | `litmus-packages/fn-fungible/state-as-parameter.accept.json`, `litmus-packages/fn-fungible/state-in-needs.reject.json`, `litmus-packages/fn-fungible/state-as-result.accept.json`, `litmus-packages/fn-fungible/state-in-gives.reject.json`, `litmus-packages/fn-fungible/associated-bounded.accept.json`, `litmus-packages/fn-fungible/associated-unbounded.reject.json` |
 | `fn.contract.determined` | `litmus-packages/fn-determined/lifetime-from-reference.accept.json`, `litmus-packages/fn-determined/lifetime-written.accept.json`, `litmus-packages/fn-determined/lifetime-not-written.reject.json`, `litmus-packages/fn-determined/fraction-written.accept.json`, `litmus-packages/fn-determined/fraction-not-written.reject.json`, `litmus-packages/fn-determined/entry-passed.accept.json`, `litmus-packages/fn-determined/entry-passed-disagrees.reject.json`, `litmus-packages/fn-determined/type-parameter-written.accept.json`, `litmus-packages/fn-determined/type-parameter-not-written.reject.json`, `litmus-packages/fn-determined/default-taken.accept.json`, `litmus-packages/fn-determined/fraction-as-parameter.accept.json`, `litmus-packages/fn-determined/lifetime-as-parameter.accept.json`, `litmus-packages/fn-determined/permission-as-parameter.accept.json` |
 | `fn.contract.determined.gives` | `litmus-packages/fn-determined/result-determines.accept.json`, `litmus-packages/fn-determined/gives-mentions-needs.accept.json`, `litmus-packages/fn-determined/gives-parameter-not-written.reject.json`, `litmus-packages/fn-determined/expected-result-does-not-fix.reject.json` |
@@ -1003,7 +1003,7 @@ the stated outcomes and the targeted rejections.
   out instead;
   `litmus-packages/fn-find/two-halves.accept.json` asks its question with
   the fraction given.
-- `litmus/ops-using/token-to-helper.reject.prvb`: the call `relay()`
+- `litmus/ops-using/deed-to-helper.reject.prvb`: the call `relay()`
   becomes `relay<k>()`; the declaration stands. Verdict and error
   unchanged.
 - `litmus/static-mut/static-mut-acquire.accept.prvb` and
@@ -1059,14 +1059,14 @@ authority path before proposing to switch bare operators.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | One interface, `Fungible`, in `std::perm`. `Needs` in `Iterator` and `Pred` and `Token<k>` in `Scope` are bounded by it. Three built-in permission types. A library interface `Assurance` with two implementations, which the language does not know. `Allocator` gains an associated permission `Needs`. `()` is said to be both a logical and a runtime type |
+| Types and interfaces | One interface, `Fungible`, in `std::perm`. `Needs` in `Iterator` and `Pred` and `Deed<k>` in `Scope` are bounded by it. Three built-in permission types. A library interface `Assurance` with two implementations, which the language does not know. `Allocator` gains an associated permission `Needs`. `()` is said to be both a logical and a runtime type |
 | Contracts, logic and proofs | Entries of `needs` and `gives` are `Fungible` and determined by what a call writes: its ordinary arguments and its generic arguments, written or defaulted, and for `gives` the results and the `needs` entries. That holds of proof entries too: a generic parameter in a proposition is determined or explicit like any other. Proof entries are discharged as holes, as now. `same` is a law like any other and is called like one |
 | Ownership and permissions | A permission that is not `Fungible` travels as a parameter or a result. `perm.state.choose` is withdrawn. State stays state: `perm.state` and `perm.state.why` are unchanged |
 | Erasure and runtime behavior | The first part: none. Permissions erased before and erase now. The second: root permissions erase. No built-in operation compiles a test; a test is compiled where the source writes one, and in a development build inside a function generic in its assurance |
 | Modules, compilation and caching | Whether a type is `Fungible` is read from its implementations, and which parameters of an entry are explicit from its own signature; both are worked out once, at the declaration. At a call the type looked up follows from the arguments, so lookup is an exact match on a type and unifies nothing against the scope |
 | C interoperability | An imported function whose contract leaves an index to the permission found, as `free` does, has it fixed at the call, by a generic argument or by the permission passed; its declaration stands, and nothing of this is seen at run time. An imported function lists the roots of what it does. Defined `extern fn` and C callbacks keep the existing entry rules |
 | Diagnostics | Four new errors: an entry that is not `Fungible`, at the declaration, saying to pass it as a parameter or result; an associated type without the bound; a call that fixes no value for an explicit parameter with no default, naming the parameter, where it is declared and the two ways to fix it, and saying that nothing in scope is used to choose it; a generic argument and a passed entry that disagree, showing both; a permission named after a lookup took it, pointing at the lookup. A failed lookup names the one exact type it wanted. A failed proposition about a permission taken from several names the others. From the second part: a missing root names the root, what it authorizes and the nearest entry that could list it; an arithmetic bound that cannot be proved shows the bound, the facts and the gap, and names the three ways to meet it (a fact, an `assert`, an `Asserted` operation); a container that leaves scope unreleased names its `deinit`; an entry that needs something other than a root says what an entry may need |
-| Trust model and Lean model | The first part adds no trust: no trusted declaration, and the token rules are used as they are; the core and its model do not change; the Lean references for type checking and elaboration gain the checks, and the claim of "What is and is not guaranteed" is to be proved there. The second part adds a trusted rule, the grant at an entry, and an assumption, that whoever calls an exported function from outside holds what its `needs` block lists; it widens the existing assumption about C contracts by `trust.import.roots`. The core gains the root types and the operand of `abort` and loses the checked primitives, and its model is to prove the statement about the abort state and the property of `fail` |
+| Trust model and Lean model | The first part adds no trust: no trusted declaration, and the deed rules are used as they are; the core and its model do not change; the Lean references for type checking and elaboration gain the checks, and the claim of "What is and is not guaranteed" is to be proved there. The second part adds a trusted rule, the grant at an entry, and an assumption, that whoever calls an exported function from outside holds what its `needs` block lists; it widens the existing assumption about C contracts by `trust.import.roots`. The core gains the root types and the operand of `abort` and loses the checked primitives, and its model is to prove the statement about the abort state and the property of `fail` |
 | Lifetimes | `Alive(k)` is `Fungible`. A function that needs `Alive(k)` takes a reference that carries `k`, or has `k` written at the call, as a generic argument or as a logical parameter. `using` fixes the key of `Scope::exit` when it calls it |
 | The capability proposal of pull request 37 | Taken over by the second part of this RFC; that record was never merged, and its pull request can be closed in favour of this one. A value that is either a permission or a proof is not `Fungible`, since both may be in scope and the snapshot keeps the tag, so that choice cannot travel in `needs`; `Assurance` puts the choice in a proposition, `A::exempt() \|\| p`, whose proof is `Fungible` |
 | Error propagation (pull request 45) | One family of containers makes every container `!Discard`, so `ops.try.linear` applies wherever one is live. RFC 0002 proposes to check that against the scopes an exit leaves. Neither RFC needs the other to be accepted first |
@@ -1184,7 +1184,7 @@ For the second part:
 Fractional permissions (Boyland, "Checking Interference with Fractional
 Permissions", 2003) are the source of the third reason: a share of less
 than the whole permits reading only, so all shares see one value. Iris
-(Jung et al., "Iris from the ground up", 2018) builds resources from
+(Jung et al., "Iris from the ground up", 2018) builds charters from
 algebras among which two are exactly the second and third reasons, an
 exclusive one whose elements never combine and an agreement one whose
 elements combine only when equal; its points-to assertion at a fraction
@@ -1268,7 +1268,7 @@ build work. In short, with the recommendation:
 | F22 | C callbacks | Existing eligibility and entry rules apply |
 | F23 | The decided examples the second part changes | Read each of those counted under Rules and list what changes, before the RFC is proposed |
 | F24 | A test inside a function generic in its assurance, in a development build | Kept: one copy with a dictionary, and a test that cannot fire when given `Proved` |
-| F25 | `()` as an entry's type and as the `Token` of `Proved` | `()` is both a logical and a runtime type. Its contract position is retained. An omitted unit argument is supplied by the call, including for [generated calls](../../issues/contract-unit-at-generated-calls.md) |
+| F25 | `()` as an entry's type and as the `Deed` of `Proved` | `()` is both a logical and a runtime type. Its contract position is retained. An omitted unit argument is supplied by the call, including for [generated calls](../../issues/contract-unit-at-generated-calls.md) |
 
 Acceptance criteria: each rule's examples have the verdicts given once
 moved to `litmus/`; the F6 examples are changed as listed under Rules,
@@ -1282,7 +1282,7 @@ names the executable-entry grant.
 Limits of what has been verified:
 
 - The [function-kind decision](../../issues/fungible-law-call-kind.md)
-  makes abstract `Fungible::same` calls resource steps unless the signature
+  makes abstract `Fungible::same` calls permission steps unless the signature
   establishes a pure kind. The proposed kind fixtures are paper cases.
 
 - The examples are paper fixtures. Parsing and repository checks supply

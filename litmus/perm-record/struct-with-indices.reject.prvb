@@ -1,0 +1,15 @@
+//~ question: Is a `struct` that declares indices in parentheses rejected?
+//~ spec: perm.record
+//~ rfc: 0017
+use std::perm::{Asset, Charter, Deed};
+
+#[derive(Logical)]
+struct Credits { n: Nat }
+
+impl Charter for Credits { .. }
+
+#[derive(Logical)]
+struct Budget(pool: Asset<Credits>) { //~ error[P0017]: a record with indices is a permission, declared with `perm`
+    left: Nat,
+    deed: Deed<Credits>(pool, Credits { n: left }),
+}

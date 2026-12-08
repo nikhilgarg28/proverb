@@ -61,7 +61,7 @@ can await the same grammar. Review must check the source manually.
 The checker attempts parsing and reports these sources as pending, never
 as successful parser tests. Once a source parses, its `unparsed` entry is
 an error and must be removed. Metadata, paths, provenance and expected-error
-locations are always validated. The RFC's decision status and the parser's
+assets are always validated. The RFC's decision status and the parser's
 implementation status are separate; acceptance does not claim syntax support.
 
 `pr-check` reports deletion or changes to the files, entry, syntax status or error of
