@@ -452,6 +452,65 @@ fn standard_lifetime_contract_moves_a_checked_live_contribution() {
 }
 
 #[test]
+fn a_runtime_record_with_a_lifetime_index_has_a_structural_model() {
+    let source = r#"
+        use std::lifetime::Lifetime;
+
+        struct Indexed<key: Lifetime> { data: u32 }
+
+        fn take<key: Lifetime>(value: Indexed<key>) -> (out: u32)
+            gives(@(model!(out) === 42))
+        {
+            if value.data == 0u32 { 42u32 } else { 42u32 }
+        }
+
+        fn main() -> u32 {
+            let n = 0u32;
+            using (key, reference) = n.lend();
+            let wrapped: Indexed<key> = Indexed { data: reference.get() };
+            take(wrapped)
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let take = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "take")
+        .expect("the indexed body is checked");
+    assert_eq!(take.definition.lparams, ["key"]);
+    assert!(take.definition.typed_postcondition.is_some());
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong = source.replace("else { 42u32 }", "else { 41u32 }");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let wrong_key = source
+        .replace(
+            "fn main()",
+            "fn same<key: Lifetime>(a: Indexed<key>, b: Indexed<key>) -> u32 { take(a) } fn main()",
+        )
+        .replace(
+            "take(wrapped)",
+            "let other = 1u32;
+         using (different, r) = other.lend();
+         let second: Indexed<different> = Indexed { data: r.get() };
+         same(wrapped, second)",
+        );
+    let resolved = resolve(PackageSource::from_example(&wrong_key));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("same(wrapped, second)"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

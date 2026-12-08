@@ -1831,3 +1831,35 @@ values remain open. The `Lent` probe also needs typed contracts to model
 an indexed runtime aggregate and carry its lifetime through the proof
 telescope. The probe reaches those compiler boundaries with a private
 backing field and an explicit `Dead` requirement.
+
+### 2026-12-08, check models of runtime records with erased indices
+
+An ordinary runtime record whose logical index does not occur in its
+fields can participate in typed runtime contracts. The structural model
+uses the actual fields, declaration, and ordinary arguments. A shared
+model does not equate the indices of two instances. Both Core checkers
+still reject index-dependent fields in this model path. Complete
+snapshots of indexed records remain outside this checkpoint.
+
+The source fixture constructs an indexed record inside a shared loan and
+calls a function with a checked result certificate. The compiler rejects
+a wrong result and rejects passing values for different keys to a
+same-key signature. The previous compiler rejects the positive fixture
+at model construction. Lean independently constructs a field projection
+certificate, rejects an incorrect result and rejects a changed call
+index. The updated Core fixture set agrees on all 1,446 verdicts.
+Lean also admitted the exact source-emitted Core at both pointer widths,
+and changing an emitted branch result invalidated the certificate in both
+checkers.
+
+The example returns 42 in development and release on C, Cranelift, and
+LLVM. Every executable has the same instruction disassembly as its
+counterpart without the proof. Against `a668ada5`, the 5,000-trait-call
+control uses 0.020% more checking instructions, the ordinary scope
+control uses 0.20% fewer, and the 800-helper source uses 0.13% fewer
+elaboration instructions. These are unchanged control workloads, with no
+timing comparison for the newly admitted source program.
+
+This lets a runtime contract take a record with a lifetime index. Passing
+that index as a logical term to a typed runtime contract, including
+`needs(@Dead(key))` on reclaim, still needs a checked binder path.
