@@ -16,12 +16,21 @@ type of a struct is a product with a nominal marker, as `RuntimeModel`
 builds it, and these three forms are lowered to its projections and
 constructor where a term is checked.
 
-What is represented: `bool`, the integer types, the empty tuple, structs
-without type parameters, and their logical fields of a closed type in
-`Type`. The snapshot of a permission record is its logical values, and of
+What is represented: `bool`, the integer types, the empty tuple, structs,
+their logical fields of a type in `Type`, and type parameters with their
+bounds (below). The snapshot of a permission record is its logical values, and of
 any other permission the unit. Every other type has the
 logical type `KTy.none`, which nothing has, so a program that needs a
 proof about such a value is rejected, not accepted unchecked.
+
+A type parameter `a` in scope is the logical variable `a : Type`, the
+snapshot type of its values, and each bound `a: I` is the logical variable
+`a::I : I a`, where the trait `I` is the family of the types of its logical
+members and laws (a dictionary). A type argument replaces `a` by its
+snapshot type and `a::I` by the term its implementation of `I` gives, or
+by its own dictionary variable when it is a type parameter in scope
+(`core.check.trait`: an abstract receiver uses its declared bound, a
+concrete one its implementation). Runtime members of traits are not here.
 
 `lower` and `shapeOf` are `partial`, as the kernel adapter's own
 translation is. Nothing is proved about them.
@@ -219,18 +228,30 @@ def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
 
 abbrev Ty := CTy KTm KTy
 
-/-- A struct with no type parameters. A field's type may mention the
+/-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
   name : String
+  typeParams : List TyParam := []
   indices : List String := []
   fields : List (String × Ty)
   plain : Bool := false
 
-/-- The fields of the struct at the given indices. -/
-def StructDecl.fieldsAt (d : StructDecl) (indices : List KTm) : List (String × Ty) :=
-  let σ := d.indices.zip indices
-  d.fields.map fun f => (f.1, f.2.subst [] (KTm.subst σ) (KTy.subst σ))
+/-- A trait, as far as the logic sees it: the family `Type → Type` of the
+types of its logical members and laws, a closed term. -/
+structure TraitDecl where
+  name : String
+  interface : KTm
+
+/-- An implementation: the closed term it gives for the trait's family at
+the type's snapshot type. -/
+structure Impl where
+  ty : Ty
+  trait : String
+  witness : KTm
+
+/-- The logical variable for the bound `a: I`. -/
+def dictName (a I : String) : String := a ++ "::" ++ I
 
 /-- A permission record `perm Name(indices) { values; fields }`
 (`perm.record`): its indices with their types, its logical value fields,
@@ -249,6 +270,11 @@ structure Program where
   env : Lean.Environment
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
+  traits : List TraitDecl := []
+  impls : List Impl := []
+  /-- The type parameters of the function being checked, with their
+  bounds. -/
+  scope : List TyParam := []
   /-- Permission types, with whether each is linear. -/
   perms : List (String × Bool) := []
   records : List PermRecord := []
@@ -261,6 +287,44 @@ structure Program where
   /-- The bodies of the functions that have one. -/
   bodies : List (String × Stmt KTm KTy) := []
 
+/-- `T` implements `I` (`core.check.trait`): a type parameter by its
+declared bound, any other type by an implementation. -/
+def implementsTy (P : Program) (T : Ty) (I : String) : Bool :=
+  match T with
+  | .param a => P.scope.any fun q => q.name == a && q.bounds.contains I
+  | _ => P.impls.any fun i => i.ty == T && i.trait == I
+
+/-- The dictionary of `T` for `I`. -/
+def witnessOf (P : Program) (T : Ty) (I : String) : Option KTm :=
+  match T with
+  | .param a => if implementsTy P T I then some (.var (dictName a I)) else none
+  | _ => (P.impls.find? fun i => i.ty == T && i.trait == I).map (·.witness)
+
+/-- Type arguments as terms for the logical variables of the type
+parameters: each parameter's snapshot type, by `image`, and its dictionary
+for every trait the argument implements. -/
+def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty)) :
+    List (String × KTm) :=
+  types.flatMap fun (a, T) =>
+    (a, image T) :: P.traits.filterMap fun t =>
+      (witnessOf P T t.name).map fun w => (dictName a t.name, w)
+
+def Shape.asType : Option Shape → KTm
+  | some (.scalar A) => A
+  | some s => .shapeTy s
+  | none => .unrepresented "the snapshot type of this type"
+
+/-- The fields of a struct at type arguments and indices; none where the
+number of type arguments differs or one does not meet its bounds. -/
+def StructDecl.fieldsAt (P : Program) (image : Ty → KTm) (d : StructDecl)
+    (types : List Ty) (indices : List KTm) : Option (List (String × Ty)) :=
+  if types.length == d.typeParams.length &&
+      (d.typeParams.zip types).all (fun e => e.1.bounds.all (implementsTy P e.2)) then
+    let types := (d.typeParams.map TyParam.name).zip types
+    let σ := typeTerms P image types ++ d.indices.zip indices
+    some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
+  else none
+
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -270,13 +334,32 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .int w s => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
-  | fuel + 1, .named n [] is => do
+  | _, .param a => some (.scalar (.var a))
+  | fuel + 1, .named n ts is => do
     let d ← P.structs.find? (·.name == n)
-    let shapes ← (d.fieldsAt is).mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
+    let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts is
+    let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
     some (.record n (.ofList shapes))
   | _, _ => none
 
 def fuel : Nat := 64
+
+/-- The snapshot type of a type argument, as a term. -/
+def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
+
+/-- The fields of a struct type. -/
+def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
+  | .named n ts is => do
+    let d ← P.structs.find? (·.name == n)
+    d.fieldsAt P (image P) ts is
+  | _ => none
+
+/-- The logical variables of the type parameters in scope. -/
+def scopeContext (P : Program) : List (String × KTy) :=
+  P.scope.flatMap fun a =>
+    (a.name, .ty (.sort 1)) :: a.bounds.filterMap fun I =>
+      (P.traits.find? (·.name == I)).map fun t =>
+        (dictName a.name I, .ty (.app t.interface (.var a.name)))
 
 /-- The type of a permission record at the given indices. -/
 def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
@@ -394,6 +477,7 @@ def telescope (L : List (String × KTy)) : List String × List KTerm :=
 
 /-- `L |- t : A`, by the kernel. -/
 def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except String Unit := do
+  let L := scopeContext P ++ L
   let (names, types) := telescope L
   let term ← lower L names 0 t
   let type ← lowerTy L names 0 A
@@ -424,6 +508,7 @@ permission types of one name whose indices the kernel converts pairwise,
 and other types where the kernel converts one to the other. An equality
 that needs a proof is a `cast` step, not this. -/
 def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except String Unit := do
+  let L := scopeContext P ++ L
   let (names, types) := telescope L
   match A, B with
   | .perm n is, .perm m js =>
@@ -470,8 +555,8 @@ def logic (P : Program) : Logic KTm KTy where
       | some r => .snap (r.shape is.toList)
       | none => .snap (.scalar unitTy)
     | _ => .none
-  subst σ A := A.subst σ.terms
-  substTm σ t := t.subst σ.terms
+  subst σ A := A.subst (typeTerms P (image P) σ.types ++ σ.terms)
+  substTm σ t := t.subst (typeTerms P (image P) σ.types ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal
   conv L _ A B := accepted (convertible P L A B) = true
   convTy _ _ T U := T == U
@@ -515,7 +600,7 @@ def isCopy : Ty → Bool
 
 def isPlain (P : Program) : Ty → Bool
   | .bool | .int _ _ | .tuple [] => true
-  | .named n [] _ => ((P.structs.find? (·.name == n)).map (·.plain)).getD false
+  | .named n _ _ => ((P.structs.find? (·.name == n)).map (·.plain)).getD false
   | _ => false
 
 def decls (P : Program) : Decls KTm KTy where
@@ -527,13 +612,11 @@ def decls (P : Program) : Decls KTm KTy where
       (P.steps ++ P.records.flatMap PermRecord.steps ++
         P.stepDefs.map fun e => (e.1, e.2.1)).lookup g
     | _ => none
-  implements _ _ := False
+  implements T I := implementsTy P T I = true
   copy T := isCopy T = true
   plain T := isPlain P T = true
   droppable _ := False
-  fields
-    | .named n [] is => (P.structs.find? (·.name == n)).map (·.fieldsAt is)
-    | _ => none
+  fields := fieldsOf P
   dependedOn _ _ := False
   destructible _ := True
   variants
@@ -549,7 +632,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   convTy _ _ T U := T == U
-  implements _ _ := false
+  implements := implementsTy P
   copy := isCopy
   plain := isPlain P
   droppable _ := false
@@ -559,6 +642,7 @@ def oracle (P : Program) : Oracle KTm KTy where
 
 /-- `FnChecks` for a function of the program, decided. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Except String Unit :=
+  let P := { P with scope := sig.typeParams }
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- Every step that has a body, against the steps before it, then every

@@ -1246,18 +1246,19 @@ scope"); an equality that needs a proof is a `cast`. Over the one-point
 charter this makes every stake equal to every other, so the deed examples
 use the charter of `bool`.
 
-`CoreSpec.DeedLitmus` writes ten of the model's litmus generators for
+`CoreSpec.DeedLitmus` writes twelve of the model's litmus generators for
 deeds, `deedStepProgram`, `deedPairProgram`, `deedCallProgram`,
 `runtimeDeedProgram`, `deedResultProgram`, `deedTransferProgram`,
 `deedRecordProgram`, `exclusiveRecordFieldCases`,
-`runtimeDeedResultProgram` and `recordCallProgram`, in
+`runtimeDeedResultProgram`, `recordCallProgram`,
+`runtimeDeedInstanceProgram` and `recordCarrierProgram`, in
 chapter 13 form, case for case and statement for statement. In the third a
 permission step has a body and a `deedContract`; here that contract is the
 step's one signature, and the body is checked as a function with no
 runtime parameters and the result `()` (reading 11 of
 `issues/core-relations-readings.md`), against the steps declared before
 it. `CoreSpecKernelTests.lean` runs the model's checker on the model's
-programs and `CoreSpec.Kernel` on these: all 88 get the same verdict, and
+programs and `CoreSpec.Kernel` on these: all 101 get the same verdict, and
 each rejection has the same cause (a consumed deed, a borrowed deed passed
 by value, another asset or stake, a name already bound, a proof or an index
 the kernel rejects, a step that calls itself, a step with no body, the
@@ -1279,14 +1280,19 @@ not a mistake. In the eighth the model's `borrow`, `borrowMut` and
 function returns data, a logical value, its proof and a deed, and the
 model's `runtimeReturn` deed step is `return`. In the tenth a call moves
 a linear record together with the deed its caller keeps in a local record
-of deeds; the model's two cases with a generic payload wait for type
-parameters on `Kernel.StructDecl`. This is the agreement step 1 of
+of deeds, also where the record is `Wrapped<T>`. In the eleventh and
+twelfth a function and a record take a type parameter `R: Charter`. A
+type parameter in scope is the logical variable `R : Type` and its bound
+is the variable `R::Charter`, of the type of the trait's logical members
+and laws at `R`; a type argument replaces the two by its snapshot type and
+by what its implementation gives (readings 13 and 14 of
+`issues/core-relations-readings.md`). This is the agreement step 1 of
 `issues/core-conformance.md` asks for, on the first programs converted;
 the rest of the corpus follows as each stage converts its generators.
 
 This is stage A of `issues/core-conformance-stages.md`. Still to come:
 enums, sequences, pointers, a permission field whose type depends on a
-value of its record, and trait members in the logic.
+value of its record, and the runtime members of traits.
 
 ### How the contexts are represented
 
