@@ -215,6 +215,9 @@ pub struct TokenCallInputs<'a> {
     pub types: &'a [Ty],
     pub indices: &'a [crate::Term],
     pub logical: &'a [Term],
+    /// Elaboration's view of the shared record fields. Core derives these
+    /// from its own checked records when it checks the call.
+    pub record_fields: &'a [Term],
     pub depth: usize,
 }
 
@@ -242,7 +245,12 @@ fn token_call_images<'a>(
     arguments: TokenCallInputs<'a>,
 ) -> Result<(Cow<'a, [Term]>, Option<Substitution>)> {
     if callee.parameters.is_empty() && callee.bounds.is_empty() && arguments.indices.is_empty() {
-        return Ok((Cow::Borrowed(arguments.logical), None));
+        let inputs = if arguments.record_fields.is_empty() {
+            Cow::Borrowed(arguments.logical)
+        } else {
+            Cow::Owned([arguments.logical, arguments.record_fields].concat())
+        };
+        return Ok((inputs, None));
     }
     let (mut witnesses, substitution) = instance_witnesses(
         program,
@@ -253,6 +261,7 @@ fn token_call_images<'a>(
         arguments.depth,
     )?;
     witnesses.extend_from_slice(arguments.logical);
+    witnesses.extend_from_slice(arguments.record_fields);
     Ok((Cow::Owned(witnesses), Some(substitution)))
 }
 
@@ -389,6 +398,7 @@ struct State<'a> {
     region: usize,
     names: HashSet<&'a str>,
     domains: Vec<Term>,
+    input_depth: usize,
     index_values: FxMap<&'a str, usize>,
     captures: FxMap<&'a str, usize>,
     changes: Vec<Change<'a>>,
@@ -781,6 +791,10 @@ impl<'a> State<'a> {
             self.declare(name)?;
             self.index_values.insert(name, position);
         }
+        for (name, ty) in &signature.shared_records {
+            self.seed_shared_permission(cx, name, ty)?;
+        }
+        self.input_depth = self.domains.len();
         for param in &signature.needs {
             self.check_type(cx, &param.ty)?;
             self.declare(&param.name)?;
@@ -815,7 +829,7 @@ impl<'a> State<'a> {
     ) -> Result<()> {
         let signature = callee.contract;
         if arguments.len() != signature.domains.len()
-            || tokens.len() != signature.needs.len()
+            || tokens.len() != signature.needs.len() + signature.shared_records.len()
             || results.len() != signature.results.len() + signature.gives.len()
         {
             return Err("typed resource call has the wrong arity".into());
@@ -823,7 +837,7 @@ impl<'a> State<'a> {
         let witness = cx.witnesses()?;
         let domains = self.with_witnesses(&witness.domains);
         let witness_count = callee.witness_arguments.len();
-        let inputs = if witness_count == 0 {
+        let mut inputs = if witness_count == 0 {
             Cow::Borrowed(arguments)
         } else {
             Cow::Owned([callee.witness_arguments, arguments].concat())
@@ -834,6 +848,22 @@ impl<'a> State<'a> {
                 argument,
                 &substitute(&inputs[..witness_count + i], domain)?,
             )?;
+        }
+        for ((_, permission), argument) in signature
+            .shared_records
+            .iter()
+            .zip(&tokens[signature.needs.len()..])
+        {
+            let LArg::Shr(name) = argument else {
+                return Err("a shared permission port needs a shared borrow".into());
+            };
+            let permission = callee
+                .substitution
+                .map_or(Cow::Borrowed(permission), |subst| {
+                    Cow::Owned(subst.ty(permission))
+                });
+            let values = self.shared_permission_values(cx, name, &permission)?;
+            inputs.to_mut().extend(values);
         }
         let scope = cx.scope;
         let mut generics = Environment::new(cx.program);
@@ -980,7 +1010,7 @@ impl<'a> State<'a> {
         values: &[Term],
         names: &[String],
     ) -> Result<()> {
-        let count = self.domains.len() - signature.domains.len();
+        let count = self.domains.len() - self.input_depth;
         let mut used = HashSet::new();
         if names.len() != signature.gives.len() {
             return Err("typed resource return has the wrong arity".into());

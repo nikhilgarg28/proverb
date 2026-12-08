@@ -87,6 +87,9 @@ fn shape(
     substitution: &Substitution,
     contract: &TokenContract,
 ) -> Result<TokenContract> {
+    if !contract.shared_records.is_empty() {
+        return Err("shared record ports on trait members are unsupported".into());
+    }
     let witnesses = witness_arguments(
         environment,
         scope,
@@ -104,6 +107,7 @@ fn shape(
     let inputs = contract.domains.len();
     Ok(TokenContract {
         index_inputs: vec![],
+        shared_records: vec![],
         domains: contract
             .domains
             .iter()

@@ -452,6 +452,10 @@ pub struct TokenContract {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub index_inputs: Vec<String>,
     pub needs: Vec<TokenParam>,
+    /// Whole shared permissions follow the primitive inputs in the call operands.
+    /// Their logical fields extend the input telescope in declaration order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_records: Vec<(String, Ty)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub results: Vec<crate::proof_kernel::Term>,
     pub gives: Vec<TokenType>,

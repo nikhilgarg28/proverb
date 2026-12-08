@@ -395,7 +395,7 @@ private def intrinsic (j : Json) : Except String Intrinsic := do
   | name => throw s!"unsupported: intrinsic {name}"
 
 private def tokenContract (j : Json) : Except String TokenContract := do
-  fields j ["domains","index_inputs","needs","results","gives"]
+  fields j ["domains","index_inputs","needs","shared_records","results","gives"]
   let needs : List TokenParam ← items (fun param => do
     fields param ["name","mode","ty"]
     return {
@@ -406,6 +406,7 @@ private def tokenContract (j : Json) : Except String TokenContract := do
     domains := ← items fromJson? j "domains"
     indexInputs := ← items Json.getStr? j "index_inputs"
     needs
+    sharedRecords := ← items (pair Json.getStr? ty) j "shared_records"
     results := ← items fromJson? j "results"
     gives := ← items tokenType j "gives" }
 

@@ -1232,3 +1232,42 @@ indexed resource elaboration, +0.200% for indexed trait typing and
 +0.007% for permission law elaboration. The same record program
 uses +0.068% elaboration instructions with the nominal layout checks
 enabled. Both revisions accept it.
+
+### Whole shared permission arguments
+
+Core can pass one checked record as an ordinary shared argument to an
+erased free helper. The checker uses the actual packed record's values
+and location identities to instantiate the callee's telescope. A helper
+can forward its shared parameter and return a proof about one of its
+fields. The record stays with the caller. Neither execution profile
+allocates a record or tracks its loans at runtime.
+
+The independent model covers a dependent proof, exact live indices and
+nominal identity, borrow modes, overlap with an exclusive field loan,
+and attempts to move, unpack, or exclusively borrow a shared argument.
+Removing the call's identity check admits the different-live-index case.
+Rust and Lean agree on 1,390 fixed cases and the generated comparisons.
+
+Source uses the grouped form for concrete unindexed shared parameters
+where the source callers can supply the same checked record. Resource
+signatures with field-wise borrowed parameters and prepared proof
+bodies retain their existing call path where it is needed for
+compatibility. Source support for indexed grouped ports and named
+`needs` entries still requires further changes. The Lean frontend type
+comparison still disagrees on logical resource bodies, primitive token
+expressions and destructured field types, although the exact emitted
+source passes the independent Core model at both widths.
+
+The source relay runs on C, Cranelift and LLVM in dev and release,
+returns 42, and has the same object instructions as the control. Both
+source variants reject an invalid proof or borrow mode. An existing
+runtime helper forwarding a shared argument still builds and runs on
+Cranelift dev.
+
+Against `c9ab5832`, matched instruction counts change by +0.057% for
+5,000 Core trait calls, +0.043% for ordinary elaboration, -0.008% for
+indexed resource elaboration, +0.216% for indexed trait typing,
+-0.002% for permission law elaboration and -0.018% for nominal packing.
+The shared relay accepted by both revisions uses -0.018% elaboration
+instructions with grouped ports. Wall-clock samples were collected
+while checks ran and varied with the load.

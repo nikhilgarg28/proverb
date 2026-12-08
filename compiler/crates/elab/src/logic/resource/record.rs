@@ -84,6 +84,7 @@ pub(in crate::logic) struct Schema {
 pub(super) struct Schemas {
     loaded: RefCell<HashMap<ItemId, Rc<Schema>>>,
     nominal: Option<RefCell<BTreeSet<u32>>>,
+    pub shared_ports: bool,
 }
 
 #[derive(Default)]
@@ -116,7 +117,7 @@ impl Loans {
         mode: Mode,
         site: u32,
     ) -> String {
-        if record.mode != Mode::Val {
+        if record.mode != Mode::Val && record.permission.is_none() {
             return token_name(binding, field);
         }
         let exclusive = mode == Mode::Mut;
@@ -277,7 +278,7 @@ pub(super) fn release_field_alias(token: String) -> Stmt {
     operation(TokenRecordStep::Release(token))
 }
 
-fn name(binding: u32) -> String {
+pub(super) fn name(binding: u32) -> String {
     format!("$token record {binding}")
 }
 
@@ -662,21 +663,27 @@ pub(super) fn instantiate_token_type(
 }
 
 impl Schemas {
-    pub(super) fn for_bodies() -> Self {
+    pub(super) fn for_bodies(shared_ports: bool) -> Self {
         Self {
             nominal: Some(RefCell::default()),
+            shared_ports,
             ..Self::default()
         }
     }
 
+    pub fn nominal_item(checked: &Checked, names: &Names, id: ItemId) -> bool {
+        names.erased_permission_heads.contains(&id) && checked.sigs.adts[&id].generics.is_empty()
+    }
+
+    pub fn has_nominal_layout(&self, cx: &Context<'_>, item: ItemId) -> bool {
+        self.nominal.is_some() && Self::nominal_item(cx.checked, cx.names, item)
+    }
+
     fn permission(&self, cx: &Context<'_>, item: ItemId) -> Option<Ty> {
-        let nominal = self.nominal.as_ref()?;
-        if !cx.names.erased_permission_heads.contains(&item)
-            || !cx.checked.sigs.adts[&item].generics.is_empty()
-        {
+        if !self.has_nominal_layout(cx, item) {
             return None;
         }
-        nominal.borrow_mut().insert(item.0);
+        self.nominal.as_ref().unwrap().borrow_mut().insert(item.0);
         Some(Ty::Apply(cx.names.items[&item].clone(), vec![], vec![]))
     }
 
@@ -764,6 +771,7 @@ impl Schemas {
         at: Node<'_>,
         ty: proverb_types::Ty,
         mode: Mode,
+        nominal: bool,
     ) -> Result<(LocalRecord, Rc<Schema>)> {
         let indices = at.child(K::ValueArgs).or_else(|| self_indices(cx, at, ty));
         let schema = self.for_type(cx, at, ty, false, indices)?;
@@ -818,7 +826,11 @@ impl Schemas {
                 depth,
                 mode,
                 linear_logical: schema.linear_logical,
-                permission: None,
+                permission: if nominal {
+                    item(cx.checked, cx.names, ty).and_then(|item| self.permission(cx, item))
+                } else {
+                    None
+                },
             },
             schema,
         ))
@@ -897,6 +909,27 @@ fn token_name(binding: u32, field: &str) -> String {
 }
 
 impl LocalRecord {
+    pub fn shared_permission(&self) -> Option<&Ty> {
+        self.permission.as_ref().filter(|_| self.mode == Mode::Shr)
+    }
+
+    pub fn shared_arguments(
+        &self,
+        root: u32,
+        depth: usize,
+    ) -> (LArg, impl Iterator<Item = Term> + '_) {
+        (LArg::Shr(name(root)), self.values(depth))
+    }
+
+    fn values(&self, depth: usize) -> impl Iterator<Item = Term> + '_ {
+        self.fields
+            .iter()
+            .filter_map(move |(_, field)| match field {
+                Field::Value(value) => Some(traits::shifted(value, (depth - self.depth) as u32, 0)),
+                Field::Token(_) => None,
+            })
+    }
+
     fn borrow_field(
         &self,
         root: u32,
@@ -988,7 +1021,17 @@ impl LocalRecord {
                 )));
             }
         }
-        code.push(operation(TokenRecordStep::Pack(record, vec![])));
+        let pack = if let Some(permission) = &self.permission {
+            TokenRecordStep::PackAs(
+                record,
+                permission.clone(),
+                self.values(depth).collect(),
+                vec![],
+            )
+        } else {
+            TokenRecordStep::Pack(record, vec![])
+        };
+        code.push(operation(pack));
         code
     }
 
@@ -1102,7 +1145,7 @@ impl LocalRecord {
                 depth,
                 mode: Mode::Val,
                 linear_logical: self.linear_logical,
-                permission: None,
+                permission: self.permission.clone(),
             },
         )
     }
