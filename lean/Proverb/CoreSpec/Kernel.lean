@@ -242,13 +242,20 @@ structure Program where
   perms : List (String × Bool) := []
   records : List PermRecord := []
   fns : List (String × FnSig KTm KTy) := []
+  /-- Trusted steps: the deed rules. -/
   steps : List (String × StepSig KTy) := []
+  /-- Permission steps with a body, in declaration order. A step may call
+  only the steps before it (`logic.fn.step.calls`; reading 11). -/
+  stepDefs : List (String × StepSig KTy × Option (Stmt KTm KTy)) := []
+  /-- The bodies of the functions that have one. -/
+  bodies : List (String × Stmt KTm KTy) := []
 
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
+  | _, .tuple [] => some (.scalar unitTy)
   | _, .int w s => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
@@ -461,6 +468,7 @@ def logic (P : Program) : Logic KTm KTy where
     | .int v w s => intConst v w s
     | .bool b => c (if b then "Bool.true" else "Bool.false")
     | .char _ => .unrepresented "a char"
+    | .unit => c "PUnit.unit" [1]
   fnAddr _ := .unrepresented "a function pointer"
   part
     | t, .field f => .field t f
@@ -491,11 +499,11 @@ def logic (P : Program) : Logic KTm KTy where
   rangesApart _ _ _ _ := .none
 
 def isCopy : Ty → Bool
-  | .bool | .int _ _ => true
+  | .bool | .int _ _ | .tuple [] => true
   | _ => false
 
 def isPlain (P : Program) : Ty → Bool
-  | .bool | .int _ _ => true
+  | .bool | .int _ _ | .tuple [] => true
   | .named n [] [] => ((P.structs.lookup n).map (·.2)).getD false
   | _ => false
 
@@ -504,7 +512,9 @@ def decls (P : Program) : Decls KTm KTy where
     | .fn f => P.fns.lookup f
     | _ => none
   steps
-    | .fn g => (P.steps ++ P.records.flatMap PermRecord.steps).lookup g
+    | .fn g =>
+      (P.steps ++ P.records.flatMap PermRecord.steps ++
+        P.stepDefs.map fun e => (e.1, e.2.1)).lookup g
     | _ => none
   implements _ _ := False
   copy T := isCopy T = true
@@ -539,5 +549,17 @@ def oracle (P : Program) : Oracle KTm KTy where
 /-- `FnChecks` for a function of the program, decided. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Except String Unit :=
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
+
+/-- Every step that has a body, against the steps before it, then every
+function body. -/
+def Program.check (P : Program) : Except String Unit := do
+  for (name, ss, body) in P.stepDefs do
+    let some body := body
+      | throw s!"{name}: core.syntax.functions: no body, and not a trusted declaration"
+    let before := { P with stepDefs := P.stepDefs.takeWhile (·.1 != name) }
+    (checkFn before ss.asFn body).mapError (s!"{name}: " ++ ·)
+  for (name, body) in P.bodies do
+    let some sig := P.fns.lookup name | throw s!"{name}: a body with no signature"
+    (checkFn P sig body).mapError (s!"{name}: " ++ ·)
 
 end Proverb.CoreSpec.Kernel

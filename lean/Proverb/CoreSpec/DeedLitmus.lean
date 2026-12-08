@@ -4,9 +4,10 @@ import Proverb.GenericLitmus
 /-!
 # Deed litmus programs in chapter 13 form
 
-`GenericLitmus.deedStepProgram` and `GenericLitmus.deedPairProgram` build
-the model's litmus programs for the deed rules in the model's own syntax,
-with a `deedStep` form for each rule. These are the same programs, case for
+`GenericLitmus.deedStepProgram`, `deedPairProgram` and `deedCallProgram`
+build the model's litmus programs for the deed rules in the model's own
+syntax, with a `deedStep` form for each rule and a `deedContract` on a
+step that has a body. These are the same programs, case for
 case and statement for statement, as steps of `CoreSpec.Syntax` over the
 signatures of `CoreSpec.Deeds`. What the old forms leave to the checker is
 written here: the asset and stakes of each step are its generic arguments,
@@ -17,7 +18,7 @@ the same verdict.
 -/
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
-open Proverb.GenericLitmus (DeedStepCase DeedPairCase)
+open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -43,6 +44,9 @@ private structure At where
 
 private def At.rule (c : At) (name : String) (rest : List KTm) : Target KTm KTy :=
   { callee := .fn name, indices := [c.C, c.W] ++ rest }
+/-- A step the program declares, called at its own generic arguments. -/
+private def At.declared (_ : At) (name : String) (indices : List KTm) : Target KTm KTy :=
+  { callee := .fn name, indices }
 private def At.create (c : At) (value proof : KTm) (asset deed : String) : S → S :=
   .step [asset, deed] (c.rule "create" [value]) [.term proof]
 private def At.split (c : At) (asset : String) (a b : KTm) (deed first second : String) : S → S :=
@@ -113,6 +117,82 @@ def pairProgram (test : DeedPairCase) : S :=
        (if test == .stale then c.validate "asset" no "left" "valid"
         else c.validate "asset" yes "updated" "valid"),
        verify yes "valid"])
+
+/-- `GenericLitmus.deedCallProgram`: `main` calls the permission step
+`worker`, whose `deedContract` is here the one signature of a step. -/
+def callProgram (base : Program) (which : DeedCallCase) : Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let no := Kernel.c "Bool.false"
+  let proofArg := which == .dependent || which == .wrongProof
+  let ty (stake : KTm) : KTy := deed c.C c.W (v "x") stake
+  let borrowed := [DeedCallCase.borrow, .borrowedAlias, .borrowedReturn, .borrowedSplit,
+    .sharedThenOwned].contains which
+  let twice := [DeedCallCase.borrowedAlias, .duplicateInput, .sharedThenOwned].contains which
+  let input : NeedsParam KTy :=
+    { name := "input", mode := if borrowed then .shr else .val, ty := ty (v "s"), perm := true }
+  let needs := input :: if twice then
+    [{ input with name := "other", mode := if which == .sharedThenOwned then .val else input.mode }]
+    else []
+  let gives : List (String × KTy) :=
+    if borrowed && which != .borrowedReturn && which != .sharedThenOwned then []
+    else if which == .duplicateReturn then [("out", ty (v "s")), ("other out", ty (v "s"))]
+    else if which == .wrongReturn then [("out", ty no)] else [("out", ty (v "s"))]
+  let ret (names : List String) : S := .ret (.const .unit) (names.map own)
+  let workerBody : S := match which with
+    | .forward | .cycle =>
+      .step ["output"] (c.declared (if which == .cycle then "worker" else "relay") [v "x", v "s"])
+        [own "input"] (ret ["output"])
+    | .borrow | .borrowedAlias => c.validate "x" (v "s") "input" "valid" (ret [])
+    | .borrowedSplit => c.split "x" no yes "input" "left" "right" (ret [])
+    | .duplicateReturn => ret ["input", "input"]
+    | .sharedThenOwned => ret ["other"]
+    | _ => ret ["input"]
+  let sig : StepSig KTy :=
+    { generic := [("x", .ty (asset c.C)), ("s", .ty c.C)] ++
+        (if proofArg then [("p", .ty (eq boolTy (v "s") yes))] else [])
+      args := needs, gives }
+  let worker := ("worker", sig, if which == .bodyless then none else some workerBody)
+  let relay := ("relay", sig, some (ret ["input"]))
+  let create (asset deed : String) := c.create yes (refl boolTy yes) asset deed
+  let returned := gives.map fun e => e.1
+  let operand := if borrowed then borrow "whole" else own "whole"
+  let stake : KTm := if which == .wrongStake then no else .letE boolTy yes (.bound 0)
+  let asset := if which == .wrongAsset then "second asset" else "asset"
+  let args := [if which == .wrongArgument then yes else v asset, stake] ++
+    (if which == .dependent then [refl boolTy yes]
+     else if which == .wrongProof then [Kernel.c "True.intro"] else [])
+  let invoke : S → S :=
+    if which == .bypass then .step [] { callee := .fn "worker" } []
+    else if which == .address then fun rest =>
+      .var "address" (.fnPtr [] [] (.tuple []))
+        (.assign (.loc "address") (.use (.fnAddr "worker" [] [])) rest)
+    else .step returned { callee := .fn "worker", indices := args }
+      (operand :: if which == .sharedThenOwned then [own "whole"]
+        else if twice then [operand] else [])
+  let validated := if borrowed || which == .useAfterMove then "whole" else "out"
+  let mainBody := seq ([create "asset" (if which == .forward then "all" else "whole")] ++
+    (if which == .wrongAsset then [create "second asset" "wrong"]
+     else if which == .forward then [c.split "asset" no yes "all" "kept" "whole"] else []) ++
+    [invoke] ++
+    (if which == .forward then
+      [c.join "asset" no yes "kept" "out" "joined",
+       c.validate "asset" (join c.C c.W no yes) "joined" "result validity"]
+     else if which == .bypass || which == .address then []
+     else [c.validate asset yes validated "result validity"]))
+  { base with
+    fns := [("main", mainSig)]
+    bodies := [("main", mainBody)]
+    stepDefs := (if which == .forward then [relay] else []) ++ [worker] }
+
+def callCases : List (String × DeedCallCase) :=
+  [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),
+   ("wrongAsset", .wrongAsset), ("wrongStake", .wrongStake), ("wrongArgument", .wrongArgument),
+   ("useAfterMove", .useAfterMove), ("duplicateInput", .duplicateInput),
+   ("duplicateReturn", .duplicateReturn), ("borrowedReturn", .borrowedReturn),
+   ("borrowedSplit", .borrowedSplit), ("bypass", .bypass), ("cycle", .cycle),
+   ("bodyless", .bodyless), ("address", .address), ("wrongReturn", .wrongReturn),
+   ("dependent", .dependent), ("wrongProof", .wrongProof), ("sharedThenOwned", .sharedThenOwned)]
 
 def stepCases : List (String × DeedStepCase) :=
   [("accept", .accept), ("missing", .missing), ("duplicateAsset", .duplicateAsset),
