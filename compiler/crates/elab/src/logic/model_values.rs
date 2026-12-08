@@ -112,7 +112,10 @@ impl Context<'_> {
         }
     }
 
-    pub(super) fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
+    fn runtime_type_at(
+        &self,
+        expression: Node<'_>,
+    ) -> Option<(proverb_types::Ty, &proverb_types::Body)> {
         let body = self.checked.bodies[self.current?.0 as usize].as_ref()?;
         let ty = body.exprs.get(&expression.index()).copied().or_else(|| {
             let token = expression
@@ -124,6 +127,11 @@ impl Context<'_> {
             };
             body.locals.get(&local.decl).map(|local| local.ty)
         })?;
+        Some((ty, body))
+    }
+
+    pub(super) fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
+        let (ty, body) = self.runtime_type_at(expression)?;
         Receiver::from_view(
             proverb_types::View {
                 global: &self.checked.sigs.interner,
@@ -132,6 +140,44 @@ impl Context<'_> {
             ty,
             &self.scope()?.generics,
         )
+    }
+
+    fn indexed_model_base(
+        &self,
+        expression: Node<'_>,
+    ) -> Option<(proverb_resolve::ItemId, proverb_core::Ty)> {
+        let expression = if capture_form(self.resolved, self.file, expression) == Some("model") {
+            model_argument(expression).ok()?
+        } else {
+            expression
+        };
+        let (ty, body) = self.runtime_type_at(expression)?;
+        let view = proverb_types::View {
+            global: &self.checked.sigs.interner,
+            local: &body.local,
+        };
+        let proverb_types::Kind::Adt(id, _) = view.kind(ty) else {
+            return None;
+        };
+        let declaration = self.checked.sigs.adts.get(&id)?;
+        if declaration.logical
+            || !declaration
+                .generics
+                .iter()
+                .any(|p| p.opaque_index.is_some())
+        {
+            return None;
+        }
+        let types = crate::lower::Types {
+            sigs: &self.checked.sigs,
+            names: self.names,
+            local: Some(&body.local),
+            parameters: &self.scope()?.generics,
+            never_type_used: &self.names.never_type_used,
+        };
+        let core = types.core_ty(ty)?;
+        matches!(&core, proverb_core::Ty::Apply(_, _, keys) if !keys.is_empty())
+            .then_some((id, core))
     }
 
     pub(super) fn field_receiver(&self, receiver: &Receiver, name: &str) -> Option<Receiver> {
@@ -359,9 +405,15 @@ impl Context<'_> {
             .is_none()
             .then(|| self.snapshot_value_receiver(base))
             .flatten();
+        let indexed = if shared.is_none() && snapshot.is_none() {
+            self.indexed_model_base(base)
+        } else {
+            None
+        };
         let receiver = shared
             .map(|view| Receiver::Item(view.item))
             .or_else(|| snapshot.clone())
+            .or_else(|| indexed.as_ref().map(|(id, _)| Receiver::Item(*id)))
             .or_else(|| self.model_value_receiver(base))
             .ok_or_else(|| unsupported(base, "this model field's source type"))?;
         let adt_id = match &receiver {
@@ -401,6 +453,28 @@ impl Context<'_> {
         }
         if let Some(projector) = self.opaque_projector(&receiver) {
             return Ok(app(projector, value));
+        }
+        if let Some((_, ty)) = indexed {
+            let signature = self
+                .scope()
+                .expect("an indexed runtime model has a source body");
+            let models = signature
+                .generics
+                .iter()
+                .filter(|p| p.kind == proverb_types::GenericKind::Type)
+                .filter_map(|p| {
+                    let receiver = if signature.trait_owner.is_some() && p.name == "Self" {
+                        Receiver::SelfType
+                    } else {
+                        Receiver::Local(p.decl)
+                    };
+                    Some((p.name.clone(), self.model(&receiver)?))
+                })
+                .collect();
+            return self
+                .traits
+                .project_field_model(&ty, &models, value, name.text(self.text))
+                .ok_or_else(|| unsupported(expression, "this structural model field"));
         }
         let available = self
             .runtime_models

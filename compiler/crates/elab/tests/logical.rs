@@ -511,6 +511,52 @@ fn a_runtime_record_with_a_lifetime_index_has_a_structural_model() {
 }
 
 #[test]
+fn a_runtime_contract_can_project_a_field_of_an_indexed_record() {
+    let source = r#"
+        use std::lifetime::Lifetime;
+
+        #[derive(!Discard)]
+        struct Indexed<key: Lifetime, T: ?Discard> { data: T }
+
+        fn take<key: Lifetime, T: ?Discard>(value: Indexed<key, T>) -> (out: T)
+            gives(@(model!(out) === model!(value).data))
+        { let Indexed { data } = value; data }
+
+        fn checked_take<key: Lifetime>(value: Indexed<key, u32>) -> (out: u32)
+            needs(@(model!(value).data === 42))
+            gives(@(model!(out) === 42))
+        { let Indexed { data } = value; data }
+
+        fn forward<key: Lifetime>(value: Indexed<key, u32>) -> u32
+            needs(@(model!(value).data === 42))
+        { checked_take(value) }
+
+        fn main() -> u32 {
+            let n = 42u32;
+            using (key, reference) = n.lend();
+            let wrapped: Indexed<key, u32> = Indexed {data: n};
+            take(wrapped)
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let bad = source.replace(
+        "{ let Indexed { data } = value; data }\n\n        fn forward",
+        "{ let Indexed { data } = value; 41u32 }\n\n        fn forward",
+    );
+    let (_, diagnostics) = elaborate(&bad);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let bad_requirement = source.replace(
+        "needs(@(model!(value).data === 42))\n        { checked_take(value) }",
+        "needs(@(model!(value).data === 41))\n        { checked_take(value) }",
+    );
+    let (_, diagnostics) = elaborate(&bad_requirement);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

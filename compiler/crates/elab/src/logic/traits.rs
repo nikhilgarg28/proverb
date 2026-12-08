@@ -452,8 +452,18 @@ impl Traits {
             .enumerate()
             .map(|(i, (_, t))| (format!("$model{i}"), t.clone()))
             .collect();
+        self.project_field_model(&ty, &models, value, field)
+    }
+
+    pub(super) fn project_field_model(
+        &self,
+        ty: &proverb_core::Ty,
+        models: &std::collections::HashMap<String, Term>,
+        value: Term,
+        field: &str,
+    ) -> Option<Term> {
         let (shape, fields) =
-            proverb_core::runtime_model::struct_model(&self.model_program, &models, &ty).ok()?;
+            proverb_core::runtime_model::struct_model(&self.model_program, models, ty).ok()?;
         let index = shape.fields.iter().position(|(n, _)| n == field)?;
         let (tail, _) = proverb_core::runtime_model::marker(&shape.origin).ok()?;
         proverb_core::runtime_model::project(&fields, &tail, value, index).ok()
