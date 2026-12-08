@@ -1194,3 +1194,41 @@ for indexed resource elaboration, +0.222% for indexed trait typing and
 associated-output case uses 1,006.469M elaboration instructions and a
 755.721 ms median sampled while checks were running. The base
 reports two diagnostics on this source.
+
+### 2026-12-08, checked layouts for packed nominal permissions
+
+Core validates an erased permission layout's dependent logical field
+types and token ports. Packing checks the written logical values and
+the actual tokens, then records the declaration, ordinary arguments
+and checked key values. Typed field loans use that identity. Moving a
+packed record preserves it. Opening the record requires the usual
+loan cleanup and packing again requires a fresh layout check.
+
+Lean tests the correct loan and rejects a different live key, another
+nominal declaration with the same fields, a wrong field or logical
+value, ordinary repacking, abandonment of a linear packed record,
+an invalid unused field type and a layout without the Resource
+interface. The 1,380 fixed cases and generated checks pass. Removing
+the nominal identity comparison makes the wrong-declaration case
+check.
+
+Direct construction and field borrowing for concrete unindexed source
+records now emit the typed operations. The frontend reference still
+disagrees on primitive token expressions and types at record
+destructuring in the full source fixture. The independent Core check
+covers the emitted layout and ledger operations. Generic source
+layouts, retained snapshot values and whole-permission arguments
+remain open.
+
+Both Core checkers agree on the fixed fixtures and generated differential
+cases. The exact source emits a typed pack and borrow and checks in Lean
+at 32 and 64 bits. C, Cranelift and LLVM dev and release return 42 with
+the same object instructions as the constant control. The wrong source
+location rejects with a proof obligation at the field initializer.
+
+Against `cfef714b`, matched instruction counts change by -0.015% for
+5,000 Core trait calls, +0.017% for ordinary elaboration, -0.007% for
+indexed resource elaboration, +0.200% for indexed trait typing and
++0.007% for permission law elaboration. The same record program
+uses +0.068% elaboration instructions with the nominal layout checks
+enabled. Both revisions accept it.

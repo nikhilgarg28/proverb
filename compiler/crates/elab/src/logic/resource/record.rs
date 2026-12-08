@@ -1,9 +1,9 @@
 //! Elaboration of the erased fields of a local token record.
 use super::*;
 use crate::lower::token_records::field_pattern_name;
-use proverb_core::TokenRecordStep;
 use proverb_core::generics::substitute::Substitution;
 use proverb_core::typed_postcondition::join::substitute;
+use proverb_core::{PermissionRecordLayout, TokenRecordStep};
 use proverb_resolve::ItemId;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,6 +21,7 @@ pub(super) struct LocalRecord {
     depth: usize,
     pub mode: Mode,
     linear_logical: bool,
+    permission: Option<Ty>,
 }
 
 #[derive(Clone, Default)]
@@ -80,7 +81,10 @@ pub(in crate::logic) struct Schema {
 }
 
 #[derive(Default)]
-pub(super) struct Schemas(RefCell<HashMap<ItemId, Rc<Schema>>>);
+pub(super) struct Schemas {
+    loaded: RefCell<HashMap<ItemId, Rc<Schema>>>,
+    nominal: Option<RefCell<BTreeSet<u32>>>,
+}
 
 #[derive(Default)]
 pub(super) struct Transfer {
@@ -104,8 +108,15 @@ pub(super) struct Loans {
 }
 
 impl Loans {
-    fn token(&mut self, binding: u32, field: &str, held: Mode, mode: Mode, site: u32) -> String {
-        if held != Mode::Val {
+    fn token(
+        &mut self,
+        binding: u32,
+        field: &str,
+        record: &LocalRecord,
+        mode: Mode,
+        site: u32,
+    ) -> String {
+        if record.mode != Mode::Val {
             return token_name(binding, field);
         }
         let exclusive = mode == Mode::Mut;
@@ -114,12 +125,7 @@ impl Loans {
             .or_insert_with(|| {
                 let loan = if exclusive { "exclusive loan" } else { "loan" };
                 let token = format!("$token record {loan} {site} {binding} {field}");
-                let step = match mode {
-                    Mode::Mut => {
-                        TokenRecordStep::BorrowMut(name(binding), field.to_owned(), token.clone())
-                    }
-                    _ => TokenRecordStep::Borrow(name(binding), field.to_owned(), token.clone()),
-                };
+                let step = record.borrow_field(binding, field, &token, mode);
                 self.steps.push(operation(step));
                 token
             })
@@ -194,7 +200,7 @@ impl Loans {
             {
                 return Err(immutable_token_place(field));
             }
-            let name = self.token(binding, label, record.mode, mode, expression.index());
+            let name = self.token(binding, label, record, mode, expression.index());
             tokens.field_arguments.insert(
                 field.index(),
                 BoundToken {
@@ -248,11 +254,7 @@ pub(super) fn field_alias(
             (token_name(root, label), None)
         } else {
             let token = format!("$token field alias {destination}");
-            let start = operation(TokenRecordStep::Borrow(
-                name(root),
-                label.to_owned(),
-                token.clone(),
-            ));
+            let start = operation(record.borrow_field(root, label, &token, Mode::Shr));
             (token, Some(start))
         };
         return Ok((
@@ -660,8 +662,60 @@ pub(super) fn instantiate_token_type(
 }
 
 impl Schemas {
+    pub(super) fn for_bodies() -> Self {
+        Self {
+            nominal: Some(RefCell::default()),
+            ..Self::default()
+        }
+    }
+
+    fn permission(&self, cx: &Context<'_>, item: ItemId) -> Option<Ty> {
+        let nominal = self.nominal.as_ref()?;
+        if !cx.names.erased_permission_heads.contains(&item)
+            || !cx.checked.sigs.adts[&item].generics.is_empty()
+        {
+            return None;
+        }
+        nominal.borrow_mut().insert(item.0);
+        Some(Ty::Apply(cx.names.items[&item].clone(), vec![], vec![]))
+    }
+
+    pub(super) fn attach_layouts(&self, program: &mut Program, names: &Names) {
+        let Some(nominal) = &self.nominal else { return };
+        let loaded = self.loaded.borrow();
+        for &id in nominal.borrow().iter() {
+            let item = ItemId(id);
+            let Some(declaration) = program
+                .generics
+                .permissions
+                .iter_mut()
+                .find(|decl| decl.name == names.items[&item])
+            else {
+                continue;
+            };
+            let schema = &loaded[&item];
+            let mut values = Vec::with_capacity(schema.domains.len());
+            let mut fields = Vec::new();
+            let mut domains = schema.domains.iter();
+            for (name, field) in &schema.fields {
+                match field {
+                    Field::Value(_) => {
+                        let domain = domains.next().expect("one domain per logical field");
+                        values.push((name.clone(), domain.clone()));
+                    }
+                    Field::Token(token) => fields.push((name.clone(), token.clone())),
+                }
+            }
+            declaration.layout = Some(PermissionRecordLayout {
+                indices: vec![],
+                values,
+                fields,
+            });
+        }
+    }
+
     fn get(&self, cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Rc<Schema>> {
-        if let Some(checked) = self.0.borrow().get(&item) {
+        if let Some(checked) = self.loaded.borrow().get(&item) {
             return Ok(checked.clone());
         }
         let declaration = cx.resolved.world.item(item);
@@ -700,7 +754,7 @@ impl Schemas {
                 ))
             }
         })?);
-        self.0.borrow_mut().insert(item, checked.clone());
+        self.loaded.borrow_mut().insert(item, checked.clone());
         Ok(checked)
     }
 
@@ -764,6 +818,7 @@ impl Schemas {
                 depth,
                 mode,
                 linear_logical: schema.linear_logical,
+                permission: None,
             },
             schema,
         ))
@@ -842,6 +897,27 @@ fn token_name(binding: u32, field: &str) -> String {
 }
 
 impl LocalRecord {
+    fn borrow_field(
+        &self,
+        root: u32,
+        field: &str,
+        destination: &str,
+        mode: Mode,
+    ) -> TokenRecordStep {
+        if let Some(permission) = &self.permission {
+            TokenRecordStep::BorrowAs(
+                name(root),
+                permission.clone(),
+                field.to_owned(),
+                destination.to_owned(),
+                mode,
+            )
+        } else if mode == Mode::Mut {
+            TokenRecordStep::BorrowMut(name(root), field.to_owned(), destination.to_owned())
+        } else {
+            TokenRecordStep::Borrow(name(root), field.to_owned(), destination.to_owned())
+        }
+    }
     pub(super) fn shared_values(&self, item: ItemId, schema: Rc<Schema>) -> SharedRecordValues {
         SharedRecordValues {
             item,
@@ -961,7 +1037,7 @@ impl LocalRecord {
                     logical.push(traits::shifted(value, (depth - self.depth) as u32, 0))
                 }
                 Field::Token(_) => {
-                    let loan = loans.token(source, label, self.mode, mode, site);
+                    let loan = loans.token(source, label, self, mode, site);
                     tokens.push(if mode == Mode::Mut {
                         LArg::Mut(loan)
                     } else {
@@ -1026,6 +1102,7 @@ impl LocalRecord {
                 depth,
                 mode: Mode::Val,
                 linear_logical: self.linear_logical,
+                permission: None,
             },
         )
     }
@@ -1229,15 +1306,26 @@ pub(super) fn construct(
     let init = statement
         .child(K::StructExpr)
         .ok_or_else(|| unsupported(statement, "this token record initializer"))?;
-    let ty = cx.checked.bodies[cx.function_id().0 as usize]
+    let body = cx.checked.bodies[cx.function_id().0 as usize]
         .as_ref()
-        .and_then(|body| body.exprs.get(&init.index()))
+        .ok_or_else(|| cx.mismatch(init))?;
+    let ty = body
+        .exprs
+        .get(&init.index())
         .copied()
         .ok_or_else(|| cx.mismatch(init))?;
     let indices = statement
         .child(K::PathType)
         .and_then(|annotation| annotation.child(K::ValueArgs));
     let schema = schemas.for_type(cx, init, ty, true, indices)?;
+    let view = proverb_types::View {
+        global: &cx.checked.sigs.interner,
+        local: &body.local,
+    };
+    let permission = match view.kind(ty) {
+        Kind::Adt(item, _) => schemas.permission(cx, item),
+        _ => None,
+    };
     let mut fields = Vec::with_capacity(schema.fields.len());
     // Preserve the caller's models and evidence while replacing the sibling binders.
     let mut arguments = schema.field_arguments();
@@ -1303,7 +1391,19 @@ pub(super) fn construct(
     }
     let mut code = vec![declare_record(record.clone(), types, schema.linear_logical)];
     code.extend(stores);
-    code.push(operation(TokenRecordStep::Pack(record, equalities)));
+    let pack = if let Some(ty) = &permission {
+        let values = logical
+            .iter()
+            .filter_map(|(_, field)| match field {
+                Field::Value(value) => Some(value.clone()),
+                Field::Token(_) => None,
+            })
+            .collect();
+        TokenRecordStep::PackAs(record, ty.clone(), values, equalities)
+    } else {
+        TokenRecordStep::Pack(record, equalities)
+    };
+    code.push(operation(pack));
     Ok((
         Stmt::Block(code),
         LocalRecord {
@@ -1312,6 +1412,7 @@ pub(super) fn construct(
             depth,
             mode: Mode::Val,
             linear_logical: schema.linear_logical,
+            permission,
         },
     ))
 }
@@ -1406,6 +1507,7 @@ pub(super) fn ascribe(
             depth,
             mode: Mode::Val,
             linear_logical: schema.linear_logical,
+            permission: None,
         },
     ))
 }

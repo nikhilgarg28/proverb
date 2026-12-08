@@ -908,6 +908,21 @@ impl CheckedLogicEnv {
         Ok(())
     }
 
+    pub(crate) fn equal_in_context(
+        &mut self,
+        domains: &[Term],
+        left: &Term,
+        right: &Term,
+    ) -> Result<bool> {
+        let mut scope = self.checked_context(domains)?;
+        let left = self.kernel.input(left)?;
+        let right = self.kernel.input(right)?;
+        let left_type = self.kernel.infer(&mut scope, left)?;
+        let right_type = self.kernel.infer(&mut scope, right)?;
+        Ok(self.kernel.equal(&mut scope, left_type, right_type)?
+            && self.kernel.equal(&mut scope, left, right)?)
+    }
+
     fn checked_context<'a>(
         &mut self,
         domains: impl IntoIterator<Item = &'a Term>,

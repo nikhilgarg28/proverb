@@ -198,6 +198,12 @@ private def tokenType (j : Json) : Except String TokenType := do
     location := ← fromJson? (field j "location")
     contribution := ← fromJson? (field j "contribution") }
 
+private def packProofs (j : Json) : Except String (List (String × TokenEquality)) := do
+  let proof (v : Json) : Except String TokenEquality := do
+    fields v ["location", "contribution"]
+    return ⟨← optional fromJson? (field v "location"), ← optional fromJson? (field v "contribution")⟩
+  list (pair Json.getStr? proof) j
+
 private def tokenRecord (j : Json) : Except String TokenRecordStep := do
   match ← tag j with
   | ("Declare",payload) =>
@@ -215,10 +221,10 @@ private def tokenRecord (j : Json) : Except String TokenRecordStep := do
     return .take (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
   | ("Pack",payload) =>
     let a ← args payload 2
-    let proof (v : Json) : Except String TokenEquality := do
-      fields v ["location", "contribution"]
-      return ⟨← optional fromJson? (field v "location"), ← optional fromJson? (field v "contribution")⟩
-    return .pack (← a[0]!.getStr?) (← list (pair Json.getStr? proof) a[1]!)
+    return .pack (← a[0]!.getStr?) (← packProofs a[1]!)
+  | ("PackAs",payload) =>
+    let a ← args payload 4
+    return .packAs (← a[0]!.getStr?) (← ty a[1]!) (← list fromJson? a[2]!) (← packProofs a[3]!)
   | ("Unpack",payload) => return .unpack (← payload.getStr?)
   | ("Move",payload) =>
     let a ← args payload 2
@@ -229,6 +235,9 @@ private def tokenRecord (j : Json) : Except String TokenRecordStep := do
   | ("BorrowMut",payload) =>
     let a ← args payload 3
     return .borrowMut (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("BorrowAs",payload) =>
+    let a ← args payload 5
+    return .borrowAs (← a[0]!.getStr?) (← ty a[1]!) (← a[2]!.getStr?) (← a[3]!.getStr?) (← mode a[4]!)
   | ("Release",payload) => return .release (← payload.getStr?)
   | (name,_) => throw s!"unsupported token record operation {name}"
 
@@ -511,13 +520,21 @@ private def genericEnum (j : Json) : Except String GenericEnumDecl := do
     linear := ← (field j "linear" (.bool false)).getBool?
     definition := ← enumDecl (← j.getObjVal? "definition")}
 
+private def permissionLayout (j : Json) : Except String PermissionRecordLayout := do
+  fields j ["indices","values","fields"]
+  return {
+    indices := ← items fromJson? j "indices"
+    values := ← items (pair Json.getStr? fromJson?) j "values"
+    fields := ← items (pair Json.getStr? tokenType) j "fields" }
+
 private def genericPermission (j : Json) : Except String GenericPermissionDecl := do
-  fields j ["name","parameters","indices","discard","bounds"]
+  fields j ["name","parameters","indices","discard","bounds","layout"]
   return {
     name := ← (field j "name").getStr?
     parameters := ← items typeParameter j "parameters"
     indices := ← items Json.getStr? j "indices"
     bounds := ← items application j "bounds"
+    layout := ← optional permissionLayout (field j "layout")
     discard := ← (field j "discard" (.bool false)).getBool? }
 
 private def requireEmpty (j : Json) (names : List String) : Except String Unit := do

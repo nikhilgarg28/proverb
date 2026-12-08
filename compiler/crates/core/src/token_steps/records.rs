@@ -1,6 +1,6 @@
 //! Typed storage for the permission fields of local record places.
 use super::*;
-use crate::{TokenEquality, TokenRecordStep};
+use crate::{PermissionRecordLayout, TokenEquality, TokenParam, TokenRecordStep};
 
 const UNCONSUMED: &str =
     "a linear token record must be consumed before leaving its control-flow region";
@@ -12,6 +12,12 @@ struct Field<'a> {
     exclusively_borrowed: bool,
 }
 
+struct PermissionInstance {
+    head: Ty,
+    indices: Vec<Term>,
+    depth: usize,
+}
+
 pub(super) struct Record<'a> {
     fields: Vec<(&'a str, Field<'a>)>,
     depth: usize,
@@ -19,6 +25,17 @@ pub(super) struct Record<'a> {
     packed: bool,
     linear: bool,
     loans: usize,
+    permission: Option<PermissionInstance>,
+}
+
+struct AppliedPermission<'a, 's> {
+    head: Ty,
+    discard: bool,
+    layout: &'a PermissionRecordLayout,
+    substitution: Substitution,
+    arguments: Vec<Term>,
+    images: Vec<Term>,
+    domains: Cow<'s, [Term]>,
 }
 
 #[derive(Clone, Copy)]
@@ -164,6 +181,249 @@ impl<'a> State<'a> {
         Ok(())
     }
 
+    fn pack(
+        &mut self,
+        cx: &mut Context<'a, '_>,
+        name: &str,
+        proofs: &[(String, TokenEquality)],
+    ) -> Result<()> {
+        let record = self.record(name)?;
+        record.open("pack")?;
+        let mut by_field = FxMap::default();
+        for (field, proof) in proofs {
+            if by_field.insert(record.field(field)?, proof).is_some() {
+                return Err("pack proof names must identify distinct token fields".into());
+            }
+        }
+        let shift = self.domains.len() - record.depth;
+        let mut contents = Vec::with_capacity(record.fields.len());
+        for (i, (_, field)) in record.fields.iter().enumerate() {
+            let held = field
+                .held
+                .as_ref()
+                .ok_or("pack needs every token field to be occupied")?;
+            let expected = self.declared_type(field, shift)?;
+            self.check_field(
+                cx,
+                self.type_in(held)?,
+                &expected,
+                by_field.get(&i).copied(),
+            )?;
+            contents.push(self.stored(expected));
+        }
+        let record = self.records.get_mut(name).unwrap();
+        for ((_, field), held) in record.fields.iter_mut().zip(contents) {
+            field.held = Some(held);
+        }
+        record.packed = true;
+        Ok(())
+    }
+
+    fn declared_type(&self, field: &Field<'a>, shift: usize) -> Result<Token<'a>> {
+        let declared = field.declared;
+        Ok(Token {
+            carrier: Carrier::Declared(&declared.carrier),
+            location: shifted_by(&declared.location, shift)?,
+            contribution: shifted_by(&declared.contribution, shift)?,
+        })
+    }
+
+    fn borrow_field(
+        &mut self,
+        name: &'a str,
+        label: &str,
+        destination: &'a str,
+        mode: Mode,
+    ) -> Result<()> {
+        let record = self.records.get(name).ok_or("unknown token record")?;
+        if !record.packed {
+            return Err("borrow needs a packed token record".into());
+        }
+        let field = record.field(label)?;
+        let storage = &record.fields[field].1;
+        if storage.exclusively_borrowed || (mode == Mode::Mut && storage.loans != 0) {
+            return Err("token field already has an overlapping loan".into());
+        }
+        let held = storage
+            .held
+            .as_ref()
+            .ok_or("borrow needs an occupied token field")?;
+        let ty = self.type_in(held)?;
+        self.declare(destination)?;
+        self.bind(destination, ty, mode);
+        self.restore_record_loan(
+            destination,
+            Loan {
+                record: name,
+                field,
+                mode,
+                region: self.region,
+            },
+        );
+        Ok(())
+    }
+
+    fn permission_application<'s>(
+        &'s self,
+        cx: &mut Context<'a, '_>,
+        permission: &Ty,
+    ) -> Result<AppliedPermission<'a, 's>> {
+        let mut environment = Environment::new(cx.program);
+        environment.well_formed(cx.scope, permission)?;
+        let Ty::Apply(name, types, keys) = environment.normalize(cx.scope, permission)? else {
+            return Err("a record operation requires a nominal permission application".into());
+        };
+        let declaration = cx
+            .program
+            .generics
+            .permissions
+            .iter()
+            .find(|decl| decl.name == name)
+            .ok_or("a record operation requires a declared nominal permission")?;
+        let layout = declaration
+            .layout
+            .as_ref()
+            .ok_or("the permission has no checked record layout")?;
+        let substitution = Substitution {
+            types: declaration
+                .parameters
+                .iter()
+                .map(|p| p.name.clone())
+                .zip(types.iter().cloned())
+                .collect(),
+            indices: declaration
+                .indices
+                .iter()
+                .cloned()
+                .zip(keys.iter().cloned())
+                .collect(),
+        };
+        let mut images = witness_arguments(
+            &mut environment,
+            cx.scope,
+            &declaration.parameters,
+            &declaration.bounds,
+            &substitution,
+            self.domains.len(),
+        )?;
+        let witnesses = cx.witnesses()?;
+        let domains = self.with_witnesses(&witnesses.domains);
+        let mut arguments = Vec::with_capacity(keys.len());
+        for (domain, key) in layout.indices.iter().zip(keys) {
+            let crate::Term::Var(key) = key else {
+                return Err("a permission index must name a live logical binder".into());
+            };
+            let position = self
+                .index_values
+                .get(key.as_str())
+                .ok_or("a permission index must be live")?;
+            let value = bound(self.domains.len() - position - 1)?;
+            let expected = substitute(&images, domain)?;
+            cx.env.check_in_context(domains.iter(), &value, &expected)?;
+            images.push(value.clone());
+            arguments.push(value);
+        }
+        Ok(AppliedPermission {
+            head: Ty::Apply(name, types, vec![]),
+            discard: declaration.discard,
+            layout,
+            substitution,
+            arguments,
+            images,
+            domains,
+        })
+    }
+
+    fn pack_permission(
+        &mut self,
+        cx: &mut Context<'a, '_>,
+        name: &str,
+        permission: &Ty,
+        values: &[Term],
+        proofs: &[(String, TokenEquality)],
+    ) -> Result<()> {
+        let mut application = self.permission_application(cx, permission)?;
+        let record = self.record(name)?;
+        record.open("pack")?;
+        if !record.fields.iter().map(|(name, _)| *name).eq(application
+            .layout
+            .fields
+            .iter()
+            .map(|(name, _)| name.as_str()))
+        {
+            return Err("packed permission fields do not match its declaration".into());
+        }
+        if values.len() != application.layout.values.len() {
+            return Err("packed permission has the wrong number of logical fields".into());
+        }
+        for ((_, domain), value) in application.layout.values.iter().zip(values) {
+            let expected = substitute(&application.images, domain)?;
+            cx.env
+                .check_in_context(application.domains.iter(), value, &expected)?;
+            application.images.push(value.clone());
+        }
+        let mut environment = Environment::new(cx.program);
+        let shift = self.domains.len() - record.depth;
+        for ((_, field), (_, schema)) in record.fields.iter().zip(&application.layout.fields) {
+            let declared = self.declared_type(field, shift)?;
+            let expected = Token::instantiate_in(
+                schema,
+                &application.images,
+                &mut environment,
+                cx.scope,
+                Some(&application.substitution),
+            )?;
+            self.check_field(cx, declared, &expected, None)?;
+        }
+        let identity = PermissionInstance {
+            head: application.head,
+            indices: application.arguments,
+            depth: self.domains.len(),
+        };
+        let linear = !application.discard;
+        self.pack(cx, name, proofs)?;
+        let record = self.records.get_mut(name).unwrap();
+        record.permission = Some(identity);
+        record.linear |= linear;
+        self.has_linear_records |= linear;
+        Ok(())
+    }
+
+    fn borrow_permission(
+        &mut self,
+        cx: &mut Context<'a, '_>,
+        name: &'a str,
+        expected: &Ty,
+        label: &str,
+        destination: &'a str,
+        mode: Mode,
+    ) -> Result<()> {
+        if mode == Mode::Val {
+            return Err("a field loan must borrow the permission".into());
+        }
+        let record = self.records.get(name).ok_or("unknown token record")?;
+        let actual = record
+            .permission
+            .as_ref()
+            .ok_or("typed borrow needs a packed nominal permission")?;
+        let application = self.permission_application(cx, expected)?;
+        if actual.head != application.head {
+            return Err("borrowed permission has a different nominal type".into());
+        }
+        let shift = self.domains.len() - actual.depth;
+        for (given, expected) in actual.indices.iter().zip(&application.arguments) {
+            let given = shifted_by(given, shift)?;
+            if &given != expected
+                && !cx
+                    .env
+                    .equal_in_context(&application.domains, &given, expected)?
+            {
+                return Err("borrowed permission has a different logical index".into());
+            }
+        }
+        self.borrow_field(name, label, destination, mode)
+    }
+
     pub(super) fn record_step(
         &mut self,
         cx: &mut Context<'a, '_>,
@@ -202,6 +462,7 @@ impl<'a> State<'a> {
                     packed: false,
                     linear,
                     loans: 0,
+                    permission: None,
                 };
                 self.records.insert(name, record);
                 if self.recording {
@@ -254,40 +515,10 @@ impl<'a> State<'a> {
                 self.bind(destination, ty, Mode::Val);
             }
             TokenRecordStep::Pack(name, proofs) => {
-                let record = self.record(name)?;
-                record.open("pack")?;
-                let mut by_field = FxMap::default();
-                for (field, proof) in proofs {
-                    if by_field.insert(record.field(field)?, proof).is_some() {
-                        return Err("pack proof names must identify distinct token fields".into());
-                    }
-                }
-                let shift = self.domains.len() - record.depth;
-                let mut contents = Vec::with_capacity(record.fields.len());
-                for (i, (_, field)) in record.fields.iter().enumerate() {
-                    let held = field
-                        .held
-                        .as_ref()
-                        .ok_or("pack needs every token field to be occupied")?;
-                    let declared = field.declared;
-                    let expected = Token {
-                        carrier: Carrier::Declared(&declared.carrier),
-                        location: shifted_by(&declared.location, shift)?,
-                        contribution: shifted_by(&declared.contribution, shift)?,
-                    };
-                    self.check_field(
-                        cx,
-                        self.type_in(held)?,
-                        &expected,
-                        by_field.get(&i).copied(),
-                    )?;
-                    contents.push(self.stored(expected));
-                }
-                let record = self.records.get_mut(name.as_str()).unwrap();
-                for ((_, field), held) in record.fields.iter_mut().zip(contents) {
-                    field.held = Some(held);
-                }
-                record.packed = true;
+                self.pack(cx, name, proofs)?;
+            }
+            TokenRecordStep::PackAs(name, permission, values, proofs) => {
+                self.pack_permission(cx, name, permission, values, proofs)?;
             }
             TokenRecordStep::Unpack(name) => {
                 let record = self.record(name)?;
@@ -295,7 +526,9 @@ impl<'a> State<'a> {
                     return Err("unpack needs a packed token record".into());
                 }
                 record.require_unborrowed()?;
-                self.records.get_mut(name.as_str()).unwrap().packed = false;
+                let record = self.records.get_mut(name.as_str()).unwrap();
+                record.packed = false;
+                record.permission = None;
             }
             TokenRecordStep::Move(source, destination) => {
                 let record = self.record(source)?;
@@ -312,41 +545,14 @@ impl<'a> State<'a> {
                     self.changes.push(Change::Record(destination));
                 }
             }
-            TokenRecordStep::Borrow(name, label, destination)
-            | TokenRecordStep::BorrowMut(name, label, destination) => {
-                let mode = if matches!(operation, TokenRecordStep::BorrowMut(..)) {
-                    Mode::Mut
-                } else {
-                    Mode::Shr
-                };
-                let record = self
-                    .records
-                    .get(name.as_str())
-                    .ok_or("unknown token record")?;
-                if !record.packed {
-                    return Err("borrow needs a packed token record".into());
-                }
-                let field = record.field(label)?;
-                let storage = &record.fields[field].1;
-                if storage.exclusively_borrowed || (mode == Mode::Mut && storage.loans != 0) {
-                    return Err("token field already has an overlapping loan".into());
-                }
-                let held = storage
-                    .held
-                    .as_ref()
-                    .ok_or("borrow needs an occupied token field")?;
-                let ty = self.type_in(held)?;
-                self.declare(destination)?;
-                self.bind(destination, ty, mode);
-                self.restore_record_loan(
-                    destination,
-                    Loan {
-                        record: name,
-                        field,
-                        mode,
-                        region: self.region,
-                    },
-                );
+            TokenRecordStep::Borrow(name, label, destination) => {
+                self.borrow_field(name, label, destination, Mode::Shr)?;
+            }
+            TokenRecordStep::BorrowMut(name, label, destination) => {
+                self.borrow_field(name, label, destination, Mode::Mut)?;
+            }
+            TokenRecordStep::BorrowAs(name, permission, label, destination, mode) => {
+                self.borrow_permission(cx, name, permission, label, destination, *mode)?;
             }
             TokenRecordStep::Release(name) => {
                 let loan = *self
@@ -364,4 +570,68 @@ impl<'a> State<'a> {
         }
         Ok(())
     }
+}
+
+pub(super) fn check_layouts(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
+    let contracts = FxMap::default();
+    let templates = FxMap::default();
+    for declaration in &program.generics.permissions {
+        let Some(layout) = &declaration.layout else {
+            continue;
+        };
+        if layout.indices.len() != declaration.indices.len() || layout.fields.is_empty() {
+            return Err(
+                "a permission record layout must describe its declared indices and token fields"
+                    .into(),
+            );
+        }
+        let mut names = HashSet::new();
+        if !layout
+            .values
+            .iter()
+            .map(|(name, _)| name)
+            .chain(layout.fields.iter().map(|(name, _)| name))
+            .all(|name| names.insert(name))
+        {
+            return Err("duplicate permission record field".into());
+        }
+        let scope = Scope {
+            parameters: declaration.parameters.clone(),
+            bounds: declaration.bounds.clone(),
+            ..Scope::default()
+        };
+        let signature = TokenContract {
+            index_inputs: declaration.indices.clone(),
+            domains: layout
+                .indices
+                .iter()
+                .chain(layout.values.iter().map(|(_, domain)| domain))
+                .cloned()
+                .collect(),
+            needs: layout
+                .fields
+                .iter()
+                .map(|(name, ty)| TokenParam {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    mode: Mode::Val,
+                })
+                .collect(),
+            results: vec![],
+            gives: vec![],
+        };
+        let mut context = Context {
+            program,
+            env,
+            scope: &scope,
+            contracts: &contracts,
+            templates: &templates,
+            contract: None,
+            certified: false,
+            resource_step: true,
+            runtime_calls: false,
+        };
+        State::default().seed(&mut context, &signature)?;
+    }
+    Ok(())
 }

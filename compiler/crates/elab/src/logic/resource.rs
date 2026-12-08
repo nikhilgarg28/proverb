@@ -3384,7 +3384,7 @@ pub(super) fn elaborate(
     let generic = program.generics.functions.len();
     let start = diags.len();
     let mut headers = BTreeMap::new();
-    let schemas = record::Schemas::default();
+    let schemas = record::Schemas::for_bodies();
     for id in names.token_steps.iter().copied().map(FnId) {
         let f = &checked.sigs.fns[id.0 as usize];
         if Primitive::of(resolved, checked, f).is_some() {
@@ -3579,6 +3579,7 @@ pub(super) fn elaborate(
         };
         owners.insert(target.source_declaration(), FnId(id));
     }
+    schemas.attach_layouts(program, names);
     if diags.len() == start
         && let Err(error) = proverb_core::check_source_token_steps(
             &mut environment,

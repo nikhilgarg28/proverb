@@ -65,6 +65,21 @@ index. Every field must be present and match the declared carrier and indices.
 fields to a fresh binding. The source binding becomes unavailable.
 Local record operations currently stay in their declaring control-flow region.
 
+A nominal permission declaration can provide a `layout` with an
+`indices` telescope, named logical `values` and named token `fields`.
+The value types follow the index binders. The token types refer to the
+complete logical telescope. Both checkers validate this declaration
+with its declared type models and bound witnesses, including unused
+layouts.
+
+`PackAs` is `[record, permission_type, logical_values, field_equalities]`.
+It checks the packed fields against the instantiated layout and retains
+the nominal type and checked index values. `BorrowAs` is
+`[record, permission_type, field, loan, mode]`. It checks that type and
+its indices before creating the shared or exclusive field loan. Unpacking
+ends the association with the nominal layout. Moving a packed record
+carries the association to its new place. These operations erase.
+
 `TokenStep.Call` is `[function, logical_arguments, permission_arguments,
 result_names]`. It calls a checked free resource step with a
 `token_contract`. This contract has `domains` for the dependent telescope
