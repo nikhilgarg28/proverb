@@ -2479,10 +2479,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (i, given) in given.into_iter().take(own).enumerate() {
             if let Some(expected) = f.generics[offset + i].opaque_index {
                 let binding = index_binding(&self.cx.reader, self.file, given);
-                // Erased calls check the live value in the resource
-                // telescope. Keep its declaration identity for unification.
-                arguments[offset + i] = if f.resource_step
-                    && let Some(decl) = binding
+                // Preserve the local value's declaration for type inference.
+                // Elaboration must supply the checked value at the call.
+                arguments[offset + i] = if let Some(decl) = binding
                     && self.locals.get(&decl).is_some_and(|local| {
                         !local.mutable
                             && !local.deferred

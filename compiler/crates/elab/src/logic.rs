@@ -3160,7 +3160,7 @@ fn postcondition(
     }
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
-        let record_proofs = resource::record_proof_requirements(cx.resolved, f, decl);
+        let ledger_proofs = resource::ledger_proof_requirements(cx.resolved, f, decl);
         let mut requirements = Vec::new();
         if !token_function {
             for proof in f.params.iter().filter_map(|p| p.proof_type) {
@@ -3169,9 +3169,9 @@ fn postcondition(
             }
         }
         if let Some(needs) = decl.child(K::Needs) {
-            let proposition = contract_proposition(cx, needs, &record_proofs)?;
+            let proposition = contract_proposition(cx, needs, &ledger_proofs)?;
             if needs.children().any(|entry| {
-                entry.child(K::ProofType).is_some() && !record_proofs.contains(&entry.index())
+                entry.child(K::ProofType).is_some() && !ledger_proofs.contains(&entry.index())
             }) {
                 requirements.push(proposition);
             }
@@ -3229,7 +3229,7 @@ fn postcondition(
             cx.parameters.push((u32::MAX, ty));
         }
         let proposition = match decl.child(K::Gives) {
-            Some(clause) => contract_proposition(cx, clause, &record_proofs)?,
+            Some(clause) => contract_proposition(cx, clause, &ledger_proofs)?,
             None => c("True"),
         };
         let condition = cx.close(proposition, true);

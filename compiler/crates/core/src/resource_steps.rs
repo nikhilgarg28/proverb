@@ -61,10 +61,15 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
     for (f, generic) in functions {
         let admitted = (f.body.is_some() && f.trusted.is_none())
             || (f.resource_step && f.body.is_none() && f.trusted.is_some());
-        if let Some(signature) = &f.token_contract
-            && (!admitted
+        if let Some(signature) = &f.token_contract {
+            // An indexed proof requirement can use the logical telescope even
+            // when the callee transfers no permission or logical result.
+            let indexed_inputs = !signature.index_inputs.is_empty()
+                && signature.index_inputs.len() < signature.domains.len();
+            if !admitted
                 || !signature.index_inputs.is_empty()
-                    && (generic.is_none() || (!f.resource_step && !signature.has_record_ports()))
+                    && (generic.is_none()
+                        || (!f.resource_step && !signature.has_record_ports() && !indexed_inputs))
                 || !has_resource
                 || !f.needs.is_empty()
                 || !f.gives.is_empty()
@@ -75,9 +80,11 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
                 || (signature.needs.is_empty()
                     && !signature.has_record_ports()
                     && signature.results.is_empty()
-                    && signature.gives.is_empty()))
-        {
-            return Err(format!("{}: invalid typed token signature", f.name));
+                    && signature.gives.is_empty()
+                    && !indexed_inputs)
+            {
+                return Err(format!("{}: invalid typed token signature", f.name));
+            }
         }
         if !f.resource_step {
             if f.token_contract.is_some()

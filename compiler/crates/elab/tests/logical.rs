@@ -557,6 +557,64 @@ fn a_runtime_contract_can_project_a_field_of_an_indexed_record() {
 }
 
 #[test]
+fn a_runtime_contract_checks_a_proof_for_its_lifetime_index() {
+    let app = "
+        use std::lifetime::{exercise_checked_lifetime, Lifetime, Dead};
+
+        #[derive(!Discard)]
+        struct Backing<key: Lifetime, B: ?Discard> { stored: B }
+
+        fn reclaim<key: Lifetime, B: ?Discard>(loan: Backing<key, B>) -> (out: B)
+            needs(death: @Dead(key))
+            gives(@(model!(out) === model!(loan).stored))
+        { let Backing { stored } = loan; stored }
+
+        fn forward<key: Lifetime, B: ?Discard>(loan: Backing<key, B>) -> B
+            needs(dead: @Dead(key))
+        { reclaim<key, B>(loan) # {death: dead} }
+
+        fn main() -> u32 { exercise_checked_lifetime(42) }
+    ";
+    let source = include_str!("std-lifetime-resource-contract.prvb").replace(
+        "    value\n}",
+        "    recover<key>(value) # {death: death}\n}",
+    ) + "
+        fn recover<key: Lifetime>(value: u32) -> (out: u32)
+            needs(death: @Dead(key))
+            gives(@(model!(out) === model!(value)))
+        { value }
+    ";
+    let (core, diagnostics) = elaborate_lifetime_extension(app, &source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core).unwrap();
+    for name in ["reclaim", "forward"] {
+        let f = &core
+            .generics
+            .functions
+            .iter()
+            .find(|f| f.definition.name == name)
+            .unwrap()
+            .definition;
+        assert_eq!(f.token_contract.as_ref().unwrap().index_inputs, ["key"]);
+    }
+    let wrong = source.replace(
+        "    recover<key>(value) # {death: death}",
+        "    let other # {held: spare} = issue_checked();
+         let other_death = end_checked<other>() # {held: spare};
+         recover<key>(value) # {death: other_death}",
+    );
+    let (_, diagnostics) = elaborate_lifetime_extension(app, &wrong);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let isolated = app
+        .replace("exercise_checked_lifetime, ", "")
+        .replace("exercise_checked_lifetime(42)", "42");
+    let (isolated, diagnostics) = elaborate(&isolated);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&isolated.program).unwrap();
+}
+
+#[test]
 fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

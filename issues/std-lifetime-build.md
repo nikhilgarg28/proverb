@@ -1886,3 +1886,45 @@ The reclaim-shaped source probe now reaches the `key` in
 `needs(death: @Dead(key))`. A typed contract still needs to bind the
 actual logical key and instantiate that binder from the checked call
 target. The backing model alone carries no evidence of death.
+
+### 2026-12-08, require an erased proof of the exact lifetime index
+
+An ordinary generic runtime function can require `@Dead(key)` through
+the checked logical-input telescope. This works when its data arguments
+and result are ordinary runtime values and it transfers no permission.
+Calls retain the selected logical index and the supplied proof until
+Core checks them. The proof and the key erase.
+
+A source fixture creates a lifetime, ends it through the checked resource
+helper and passes the resulting proof to a runtime call. A proof for
+another ended lifetime rejects. The same fixture admits and checks a
+generic pair of reclaim-shaped functions that consume an indexed backing
+and forward its death requirement. These declarations also check in a
+package with no resource operation. The compiler selects the checked
+Resource interface used by the telescope for that package.
+
+Independent Lean cases run a call using matching evidence, reject
+evidence for another key, reject a mismatched backing index, and reject
+an ordinary call that tries to bypass the typed inputs. Lean also
+checked and ran the source-emitted program at both pointer widths.
+The scalar call returns 42 in development and release on C, Cranelift
+and LLVM. The disassembly matches the equivalent ordinary call.
+
+The remaining source boundary is constructing and passing a runtime
+backing indexed by the key returned from an erased call. The runtime
+callee's checked declaration and the proof argument are represented.
+
+The 451-test Rust logical-source run passed, as did 55 Core unit tests,
+the typechecker UI suite, the focused standalone-signature rerun and
+1,450 fixed Lean cases. The Rust comparison agrees with all 1,450
+fixtures, 2,400 generated Core cases and 200 search questions.
+
+Against `a505977d`, checking instructions fell by 0.013% on the
+5,000-trait-call control and 0.18% on the ordinary scope control. The
+800-helper program uses 0.11% more type-checking and 0.15% more
+elaboration instructions. Three interleaved calls on the same
+compiler put median elaboration at 1,846 ms for the ordinary relay
+and 1,921 ms for the typed proof relay. The other median stages were
+901 to 971 ms for Core checking and preparation, and 1,949 to 2,262 ms
+for development dictionary lowering and erasure. The relay timings
+include the standard lifetime Resource proofs and varied between runs.

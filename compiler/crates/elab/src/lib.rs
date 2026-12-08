@@ -342,7 +342,7 @@ fn run(
 ) -> (Elaborated, SourceReuse) {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
-    let source_std = source_std::select(resolved, checked);
+    let mut source_std = source_std::select(resolved, checked);
     let mut names = Names {
         never_type_used: Default::default(),
         items: HashMap::default(),
@@ -442,6 +442,20 @@ fn run(
                 .then_some(i as u32)
         })
         .collect();
+    if names.token_steps.iter().any(|&id| {
+        let f = &sigs.fns[id as usize];
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        logic::resource::has_index_requirement(resolved, f, decl)
+    }) && let Some(&resource) = sigs
+        .traits
+        .keys()
+        .find(|&&id| resolved.world.is_std_item(id, "perm", "Resource"))
+    {
+        // These signatures use the checked logical telescope even when no
+        // source operation needs a Resource implementation.
+        source_std.traits.insert(resource);
+        source_std.logical_traits.insert(resource);
+    }
     let mut logical_definitions = Vec::new();
     let mut location_representations = Vec::new();
     for (id, adt) in &adts {
@@ -1210,11 +1224,6 @@ fn run(
                     definition: decl,
                     logical: f.logic && !f.resource_step,
                 };
-                let indexed_record_contract = (!f.record_needs.is_empty()
-                    || !f.record_gives.is_empty())
-                    && f.generics
-                        .iter()
-                        .any(|p| p.kind == proverb_types::GenericKind::Logical);
                 if let Some((outer, is_trait, id)) =
                     logic::resource::member_owner(resolved, checked, f)
                 {
@@ -1232,7 +1241,7 @@ fn run(
                 } else if (f.generics.is_empty()
                     || names.token_steps.contains(&(i as u32))
                         && generic.parameters.is_empty()
-                        && !indexed_record_contract
+                        && generic.definition.lparams.is_empty()
                     || (f.resource_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
                     && generic.bounds.is_empty()
                 {
