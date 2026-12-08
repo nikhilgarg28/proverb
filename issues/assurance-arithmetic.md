@@ -294,7 +294,7 @@ and Globals examples now list.
 
 | Class | Examples |
 |---|---|
-| Keep | conservative-extern (all eleven rejects); fn-contract/perm-ambiguous; fn-pointer/fn-pointer-contract; gen-* rejects; logic-kept/kept-fact-not-reassigned; mem-alloc/free-with-empty-block; mem-frac/write-with-half; ops-int/shift-by-usize, shift-on-bool; ops-split/divide-without-fact; static-mut/static-mut-no-permission; trust-abi/extern-fn-call-untrusted; type-numeric/cast-domain and the remainder and signed rejects; types-float/float-arithmetic-fact; types-primitive/unfixed-number-out-of-i32; values-element/fact-about-old-version |
+| Keep | conservative-extern (all eleven rejects); fn-pointer/fn-pointer-contract; gen-* rejects; logic-kept/kept-fact-not-reassigned; mem-alloc/free-with-empty-block; mem-frac/write-with-half; ops-int/shift-by-usize, shift-on-bool; ops-split/divide-without-fact; static-mut/static-mut-no-permission; trust-abi/extern-fn-call-untrusted; type-numeric/cast-domain and the remainder and signed rejects; types-float/float-arithmetic-fact; types-primitive/unfixed-number-out-of-i32; values-element/fact-about-old-version |
 | Bound | fn-closure/move-closure-captures-borrow; fn-pointer/fn-pointer-compare, fn-pointer-result-fact (also Abort); mod-method/method-outside-not-imported; mod-std/impl-on-primitive-outside-std; mod-use/import-keyword; ops-try/try-past-linear; values-open/nested-stale-field, stale-field |
 | Abort | fn-pointer/fn-pointer-result-fact |
 | Alloc | fn-accessor/accessor-no-yield-fact; mem-alloc/free-with-wrong-allocator; mem-cell/cell-freed-with-value-inside (spelling); mem-containers/container-not-released, deinit-nonempty; ops-for/for-lend-holds; types-param/linear-in-unmarked-param; trust-conditional/conditional-result-perm-unmatched; values-alias/alias-root-read-in-proof, alias-root-used; values-exclusive/two-mut-one-place, two-mut-vec-elements; values-open/open-at-end-of-borrow, states-differ-at-join |
@@ -336,10 +336,30 @@ model's export and are not edited by hand.
   a-loop-keeps-a-fact-about-a-local-it-changes and
   division-by-a-difference-that-may-be-zero are Keep.
 
+### Additions from the review of 2026-12-08
+
+- Also Alloc, for one-argument `Vec<T>`: fn-closure/for-filter-captures-ref,
+  ops-using/using-in-loop, values-alias/alias-read-keeps-root-readable.
+  types-param/linear-elements-consumed is also Alloc for the `VecIn`
+  spelling.
+- Keep, as schematic: ops-using/using-early-return, using-enter-called,
+  using-key-escapes, using-place-held, using-token-ended,
+  token-borrowed-by-helper, token-hidden-in-struct, token-to-helper;
+  fn-closure/closure-needs-kept, move-closure-called-twice. `Set` and
+  `String` are not declared by the specification; these examples only
+  take or return them and make no allocating call. When `std` declares
+  them, they take an allocator identity as `Vec<a, T>` does.
+- fn-contract/perm-ambiguous is retired by F6, not Keep.
+- Package cases of accepted RFCs were outside this reading. RFC 0006's
+  code-organization/report-abort, assert-evaluation, assert-library and
+  assert-borrow use `abort!()` or `assert` without `Abort`, and
+  assert-evaluation has an unbounded `n += 1u32`. How a test entry and
+  `Termination::report` obtain `Abort` is an owner question.
+
 ### What acceptance changes
 
-Source: 18 Bound, 3 Abort, 13 Alloc and 1 Globals accepted examples;
-on the rejected side 9 Bound, 1 Abort, 14 Alloc, 2 Globals and 1 Reason.
+Source: 18 Bound, 3 Abort, 17 Alloc and 1 Globals accepted examples;
+on the rejected side 9 Bound, 1 Abort, 14 Alloc, 2 Globals and 1 Reason, and 1 retired by F6. An example can be in more than one class.
 Core: two exporter changes (the shared `assert` and the arithmetic
 helpers), three overflow cases split, and the accepted `abort` cases
 given `&Abort`. Each rewrite is proposed with the acceptance PR as an
