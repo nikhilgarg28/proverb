@@ -2853,6 +2853,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
+        let mut selected = None;
         for id in self
             .cx
             .sigs
@@ -2872,6 +2873,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let head = self.mk(Kind::Tuple(list));
             if crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual_tuple) {
                 candidates += 1;
+                selected = Some(*id);
             }
         }
         let member = tr
@@ -2914,7 +2916,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unchecked_args(args);
             return self.error_ty();
         }
-        self.call_trait_member(n, name, member.unwrap(), args, &actual)
+        let member = member.unwrap();
+        if candidates == 1
+            && !explicit
+            && !inherited
+            && matches!(self.kind(receiver), Kind::Adt(..))
+            && let Some(owner) = selected
+            && self.concrete_fungible_method(owner, member).is_some()
+        {
+            return self.call_selected_on(n, member, Some(owner), name, args, None, Some(receiver));
+        }
+        self.call_trait_member(n, name, member, args, &actual)
+    }
+
+    fn concrete_fungible_method(&self, owner: ImplId, declaration: FnId) -> Option<FnId> {
+        let sigs = self.cx.sigs;
+        let member = &sigs.fns[declaration.0 as usize];
+        if member.name != "same" {
+            return None;
+        }
+        let trait_id = member.trait_owner?;
+        if !self
+            .cx
+            .reader
+            .resolved
+            .world
+            .is_std_item(trait_id, "perm", "Fungible")
+        {
+            return None;
+        }
+        sigs.impls[owner.0 as usize]
+            .methods
+            .iter()
+            .copied()
+            .find(|id| {
+                let provided = &sigs.fns[id.0 as usize];
+                provided.name == member.name && provided.resource_step
+            })
     }
 
     fn trait_arguments(
@@ -3125,6 +3163,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let self_ty = self.tys.subst(implementation.self_ty, &substitutions);
         if let Some(actual) = receiver.map(|r| r.0).or(owner_type) {
             self.unify(self_ty, actual);
+        }
+        if let Some(concrete) = self.concrete_fungible_method(owner, fid) {
+            return self.call_signature(n, concrete, at, args, receiver, Some(&substitutions));
         }
         let application = std::iter::once(self_ty)
             .chain(

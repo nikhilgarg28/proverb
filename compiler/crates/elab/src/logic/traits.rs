@@ -948,6 +948,17 @@ impl Traits {
                     }
                 }
             }
+            if fungible
+                && imp.methods.iter().any(|id| {
+                    resource::concrete_fungible_law(
+                        resolved,
+                        checked,
+                        &checked.sigs.fns[id.0 as usize],
+                    )
+                })
+            {
+                continue;
+            }
             let Some(interface) = result.interfaces.get(tr) else {
                 continue;
             };

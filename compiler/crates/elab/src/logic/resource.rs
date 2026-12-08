@@ -286,7 +286,7 @@ pub(super) fn lower_for_certificate<'source>(
         .filter(|id| {
             Primitive::of(cx.resolved, cx.checked, &cx.checked.sigs.fns[*id as usize]).is_none()
         })
-        .map(|id| runtime::declared_member(cx.checked, FnId(id)).map_or(id, |declared| declared.0))
+        .map(|id| call_signature(cx.resolved, cx.checked, FnId(id)).0)
         .collect();
     let id = cx.function_id().0;
     if cx.names.token_steps.contains(&id) {
@@ -1346,6 +1346,80 @@ fn call_indices(
         .collect()
 }
 
+fn implementing_type<'a>(
+    resolved: &'a Resolved,
+    checked: &Checked,
+    f: &FnSig,
+) -> (FileId, Node<'a>) {
+    let owner = &checked.sigs.impls[f.owner.expect("a concrete law").0 as usize];
+    let ty = resolved
+        .world
+        .file(owner.file)
+        .parsed
+        .tree
+        .node(owner.node)
+        .children()
+        .filter(|part| part.kind().is_type_node())
+        .nth(1)
+        .expect("a checked trait receiver");
+    (owner.file, ty)
+}
+
+fn qualified_permission_indices(
+    cx: &mut Context<'_>,
+    call: Node<'_>,
+    callee: &FnSig,
+    values: &mut [Option<Term>],
+) -> Result<()> {
+    let Some(receiver) = call
+        .child(K::QualifiedExpr)
+        .and_then(|node| node.children().find(|part| part.kind().is_type_node()))
+    else {
+        return Ok(());
+    };
+    let (owner_file, implementing_type) = implementing_type(cx.resolved, cx.checked, callee);
+    let formals = implementing_type
+        .child(K::ValueArgs)
+        .map(children)
+        .unwrap_or_default();
+    let written = receiver
+        .child(K::ValueArgs)
+        .map(children)
+        .unwrap_or_default();
+    if formals.len() != written.len() {
+        return Err(cx.mismatch(receiver));
+    }
+    let depth = values.len();
+    for (formal, argument) in formals.into_iter().zip(written) {
+        let name = formal
+            .child(K::PathSeg)
+            .and_then(|segment| segment.child(K::Ident));
+        let position = name
+            .and_then(|name| resolved_at(cx.resolved, owner_file, name.index()))
+            .and_then(|binding| match binding {
+                Def::Local(local) => callee
+                    .generics
+                    .iter()
+                    .filter(|p| p.kind == GenericKind::Logical)
+                    .position(|p| p.decl == local.decl),
+                _ => None,
+            })
+            .filter(|position| *position < depth)
+            .ok_or_else(|| {
+                unsupported(
+                    receiver,
+                    "a qualified permission index that is not a declared parameter",
+                )
+            })?;
+        let term = cx.expr(argument)?;
+        let formal = Term::Bound {
+            index: (depth - 1 - position) as u32,
+        };
+        infer_argument_index(cx, argument, depth, &formal, term, values)?;
+    }
+    Ok(())
+}
+
 fn call(
     calls: &Calls<'_>,
     cx: &mut Context<'_>,
@@ -1381,8 +1455,8 @@ fn call(
         .get(&call.index())
         .ok_or_else(|| unsupported(call, "a call to this function from a token helper"))?;
     let selected = &cx.checked.sigs.fns[target.function.0 as usize];
-    let declaration_id =
-        runtime::declared_member(cx.checked, target.function).unwrap_or(target.function);
+    let concrete_law = concrete_fungible_law(cx.resolved, cx.checked, selected);
+    let declaration_id = call_signature(cx.resolved, cx.checked, target.function);
     let callee = &cx.checked.sigs.fns[declaration_id.0 as usize];
     if let Some(primitive) = Primitive::of(cx.resolved, cx.checked, callee) {
         if !positional.is_empty() || named.is_some() {
@@ -1482,7 +1556,11 @@ fn call(
                     .ok_or_else(|| unsupported(call, "this resource call's type argument"))
             })
             .collect::<Result<Vec<_>>>()?;
-        let member = types.member_target(selected, &arguments, indices.clone(), call.span())?;
+        let member = if concrete_law {
+            None
+        } else {
+            types.member_target(selected, &arguments, indices.clone(), call.span())?
+        };
         let ordinary = if let Some(CallTarget::Member(application, _, types, _)) = &member {
             std::iter::once(application.receiver.clone())
                 .chain(application.types.iter().cloned())
@@ -1502,12 +1580,24 @@ fn call(
         .filter(|arguments| arguments.len() == callee.params.len())
         .ok_or_else(|| cx.mismatch(call))?;
     let mut transfer = record::Transfer::default();
+    let mut qualified_indices = Vec::new();
+    if concrete_law {
+        qualified_indices.resize(
+            callee
+                .generics
+                .iter()
+                .filter(|p| p.kind == GenericKind::Logical)
+                .count(),
+            None,
+        );
+        qualified_permission_indices(cx, call, callee, &mut qualified_indices)?;
+    }
     if callee
         .generics
         .iter()
         .any(|p| p.kind == GenericKind::Logical)
     {
-        let owner_generics = member_owner(cx.checked, callee).map_or_else(
+        let owner_generics = member_owner(cx.resolved, cx.checked, callee).map_or_else(
             || {
                 callee
                     .owner
@@ -1559,6 +1649,11 @@ fn call(
                 .collect::<Result<Vec<_>>>()?;
             for (value, index) in values.iter_mut().zip(std::mem::take(&mut logical)) {
                 *value = Some(index);
+            }
+            for (value, qualified) in values.iter_mut().zip(qualified_indices) {
+                if let Some(qualified) = qualified {
+                    *value = Some(qualified);
+                }
             }
             if !signature.index_inputs.is_empty() || values.iter().any(Option::is_none) {
                 let mut fixed_by_tokens: Vec<_> = arguments
@@ -2141,7 +2236,33 @@ fn bind_runtime_witnesses(
     Ok(())
 }
 
-pub(crate) fn member_owner(checked: &Checked, f: &FnSig) -> Option<(usize, bool, u32)> {
+/// The receiver-kind rule permits a concrete permission implementation to
+/// use a ledger contract even though pure implementations use proof terms.
+pub(crate) fn concrete_fungible_law(resolved: &Resolved, checked: &Checked, f: &FnSig) -> bool {
+    f.resource_step
+        && f.name == "same"
+        && f.owner.is_some_and(|owner| {
+            matches!(checked.sigs.impls[owner.0 as usize].interface,
+                Some((Def::Item(id), _)) if resolved.world.is_std_item(id, "perm", "Fungible"))
+        })
+}
+
+fn call_signature(resolved: &Resolved, checked: &Checked, id: FnId) -> FnId {
+    if concrete_fungible_law(resolved, checked, &checked.sigs.fns[id.0 as usize]) {
+        id
+    } else {
+        runtime::declared_member(checked, id).unwrap_or(id)
+    }
+}
+
+pub(crate) fn member_owner(
+    resolved: &Resolved,
+    checked: &Checked,
+    f: &FnSig,
+) -> Option<(usize, bool, u32)> {
+    if concrete_fungible_law(resolved, checked, f) {
+        return None;
+    }
     if let Some(owner) = f.trait_owner {
         return Some((
             1 + checked.sigs.traits[&owner].generics.len(),
@@ -2175,6 +2296,72 @@ pub(crate) fn erased_declaration(name: String) -> FnDecl {
         lresults: vec![],
         ret_mode: Mode::Val,
     }
+}
+
+fn check_fungible_contract(
+    cx: &mut Context<'_>,
+    f: &FnSig,
+    decl: Node<'_>,
+    results: &[Term],
+) -> Result<()> {
+    runtime::check_source_structure(cx.resolved, cx.checked, cx.function_id())?;
+    let mismatch = || {
+        Box::new(
+            Diagnostic::new(
+                proverb_types::codes::MISMATCH,
+                "the result does not match the Fungible law",
+                decl.child(K::Ret).unwrap_or(decl).span(),
+                "this must prove equality of both argument snapshots",
+            )
+            .help("use the declared result after renaming the two arguments"),
+        )
+    };
+    let [left, right] = f.params.as_slice() else {
+        return Err(mismatch());
+    };
+    let (_, receiver) = implementing_type(cx.resolved, cx.checked, f);
+    let expected_indices = receiver
+        .child(K::ValueArgs)
+        .into_iter()
+        .flat_map(children)
+        .map(|arg| cx.expr(arg))
+        .collect::<Result<Vec<_>>>()?;
+    let snapshot = |cx: &mut Context<'_>, parameter: u32| {
+        let view = cx.shared_record_values.get(&parameter).ok_or_else(|| {
+            unsupported(
+                decl,
+                "a Fungible resource law without a checked permission snapshot",
+            )
+        })?;
+        let (schema, item, depth) = (view.schema.clone(), view.item, view.depth);
+        let indices = schema
+            .stable_indices(cx.parameters.len())
+            .collect::<Vec<_>>();
+        if indices.len() != expected_indices.len()
+            || indices
+                .iter()
+                .zip(&expected_indices)
+                .any(|(actual, expected)| !exact_index(cx, decl, actual, expected))
+        {
+            return Err(Box::new(Diagnostic::new(
+                proverb_types::codes::MISMATCH,
+                "the parameter indices do not match Self",
+                decl.child(K::Params).unwrap_or(decl).span(),
+                "both borrows must use the implementing type's indices",
+            )));
+        }
+        schema.snapshot(cx, decl, item, depth)
+    };
+    let a = snapshot(cx, left.decl)?;
+    let b = snapshot(cx, right.decl)?;
+    let ty = cx.infer(a.clone(), decl)?;
+    let Term::Sort { level } = cx.infer(ty.clone(), decl)? else {
+        return Err(mismatch());
+    };
+    if results != [apps(cu("Eq", vec![level]), [ty, a, b])] {
+        return Err(mismatch());
+    }
+    Ok(())
 }
 
 fn header(
@@ -2223,7 +2410,8 @@ fn header(
     };
     let bounds = bind_signature_witnesses(cx, f, decl)?;
     let entry = cx.parameters.len();
-    let index_inputs: Vec<String> = if let Some((outer, ..)) = member_owner(cx.checked, f) {
+    let owner = member_owner(cx.resolved, cx.checked, f);
+    let index_inputs: Vec<String> = if let Some((outer, ..)) = owner {
         f.generics[..outer]
             .iter()
             .filter(|p| ledger_generic(p))
@@ -2561,6 +2749,9 @@ fn header(
         ty
     }));
     cx.parameters.truncate(result_base);
+    if concrete_fungible_law(cx.resolved, cx.checked, f) {
+        check_fungible_contract(cx, f, decl, &results)?;
+    }
     let declaration = GenericFnDecl {
         parameters: crate::generic_parameters(&f.generics),
         bounds,
@@ -3217,7 +3408,7 @@ pub(super) fn elaborate(
     let mut members = BTreeMap::new();
     for (&id, header) in &headers {
         let f = &checked.sigs.fns[id as usize];
-        if member_owner(checked, f).is_some() {
+        if member_owner(resolved, checked, f).is_some() {
             let id = FnId(id);
             let Some(target) = runtime::Target::find(checked, names, program, id) else {
                 diags.push((

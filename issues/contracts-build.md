@@ -1131,3 +1131,41 @@ instructions. The ordinary and indexed resource elaboration controls
 use -0.191% and +0.016%. The new source uses 1,020.113M elaboration
 instructions with a 216.222 ms median. The base reports three
 diagnostics on this source.
+
+### 2026-12-08, concrete permission-backed Fungible laws
+
+A concrete logical token record can implement `Fungible::same` as a
+checked erased resource step. Both borrows must have the indexed
+implementing type, and the declared result must equate their two
+snapshots. The body proves that result from the actual logical fields and
+its checked shared token ports. Static calls through a qualified trait
+alias and through the type's short path use the same checked helper.
+A shared call may name one record twice. A different qualifier index or
+a reflexivity-only result signature is rejected.
+
+The Lean model checks two live borrowed ports, rejects selecting a token
+of another location, and rejects replacing the equality proof with
+reflexivity. Its 1,367 fixed cases and generated checks, including 64
+permission-law cases, pass. Disabling the Lean location comparison
+admits the wrong-location fixture. The Rust checker agrees on the
+exported cases and generated differential checks.
+
+The frontend comparison agrees on 15 types at both pointer widths and
+skips generic call requirements and logical type-index identity in the
+two affected functions. The exact emitted Core checks independently in
+Lean at both widths. Concrete laws currently lower to a typed helper
+using the existing token ledger. Checked abstract resource-law calls
+under `T: Fungible` and general Fungible contract entries still need a
+whole-permission port representation.
+
+The focused source and type suites pass, including a separate source
+check that passes the returned proof into a later `needs` entry and
+a rejection for replacing the parameter indices in `Self`. C,
+Cranelift and LLVM dev and release all return 42 with object instructions
+matching a constant-return control.
+
+Against `ca92fef7`, matched instruction counts change by -0.010% for
+5,000 Core trait calls, -0.001% for ordinary elaboration, -0.006% for
+indexed resource elaboration and +0.222% for indexed trait typing. The
+new source takes 1,723.427M elaboration instructions and a 299.310 ms
+median. The base reports 3 diagnostics on the same program.
