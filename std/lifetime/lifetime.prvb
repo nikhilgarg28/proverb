@@ -1,13 +1,13 @@
 // Lifetimes (chapter 10 of the specification).
 //
 use std::class::{Copy, Logical};
-use std::logical::{False, Nat};
+use std::logical::False;
 use std::mem::Ptr;
 use std::perm::{Loc, Resource, Token};
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[derive(Logical, Copy)]
-pub struct Lifetime { key: Nat }
+pub struct Lifetime { location: Loc<State> }
 
 #[derive(Copy)]
 pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }

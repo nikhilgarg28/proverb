@@ -97,6 +97,7 @@ pub(crate) struct Names {
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
+    abstract_logical_types: std::collections::HashSet<ItemId>,
     std_logical_props: std::collections::HashSet<ItemId>,
     std_implementations: std::collections::HashSet<proverb_types::ImplId>,
     lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
@@ -347,6 +348,7 @@ fn run(
         items: HashMap::default(),
         fns: HashMap::default(),
         logical_types: HashMap::default(),
+        abstract_logical_types: Default::default(),
         std_logical_props: source_std.logical_props.clone(),
         std_implementations: source_std.implementations.clone(),
         lifetime_needs: HashMap::default(),
@@ -398,7 +400,7 @@ fn run(
                 .generics
                 .iter()
                 .all(|g| g.kind == proverb_types::items::GenericKind::Type)
-            && !unlowered_std(adt.file)
+            && (!unlowered_std(adt.file) || source_std.types.contains(id))
             && adt
                 .fields
                 .iter()
@@ -457,7 +459,12 @@ fn run(
                 }
                 logic::OpaqueType::Location(location) => {
                     names.logical_types.insert(**id, location.name.clone());
-                    location_representations.push(location);
+                    if unlowered_std(adt.file) && !source_std.opaque_representations.contains(id) {
+                        names.abstract_logical_types.insert(**id);
+                        logical_definitions.push(location.abstract_type());
+                    } else {
+                        location_representations.push(location);
+                    }
                 }
             }
             continue;
