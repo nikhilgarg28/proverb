@@ -450,7 +450,7 @@ fn run(
         }
         if let Some(definition) = logic::opaque_type(resolved, &checked.sigs, adt) {
             names.logical_types.insert(**id, definition.name.clone());
-            logical_definitions.push(definition);
+            logical_definitions.extend(logic::opaque_definitions(definition));
             continue;
         }
         names
