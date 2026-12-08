@@ -3,13 +3,13 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** nothing yet; each reading is the least committal one, and the executable checker of `core-conformance` step 2 will follow whatever is decided
-- **Rules:** `core.check.closure`, `core.syntax.places`, `core.check.case`, `core.check.join`, `core.check.step`, `core.check.call`, `core.syntax.statements`, `core.check.accessor.pass`, `core.check.accessor-def`, `core.check.return`, `core.check.end`, `core.check.pack`, `core.check.put`, `core.syntax.steps`, `logic.fn.step.calls`, `core.check.trait`
+- **Rules:** `core.check.closure`, `core.syntax.places`, `core.check.case`, `core.check.join`, `core.check.step`, `core.check.call`, `core.syntax.statements`, `core.check.accessor.pass`, `core.check.accessor-def`, `core.check.return`, `core.check.end`, `core.check.pack`, `core.check.put`, `core.syntax.steps`, `logic.fn.step.calls`, `core.check.trait`, `core.check.hold.exit`
 
 ## Question
 
 Writing "Checking statements" of chapter 13 as Lean relations
 (`lean/Proverb/CoreSpec`, [core-conformance](core-conformance.md) step 1)
-met ten places where the text allows more than one rule, and four more
+met ten places where the text allows more than one rule, and five more
 when the checker was run over the proof kernel. The relation takes
 one reading of each, listed in `lean/LOG.md`. Each needs the owner's answer
 before the reading is relied on.
@@ -121,6 +121,20 @@ before the reading is relied on.
     function meets the bounds of the declarations it names, checked where
     it is written (recommended); or keep the late rejection.
 
+15. **A hold released on every path to a join.** `core.check.hold.exit`
+    says the holds in force "must agree across the jumps to one join
+    point", and `core.check.join` checks the join's body with every
+    unlisted place "as at the `join` statement". The relation asks the
+    holds at each jump to be those at the `join` statement, so a hold made
+    before a `case` cannot be released in both arms that go on to one
+    join. The model accepts that program (its litmus case "both
+    continuing arms may end the same inherited deed field loan"); the
+    surface language cannot write it, because an alias lasts to the end
+    of its block (`values.alias.extent`). Options: keep (recommended, and
+    drop that litmus case when the model's old forms go); or let the
+    jumps agree on fewer holds than the `join` statement has, and check
+    the join's body with those.
+
 Two smaller points need wording, not a choice: `core.check.case` writes
 `G[p@Vi -> ti.payload]` though `G` maps locals, and `core.check.put` and
 `core.check.pack` use type equality "given proofs" without naming the
@@ -142,4 +156,5 @@ to chapter 13 form (`lean/Proverb/CoreSpec/DeedLitmus.lean`).
 ### 2026-12-08, core-conformance stage A, type parameters
 
 Readings 13 and 14 added with type parameters, traits and implementations
-in the kernel instance (`lean/Proverb/CoreSpec/Kernel.lean`).
+in the kernel instance (`lean/Proverb/CoreSpec/Kernel.lean`). Reading 15
+added while converting the model's shared record loans.
