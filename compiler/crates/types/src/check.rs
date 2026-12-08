@@ -8,8 +8,8 @@
 
 use crate::codes;
 use crate::items::{
-    AdtKind, AdtSig, FnId, FnSig, GenericKind, ImplId, Lower, Mode, Reader, Sigs, TraitApplication,
-    is_type_node, last_args, last_segment, segments, std_name,
+    AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
+    TraitApplication, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
 use proverb_resolve::names::Standing;
@@ -2776,11 +2776,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unchecked_args(args);
             return self.error_ty();
         }
-        let Some(arguments) = self.trait_arguments(
-            qualifier,
-            qualifier.child(K::GenericArgs),
-            tr.generics.len(),
-        ) else {
+        let Some(arguments) =
+            self.trait_arguments(qualifier, qualifier.child(K::GenericArgs), &tr.generics)
+        else {
             self.unchecked_args(args);
             return self.error_ty();
         };
@@ -2827,7 +2825,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let receiver = self.lower(*receiver);
         let Some(arguments) =
-            self.trait_arguments(*trait_path, last_args(*trait_path), tr.generics.len())
+            self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)
         else {
             self.unchecked_args(args);
             return self.error_ty();
@@ -2838,7 +2836,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let actual = std::iter::once(receiver)
             .chain(arguments.iter().copied())
             .collect::<Vec<_>>();
-        let list = self.tys.mk_list(&actual);
+        let list = if tr.generics.iter().all(|p| p.kind == GenericKind::Type) {
+            self.tys.mk_list(&actual)
+        } else {
+            let ordinary = std::iter::once(receiver)
+                .chain(
+                    tr.generics
+                        .iter()
+                        .zip(&arguments)
+                        .filter_map(|(param, arg)| {
+                            (param.kind == GenericKind::Type).then_some(*arg)
+                        }),
+                )
+                .collect::<Vec<_>>();
+            self.tys.mk_list(&ordinary)
+        };
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
         for id in self
@@ -2909,14 +2921,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         &mut self,
         qualifier: Node<'r>,
         written: Option<Node<'r>>,
-        expected: usize,
+        parameters: &[Generic],
     ) -> Option<Vec<Ty>> {
         let arguments = written
             .into_iter()
             .flat_map(|a| a.children())
             .filter(|a| !a.is_token())
-            .map(|a| {
-                if is_type_node(a.kind()) {
+            .enumerate()
+            .map(|(i, a)| {
+                let parameter = parameters.get(i);
+                if parameter.is_some_and(|p| p.kind == GenericKind::Logical) {
+                    self.type_lowerer().trait_argument(a, parameter)
+                } else if is_type_node(a.kind()) {
                     self.lower(a)
                 } else {
                     self.report(Diagnostic::new(
@@ -2929,6 +2945,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             })
             .collect::<Vec<_>>();
+        let expected = parameters.len();
         if arguments.len() == expected {
             return Some(arguments);
         }

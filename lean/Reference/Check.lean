@@ -359,14 +359,15 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
     (written : Option Nat) : B (Option (Array Ty)) := do
   let f ← file
   let given := (written.map f.nodes).getD #[]
-  let expected := (w.locate key).map
-    (fun (fi,decl) => (genericsIn w.files[fi]!.src decl).size) |>.getD 0
-  if given.size != expected then
+  let parameters := traitGenerics w key
+  if given.size != parameters.size then
     report "P0201" qualifier
     return none
   let mut arguments := #[]
-  for argument in given do
-    if !isType (f.kind argument) then
+  for (argument,parameter) in given.zip parameters do
+    if parameter.kind == .logical then
+      arguments := arguments.push (readTraitArgument w sc (some parameter) argument)
+    else if !isType (f.kind argument) then
       report "P0209" argument
       arguments := arguments.push .error
     else
@@ -1120,10 +1121,14 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       return .error
     let app : TraitApplication := {key,receiver,arguments}
     let explicit := (← read).sig.bounds.contains app
+    let parameters := traitGenerics w key
+    let ordinary (args : Array Ty) :=
+      (parameters.zip args).toList.filterMap fun (param, arg) =>
+        if param.kind == .logical then none else some arg
     let candidates := w.instances.filter fun inst =>
       inst.application.key == key && receiverMayMatch w
-        (.tuple (inst.application.receiver :: inst.application.arguments.toList))
-        (.tuple (receiver :: arguments.toList))
+        (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
+        (.tuple (receiver :: ordinary arguments))
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
     let inherited := !explicit && candidates.size != 1 && !(← read).sig.bounds.isEmpty &&
       Queries.inheritedBound w sc (← read).sig.bounds app

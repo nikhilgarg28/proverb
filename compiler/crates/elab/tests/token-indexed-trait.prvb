@@ -17,6 +17,13 @@ impl<location: Loc<Piece>> InspectAt<location> for bool {
     }
 }
 
+impl<location: Loc<Piece>> InspectAt<location> for u32 {
+    logic fn observe(token: &Token<Piece>(location, Piece::empty()))
+        -> @(Piece::valid(Piece::empty())) {
+        Token<Piece>::validate(&token)
+    }
+}
+
 fn main() -> u32 {
     let (key, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
     let (other, peer) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());

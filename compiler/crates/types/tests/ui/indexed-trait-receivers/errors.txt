@@ -1,0 +1,23 @@
+error[P0203]: the qualified method `relay` has no unique declared trait evidence
+  --> app/main.prvb:24:29
+   |
+24 |     <char as ByIndex<key>>::relay(value)
+   |                             ^^^^^ method is unavailable
+help: declare the required trait bound or provide its unique implementation
+
+error[P0203]: the qualified method `relay` has no unique declared trait evidence
+  --> app/main.prvb:28:28
+   |
+28 |     <T as ByIndex<other>>::relay(value)
+   |                            ^^^^^ method is unavailable
+help: declare the required trait bound or provide its unique implementation
+
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:32:35
+   |
+ 6 |     fn relay(self) -> u32 {
+   |              ---- the parameter `self` is `bool`
+...
+32 |     <bool as ByIndex<key>>::relay(value)
+   |                                   ^^^^^ this is `u32`
+

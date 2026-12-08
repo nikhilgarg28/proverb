@@ -769,6 +769,24 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
           (fun d => logicalBound w d (w.kinds.size + 1))).getD false
     { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type }
 
+def traitGenerics (w : World) (key : String) : Array Generic :=
+  ((w.locate key).map fun (file, decl) => genericsOf w file decl).getD #[]
+
+def readTraitArgument (w : World) (sc : TyScope) (parameter : Option Generic) (node : Nat) : Ty :=
+  if parameter.any (·.kind == .logical) then Id.run do
+    let tf := w.files[sc.file]!
+    let some token := (segments tf.src node).1.back? | return .unknown
+    let some (.loc binder "generic") := tf.names[token]? | return .unknown
+    let some index := sc.generics.findIdx? (fun g => g.decl == binder && g.kind == .logical)
+      | return .unknown
+    return .param index
+  else readTy w sc node
+
+private def readTraitArguments (w : World) (sc : TyScope) (key : String) (nodes : Array Nat) :
+    Array Ty :=
+  let parameters := traitGenerics w key
+  nodes.mapIdx fun i n => readTraitArgument w sc parameters[i]? n
+
 /-- A parameter's mode and type. -/
 def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
   let f := w.files[sc.file]!.src
@@ -858,7 +876,7 @@ def boundsOf (w : World) (sc : TyScope) : Array TraitApplication := Id.run do
       let some name := names.back? | continue
       let some (.item key) := tf.names[name]? | continue
       if w.kinds[key]? != some "TraitItem" then continue
-      let arguments := ((args.map f.nodes).getD #[]).map (readTy w sc)
+      let arguments := readTraitArguments w sc key ((args.map f.nodes).getD #[])
       out := out.push { key, receiver := .param i, arguments }
   return out
 
@@ -952,7 +970,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       let sc : TyScope := {file := fi,generics := gens,selfTy := none}
       let application : TraitApplication := {
         key,receiver := readTy w sc selfNode
-        arguments := (((segments f traitPath).2.map f.nodes).getD #[]).map (readTy w sc)}
+        arguments := readTraitArguments w sc key (((segments f traitPath).2.map f.nodes).getD #[])}
       let candidate : TraitInstance := {generics := gens,application,file := fi,node := n}
       w := {w with instances := w.instances.push candidate}
       if let .adt owner _ := application.receiver then

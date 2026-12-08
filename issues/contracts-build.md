@@ -1043,3 +1043,28 @@ Against `0789243c`, the ordinary and explicitly indexed elaboration
 controls use -0.162% and -0.030% instructions. The new source uses
 1,082.299M elaboration instructions and a 361.057 ms median. The
 base reports two diagnostics on that source.
+
+### 2026-12-08, ordinary heads of qualified indexed trait calls
+
+Qualified calls select a structural candidate using the receiver
+and ordinary type arguments. Written logical arguments retain
+their binder identity when the checker compares a declared
+bound. The default and the concrete qualifier can both call a
+member when `bool` and `u32` implement the same indexed trait.
+The type stage rejects a receiver with no candidate and a
+qualifier for a different bound index. It checks the value
+argument against the selected receiver's type.
+
+The Lean frontend comparison agrees on 26 types and three
+diagnostics at each target width. It still skips two positive
+bodies whose indexed generic obligations the frontend reference
+cannot represent. The complete resource example checks through
+Rust and the independent Lean Core checker at both widths. It
+returns 42 in C, Cranelift and LLVM dev and release.
+
+Against `be165e96`, the ordinary and the single-receiver typing
+controls use -0.009% and +0.267% instructions. The 400-call
+indexed stress case uses 41.546M instructions and a 4.081 ms
+median. It passes with zero diagnostics, and the base reports 401
+ambiguities. The compile-time comparison is between equivalent
+successful runs for the matched controls.
