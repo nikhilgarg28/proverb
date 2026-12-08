@@ -192,6 +192,10 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
       return {copy := d.copy,discard := d.plain,plain := d.plain}
     throw s!"unknown type {n}"
   | .apply n args indices =>
+    if let some d := p.genericPermissions.find? (·.name == n) then
+      if args.length != d.parameters.length || indices.length != d.indices.length then
+        throw s!"{n}: wrong permission argument count"
+      return {discard := d.discard}
     if let some d := p.genericStructs.find? (·.definition.name == n) then
       if args.length != d.parameters.length || indices.length != d.indices.length then
         throw s!"{n}: wrong generic argument count"
@@ -223,6 +227,26 @@ def checkArguments (p : Program) (s : Scope) (parameters : List TypeParameter) (
       if parameter.copy && !c.copy then throw s!"{parameter.name}: Copy is required"
       if parameter.discard && !c.discard then throw s!"{parameter.name}: Discard is required"
   pure ((parameters.map (·.name)).zip args)
+
+/-- Erased record identities are available to evidence selection and
+projection. They have no runtime layout. Check normalized types. -/
+partial def checkRuntimeType (p : Program) : Ty → Except String Unit
+  | .apply name types _ => do
+    if p.genericPermissions.any (·.name == name) then
+      throw s!"{name}: an erased permission has no runtime layout"
+    types.forM (checkRuntimeType p)
+  | .named name | .indexed name _ =>
+    if p.genericPermissions.any (·.name == name) then
+      throw s!"{name}: an erased permission has no runtime layout"
+    else pure ()
+  | .ptr ty | .array ty _ | .slice ty => checkRuntimeType p ty
+  | .fnPtr params ret => do
+    params.forM (fun (_,ty) => checkRuntimeType p ty)
+    checkRuntimeType p ret
+  | .externFn params ret => do
+    params.forM (checkRuntimeType p)
+    checkRuntimeType p ret
+  | _ => pure ()
 
 def fields (p : Program) (t : Ty) : Except String (List (String × Ty)) := do
   match t with
@@ -295,6 +319,8 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
         pure (d.parameters,d.bounds,d.indices)
       else if let some d := p.genericEnums.find? (·.definition.name == n) then
         pure (d.parameters,d.bounds,d.indices)
+      else if let some d := p.genericPermissions.find? (·.name == n) then
+        pure (d.parameters,[],d.indices)
       else throw s!"unknown generic type {n}"
     for t in args do wellFormed p s t
     let ts ← checkArguments p s parameters args

@@ -435,7 +435,7 @@ impl Types<'_> {
                 let parts = self.list(l);
                 Some(CTy::Assoc(
                     self.names.items.get(&id)?.clone(),
-                    Box::new(self.core_ty(*parts.first()?)?),
+                    Box::new(self.evidence_ty(*parts.first()?)?),
                     parts[1..]
                         .iter()
                         .map(|t| self.core_ty(*t))
@@ -453,6 +453,24 @@ impl Types<'_> {
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn evidence_ty(&self, ty: Ty) -> Option<CTy> {
+        if let Kind::Adt(item, arguments) = self.kind(ty)
+            && self.names.erased_permission_heads.contains(&item)
+        {
+            let args = self
+                .list(arguments)
+                .into_iter()
+                .map(|ty| self.evidence_ty(ty))
+                .collect::<Option<_>>()?;
+            return Some(CTy::Apply(
+                self.names.items.get(&item)?.clone(),
+                args,
+                vec![],
+            ));
+        }
+        self.core_ty(ty)
     }
 
     fn adt_core_ty(&self, id: ItemId, arguments: proverb_types::ty::List) -> Option<CTy> {
@@ -503,7 +521,7 @@ impl Types<'_> {
         };
         Some(proverb_core::TraitApplication {
             name: self.names.items.get(&b.interface)?.clone(),
-            receiver: self.core_ty(b.receiver)?,
+            receiver: self.evidence_ty(b.receiver)?,
             types,
             indices,
         })

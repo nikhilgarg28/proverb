@@ -3372,6 +3372,32 @@ fn resource_helper_checks_the_bound_at_its_typed_input_index() {
 }
 
 #[test]
+fn an_erased_permission_head_selects_the_associated_type_by_ordinary_arguments() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-nominal-permission.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert_eq!(core.program.generics.permissions.len(), 1);
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let wrong = source
+        .replace(
+            "<Right<bool> as Output>::Value",
+            "<Right<u32> as Output>::Value",
+        )
+        .replace("    selected\n", "    42\n");
+    let resolved = resolve(PackageSource::from_example(&wrong));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

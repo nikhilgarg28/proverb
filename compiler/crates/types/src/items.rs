@@ -318,6 +318,33 @@ pub struct Sigs {
     pub diags: Vec<(FileId, Diagnostic)>,
 }
 
+impl Sigs {
+    /// An erased record whose nominal head can be used by type queries.
+    pub fn erased_permission_head(&self, resolved: &Resolved, id: ItemId) -> bool {
+        let Some(adt) = self.adts.get(&id) else {
+            return false;
+        };
+        if !(adt.kind == AdtKind::Struct
+            && adt.logical
+            && adt.not_discard
+            && !adt.copy
+            && !adt.foreign
+            && adt.bounds.is_empty()
+            && adt.generics.iter().all(|p| p.kind == GenericKind::Type)
+            && adt.fields.iter().all(|f| f.logical)
+            && adt
+                .fields
+                .iter()
+                .any(|f| matches!(self.interner.global_kind(f.ty), Kind::Std(Std::Token, _))))
+        {
+            return false;
+        }
+        let item = resolved.world.item(id);
+        let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+        decl.child(K::Params).is_none() && decl.child(K::WhereClause).is_none()
+    }
+}
+
 mod local_functions {
     use super::*;
     use serde::{Deserialize, Deserializer, Serializer};

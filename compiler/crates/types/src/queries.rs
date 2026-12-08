@@ -443,6 +443,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .adts
             .get(&id)
             .ok_or("unavailable data declaration")?;
+        if self.sigs.erased_permission_head(self.reader.resolved, id) {
+            self.generic_bounds(a.file, &a.generics)?;
+            self.program
+                .generics
+                .permissions
+                .push(core::GenericPermissionDecl {
+                    name: data_name(id),
+                    parameters: parameters(&a.generics, false)?,
+                    indices: vec![],
+                    discard: false,
+                });
+            return Ok(());
+        }
         if a.kind == AdtKind::Union || a.logical || a.fields.iter().any(|f| f.logical) {
             return Err("unrepresented data class dependencies".into());
         }

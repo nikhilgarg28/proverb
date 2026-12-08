@@ -1006,6 +1006,15 @@ structure GenericEnumDecl where
   definition : EnumDecl
   deriving Inhabited
 
+/-- Identity and classes of an erased nominal permission record. Its
+fields are checked by the resource ledger and have no runtime layout. -/
+structure GenericPermissionDecl where
+  name : String
+  parameters : List TypeParameter := []
+  indices : List String := []
+  discard : Bool := false
+  deriving Inhabited
+
 structure AssociatedDecl where
   name : String
   indices : List String := []
@@ -1066,6 +1075,7 @@ structure Program where
   genericFns : List GenericFnDecl := []
   genericStructs : List GenericStructDecl := []
   genericEnums : List GenericEnumDecl := []
+  genericPermissions : List GenericPermissionDecl := []
   traits : List TraitDecl := []
   impls : List ImplDecl := []
   /-- Published aliases; targets are already resolved, not new nominal types. -/

@@ -66,6 +66,9 @@ impl Builder<'_> {
     fn ty(&mut self, scope: &Scope, rename: &Substitution, t: &Ty) -> Result<Ty> {
         self.env.well_formed(scope, t)?;
         let t = self.env.normalize(scope, t)?;
+        if !self.env.program.generics.permissions.is_empty() {
+            self.env.check_runtime_type(&t)?;
+        }
         Ok(match &t {
             Ty::Param(_) => rename.ty(&t),
             Ty::Apply(n, _, _) => {
