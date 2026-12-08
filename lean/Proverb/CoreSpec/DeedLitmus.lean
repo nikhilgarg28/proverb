@@ -4,8 +4,8 @@ import Proverb.GenericLitmus
 /-!
 # Deed litmus programs in chapter 13 form
 
-`GenericLitmus.deedStepProgram`, `deedPairProgram` and `deedCallProgram`
-build the model's litmus programs for the deed rules in the model's own
+`GenericLitmus.deedStepProgram`, `deedPairProgram`, `deedCallProgram` and
+`runtimeDeedProgram` build the model's litmus programs for the deed rules in the model's own
 syntax, with a `deedStep` form for each rule and a `deedContract` on a
 step that has a body. These are the same programs, case for
 case and statement for statement, as steps of `CoreSpec.Syntax` over the
@@ -18,7 +18,7 @@ the same verdict.
 -/
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
-open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase)
+open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -184,6 +184,56 @@ def callProgram (base : Program) (which : DeedCallCase) : Program :=
     fns := [("main", mainSig)]
     bodies := [("main", mainBody)]
     stepDefs := (if which == .forward then [relay] else []) ++ [worker] }
+
+/-- `GenericLitmus.runtimeDeedProgram`: `main` calls the runtime function
+`forward(number: u32; owned: Deed(x, ())) -> (u32; Deed(x, ()))`. The
+model writes the call as a `runtimeCall` deed step and the callee's
+contract as a `deedContract`; here they are a call and a signature.
+
+Two of the model's nine cases are not here. `erasedReturn` plants the
+model's erased return form in a runtime function, and chapter 13 has one
+`return`. `entry` gives the program's entry a deed contract, which no rule
+of chapter 13 concerns. -/
+def runtimeProgram (base : Program) (test : RuntimeDeedCase) : Program :=
+  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let star := Kernel.c "PUnit.unit" [1]
+  let u32 : Ty := .int 32 false
+  let deedTy : KTy := deed c.C c.W (v "x") star
+  let forward : FnSig KTm KTy :=
+    { generic := [("x", .ty (asset c.C))]
+      params := [("number", .val, u32)]
+      needs := [{ name := "owned", ty := deedTy, perm := true }]
+      ret := .owned u32
+      gives := [("out", deedTy)] }
+  let forwardBody : S := .ret (.copy (.loc "number")) [own "owned"]
+  let create := c.create star (refl c.C star)
+  let setup := [create "asset" "deed"] ++
+    if test == .wrongAsset then [create "other asset" "other deed"] else []
+  let asset := if test == .wrongAsset then "other asset" else "asset"
+  let input : Arg KTm KTy :=
+    .val (.const (if test == .wrongRuntimeArgument then .bool true else .int 42 32 false))
+  let target : Target KTm KTy := { callee := .fn "forward", indices := [v asset] }
+  let call : S → S := match test with
+    | .address => .assign (.loc "answer") (.use (.fnAddr "forward" [] []))
+    | .untyped => .assign (.loc "answer") (.call { callee := .fn "forward" } [input] [] [] [])
+    | .erased => .step ["forwarded"] target [own "deed"]
+    | _ => .assign (.loc "answer") (.call target [input] [own "deed"] ["forwarded"] [])
+  let inspect := match test with
+    | .correct => [c.validate "asset" star "forwarded" "valid"]
+    | .useAfterMove => [c.validate "asset" star "deed" "invalid reuse"]
+    | _ => []
+  let outputType : Ty := if test == .address then .fnPtr [.val] [u32] u32 else u32
+  let last : S :=
+    if test == .address then finish else .ret (.copy (.loc "answer")) []
+  let mainBody := (setup ++ [.var "answer" outputType, call] ++ inspect).foldr (· ·) last
+  { base with
+    fns := [("main", mainSig), ("forward", forward)]
+    bodies := [("main", mainBody), ("forward", forwardBody)] }
+
+def runtimeCases : List (String × RuntimeDeedCase) :=
+  [("correct", .correct), ("wrongAsset", .wrongAsset), ("useAfterMove", .useAfterMove),
+   ("untyped", .untyped), ("erased", .erased), ("address", .address),
+   ("wrongRuntimeArgument", .wrongRuntimeArgument)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),
