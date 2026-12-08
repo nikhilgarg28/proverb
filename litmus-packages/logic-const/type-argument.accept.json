@@ -1,7 +1,8 @@
 {
   "question": "May a logical constant be written as a logical type argument?",
   "spec": [
-    "logic.const.arg"
+    "logic.const.arg",
+    "types.param.logical"
   ],
   "rfc": "0020",
   "entry": "app",

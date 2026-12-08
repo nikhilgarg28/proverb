@@ -1,12 +1,12 @@
 {
   "question": "Does a failed push hand back the value it was given, so that a linear value is not lost?",
   "spec": [
-    "mem.vec.failure"
+    "mem.vec.model"
   ],
   "rfc": "0020",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::Vec;\nuse std::logical::Seq;\n\n#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\nfn add<a: AllocId, A: Allocator<a>>(v: &mut Vec<a, Ticket>, alloc: &mut A, t: Ticket) -> Option<Ticket>\n    needs(&A::Needs)\n{\n    match v.push(alloc, t) {\n        Ok(_) => None,\n        Err(back) => Some(back),\n    }\n}\n",
+    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::Vec;\n\n#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\nfn add<a: AllocId, A: Allocator<a>>(v: &mut Vec<a, Ticket>, alloc: &mut A, t: Ticket) -> Option<Ticket>\n    needs(&A::Needs)\n{\n    match v.push(alloc, t) {\n        Ok(_) => None,\n        Err(back) => Some(back),\n    }\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }

@@ -1,7 +1,8 @@
 {
   "question": "Does the declaring module learn a logical constant's value by unfolding it?",
   "spec": [
-    "logic.const.opaque"
+    "logic.const.opaque",
+    "logic.unfold.application"
   ],
   "rfc": "0020",
   "entry": "app",

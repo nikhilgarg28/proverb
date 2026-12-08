@@ -6,7 +6,7 @@
   "rfc": "0020",
   "entry": "app",
   "files": {
-    "app/main.prvb": "logic const LIMIT: Int = 10;\n\nfn small(x: u32) -> (r: bool) gives(@(r <==> x < LIMIT)) { x < 10u32 }\n\nfn main() -> u32 { 0u32 }\n",
+    "app/main.prvb": "logic const LIMIT: Int = 10;\n\n// Nothing here needs the value of LIMIT: it is a term like any other.\nlogic fn below(x: Int, y: Int, xy: @(x < y), h: @(y < LIMIT)) -> @(x < LIMIT) { _ }\n\nfn main() -> u32 { 0u32 }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   },
   "unparsed": {

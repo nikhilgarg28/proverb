@@ -1,12 +1,13 @@
 {
   "question": "Is reading an element rejected where the model's length does not bound the index?",
   "spec": [
-    "mem.vec.model"
+    "mem.vec.model",
+    "mem.containers"
   ],
   "rfc": "0020",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::Vec;\nuse std::logical::Seq;\n\nfn first<a: AllocId>(v: &Vec<a, u32>) -> u32 {\n    let r = &v.get(0usize);\n    r\n}\n",
+    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::Vec;\n\nfn first<a: AllocId>(v: &Vec<a, u32>) -> u32 {\n    let e = &v.get(0usize);\n    e\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   },
   "error": {

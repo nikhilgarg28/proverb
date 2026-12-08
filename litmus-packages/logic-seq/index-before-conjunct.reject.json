@@ -1,0 +1,16 @@
+{
+  "question": "Is an index rejected when its bound is stated only to its right?",
+  "spec": [
+    "logic.seq.index"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::Seq;\n\n// The left of && receives nothing from its right.\nlogic fn at_zero(s: Seq<Int>, i: Nat) -> Prop {\n    s[i] === 0 && i < s.len()\n}\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove this index is in bounds"
+  }
+}

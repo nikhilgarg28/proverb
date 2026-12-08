@@ -9,7 +9,8 @@ only the current rules; the history lives here.
 
 - Propose `Seq` as library code of `std::logical` with a private
   representation and proved lemmas, in place of a name the specification
-  declares; an index in logical code carries a proof of its bound.
+  declares; an index in logical code carries a proof of its bound, found
+  with the facts its position in a proposition supplies.
 - Propose the item `logic const NAME: T = term;`, the named constant that
   `types.param.logical` allows as a logical type argument, so that `SYS`
   can be declared.
