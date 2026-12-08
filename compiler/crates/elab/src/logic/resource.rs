@@ -387,6 +387,43 @@ pub(crate) fn ledger_generic(parameter: &proverb_types::Generic) -> bool {
     parameter.kind == GenericKind::Logical && parameter.opaque_index.is_none()
 }
 
+/// A runtime proof that reads a permission record belongs to the checked
+/// resource signature, where the record's logical fields are available.
+pub(super) fn record_proof_requirements(
+    resolved: &Resolved,
+    signature: &FnSig,
+    declaration: Node<'_>,
+) -> BTreeSet<u32> {
+    let mut proofs = BTreeSet::new();
+    if signature.record_needs.is_empty() || signature.resource_step {
+        return proofs;
+    }
+    let tree = &resolved.world.file(signature.file).parsed.tree;
+    let mut record_bindings: BTreeSet<_> = signature
+        .record_needs
+        .iter()
+        .filter_map(|need| Some(tree.node(need.node).child(K::Ident)?.index()))
+        .collect();
+    let uses = &resolved.files[signature.file.0 as usize].uses;
+    for entry in needs(declaration) {
+        let Some(proof) = entry.child(K::ProofType) else {
+            continue;
+        };
+        let start = uses.partition_point(|site| site.at < proof.index());
+        if uses[start..]
+            .iter()
+            .take_while(|site| site.at < proof.end_index())
+            .any(|site| matches!(site.def, Def::Local(local) if record_bindings.contains(&local.decl)))
+        {
+            proofs.insert(entry.index());
+            if let Some(binding) = entry.child(K::Ident) {
+                record_bindings.insert(binding.index());
+            }
+        }
+    }
+    proofs
+}
+
 pub(crate) fn trait_arguments(path: Node<'_>) -> Vec<Node<'_>> {
     path.children()
         .filter(|part| part.kind() == K::PathSeg)
@@ -2637,6 +2674,7 @@ fn header(
     let mut explicit_needs = Vec::new();
     let mut proof_needs = Vec::new();
     let mut pending_record_needs = Vec::new();
+    let record_proofs = record_proof_requirements(cx.resolved, f, decl);
     for item in needs(decl) {
         let binding = item.child(K::Ident);
         if let Some(need) = f.record_needs.iter().find(|need| need.node == item.index()) {
@@ -2660,7 +2698,7 @@ fn header(
             continue;
         }
         if let Some(proof) = item.child(K::ProofType) {
-            if runtime.is_some() {
+            if runtime.is_some() && !record_proofs.contains(&item.index()) {
                 continue;
             }
             if item.child(K::If).is_some() {

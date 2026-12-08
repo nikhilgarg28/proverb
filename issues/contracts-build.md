@@ -1464,3 +1464,28 @@ Against `f962c899`, development erasure uses 0.011% fewer instructions
 on the runtime record example and 0.153% more on the 5,000-call trait
 control. Ordinary elaboration changes by +0.140% and runtime record
 elaboration by −0.003%.
+
+### Runtime proof requirements on shared fields
+
+A runtime function can require a proof about a field of a shared
+permission and return an ordinary runtime value. The checker includes
+that proof in the resource signature, where the borrowed record's
+actual field values determine the obligation. Proof requirements on
+ordinary data still use the typed runtime certificate. A function can
+use both paths and forward an admitted record proof to a checked helper.
+
+The source test passes an explicit record proof, discharges a record
+requirement at the call, and uses the typed result guarantee. It also
+checks a signature with a separate requirement on the ordinary argument.
+An incorrect proof, an omitted proof the caller cannot establish, and
+an ordinary argument that violates its requirement all reject. Lean
+accepts the emitted mixed program at 32 and 64 bits. Changing either the
+record-dependent logical argument or the ordinary argument in that Core
+program makes Lean reject it. All six native combinations return 42.
+One proposition that depends jointly on a shared field and a runtime
+snapshot still needs the checked link between those input contexts.
+The Lean frontend still omits resource bodies and logical index metadata.
+
+Against `c3abe4cc`, the matched ordinary, certified runtime, and erased
+record-proof controls use +0.090%, +0.001% and +0.017% elaboration
+instructions. The mixed contract first becomes measurable here.

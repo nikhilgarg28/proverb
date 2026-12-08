@@ -2941,11 +2941,18 @@ pub(super) fn has_proof_item(clause: Node<'_>) -> bool {
         .any(|item| item.child(K::ProofType).is_some())
 }
 
-fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> {
+fn contract_proposition(
+    cx: &mut Context<'_>,
+    clause: Node<'_>,
+    record_proofs: &BTreeSet<u32>,
+) -> Result<Term> {
     let mut propositions = Vec::new();
     let function = cx.function_id();
     let signature = &cx.checked.sigs.fns[function.0 as usize];
     for item in children(clause) {
+        if record_proofs.contains(&item.index()) {
+            continue;
+        }
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional typed contract"));
         }
@@ -3102,6 +3109,7 @@ fn postcondition(
     }
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
+        let record_proofs = resource::record_proof_requirements(cx.resolved, f, decl);
         let mut requirements = Vec::new();
         if !token_function {
             for proof in f.params.iter().filter_map(|p| p.proof_type) {
@@ -3110,8 +3118,10 @@ fn postcondition(
             }
         }
         if let Some(needs) = decl.child(K::Needs) {
-            let proposition = contract_proposition(cx, needs)?;
-            if has_proof_item(needs) {
+            let proposition = contract_proposition(cx, needs, &record_proofs)?;
+            if needs.children().any(|entry| {
+                entry.child(K::ProofType).is_some() && !record_proofs.contains(&entry.index())
+            }) {
                 requirements.push(proposition);
             }
         }
@@ -3168,7 +3178,7 @@ fn postcondition(
             cx.parameters.push((u32::MAX, ty));
         }
         let proposition = match decl.child(K::Gives) {
-            Some(clause) => contract_proposition(cx, clause)?,
+            Some(clause) => contract_proposition(cx, clause, &record_proofs)?,
             None => c("True"),
         };
         let condition = cx.close(proposition, true);
