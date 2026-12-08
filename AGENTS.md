@@ -71,7 +71,10 @@ issue. The usual cause is that the specification was vague or wrong.
 Tooling, documentation and process changes that change no meaning are
 ordinary pull requests. Any kind may add, extend and close issues.
 `cargo xtask pr-check` rejects a branch that changes both the design
-(`spec/`, `design/`) and `compiler/` or `lean/`.
+(`spec/`, `design/`) and `compiler/` or `lean/`. The files that record
+what the compiler makes of each litmus program (`tests/litmus.txt` and
+`tests/litmus_marks.txt` under `compiler/crates/`) are exempt, so a design
+pull request re-records them for the examples it adds.
 
 ## Rules
 

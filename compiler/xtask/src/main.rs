@@ -869,6 +869,14 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// The files that record what the compiler makes of each litmus program.
+/// A design pull request that adds an example the front end accepts must
+/// re-record them, so they are not compiler code for the design/build split.
+fn is_litmus_record(path: &str) -> bool {
+    path.starts_with("compiler/crates/")
+        && (path.ends_with("/tests/litmus.txt") || path.ends_with("/tests/litmus_marks.txt"))
+}
+
 fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
     let Some(merge_base) = git(root, &["merge-base", base, "HEAD"]) else {
         eprintln!("error: cannot find where this branch left `{base}`");
@@ -902,6 +910,7 @@ fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
         .iter()
         .map(|(_, p)| p)
         .filter(|p| p.starts_with("compiler/crates/") || p.starts_with("lean/Proverb"))
+        .filter(|p| !is_litmus_record(p))
         .collect();
     if !design.is_empty() && !build.is_empty() {
         errors.push(format!(
@@ -1258,6 +1267,19 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
 mod exporter_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn litmus_records_are_not_compiler_code() {
+        assert!(is_litmus_record("compiler/crates/elab/tests/litmus.txt"));
+        assert!(is_litmus_record(
+            "compiler/crates/testkit/tests/litmus_marks.txt"
+        ));
+        assert!(!is_litmus_record("compiler/crates/elab/tests/elab.rs"));
+        assert!(!is_litmus_record(
+            "compiler/crates/elab/tests/ui/a/core.json"
+        ));
+        assert!(!is_litmus_record("litmus/tests/litmus.txt"));
+    }
 
     #[test]
     fn proof_exports_run_beside_the_pinned_lean_toolchain() {
