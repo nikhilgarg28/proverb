@@ -108,7 +108,8 @@ fn portable_wide_integer_fixtures_match_lean() {
 
 #[test]
 fn erasure_and_generation_are_deterministic_and_remove_logical_fields() {
-    for (_, f) in fixtures().into_iter().filter(|(_, f)| f.expect == "accept") {
+    let mut structs_with_permission_fields = 0;
+    for (path, f) in fixtures().into_iter().filter(|(_, f)| f.expect == "accept") {
         let checked = Checked::new(&f.program).unwrap();
         let one = erase(&checked, 1).unwrap();
         assert_eq!(one, erase(&checked, 8).unwrap());
@@ -126,17 +127,24 @@ fn erasure_and_generation_are_deterministic_and_remove_logical_fields() {
                 "logical data survived erasure: {ghost}"
             );
         }
-        // A permission field is removed and every other field kept, in order.
-        for source in &f.program.structs {
-            let Some(erased) = one.structs.iter().find(|s| s.name == source.name) else {
-                continue;
-            };
-            let runtime: Vec<&str> = source
+        // A struct keeps its runtime fields, in order, and loses each field
+        // of permission type. The expectation is read off the declaration,
+        // whatever the struct is called.
+        for declared in &f.program.structs {
+            let runtime = declared
                 .fields
                 .iter()
                 .filter(|(_, ty)| !matches!(ty, proverb_core::Ty::Perm(..)))
                 .map(|(name, _)| name.as_str())
-                .collect();
+                .collect::<Vec<_>>();
+            if runtime.len() != declared.fields.len() {
+                structs_with_permission_fields += 1;
+            }
+            let erased = one
+                .structs
+                .iter()
+                .find(|s| s.name == declared.name)
+                .unwrap_or_else(|| panic!("{}: no struct {}", path.display(), declared.name));
             assert_eq!(
                 erased
                     .fields
@@ -144,11 +152,13 @@ fn erasure_and_generation_are_deterministic_and_remove_logical_fields() {
                     .map(|f| f.name.as_str())
                     .collect::<Vec<_>>(),
                 runtime,
-                "fields of {} after erasure",
-                source.name
+                "{}: struct {}",
+                path.display(),
+                declared.name
             );
         }
     }
+    assert!(structs_with_permission_fields > 0);
 }
 
 #[test]
