@@ -1863,3 +1863,26 @@ timing comparison for the newly admitted source program.
 This lets a runtime contract take a record with a lifetime index. Passing
 that index as a logical term to a typed runtime contract, including
 `needs(@Dead(key))` on reclaim, still needs a checked binder path.
+
+### 2026-12-08, project the fields of a linear indexed record in a contract
+
+The elaborator can use a checked runtime record's exact indexed type
+to type a projection such as `model!(value).data`. The source test
+consumes a `!Discard` record with a `?Discard` payload, returns that
+payload, and proves its model is the captured field. A second helper
+establishes a checked requirement on that field and forwards it to
+another generic function. False results and an insufficient forwarded
+requirement reject. No new trust is used.
+
+Lean accepts and runs the emitted Core at both pointer widths. Editing
+the forwarding requirement in the emitted Core from 42 to 41 causes
+both checkers to reject it. All six native backend/profile combinations
+return 42 with instruction disassembly identical to the control
+without the contracts. Against `0be87f97`, ordinary elaboration uses
+0.13% fewer instructions and the aggregate-contract workload uses 0.12%
+more. The wall-time samples overlap.
+
+The reclaim-shaped source probe now reaches the `key` in
+`needs(death: @Dead(key))`. A typed contract still needs to bind the
+actual logical key and instantiate that binder from the checked call
+target. The backing model alone carries no evidence of death.
