@@ -512,11 +512,12 @@ private def genericEnum (j : Json) : Except String GenericEnumDecl := do
     definition := ← enumDecl (← j.getObjVal? "definition")}
 
 private def genericPermission (j : Json) : Except String GenericPermissionDecl := do
-  fields j ["name","parameters","indices","discard"]
+  fields j ["name","parameters","indices","discard","bounds"]
   return {
     name := ← (field j "name").getStr?
     parameters := ← items typeParameter j "parameters"
     indices := ← items Json.getStr? j "indices"
+    bounds := ← items application j "bounds"
     discard := ← (field j "discard" (.bool false)).getBool? }
 
 private def requireEmpty (j : Json) (names : List String) : Except String Unit := do

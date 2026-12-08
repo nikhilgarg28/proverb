@@ -320,7 +320,7 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
       else if let some d := p.genericEnums.find? (·.definition.name == n) then
         pure (d.parameters,d.bounds,d.indices)
       else if let some d := p.genericPermissions.find? (·.name == n) then
-        pure (d.parameters,[],d.indices)
+        pure (d.parameters,d.bounds,d.indices)
       else throw s!"unknown generic type {n}"
     for t in args do wellFormed p s t
     let ts ← checkArguments p s parameters args

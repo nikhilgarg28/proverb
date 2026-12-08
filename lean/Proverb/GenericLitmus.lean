@@ -2451,6 +2451,41 @@ private def nominalPermissionCases : List Test :=
    case .materialized "a nominal erased permission cannot be declared as a runtime local" false,
    case .runtimeArgument "an ordinary generic cannot materialize an erased permission argument" false]
 
+private def boundedPermissionProgram (carrier : Ty) (boundName : String) : Program :=
+  let parameter : TypeParameter := {name := "Carrier",discard := false}
+  let bound : TraitApplication := {name := boundName,receiver := .param parameter.name}
+  let declaration : GenericPermissionDecl := {
+    name := "BoundedRight",parameters := [parameter],indices := ["key"],bounds := [bound]}
+  let output ty key : TraitApplication := {name := "Output",receiver := .apply declaration.name [ty] [key]}
+  let application := output carrier (.nat 7)
+  let result := Ty.assoc application.name application.receiver [] [] "Value" []
+  { genericPermissions := [declaration]
+    traits := [{name := "CarrierModel"},{name := "Output",associated := [{name := "Value"}]}]
+    impls := [
+      {name := "boolean carrier",application := {name := "CarrierModel",receiver := .bool}},
+      {name := "permission output",parameters := [parameter],indices := ["key"],
+       application := output (.param parameter.name) (.var "key"),bounds := [bound],
+       associated := [{name := "Value",value := u32}]}]
+    fns := [{name := "main",ret := u32,body := some (blk [
+      .var "selected" result, .assign (.loc "selected") (.use (.nat 42)), .ret (.copy (.loc "selected")) []])}] }
+
+private def boundedPermissionCases : List Test :=
+  let case carrier bound name accept : Test := {
+    name,rule := "core.check.generic",accept,prog := boundedPermissionProgram carrier bound,
+    run := if accept then some (.returned "42") else none}
+  let good := boundedPermissionProgram .bool "CarrierModel"
+  let uncheckedArgument : Ty := .apply "BoundedRight" [u32] [.nat 7]
+  let marker : TraitDecl := {name := "Marker",parameters := [{name := "Arg",discard := false}]}
+  let unused : GenericFnDecl := {
+    parameters := [{name := "T"}]
+    bounds := [{name := marker.name,receiver := .param "T",types := [uncheckedArgument]}]
+    definition := {name := "unusable requirement",ret := u32,body := some (.ret (.nat 42) [])}}
+  [case .bool "CarrierModel" "erased permission evidence checks the declared carrier bound" true,
+   case u32 "CarrierModel" "an erased permission needs its declared carrier evidence" false,
+   case .bool "MissingModel" "an erased permission cannot declare an unknown carrier bound" false,
+   {name := "an erased permission bound is checked in an unused declaration",rule := "core.check.generic",
+    accept := false,prog := {good with traits := marker :: good.traits,genericFns := [unused]}}]
+
 private inductive ResourceCallChain where
   | selected | default_ | cycle | defaultCycle | unusedDefaultCycle
   deriving BEq
@@ -3628,7 +3663,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

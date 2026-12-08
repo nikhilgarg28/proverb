@@ -379,9 +379,10 @@ def implDecl (d : ImplDecl) : String := jobj (
   ("associated",jarr (d.associated.map fun a => jobj [
     ("name",jstr a.name),("indices",strs a.indices),("value",ty a.value)]))])
 
-private def genericPermission (d : GenericPermissionDecl) : String := jobj [
+private def genericPermission (d : GenericPermissionDecl) : String := jobj ([
   ("name",jstr d.name), ("parameters",jarr (d.parameters.map typeParameter)),
-  ("indices",strs d.indices), ("discard",jbool d.discard)]
+  ("indices",strs d.indices), ("discard",jbool d.discard)] ++
+  (if d.bounds.isEmpty then [] else [("bounds",jarr (d.bounds.map application))]))
 
 def generics (p : Program) : String := jobj ([
   ("functions",jarr (p.genericFns.map genericFn)),("structs",jarr (p.genericStructs.map genericStruct)),

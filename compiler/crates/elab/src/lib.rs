@@ -648,7 +648,30 @@ fn run(
         fns: Vec::new(),
     };
     for (id, adt) in adts {
+        let lw = lower::Types {
+            never_type_used: &names.never_type_used,
+            sigs,
+            names: &names,
+            local: None,
+            parameters: &adt.generics,
+        };
         if names.erased_permission_heads.contains(id) {
+            let Some(bounds) = adt
+                .bounds
+                .iter()
+                .map(|b| lw.application(b))
+                .collect::<Option<Vec<_>>>()
+            else {
+                diags.push((
+                    adt.file,
+                    codes::not_yet(
+                        resolved.world.item(*id).name_span,
+                        "this erased declaration",
+                        "an erased permission's generic requirement",
+                    ),
+                ));
+                continue;
+            };
             program
                 .generics
                 .permissions
@@ -657,19 +680,13 @@ fn run(
                     parameters: generic_parameters(&adt.generics),
                     indices: vec![],
                     discard: false,
+                    bounds,
                 });
             continue;
         }
         if !names.items.contains_key(id) || (adt.logical && names.token_records.contains(id)) {
             continue;
         }
-        let lw = lower::Types {
-            never_type_used: &names.never_type_used,
-            sigs,
-            names: &names,
-            local: None,
-            parameters: &adt.generics,
-        };
         let at = resolved.world.item(*id).name_span;
         if adt
             .generics
