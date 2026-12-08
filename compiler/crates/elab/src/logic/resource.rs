@@ -388,6 +388,13 @@ pub(crate) fn ledger_generic(parameter: &proverb_types::Generic) -> bool {
     parameter.kind == GenericKind::Logical && parameter.opaque_index.is_none()
 }
 
+pub(crate) fn contract_ledger_generic(f: &FnSig, parameter: &proverb_types::Generic) -> bool {
+    parameter.kind == GenericKind::Logical
+        && (parameter.opaque_index.is_none()
+            || !f.record_needs.is_empty()
+            || !f.record_gives.is_empty())
+}
+
 /// A runtime proof that reads a permission record belongs to the checked
 /// resource signature, where the record's logical fields are available.
 pub(super) fn record_proof_requirements(
@@ -1388,6 +1395,16 @@ fn infer_argument_index(
     let Some(position) = depth.checked_sub(*index as usize + 1) else {
         return Ok(());
     };
+    assign_argument_index(cx, site, position, evidence, values)
+}
+
+fn assign_argument_index(
+    cx: &mut Context<'_>,
+    site: Node<'_>,
+    position: usize,
+    evidence: Term,
+    values: &mut [Option<Term>],
+) -> Result<()> {
     let Some(value) = values.get_mut(position) else {
         return Ok(());
     };
@@ -1404,6 +1421,29 @@ fn infer_argument_index(
         *value = Some(evidence);
     }
     Ok(())
+}
+
+fn named_resource_index(cx: &Context<'_>, name: &str) -> Option<Term> {
+    let declaration = cx.scope().and_then(|function| {
+        function
+            .generics
+            .iter()
+            .find(|parameter| parameter.kind == GenericKind::Logical && parameter.name == name)
+            .map(|parameter| parameter.decl)
+    });
+    cx.parameters
+        .iter()
+        .rev()
+        .position(|(binding, _)| {
+            Some(*binding) == declaration
+                || cx
+                    .resource_index_sources
+                    .get(binding)
+                    .is_some_and(|source| source == name)
+        })
+        .map(|index| Term::Bound {
+            index: index as u32,
+        })
 }
 
 fn index_argument(
@@ -2709,6 +2749,7 @@ fn header(
             && f.written_receiver
                 .or(f.self_ty)
                 .is_some_and(|ty| runtime_parameter(cx.resolved, cx.checked, f, ty)));
+    let has_record_contract = !f.record_needs.is_empty() || !f.record_gives.is_empty();
     if !supported_owner
         || !supported_receiver
         || mode(f.ret_mode) != Mode::Val
@@ -2726,7 +2767,9 @@ fn header(
         || decl.child(K::TrustedNote).is_some()
         || f.generics.iter().any(|p| {
             p.kind == GenericKind::Const
-                || p.kind == GenericKind::Logical && !f.resource_step && !ledger_generic(p)
+                || p.kind == GenericKind::Logical
+                    && !f.resource_step
+                    && !contract_ledger_generic(f, p)
         })
     {
         return Err(unsupported(decl, "this signature of a token helper"));
@@ -2745,10 +2788,10 @@ fn header(
             .filter(|p| ledger_generic(p))
             .map(|p| p.name.clone())
             .collect()
-    } else if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
+    } else if has_record_contract {
         f.generics
             .iter()
-            .filter(|p| ledger_generic(p))
+            .filter(|p| p.kind == GenericKind::Logical)
             .map(|p| p.name.clone())
             .collect()
     } else if f.resource_step && bounds.iter().any(|bound| !bound.indices.is_empty()) {
@@ -2934,14 +2977,12 @@ fn header(
         } else {
             annotation
         };
-        let (layout, schema) = schemas.signature(
-            cx,
-            annotation,
-            p.ty,
-            mode(p.mode),
-            shared_records || mode(p.mode) == Mode::Val,
-            &[],
-        )?;
+        let port = if shared_records || mode(p.mode) == Mode::Val {
+            record::SignaturePort::PreferPacked
+        } else {
+            record::SignaturePort::Fields
+        };
+        let (layout, schema) = schemas.signature(cx, annotation, p.ty, mode(p.mode), port)?;
         if runtime.is_none()
             && layout.mode != Mode::Val
             && let Some(item) = record_item(cx.checked, cx.names, p.ty)
@@ -2965,7 +3006,13 @@ fn header(
         Mode::Mut => 2,
     });
     for (position, binding, ty, annotation, mode) in pending_record_needs {
-        let (layout, schema) = schemas.signature(cx, annotation, ty, mode, true, &index_inputs)?;
+        let (layout, schema) = schemas.signature(
+            cx,
+            annotation,
+            ty,
+            mode,
+            record::SignaturePort::Contract(&index_inputs),
+        )?;
         let permission = layout.permission().ok_or_else(|| {
             unsupported(
                 annotation,
@@ -3116,7 +3163,13 @@ fn header(
             let logical_prefix = results.len();
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
-            let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val, true, &[])?;
+            let (layout, _) = schemas.signature(
+                cx,
+                annotation,
+                ty,
+                Mode::Val,
+                record::SignaturePort::PreferPacked,
+            )?;
             let added = cx.parameters.len() - prefix_depth;
             results.extend(
                 cx.parameters[prefix_depth..]
@@ -3204,7 +3257,13 @@ fn header(
     let mut record_output_layouts = Vec::new();
     for (ty, annotation) in pending_record_outputs {
         let start = cx.parameters.len();
-        let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val, true, &index_inputs)?;
+        let (layout, _) = schemas.signature(
+            cx,
+            annotation,
+            ty,
+            Mode::Val,
+            record::SignaturePort::Contract(&index_inputs),
+        )?;
         let permission = layout.permission().ok_or_else(|| {
             unsupported(
                 annotation,

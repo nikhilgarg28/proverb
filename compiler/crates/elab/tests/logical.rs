@@ -4582,6 +4582,58 @@ fn packed_permissions_can_project_an_opaque_index() {
 }
 
 #[test]
+fn opaque_permission_contract_checks_its_index_and_fungible_law() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-opaque-record-contract.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let runtime = source
+        .replace(
+            "logic fn relay<key: Key>()",
+            "fn relay<key: Key>(data: u32) -> u32",
+        )
+        .replace(
+            "    let checked = inspect<key>();",
+            "    let checked = inspect<key>();\n    data",
+        )
+        .replace(
+            "let _ # {returned: preserved} = relay()",
+            "let data # {returned: preserved} = relay(42)",
+        )
+        .replace("    42\n}", "    data\n}");
+    let (core, diagnostics) = elaborate(&runtime);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let no_law = source.replace(
+        "impl<key: Key> Fungible for Right(key) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}",
+        "",
+    );
+    let (_, diagnostics) = elaborate(&no_law);
+    assert!(
+        diagnostics.contains("permission needs a checked Fungible implementation"),
+        "{diagnostics}"
+    );
+
+    let omitted = source.replace("inspect() # {held: &right}", "inspect()");
+    let (_, diagnostics) = elaborate(&omitted);
+    assert!(
+        diagnostics.contains("call does not determine logical parameter `key`"),
+        "{diagnostics}"
+    );
+
+    let consumed = source.replace("= preserved;", "= right;");
+    let (_, diagnostics) = elaborate(&consumed);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
 fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};

@@ -168,10 +168,9 @@ fn law_pattern(
             let Def::Local(local) = resolved_at(cx.resolved, file, name.index())? else {
                 return None;
             };
-            let parameter = implementation
-                .generics
-                .iter()
-                .find(|parameter| parameter.decl == local.decl && ledger_generic(parameter))?;
+            let parameter = implementation.generics.iter().find(|parameter| {
+                parameter.decl == local.decl && parameter.kind == GenericKind::Logical
+            })?;
             Some(parameter.name.clone())
         })
         .collect::<Option<Vec<_>>>()?;
@@ -183,7 +182,7 @@ fn law_pattern(
     let declared = implementation
         .generics
         .iter()
-        .filter(|p| ledger_generic(p))
+        .filter(|p| p.kind == GenericKind::Logical)
         .map(|p| p.name.clone())
         .collect();
     Some((

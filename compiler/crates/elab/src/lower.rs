@@ -965,11 +965,12 @@ pub(crate) fn function(
             ));
         }
     }
+    let has_record_contract = !f.record_needs.is_empty() || !f.record_gives.is_empty();
     let runtime_token_result = if runtime_token_fn {
         if (f.owner.is_some() && !member)
             || f.generics
                 .iter()
-                .any(|p| p.kind != GenericKind::Type && !resource::ledger_generic(p))
+                .any(|p| p.kind != GenericKind::Type && !resource::contract_ledger_generic(f, p))
             || decl.child(K::Extern).is_some()
             || f.ret_mode != Mode::Val
         {
@@ -983,10 +984,10 @@ pub(crate) fn function(
     } else {
         None
     };
-    let logical_parameters = if runtime_token_fn && !f.record_needs.is_empty() {
+    let logical_parameters = if runtime_token_fn && has_record_contract {
         f.generics
             .iter()
-            .filter(|parameter| resource::ledger_generic(parameter))
+            .filter(|parameter| parameter.kind == GenericKind::Logical)
             .map(|parameter| parameter.name.clone())
             .collect()
     } else {
@@ -4664,7 +4665,8 @@ impl<'a> Lw<'a> {
         if (signature.trait_owner.is_some() && !caller_uses_token_contract)
             || signature.generics.iter().any(|p| {
                 p.kind != GenericKind::Type
-                    && !(caller_uses_token_contract && resource::ledger_generic(p))
+                    && !(caller_uses_token_contract
+                        && resource::contract_ledger_generic(signature, p))
             })
         {
             return Err(ny(
