@@ -9,8 +9,10 @@
       },
       "value": {
         "constant": {
-          "name": "Nat",
-          "levels": []
+          "name": "PUnit",
+          "levels": [
+            1
+          ]
         }
       },
       "opaqueBody": true
@@ -58,7 +60,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 227",
+              "name": "$alive 253",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -152,7 +154,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 334",
+              "name": "$alive 360",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -245,7 +247,7 @@
                       ],
                       [
                         {
-                          "Shr": "$alive 334"
+                          "Shr": "$alive 360"
                         }
                       ],
                       []
