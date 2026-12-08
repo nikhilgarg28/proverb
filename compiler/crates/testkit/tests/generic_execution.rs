@@ -54,7 +54,11 @@ fn typed_resource_members_erase_in_both_profiles() {
         "<bool as CertifyToken>::observe<Piece, key>(&token)",
         "certify<bool, Piece, key>(&token)",
     ) + include_str!("../../elab/tests/token-resource-relay.prvb");
-    let sources = [text, relay].map(|text| {
+    let indexed_owner = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-indexed-owner.prvb"),
+    );
+    let sources = [text, relay, indexed_owner].map(|text| {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());

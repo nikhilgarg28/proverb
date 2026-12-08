@@ -1,0 +1,27 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct Packet(key: Loc<Piece>) {
+    token: Token<Piece>(key, Piece::empty()),
+}
+
+impl<key: Loc<Piece>> Packet(key) {
+    logic fn inspect(record: &Packet(key), other: &Packet(key)) -> @(Piece::valid(Piece::empty())) {
+        Token<Piece>::validate(&record.token)
+    }
+
+    logic fn agree(a: &Packet(key), b: &Packet(key)) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+fn main() -> u32 {
+    let (key, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let record: Packet(key) = Packet { token };
+    let (different, fresh) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let peer: Packet(different) = Packet { token: fresh };
+    let proof = Packet::inspect(&record, &record);
+    let same = Packet::agree(&record, &record);
+    let (other, checked) = Token<Piece>::create(Piece::empty(), proof);
+    let Packet { token } = record;
+    let Packet { token } = peer;
+    42
+}

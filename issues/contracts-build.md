@@ -952,3 +952,32 @@ Against `37db664b` on the same host, ordinary type checking used
 typing and +0.015% elaboration instructions. Median elapsed times
 were 17.575 to 18.073 ms, 2.886 to 2.955 ms, and 234.424 to
 236.215 ms, respectively, across three interleaved samples per case.
+
+### 2026-12-08, logical indices on inherent resource implementations
+
+An inherent erased helper can use a logical parameter from its
+implementation in a record input, a token type or a snapshot proof.
+The caller determines it from its written record arguments. A key
+represented directly by a token field is inferred from that port.
+A separate stable index is inferred from the record's existing
+equality port. Two borrowed arguments that give different values
+for one parameter reject. The same record may be borrowed twice.
+
+The source checks a read of a token field, a snapshot equality proof
+and a wrapper whose extra index is absent from its token field.
+Rust and Lean check the emitted programs at both target widths.
+Changing an emitted call's key to a different live location makes
+both Core checkers reject. The direct example returns 42 in C,
+Cranelift and LLVM dev and release. Its object instructions match
+a constant 42 program in all six configurations.
+
+The implemented path binds an inherent implementation's key through
+its written arguments. Indexed trait evidence and abstract
+permission-backed fungibility remain open.
+
+Against `52d85970` on the same host, the matched ordinary
+elaboration and typed resource receiver controls used -0.171% and
++0.019% instructions. Median times were 50.303 to 51.757 ms and
+234.017 to 229.367 ms across three interleaved samples. The indexed
+source uses 1,045.233M elaboration instructions and a median of
+195.357 ms. The base reports two diagnostics on that source.
