@@ -1,0 +1,13 @@
+{
+  "question": "May an import that lists no root be used as a function value?",
+  "spec": [
+    "trust.import.roots.address",
+    "trust.abi.pointer"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use \"math.h\" {\n    trusted \"returns the absolute value\"\n    fn labs(x: i64) -> i64;\n}\nfn pick() -> extern fn(i64) -> i64 { labs }\n"
+  }
+}

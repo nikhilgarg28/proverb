@@ -1,0 +1,17 @@
+{
+  "question": "May user code mark its own permission type as a root?",
+  "spec": [
+    "perm.root.mark",
+    "mod.vis.fields"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lang::{Lang};\n#[attr(Lang { item: \"root.fs\" })]\npub perm Mine;\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not visible here"
+  }
+}

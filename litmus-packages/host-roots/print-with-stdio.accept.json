@@ -1,0 +1,12 @@
+{
+  "question": "May a function that borrows Stdio call an import that writes to standard output?",
+  "spec": [
+    "perm.root.host"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::host::{Stdio};\nuse \"stdio.h\" {\n    trusted \"writes one byte to standard output\"\n    fn putchar(c: i32) -> i32 needs(&Stdio);\n}\nfn greet() -> i32 needs(&Stdio) { putchar(72i32) }\n"
+  }
+}

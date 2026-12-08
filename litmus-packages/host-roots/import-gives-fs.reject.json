@@ -1,0 +1,17 @@
+{
+  "question": "May a trusted import give Fs, a root of std::host, that it does not take?",
+  "spec": [
+    "perm.root.mark",
+    "trust.import.roots.give"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use \"grant.h\" {\n    trusted \"hands out the file system\"\n    fn grant_fs() gives(Fs);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a trusted declaration cannot give Fs it does not take"
+  }
+}

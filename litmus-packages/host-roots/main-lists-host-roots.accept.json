@@ -1,0 +1,13 @@
+{
+  "question": "May the selected entry list the host roots?",
+  "spec": [
+    "perm.root",
+    "perm.root.mark"
+  ],
+  "rfc": "0019",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn main() -> u32 needs(Abort, Heap, Globals, Stdio, Fs, Net, Env, Clock, Random, Process, Host) { 0u32 }\n"
+  }
+}
