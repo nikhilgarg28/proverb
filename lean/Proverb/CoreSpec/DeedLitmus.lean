@@ -20,7 +20,7 @@ namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
 open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase
   DeedTransferCase DeedRecordCase RuntimeDeedResultCase RecordCallCase
-  RuntimeDeedInstanceCase RecordCarrierCase)
+  RuntimeDeedInstanceCase RecordCarrierCase RecordBorrowCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -677,6 +677,128 @@ def carrierProgram (base : Program) (test : RecordCarrierCase) : Program :=
 def carrierCases : List (String × RecordCarrierCase) :=
   [("correct", .correct), ("missingWitness", .missingWitness), ("wrongAsset", .wrongAsset),
    ("withProof", .withProof), ("wrongProof", .wrongProof)]
+
+/-- `GenericLitmus.sharedRecordProgram`: `inspect<R: Charter>` reads a
+record by `&` with the deed its owner keeps in a local record of deeds,
+lent by `&`. The model's `borrow` and `release` deed steps on the field are
+`hold x = & fields.permission` and `release x`, a use of the loan is the
+logical argument `& x`, and the model's `case`, `loop`, `break` and
+`continue` are the chapter's, with a join after a `case` whose arms go
+on. No loop here carries a value, so no loop has parameters.
+
+`matchedRelease` is not in `sharedCases`. Both arms of its `case` release
+a hold made before it and go on to one join. The relation takes the holds
+at a jump to be those at the `join` statement (reading 15 of
+`issues/core-relations-readings.md`), so the program is rejected here and
+accepted by the model. In it and in `asymmetricRelease` the model writes
+`output` after the `case`; here it is written before the hold, so that the
+join lists a whole place. -/
+def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
+  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let star := Kernel.c "PUnit.unit" [1]
+  let u32 : Ty := .int 32 false
+  let number : Operand KTm KTy := .const (.int 42 32 false)
+  let wrapped (charter : Ty) : Ty := .named "WrappedCarrier" [charter] []
+  let inspect : FnSig KTm KTy :=
+    { typeParams := charterParam
+      generic := [("x", .ty (asset atR.C)), ("s", .ty atR.C)]
+      params := [("record", .shr, wrapped (.param "R"))]
+      needs := [{ name := "owned", mode := .shr, ty := deed atR.C atR.W (v "x") (v "s"), perm := true }]
+      ret := .owned u32 }
+  let inspectBody : S :=
+    (if test == .badCallee then
+        .step ["stolen"] (atR.rule "cast" [v "x", v "s", v "x", v "s"])
+          [own "owned", .term (refl (asset atR.C) (v "x")), .term (refl atR.C (v "s"))]
+      else atR.validate "x" (v "s") "owned" "valid")
+      (.ret (.copy (.field (.loc "record") "value")) [])
+  let permission : Place KTm KTy := .field (.loc "fields") "permission"
+  let start : List (S → S) :=
+    [c.create star (refl c.C star) "asset" "deed",
+     .var "input" (wrapped unitCarrier), .unpack (.loc "input"),
+     .assign (.field (.loc "input") "value") (.use number), .pack (.loc "input") [],
+     fun rest => .var "fields" (.named "Fields" [] [v "asset"]) (.unpack (.loc "fields") rest),
+     .put permission "deed", .pack (.loc "fields") []]
+  let loan (name : String) : LArg KTm KTy := .place (.loc name) false
+  let read (deed : LArg KTm KTy) (record := "input") : S → S :=
+    .assign (.loc "output")
+      (.call { callee := .fn "inspect", types := [unitCarrier], indices := [v "asset", star] }
+        [.shr (.loc record)] [deed] [] [])
+  let hold (name : String) : S → S := .hold name false permission []
+  let release (name : String) : S → S := .release name []
+  let validate (name : String) : S → S :=
+    .step [name ++ " validity"] (c.rule "validate" [v "asset", star]) [loan name]
+  let output : S → S := .var "output" u32
+  let constant : S → S := .assign (.loc "output") (.use number)
+  let arms (yes no : S) : S :=
+    .case (.const (.bool true)) "which" [("true", [], yes), ("false", [], no)]
+  let on (steps : List (S → S)) (last : S := .jump "after" []) : S := steps.foldr (· ·) last
+  -- `output` is written on a path to the join, so the join lists it.
+  let choose (yes no : S) : S → S := fun rest =>
+    .join "after" [("output", "merged")] [] rest (arms yes no)
+  let loop (body : S) : S → S := .loop "again" [] [] [] [] [] body
+  let moveOwner : List (S → S) := if test == .heldMove then [.destruct (.loc "input")] else []
+  let readRecord : List (S → S) := match test with
+    | .straight | .badCallee =>
+      [.unpack (.loc "fields"), .take "loan" permission, output, read (borrow "loan"),
+       .put permission "loan", .pack (.loc "fields") []]
+    | .branch | .escapeArm =>
+      [output, choose
+        (on ([hold "loan", read (loan "loan")] ++ if test == .branch then [release "loan"] else []))
+        (on [constant])]
+    | .loop | .escapeLoop =>
+      [output, loop (arms
+        (on [hold "exit", validate "exit", release "exit"] (.break "again" []))
+        (on ([hold "next", validate "next"] ++ if test == .loop then [release "next"] else [])
+          (.continue "again" []))),
+       constant]
+    | .active =>
+      [output, hold "first", hold "second", read (loan "first"), release "first",
+       .unpack (.loc "fields"), .pack (.loc "fields") [], release "second"]
+    | .consumeLoan =>
+      [output, hold "loan", read (loan "loan"),
+       .step ["stolen"] (c.rule "cast" [v "asset", star, v "asset", star])
+         [own "loan", .term (refl (asset c.C) (v "asset")), .term (refl c.C star)],
+       release "loan"]
+    | .named | .heldMove =>
+      [output, choose
+        (on ([.hold "view" false (.loc "input") [], hold "loan", read (loan "loan") "view",
+              release "loan"] ++ moveOwner ++ [release "view"]))
+        (on ([constant] ++ moveOwner))]
+    | .earlyRelease =>
+      [output, hold "loan", choose
+        (on [validate "loan", release "loan", .destruct (.loc "input")] (.ret number []))
+        (on [validate "loan", constant]),
+       release "loan"]
+    | .abortLoan =>
+      [output, hold "loan", choose .abort (on [validate "loan", constant]), release "loan"]
+    | .matchedRelease | .asymmetricRelease =>
+      [output, constant, hold "loan", choose (on [release "loan"])
+        (on (if test == .matchedRelease then [release "loan"] else []))]
+    | .jumpRelease =>
+      [output, loop (hold "loan" (arms
+        (on [release "loan"] (.break "again" []))
+        (on [release "loan"] (.continue "again" [])))),
+       constant]
+  let finish : List (S → S) :=
+    (if test == .heldMove then [] else [.destruct (.loc "input")]) ++
+    [.unpack (.loc "fields"), .take "recovered" permission,
+     c.validate "asset" star "recovered" "still valid"]
+  { base with
+    impls := [unitImpl]
+    structs := [{ name := "WrappedCarrier", typeParams := charterParam, fields := [("value", u32)] },
+                { name := "Fields", indices := ["x"], plain := true
+                  fields := [("permission", .logical (deed c.C c.W (v "x") star))] }]
+    fns := [("main", mainSig), ("inspect", inspect)]
+    bodies := [("main", (start ++ readRecord ++ finish).foldr (· ·) (.ret (.copy (.loc "output")) [])),
+               ("inspect", inspectBody)] }
+
+def sharedCases : List (String × RecordBorrowCase) :=
+  [("straight", .straight), ("badCallee", .badCallee), ("branch", .branch), ("loop", .loop),
+   ("active", .active), ("escapeArm", .escapeArm), ("escapeLoop", .escapeLoop),
+   ("consumeLoan", .consumeLoan), ("named", .named), ("heldMove", .heldMove),
+   ("earlyRelease", .earlyRelease),
+   ("asymmetricRelease", .asymmetricRelease), ("jumpRelease", .jumpRelease),
+   ("abortLoan", .abortLoan)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),

@@ -3185,12 +3185,12 @@ private def recordCarrierCases : List Test :=
     fixture .withProof "a runtime call returns a deed record alongside a proof" "core.check.call" true,
     fixture .wrongProof "returning a deed record still checks the accompanying proof" "core.check.call" false]
 
-private inductive RecordBorrowCase where
+inductive RecordBorrowCase where
   | straight | badCallee | branch | loop | active | escapeArm | escapeLoop | consumeLoan
   | named | heldMove | earlyRelease | matchedRelease | asymmetricRelease | jumpRelease | abortLoan
   deriving BEq, Inhabited
 
-private def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeArm := true) : Except String Program := do
+def sharedRecordProgram (test : RecordBorrowCase) (number := 42) (takeArm := true) : Except String Program := do
   let base ← recordCarrierProgram .correct
   let original ← runtimeDeedInstanceProgram .correct
   let [main] := original.fns | throw "expected the runtime entry"
