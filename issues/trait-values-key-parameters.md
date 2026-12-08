@@ -40,8 +40,8 @@ trait value. Nothing is implemented yet, so no compiled program is affected.
 
 ## Log
 
-### 2026-12-08, RFC 0021 review
+### 2026-12-08, RFC 0022 review
 
-Found by the independent review of RFC 0021 while stating `core.any.witness`.
-RFC 0021 proposes counting lifetime parameters as keys (decision C4 in
+Found by the independent review of RFC 0022 while stating `core.any.witness`.
+RFC 0022 proposes counting lifetime parameters as keys (decision C4 in
 [trait-values-core-shape](trait-values-core-shape.md)).
