@@ -1,6 +1,6 @@
 # RFC 0003: Contracts, fungibility and capabilities
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/fungible-contracts.md
 - **Supersedes:** none
 
@@ -945,7 +945,7 @@ The existing package and dependency trust rules continue to apply.
 
 ### What can be concluded
 
-| Not in the function's reach | Then, up to `debug` and given true trusted contracts |
+| Not in the function's reach | Then, up to `debug`, up to exhausting its stack, and given true trusted contracts |
 |---|---|
 | `Abort` | It does not end the process |
 | `Heap` | It obtains no block from the system allocator. It may return one it owns |
@@ -1336,7 +1336,8 @@ Limits of what has been verified:
 - The claim of "What is and is not guaranteed" is argued, not proved.
 - A fresh-session adversarial review was done on 2026-12-08; its findings
   and their answers are logged in
-  [fungible-contracts](../../issues/fungible-contracts.md).
+  [fungible-contracts](../../issues/fungible-contracts.md). The owner
+  accepted the RFC on 2026-12-08.
 
 Verification of the build: the examples as litmus programs on every
 stage; each new check weakened in turn to see its rejected examples
