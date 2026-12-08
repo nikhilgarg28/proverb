@@ -377,4 +377,18 @@ def main : IO UInt32 := do
     DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length + DeedLitmus.resultCases.length +
     DeedLitmus.transferCases.length
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
-  pure (if bad == 0 && differ == 0 then 0 else 1)
+  -- The JSON form: each program read back from its text is the same
+  -- program and gets the same result, message included.
+  let all := DeedLitmus.programs base
+  let mut lost := 0
+  for (name, P) in all do
+    let same := match P.reread with
+      | .ok Q =>
+        (Lean.toJson Q.exported).compress == (Lean.toJson P.exported).compress &&
+          verdict Q.check == verdict P.check
+      | .error _ => false
+    unless same do
+      lost := lost + 1
+      IO.println s!"FAIL {name}: the program read back from JSON differs"
+  IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total then 0 else 1)
