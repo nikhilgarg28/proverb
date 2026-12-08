@@ -24,7 +24,7 @@ pub enum Step {
         entry_inputs: Vec<(String, Term)>,
     },
     Intro(Term),
-    ResourceRequirement(Term),
+    CharterRequirement(Term),
     Goal(Term),
 }
 
@@ -46,7 +46,7 @@ impl Plan {
             match step {
                 Step::Intro(domain) => result = pi(domain.clone(), result),
                 Step::Point { .. } => {}
-                Step::ResourceRequirement(goal) => result = conjunction(goal.clone(), result),
+                Step::CharterRequirement(goal) => result = conjunction(goal.clone(), result),
                 Step::Goal(_) => {
                     return Err("typed proof plan has multiple terminal obligations".into());
                 }
@@ -347,13 +347,13 @@ impl Trace {
         }
         Ok(())
     }
-    pub(super) fn resource_requirement(&mut self, site: &str, goal: Term) {
+    pub(super) fn charter_requirement(&mut self, site: &str, goal: Term) {
         if let Some(control) = &mut self.control {
             control
                 .steps
-                .push(control::Step::ResourceRequirement(site.to_owned(), goal));
+                .push(control::Step::CharterRequirement(site.to_owned(), goal));
         } else {
-            self.steps.push(Step::ResourceRequirement(goal));
+            self.steps.push(Step::CharterRequirement(goal));
         }
     }
 

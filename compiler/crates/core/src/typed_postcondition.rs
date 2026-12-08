@@ -5,8 +5,7 @@
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::syntax::{
-    FnDecl, Mode, Operand, Place, Stmt, TokenProof, TokenStep, Ty, TypeParameter,
-    TypedPostcondition,
+    DeedProof, DeedStep, FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition,
 };
 use std::collections::HashMap;
 mod calls;
@@ -354,29 +353,29 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
 #[derive(Clone)]
 struct Derivation<'a> {
     function_params: &'a [crate::Param],
-    token_returns: bool,
+    deed_returns: bool,
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
     post: Term,
     models: Models,
     evidence: Evidence,
-    resource_snapshots: Models,
+    charter_snapshots: Models,
     declarations: Declarations<'a>,
 }
 
-/// Replay the ordinary call and assignment while the resource ledger
-/// independently checks the logical operands and token transfer.
-fn runtime_token_assignment(statement: &Stmt) -> Option<Stmt> {
+/// Replay the ordinary call and assignment while the deed ledger
+/// independently checks the logical operands and deed transfer.
+fn runtime_deed_assignment(statement: &Stmt) -> Option<Stmt> {
     use crate::RVal;
-    let Stmt::TokenStep(step) = statement else {
+    let Stmt::DeedStep(step) = statement else {
         return None;
     };
     let (place, call) = match step.as_ref() {
-        TokenStep::RuntimeCall(place, name, args, ..) => (
+        DeedStep::RuntimeCall(place, name, args, ..) => (
             place,
             RVal::Call(name.clone(), args.clone(), vec![], vec![]),
         ),
-        TokenStep::RuntimeCallInstance(place, target, args, ..) => (
+        DeedStep::RuntimeCallInstance(place, target, args, ..) => (
             place,
             RVal::Instance(target.clone(), args.clone(), vec![], vec![]),
         ),
@@ -385,20 +384,20 @@ fn runtime_token_assignment(statement: &Stmt) -> Option<Stmt> {
     Some(Stmt::Assign(place.clone(), call))
 }
 
-struct TokenTransition<'a, 'site> {
+struct DeedTransition<'a, 'site> {
     next: Option<Derivation<'a>>,
     binder: Option<(control::Origin, Term)>,
     required: Option<(&'site str, Term)>,
 }
 
-impl TokenTransition<'_, '_> {
+impl DeedTransition<'_, '_> {
     fn unchanged(&self) -> bool {
         self.next.is_none() && self.required.is_none()
     }
 }
 
 impl<'a> Derivation<'a> {
-    fn resource_premise(&self, proof: &TokenProof) -> Result<Term> {
+    fn charter_premise(&self, proof: &DeedProof) -> Result<Term> {
         let (predicate, captures) = proof.parts();
         let applied =
             self.declarations
@@ -408,7 +407,7 @@ impl<'a> Derivation<'a> {
                     let model = self
                         .models
                         .get(&p.name)
-                        .ok_or("resource proof is missing a generic model")?;
+                        .ok_or("charter proof is missing a generic model")?;
                     Ok::<_, String>(app(term, model.clone()))
                 })?;
         let applied = self
@@ -417,9 +416,9 @@ impl<'a> Derivation<'a> {
             .fold(applied, |term, (_, witness)| app(term, witness.clone()));
         captures.iter().try_fold(applied, |term, name| {
             let value = self
-                .resource_snapshots
+                .charter_snapshots
                 .get(name)
-                .ok_or("resource proof snapshot is unavailable")?;
+                .ok_or("charter proof snapshot is unavailable")?;
             Ok(app(term, value.clone()))
         })
     }
@@ -446,18 +445,18 @@ impl<'a> Derivation<'a> {
         Ok((Some(premise), snapshot))
     }
 
-    fn token_transition<'site>(
+    fn deed_transition<'site>(
         &self,
         locals: &Locals,
-        action: &'site TokenStep,
-    ) -> Result<TokenTransition<'a, 'site>> {
-        if let TokenStep::CaptureSnapshot(place, ty, name) = action {
-            if self.resource_snapshots.contains_key(name) {
-                return Err("resource proof snapshot is already recorded".into());
+        action: &'site DeedStep,
+    ) -> Result<DeedTransition<'a, 'site>> {
+        if let DeedStep::CaptureSnapshot(place, ty, name) = action {
+            if self.charter_snapshots.contains_key(name) {
+                return Err("charter proof snapshot is already recorded".into());
             }
             let operand = Operand::Copy(Place::Loc(place.clone()));
             if self.operand_type(locals, &operand)? != *ty {
-                return Err("resource proof snapshot type differs from its place".into());
+                return Err("charter proof snapshot type differs from its place".into());
             }
             let (range, snapshot) = Self::observe_snapshot(ty, self.value(locals, &operand)?)?;
             let mut next = if range.is_some() {
@@ -465,55 +464,55 @@ impl<'a> Derivation<'a> {
             } else {
                 self.clone()
             };
-            next.resource_snapshots.insert(name.clone(), snapshot);
-            return Ok(TokenTransition {
+            next.charter_snapshots.insert(name.clone(), snapshot);
+            return Ok(DeedTransition {
                 next: Some(next),
-                binder: range.map(|range| (control::Origin::ResourceSnapshotRange, range)),
+                binder: range.map(|range| (control::Origin::CharterSnapshotRange, range)),
                 required: None,
             });
         }
-        if let TokenStep::ExportValue(name, _, family) = action {
-            if self.resource_snapshots.contains_key(name) {
-                return Err("resource proof snapshot is already recorded".into());
+        if let DeedStep::ExportValue(name, _, family) = action {
+            if self.charter_snapshots.contains_key(name) {
+                return Err("charter proof snapshot is already recorded".into());
             }
-            let domain = self.resource_premise(family)?;
+            let domain = self.charter_premise(family)?;
             let mut next = self.shifted()?;
-            next.resource_snapshots
+            next.charter_snapshots
                 .insert(name.clone(), Term::Bound { index: 0 });
-            return Ok(TokenTransition {
+            return Ok(DeedTransition {
                 next: Some(next),
-                binder: Some((control::Origin::ResourceValue(name.clone()), domain)),
+                binder: Some((control::Origin::CharterValue(name.clone()), domain)),
                 required: None,
             });
         }
         let required = action
             .required_proof()
-            .map(|(site, proof)| self.resource_premise(proof).map(|goal| (site, goal)))
+            .map(|(site, proof)| self.charter_premise(proof).map(|goal| (site, goal)))
             .transpose()?;
         let (next, binder) = match action.exported_proof() {
             Some((name, proof)) => {
-                let domain = self.resource_premise(proof)?;
+                let domain = self.charter_premise(proof)?;
                 (
                     Some(self.shifted()?),
-                    Some((control::Origin::ResourceProof(name.to_owned()), domain)),
+                    Some((control::Origin::CharterProof(name.to_owned()), domain)),
                 )
             }
             None => (None, None),
         };
-        Ok(TokenTransition {
+        Ok(DeedTransition {
             next,
             binder,
             required,
         })
     }
 
-    // Resource results are checked in the ledger. The ordinary certificate
+    // Charter results are checked in the ledger. The ordinary certificate
     // uses the exact data operand from either return form.
     fn return_operand<'s>(&self, statement: &'s Stmt) -> Option<&'s Operand> {
         match statement {
-            Stmt::Ret(operand, names) if names.is_empty() || self.token_returns => Some(operand),
-            Stmt::TokenStep(step) if self.token_returns => match step.as_ref() {
-                TokenStep::RuntimeReturn(operand, ..) => Some(operand),
+            Stmt::Ret(operand, names) if names.is_empty() || self.deed_returns => Some(operand),
+            Stmt::DeedStep(step) if self.deed_returns => match step.as_ref() {
+                DeedStep::RuntimeReturn(operand, ..) => Some(operand),
                 _ => None,
             },
             _ => None,
@@ -740,13 +739,13 @@ impl<'a> Derivation<'a> {
     fn shifted(&self) -> Result<Self> {
         Ok(Self {
             function_params: self.function_params,
-            token_returns: self.token_returns,
+            deed_returns: self.deed_returns,
             functions: self.functions,
             generic_functions: self.generic_functions,
             post: shift(&self.post, 0)?,
             models: shift_models(&self.models)?,
             evidence: shift_evidence(&self.evidence)?,
-            resource_snapshots: shift_models(&self.resource_snapshots)?,
+            charter_snapshots: shift_models(&self.charter_snapshots)?,
             declarations: self.declarations,
         })
     }
@@ -812,7 +811,7 @@ impl<'a> Derivation<'a> {
                 return Err("typed postcondition: the body does not return a value".into());
             };
             position += 1;
-            let runtime_call = runtime_token_assignment(statement);
+            let runtime_call = runtime_deed_assignment(statement);
             let effect = runtime_call.as_ref().unwrap_or(statement);
             edit = edit.filter(|record| record.continues(effect));
             if TRACE {
@@ -825,14 +824,14 @@ impl<'a> Derivation<'a> {
                     edit.as_ref().map(|r| r.parent.as_str()),
                 )?;
             }
-            if let Stmt::TokenStep(step) = statement {
-                let transition = self.token_transition(locals, step)?;
+            if let Stmt::DeedStep(step) = statement {
+                let transition = self.deed_transition(locals, step)?;
                 if !transition.unchanged() {
                     if TRACE && let Some((site, goal)) = &transition.required {
                         trace
                             .as_mut()
                             .expect("trace enabled")
-                            .resource_requirement(site, goal.clone());
+                            .charter_requirement(site, goal.clone());
                     }
                     let next = transition.next.as_ref().unwrap_or(self);
                     let continuation = if let Some((origin, domain)) = transition.binder {
@@ -904,8 +903,8 @@ impl<'a> Derivation<'a> {
                 return Ok(goal);
             }
             match statement {
-                // The ledger checks the resource action separately.
-                Stmt::Skip | Stmt::TokenStep(_) => {}
+                // The ledger checks the charter action separately.
+                Stmt::Skip | Stmt::DeedStep(_) => {}
                 Stmt::Block(statements) => {
                     if TRACE {
                         trace
@@ -1581,7 +1580,7 @@ fn contract_shape(function: &FnDecl) -> Result<()> {
         || !function.gives_p.is_empty()
         || !(function.ret_mode == Mode::Val || function.typed_postcondition.is_some())
     {
-        return Err("typed postcondition: resources or mixed contracts are not represented".into());
+        return Err("typed postcondition: charters or mixed contracts are not represented".into());
     }
     Ok(())
 }
@@ -1776,13 +1775,13 @@ fn obligation_scoped(
     }
     let mut derivation = Derivation {
         function_params: &function.params,
-        token_returns: function.token_contract.is_some(),
+        deed_returns: function.deed_contract.is_some(),
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
         models,
         evidence,
-        resource_snapshots: Models::new(),
+        charter_snapshots: Models::new(),
         declarations,
     };
     let entry_range = entry_range_premise(
@@ -1924,7 +1923,7 @@ pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()>
             || (f.body.is_none() && !may_omit_body)
             || f.trusted.is_some()
             || f.intrinsic.is_some()
-            || f.resource_step
+            || f.permission_step
         {
             return Err(format!(
                 "{}: typed requirements need checked internal callers",

@@ -291,8 +291,8 @@ fn generate(spec: &Spec) -> Program {
         prog.fns.push(FnDecl {
             trusted: None,
             intrinsic: None,
-            resource_step: false,
-            token_contract: None,
+            permission_step: false,
+            deed_contract: None,
             lresults: Vec::new(),
             ret_mode: proverb_core::Mode::Val,
             typed_postcondition: None,

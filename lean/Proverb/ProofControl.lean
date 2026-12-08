@@ -120,7 +120,7 @@ def SourceView.enterBinder (view : SourceView) (binder : PlanBinder) : SourceVie
   let rewrites := view.rewrites.map fun r => {r with
     model := shift 1 r.model,left := shift 1 r.left,right := shift 1 r.right,proof := shift 1 r.proof}
   let isFact := match binder.origin with
-    | .entryRequirement | .callGuarantee _ | .resourceProof .. | .resourceSnapshotRange _
+    | .entryRequirement | .callGuarantee _ | .charterProof .. | .charterSnapshotRange _
     | .comparisonFacts _ | .branchGuard _ _ | .enumGuard _ _ => true
     | _ => false
   let fact : VisibleFact := {

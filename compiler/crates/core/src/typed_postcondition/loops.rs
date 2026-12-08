@@ -67,7 +67,7 @@ fn consumed(operand: &Operand, writes: &mut BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 fn effects(code: &Stmt) -> Result<Effects> {
-    let runtime_call = runtime_token_assignment(code);
+    let runtime_call = runtime_deed_assignment(code);
     let code = runtime_call.as_ref().unwrap_or(code);
     let mut writes = BTreeSet::new();
     match code {
@@ -115,10 +115,10 @@ fn effects(code: &Stmt) -> Result<Effects> {
         Stmt::EliminateFalse | Stmt::Ret(..) => {
             return Ok(BTreeMap::from([(Exit::Return, writes)]));
         }
-        Stmt::TokenStep(step) if matches!(step.as_ref(), TokenStep::RuntimeReturn(..)) => {
+        Stmt::DeedStep(step) if matches!(step.as_ref(), DeedStep::RuntimeReturn(..)) => {
             return Ok(BTreeMap::from([(Exit::Return, writes)]));
         }
-        Stmt::TokenStep(_) => {}
+        Stmt::DeedStep(_) => {}
         Stmt::Brk(label) => return Ok(BTreeMap::from([(Exit::Break(label.clone()), writes)])),
         Stmt::Cont(label) => return Ok(BTreeMap::from([(Exit::Continue(label.clone()), writes)])),
         Stmt::Block(code) => {
@@ -494,8 +494,8 @@ fn walk<'a>(
                 continue;
             }
             Stmt::Skip => {}
-            Stmt::TokenStep(step) => {
-                if let Some(runtime_call) = runtime_token_assignment(statement) {
+            Stmt::DeedStep(step) => {
+                if let Some(runtime_call) = runtime_deed_assignment(statement) {
                     let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
                         return Err(
                             "typed loop: projected call destinations are not represented".into(),
@@ -503,7 +503,7 @@ fn walk<'a>(
                     };
                     return walk_call(d, result_ty, state, inputs, frames, rest, (&name, &call));
                 }
-                let transition = d.token_transition(&state.locals, step)?;
+                let transition = d.deed_transition(&state.locals, step)?;
                 if transition.unchanged() {
                     continue;
                 }

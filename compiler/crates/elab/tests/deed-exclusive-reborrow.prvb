@@ -1,0 +1,20 @@
+use std::perm::{Asset, Deed};
+
+logic fn validate_loan<R: ?Discard + Charter, key: Asset<R>>(
+    deed: &mut Deed<R>(key, R::empty())
+) -> @(R::valid(R::empty())) {
+    Deed<R>::validate(&deed)
+}
+
+logic fn relay<R: ?Discard + Charter, key: Asset<R>>(
+    deed: &mut Deed<R>(key, R::empty())
+) -> @(R::valid(R::empty())) {
+    validate_loan<R, key>(&mut deed)
+}
+
+fn main() -> u32 {
+    let (key, mut deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let first = relay<Piece, key>(&mut deed);
+    let second = Deed<Piece>::validate(&deed);
+    42
+}

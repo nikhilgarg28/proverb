@@ -1,0 +1,68 @@
+use std::perm::{Asset, Deed};
+
+#[derive(Logical, Copy)]
+enum Alternate { Empty }
+
+logic fn unique_alternate(a: Alternate, b: Alternate) -> @(a === b) {
+    match a { Alternate::Empty => match b { Alternate::Empty => _ } }
+}
+
+impl Charter for Alternate {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (1 === 1) }
+    logic fn empty() -> Self { Alternate::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique_alternate(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique_alternate(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique_alternate(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (1 === 1) using unfold!(Self::valid(Self::join(a, b)));
+        rewrite Self::valid(a) => (1 === 1) using unfold!(Self::valid(a));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (1 === 1) using unfold!(Self::valid(Self::empty()));
+        _
+    }
+}
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Charter> {
+    asset: Asset<R>,
+    owned: Deed<R>(asset, R::empty()),
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Charter>(value: u32) -> Wrapped<R> {
+    let (asset, owned) = Deed<R>::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { asset, owned, value };
+    wrapped
+}
+
+fn relay<R: ?Discard + Charter>(record: Wrapped<R>) -> Wrapped<R> {
+    record
+}
+
+fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
+    let Wrapped { asset, owned, value } = record;
+    let deed: Deed<R>(asset, R::empty()) = owned;
+    let valid = Deed<R>::validate(&deed);
+    value
+}
+
+fn main() -> u32 {
+    let original = make_wrapped<Piece>(42);
+    let wrapped = relay<Piece>(original);
+    let alternate = make_wrapped<Alternate>(13);
+    let other = relay<Alternate>(alternate);
+    let answer = unpack<Piece>(wrapped);
+    let expected = unpack<Alternate>(other);
+    if expected == 13u32 { answer } else { 0 }
+}

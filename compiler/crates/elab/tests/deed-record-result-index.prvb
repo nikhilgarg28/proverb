@@ -1,0 +1,9 @@
+logic fn make_right<R: ?Discard + Charter>() -> (key: Asset<R>)
+    gives(returned: CapturedRight<R>(key))
+{
+    let (asset, deed) = Deed<R>::create(R::empty(), R::valid_empty());
+    let right: CapturedRight<R>(asset) = CapturedRight {
+        count: 42, owned: deed, evidence: count_is_42(),
+    };
+    asset
+}

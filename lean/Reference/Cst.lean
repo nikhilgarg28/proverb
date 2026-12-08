@@ -68,6 +68,11 @@ def child (f : SFile) (i : Nat) (k : String) : Option Nat :=
 
 def has (f : SFile) (i : Nat) (k : String) : Bool := (f.child i k).isSome
 
+/-- A permission record, `perm Name(indices) { fields }`: a struct in the
+tree whose declaration begins with the word `perm`. It is always `Logical`. -/
+def isPermRecord (f : SFile) (n : Nat) : Bool :=
+  f.kind n == "StructItem" && f.has n "PermWord"
+
 /-- The text of an element. -/
 def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!

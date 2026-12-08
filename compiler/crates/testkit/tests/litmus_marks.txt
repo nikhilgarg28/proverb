@@ -11,6 +11,7 @@ conservative-extern/nested-logical.reject.prvb:5 P0222: reported
 conservative-extern/nested-opt-in.reject.prvb:7 P0222: reported
 conservative-extern/ordinary-callback.reject.prvb:7 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 conservative-extern/ordinary-type.reject.prvb:6 P0221: reported
+core-semantics/charter-no-valid-value.reject.prvb:14 P0312: stopped: P0105 on line 7
 core-semantics/empty-linear-discard.reject.prvb:5 P0311: core rejects
 core-semantics/incomplete-whole.reject.prvb:4 P0205: reported
 core-semantics/integer-out-of-range.reject.prvb:3 P0207: reported
@@ -18,7 +19,6 @@ core-semantics/linear-double-move.reject.prvb:8 P0310: core rejects
 core-semantics/linear-field-write-discard.reject.prvb:8 P0311: core rejects
 core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: a field of a type the core cannot hold yet
 core-semantics/plain-join-read.reject.prvb:7 P0310: core rejects
-core-semantics/resource-no-valid-value.reject.prvb:14 P0312: stopped: P0105 on line 7
 fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor, a function that returns by `&` or `&mut`
 fn-accessor/alias-of-local-returned.reject.prvb:7 P0315: not yet: an accessor, a function that returns by `&` or `&mut`
@@ -109,12 +109,13 @@ ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
 ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/token-hidden-in-struct.reject.prvb:10 P0316: not yet: a field of a type the core cannot hold yet
-ops-using/token-to-helper.reject.prvb:10 P0316: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: not yet: a field of a type the core cannot hold yet
+ops-using/deed-to-helper.reject.prvb:10 P0316: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
 ops-using/using-enter-called.reject.prvb:7 P0229: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-ops-using/using-token-ended.reject.prvb:8 P0316: wrong: reports P0100
+perm-record/struct-with-indices.reject.prvb:12 P0017: reported
 static-class/static-linear.reject.prvb:7 P0227: not yet: a static
 static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a static
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: a static

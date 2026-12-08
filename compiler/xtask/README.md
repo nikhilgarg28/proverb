@@ -204,7 +204,7 @@ Generic replacement contributes source certificates, source-scope overlays and
 actual typed loop traces through `generic-overwrite.prvb`. Native core tests
 separately distinguish Copy, Discard and plain values, RHS-before-drop ordering
 and stale equations. Dictionary and specialized backend executions check the
-same fixture. General mutable/resource contracts, associated/projected replacement
+same fixture. General mutable/charter contracts, associated/projected replacement
 and changing carried availability remain outside this increment.
 
 

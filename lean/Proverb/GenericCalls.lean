@@ -28,7 +28,7 @@ def instantiate (p : Program) (s : Scope) (f : GenericFnDecl)
     (indices.flatMap termVariables ++ args.flatMap indexVariables)
   for t in args do
     wellFormed p s t
-    unless p.genericPermissions.isEmpty || f.logical || f.definition.resourceStep do
+    unless p.genericPermissions.isEmpty || f.logical || f.definition.permissionStep do
       checkRuntimeType p (← normalize p s t)
   let ts ← checkArguments p s f.parameters args
   if indices.length != f.definition.lparams.length then throw s!"{f.definition.name}: wrong logical argument count"
@@ -58,7 +58,7 @@ def resolveCall (p : Program) (s : Scope) : CallTarget → Except String Resolve
     if app.indices.length != traitDecl.indices.length then throw s!"{app.name}: wrong logical argument count"
     let some member := traitDecl.members.find? (·.definition.name == name) |
       throw s!"trait {app.name} has no member {name}"
-    unless p.genericPermissions.isEmpty || member.logical || member.definition.resourceStep do
+    unless p.genericPermissions.isEmpty || member.logical || member.definition.permissionStep do
       for ty in app.receiver :: app.types do checkRuntimeType p (← normalize p s ty)
     let ts := ("Self",app.receiver) :: traitArgs
     let ls := traitDecl.indices.zip app.indices

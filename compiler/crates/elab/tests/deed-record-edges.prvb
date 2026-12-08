@@ -1,0 +1,37 @@
+logic fn drain_right<R: ?Discard + Charter, key: Asset<R>>()
+    needs(owned: CapturedRight<R>(key))
+{
+    let CapturedRight { count, owned: deed, evidence } = owned;
+    let valid = Deed<R>::validate(&deed);
+}
+
+fn drain_in_branches<R: ?Discard + Charter, key: Asset<R>>(
+    answer: u32,
+    left: bool,
+) -> u32
+    needs(owned: CapturedRight<R>(key))
+{
+    if left {
+        drain_right<R, key>() #{owned: owned};
+    } else {
+        drain_right<R, key>() #{owned: owned};
+    }
+    answer
+}
+
+fn drain_on_exit<R: ?Discard + Charter, key: Asset<R>>()
+    needs(owned: CapturedRight<R>(key))
+{
+    loop {
+        drain_right<R, key>() #{owned: owned};
+        break;
+    }
+}
+
+fn return_from_branch<R: ?Discard + Charter, key: Asset<R>>(answer: u32, early: bool) -> u32
+    needs(owned: CapturedRight<R>(key))
+    gives(returned: CapturedRight<R>(key))
+{
+    if early { return answer; }
+    answer
+}

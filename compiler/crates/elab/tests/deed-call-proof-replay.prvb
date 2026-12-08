@@ -1,0 +1,26 @@
+use std::perm::{Asset, Deed};
+
+fn replace_and_forward<R: ?Discard + Charter>(
+    current: &mut bool, next: bool, place: Asset<R>, stake: R, share: Deed<R>(place, stake)
+) -> (returned: Deed<R>(place, stake), data: bool) {
+    current = next;
+    (share, next)
+}
+
+fn worker<R: ?Discard + Charter>(initial: bool, next: bool) -> u32 {
+    let mut current = initial;
+    let mut repeat = true;
+    loop {
+        let before = snap!(current);
+        let (place, original) = Deed<R>::create(R::empty(), R::valid_empty());
+        let (held, answer) = replace_and_forward<R>(&mut current, next, place, R::empty(), original);
+        let valid = Deed<R>::validate(&held);
+        prove(R::valid(R::empty())) by valid;
+        prove(snap!(current) === snap!(current));
+        if repeat { repeat = false; continue; }
+        break;
+    }
+    if current { 42 } else { 7 }
+}
+
+fn main() -> u32 { worker<Piece>(false, true) }

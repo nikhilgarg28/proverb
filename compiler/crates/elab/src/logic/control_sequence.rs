@@ -279,8 +279,8 @@ impl Replay<'_, '_> {
         binder: &proverb_core::typed_postcondition::control::Binder,
     ) -> Option<u32> {
         match &binder.origin {
-            Origin::ResourceProof(name) | Origin::ResourceValue(name) => {
-                cx.resource_proof_sources.get(name).copied()
+            Origin::CharterProof(name) | Origin::CharterValue(name) => {
+                cx.charter_proof_sources.get(name).copied()
             }
             _ => self.arm_proof_names(binder).next(),
         }
@@ -559,7 +559,7 @@ impl Replay<'_, '_> {
         Ok(proof)
     }
 
-    fn resource_proof(&self, cx: &mut Context<'_>, node: u32, goal: &Term) -> Result<Term> {
+    fn charter_proof(&self, cx: &mut Context<'_>, node: u32, goal: &Term) -> Result<Term> {
         let argument = cx.resolved.world.file(cx.file).parsed.tree.node(node);
         cx.logical_value(argument, goal, argument)
     }
@@ -575,13 +575,13 @@ impl Replay<'_, '_> {
             Intro(Term),
             Check(Term, Term),
             SharedCheck(usize),
-            ResourceRequirement(Term, Recipe),
+            CharterRequirement(Term, Recipe),
         }
         let mut frames = vec![];
         let mut result = None;
         let mut shared_return = None;
         let mut pending_call = None;
-        let mut pending_resource = None;
+        let mut pending_charter = None;
         for step in steps.iter() {
             if pending_call.is_some() && !matches!(step, Step::Split(..)) {
                 return Err(unsupported(
@@ -589,10 +589,10 @@ impl Replay<'_, '_> {
                     "explicit witnesses without a matching call requirement",
                 ));
             }
-            if pending_resource.is_some() && !matches!(step, Step::ResourceRequirement(..)) {
+            if pending_charter.is_some() && !matches!(step, Step::CharterRequirement(..)) {
                 return Err(unsupported(
                     self.block,
-                    "a resource witness without its obligation",
+                    "a charter witness without its obligation",
                 ));
             }
             match step {
@@ -746,11 +746,11 @@ impl Replay<'_, '_> {
                                     ));
                                 }
                             }
-                            ProofEvent::ResourceRequirement(node) => {
-                                if pending_resource.replace((*node, shared)).is_some() {
+                            ProofEvent::CharterRequirement(node) => {
+                                if pending_charter.replace((*node, shared)).is_some() {
                                     return Err(unsupported(
                                         self.block,
-                                        "two source witnesses for a resource obligation",
+                                        "two source witnesses for a charter obligation",
                                     ));
                                 }
                             }
@@ -790,14 +790,14 @@ impl Replay<'_, '_> {
                         }
                     }
                 }
-                Step::ResourceRequirement(site, goal) => {
-                    let (node, shared) = pending_resource
+                Step::CharterRequirement(site, goal) => {
+                    let (node, shared) = pending_charter
                         .take()
                         .filter(|(node, _)| site.parse() == Ok(*node))
                         .ok_or_else(|| {
                             unsupported(
                                 self.block,
-                                "a resource proof obligation without its source argument",
+                                "a charter proof obligation without its source argument",
                             )
                         })?;
                     let proof = if let Some(hole) = shared {
@@ -805,9 +805,9 @@ impl Replay<'_, '_> {
                         Recipe::Hole(hole)
                     } else {
                         self.visible(cx, &view);
-                        Recipe::Value(self.resource_proof(cx, node, goal)?)
+                        Recipe::Value(self.charter_proof(cx, node, goal)?)
                     };
-                    frames.push(Frame::ResourceRequirement(goal.clone(), proof));
+                    frames.push(Frame::CharterRequirement(goal.clone(), proof));
                 }
                 Step::Split(yes, no) => {
                     let saved = Saved::new(cx);
@@ -996,10 +996,10 @@ impl Replay<'_, '_> {
                 "a witness after the last checked call",
             ));
         }
-        if pending_resource.is_some() {
+        if pending_charter.is_some() {
             return Err(unsupported(
                 self.block,
-                "a resource witness without its obligation",
+                "a charter witness without its obligation",
             ));
         }
         let mut certificate = result
@@ -1013,7 +1013,7 @@ impl Replay<'_, '_> {
                 Frame::Check(ty, value) => {
                     certificate.proof = Recipe::Check(ty, value, Box::new(certificate.proof))
                 }
-                Frame::ResourceRequirement(goal, proof) => {
+                Frame::CharterRequirement(goal, proof) => {
                     certificate.proof = Recipe::Pair(
                         goal.clone(),
                         certificate.goal.clone(),
@@ -1451,7 +1451,7 @@ impl Replay<'_, '_> {
                 | ProofEvent::Statement(_)
                 | ProofEvent::Export { .. }
                 | ProofEvent::CallProofs { .. }
-                | ProofEvent::ResourceRequirement(_)
+                | ProofEvent::CharterRequirement(_)
                 | ProofEvent::Return => {
                     let (equations, conditions) =
                         self.join_equations(&current.joined.point.source, depth)?;
@@ -1483,7 +1483,7 @@ impl Replay<'_, '_> {
                         }
                         ProofEvent::Return
                         | ProofEvent::CallProofs { .. }
-                        | ProofEvent::ResourceRequirement(_) => {
+                        | ProofEvent::CharterRequirement(_) => {
                             let goals = sites
                                 .iter()
                                 .map(|s| {
@@ -1512,8 +1512,8 @@ impl Replay<'_, '_> {
                                         &current.joined.point.source,
                                     )
                                     .map(|proof| (goal, proof)),
-                                ProofEvent::ResourceRequirement(node) => self
-                                    .resource_proof(cx, *node, &goal)
+                                ProofEvent::CharterRequirement(node) => self
+                                    .charter_proof(cx, *node, &goal)
                                     .map(|proof| (goal, proof)),
                                 _ => cx.proof(&goal).map(|proof| (goal, proof)).ok_or_else(|| {
                                     Box::new(codes::postcondition_proof(

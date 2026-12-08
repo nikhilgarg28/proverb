@@ -6,7 +6,7 @@ import Proverb.GenericLitmus
 import Proverb.TypedPostconditionLitmus
 import Proverb.TypedRequirementLitmus
 import Proverb.Ledger
-import Proverb.LifetimeResource
+import Proverb.LifetimeCharter
 import Proverb.SharedProjection
 import Proverb.MutablePayload
 import Proverb.AuthSet

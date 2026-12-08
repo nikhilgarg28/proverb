@@ -84,8 +84,8 @@ impl Controller {
             cx: &Context<'_>,
             out: &mut std::collections::BTreeSet<u32>,
         ) {
-            if let Some((token, _, _)) = kept::assignment(cx.resolved, cx.file, node) {
-                out.insert(token);
+            if let Some((deed, _, _)) = kept::assignment(cx.resolved, cx.file, node) {
+                out.insert(deed);
             }
             for child in children(node) {
                 assignments(child, cx, out);
@@ -109,10 +109,10 @@ impl Controller {
             }
             let extra = domains.len();
             for (i, name) in carried.iter().enumerate() {
-                for (token, place) in &replay.sites.locals {
+                for (deed, place) in &replay.sites.locals {
                     if place == name {
                         cx.runtime_values.insert(
-                            *token,
+                            *deed,
                             sequence::RuntimeValue::Available(
                                 Term::Bound {
                                     index: (extra - 1 - i) as u32,

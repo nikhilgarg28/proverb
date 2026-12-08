@@ -148,11 +148,11 @@ error[P0222]: `GenericAlias` cannot have an extern interface
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
-error[P0222]: `Token` cannot have an extern interface
+error[P0222]: `Deed` cannot have an extern interface
   --> rejected/main.prvb:24:13
    |
-24 | extern perm Token;
-   |             ^^^^^ logical declarations have no extern value representation
+24 | extern perm Deed;
+   |             ^^^^ logical declarations have no extern value representation
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types

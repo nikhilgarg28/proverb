@@ -158,12 +158,12 @@ impl<'a> Lw<'a> {
         if !matches!(pattern.kind(), K::IdentPat | K::PathPat | K::TupleStructPat) {
             return None;
         }
-        let token = pattern
+        let deed = pattern
             .children()
             .take_while(|n| n.kind() != K::LParen)
             .filter(|n| n.kind() == K::Ident)
             .last()?;
-        match self.def(token)? {
+        match self.def(deed)? {
             Def::Variant(owner, index)
                 if self.checked.sigs.adts.get(&owner)?.kind == proverb_types::AdtKind::Enum =>
             {
@@ -617,7 +617,7 @@ impl<'a> Lw<'a> {
                         shown: self.source_name(parent.root()),
                         at: expr.span(),
                         lifetime: None,
-                        token_field: None,
+                        deed_field: None,
                         borrowed_permission: None,
                         temporary: false,
                         guard_binding: false,
@@ -748,7 +748,7 @@ impl<'a> Lw<'a> {
         }
         let continuing = !states.is_empty();
         self.deferred = meet(states).unwrap_or(before);
-        self.opened = self.agree(last_token(expr), opens)?.unwrap_or(opened);
+        self.opened = self.agree(last_deed(expr), opens)?.unwrap_or(opened);
         if let Some(permissions) = permissions {
             permissions.finish(self);
         }

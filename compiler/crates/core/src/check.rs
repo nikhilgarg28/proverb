@@ -23,8 +23,8 @@ use crate::intern::{
     UPDATE,
 };
 use crate::ir::{
-    IArg, IArm, ICaseInput, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part,
-    ResourceChecks,
+    CharterChecks, IArg, IArm, ICaseInput, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists,
+    Lower, Part,
 };
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TY_BOOL, TY_U32, TY_UNIT, TermId, TyId, TyNode, find};
@@ -96,7 +96,7 @@ struct Local {
 /// one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Key {
-    Token(Name),
+    Deed(Name),
     Place(IPlace),
 }
 
@@ -120,8 +120,8 @@ struct Hold {
     finals: Vec<TermId>,
     entered: bool,
     mutable_loan: bool,
-    /// the pending pinned token and the `exit` that consumes it
-    token: Option<(Name, Name)>,
+    /// the pending pinned deed and the `exit` that consumes it
+    deed: Option<(Name, Name)>,
     logical_results: Vec<(Option<Name>, TermId)>,
 }
 
@@ -212,7 +212,7 @@ impl Sym {
 
     fn remove_perm(&mut self, k: Name) {
         self.l.retain(|(n, _)| *n != k);
-        self.states.retain(|(n, _)| *n != Key::Token(k));
+        self.states.retain(|(n, _)| *n != Key::Deed(k));
     }
 
     fn state(&self, k: Key) -> Option<TermId> {
@@ -244,7 +244,7 @@ impl Sym {
     fn pinned(&self, k: Name) -> Option<&Hold> {
         self.holds
             .iter()
-            .find(|h| h.token.is_some_and(|(t, _)| t == k))
+            .find(|h| h.deed.is_some_and(|(t, _)| t == k))
     }
 
     fn remove_consumed(&mut self, x: Name) {
@@ -285,7 +285,7 @@ enum CallKind {
     Plain,
     Accessor,
     Enter,
-    ResourceStep,
+    PermissionStep,
     TypedRuntime,
 }
 
@@ -480,10 +480,10 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     /// The term for the value of a permission or place that was never set:
-    /// one of its own, as the model's `#token:k` and `#place:p` are.
+    /// one of its own, as the model's `#deed:k` and `#place:p` are.
     fn unset_state(&mut self, k: Key) -> TermId {
         let (kind, a, b) = match k {
-            Key::Token(n) => (0, n.0, NONE),
+            Key::Deed(n) => (0, n.0, NONE),
             Key::Place(IPlace::Loc(x)) => (1, x.0, NONE),
             Key::Place(IPlace::Field(x, f)) => (2, x.0, f.0),
             Key::Place(IPlace::Stat(x)) => (3, x.0, NONE),
@@ -504,7 +504,7 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     fn perm_term(&mut self, s: &Sym, k: Name) -> TermId {
-        self.state_term(s, Key::Token(k))
+        self.state_term(s, Key::Deed(k))
     }
 
     fn struct_of(&self, t: TyId) -> Chk<&'a StructD> {
@@ -687,7 +687,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             finals: Vec::new(),
             entered: false,
             mutable_loan: false,
-            token: None,
+            deed: None,
             logical_results: Vec::new(),
         });
         Ok(())
@@ -1357,7 +1357,7 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// Pass the permission arguments of a call or step. The callee's logical
     /// parameters are found by matching the needed types against the types
-    /// held; their values go to `lb`. A pinned token is passed by value only
+    /// held; their values go to `lb`. A pinned deed is passed by value only
     /// where `allow` names it.
     fn pass_perms(
         &mut self,
@@ -1417,7 +1417,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     && allow != Some(k)
                 {
                     return Err(format!(
-                        "{} is the token of the scope entered on {}, and is passed by value only to its exit",
+                        "{} is the deed of the scope entered on {}, and is passed by value only to its exit",
                         self.n(k),
                         self.n(h.name)
                     ));
@@ -1450,21 +1450,21 @@ impl<'a, 'p> Cx<'a, 'p> {
         if callee.requires_certificate && !self.sig.checks_requirements {
             return Err("call requires a checked typed requirement certificate".into());
         }
-        use crate::decls::ResourceCall;
+        use crate::decls::PermissionStepCall;
         let expected = match kind {
-            CallKind::ResourceStep => ResourceCall::Legacy,
-            CallKind::TypedRuntime => ResourceCall::TypedRuntime,
-            _ => ResourceCall::Ordinary,
+            CallKind::PermissionStep => PermissionStepCall::Legacy,
+            CallKind::TypedRuntime => PermissionStepCall::TypedRuntime,
+            _ => PermissionStepCall::Ordinary,
         };
-        if callee.resource_call != expected {
+        if callee.permission_step_call != expected {
             return Err(
                 if matches!(
-                    callee.resource_call,
-                    ResourceCall::Typed | ResourceCall::TypedRuntime
+                    callee.permission_step_call,
+                    PermissionStepCall::Typed | PermissionStepCall::TypedRuntime
                 ) {
-                    "a typed token signature needs typed call arguments".into()
+                    "a typed deed signature needs typed call arguments".into()
                 } else {
-                    "an erased resource step must call a resource-step declaration".into()
+                    "an erased permission step must call a permission-step declaration".into()
                 },
             );
         }
@@ -1486,7 +1486,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.n(f)
             ));
         }
-        // core.check.enter.token: `exit` takes the token pinned to the place
+        // core.check.enter.deed: `exit` takes the deed pinned to the place
         // it is called on
         let exit = if callee.is_exit {
             let [IArg::Shr(IPlace::Loc(x))] = args else {
@@ -1499,7 +1499,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 .holds
                 .iter()
                 .position(|h| h.name == *x)
-                .and_then(|i| s.holds[i].token.map(|(k, ex)| (i, k, ex)));
+                .and_then(|i| s.holds[i].deed.map(|(k, ex)| (i, k, ex)));
             match pinned {
                 Some((hold, k, ex)) => {
                     if ex != f {
@@ -1526,7 +1526,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             && !largs.contains(&(k, Mode::Val))
         {
             return Err(format!(
-                "{} must consume the pinned token {}",
+                "{} must consume the pinned deed {}",
                 self.n(f),
                 self.n(k)
             ));
@@ -1559,10 +1559,10 @@ impl<'a, 'p> Cx<'a, 'p> {
             self.pass_perms(s, callee, largs, allow)?;
         }
         if let Some((hold, _)) = exit {
-            s.holds[hold].token = None;
+            s.holds[hold].deed = None;
         }
         let (lb, m) = (&self.lb, &self.m);
-        // The original typed token call checked its explicit live index
+        // The original typed deed call checked its explicit live index
         // arguments before generic preparation lowered it to this signature.
         if kind != CallKind::TypedRuntime
             && !callee
@@ -1625,12 +1625,12 @@ impl<'a, 'p> Cx<'a, 'p> {
             .filter(|(_, (_, m))| *m == Mode::Mut)
         {
             let v = self.fresh()?;
-            s.set_state(Key::Token(k), v);
+            s.set_state(Key::Deed(k), v);
             self.later.push((pm.fin, v));
         }
         for (&(n, _), &k) in callee.gives.iter().zip(binds) {
             let v = self.fresh()?;
-            s.set_state(Key::Token(k), v);
+            s.set_state(Key::Deed(k), v);
             self.later.push((n, v));
         }
         let mut finals = Vec::new();
@@ -1856,9 +1856,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                 args,
                 largs,
                 binds,
-                typed_tokens,
+                typed_deeds,
             } => {
-                let kind = if *typed_tokens {
+                let kind = if *typed_deeds {
                     CallKind::TypedRuntime
                 } else {
                     CallKind::Plain
@@ -2025,7 +2025,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         }
                         if self.perm(s, *alive)? != self.alive(k) {
                             return Err(format!(
-                                "read through {}: {} is not the token of its lifetime",
+                                "read through {}: {} is not the deed of its lifetime",
                                 self.n(*r),
                                 self.n(*alive)
                             ));
@@ -2513,10 +2513,10 @@ impl<'a, 'p> Cx<'a, 'p> {
         let lists = self.lists;
         match stmt {
             IStmt::Skip => Ok(true),
-            IStmt::TokenSnapshot(name, ty) => {
+            IStmt::DeedSnapshot(name, ty) => {
                 let (_, actual) = self.eval_op(s, IOperand::Copy(IPlace::Loc(*name)))?;
                 if actual != *ty {
-                    return Err("token snapshot type does not match its place".into());
+                    return Err("deed snapshot type does not match its place".into());
                 }
                 Ok(true)
             }
@@ -2633,7 +2633,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     &[],
                     lists.largs(*largs),
                     lists.names(*binds),
-                    CallKind::ResourceStep,
+                    CallKind::PermissionStep,
                 )?;
                 Ok(true)
             }
@@ -2645,7 +2645,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         let v = self.state_term(s, Key::Place(p));
                         self.set_fc(s, p, FC::Moved)?;
                         self.add_perm(s, k, ty)?;
-                        s.set_state(Key::Token(k), v);
+                        s.set_state(Key::Deed(k), v);
                         Ok(true)
                     }
                     _ => Err(format!(
@@ -2673,7 +2673,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 if s.pinned(k).is_some() {
                     return Err(format!(
-                        "{} is the token of a scope and is never put in a place",
+                        "{} is the deed of a scope and is never put in a place",
                         self.n(k)
                     ));
                 }
@@ -2824,15 +2824,15 @@ impl<'a, 'p> Cx<'a, 'p> {
                 Ok(true)
             }
             IStmt::LogicalIf(yes, no) => {
-                if self.sig.resource_call != crate::decls::ResourceCall::Typed {
-                    return Err("a logical condition requires a typed erased resource body".into());
+                if self.sig.permission_step_call != crate::decls::PermissionStepCall::Typed {
+                    return Err("a logical condition requires a typed erased charter body".into());
                 }
                 let mut other = s.clone();
                 let yes_continues = self.stmt(lists.stmt(*yes), s)?;
                 let no_continues = self.stmt(lists.stmt(*no), &mut other)?;
                 if yes_continues || no_continues {
                     return Err(
-                        "a terminal logical resource condition must return on both branches".into(),
+                        "a terminal logical charter condition must return on both branches".into(),
                     );
                 }
                 Ok(false)
@@ -3100,8 +3100,8 @@ impl<'a, 'p> Cx<'a, 'p> {
                 // a fresh lifetime: no name in the program can denote it
                 let k = self.fresh()?;
                 let rv = self.fresh()?;
-                let token = self.alive(k);
-                self.add_perm(s, *alive, token)?;
+                let deed = self.alive(k);
+                self.add_perm(s, *alive, deed)?;
                 s.g.push(Local {
                     name: r,
                     ty: self.st.ty(TyNode::Ref(k, *exclusive, ty)),
@@ -3117,7 +3117,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     .ok_or_else(|| format!("{} is not lent", self.n(x)))?;
                 if self.perm(s, alive)? != self.alive(k) {
                     return Err(format!(
-                        "{} is not the token of the lifetime {} is lent for",
+                        "{} is not the deed of the lifetime {} is lent for",
                         self.n(alive),
                         self.n(x)
                     ));
@@ -3143,7 +3143,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         }
                         if self.perm(s, *alive)? != self.alive(k) {
                             return Err(format!(
-                                "write through {}: {} is not the token of its lifetime",
+                                "write through {}: {} is not the deed of its lifetime",
                                 self.n(*r),
                                 self.n(*alive)
                             ));
@@ -3274,7 +3274,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     finals,
                     entered: false,
                     mutable_loan: false,
-                    token: None,
+                    deed: None,
                     logical_results: Vec::new(),
                 });
                 Ok(true)
@@ -3299,9 +3299,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.n(x)
                     ));
                 }
-                if let Some((k, _)) = s.holds[i].token {
+                if let Some((k, _)) = s.holds[i].deed {
                     return Err(format!(
-                        "release {}: the scope entered on {} has not been exited; its token {} is still held",
+                        "release {}: the scope entered on {} has not been exited; its deed {} is still held",
                         self.n(x),
                         self.n(x),
                         self.n(k)
@@ -3419,7 +3419,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                 }
                 let Some(&k) = binds.last() else {
-                    return Err("enter: the token is not named".into());
+                    return Err("enter: the deed is not named".into());
                 };
                 let (r, ty, _) = self.check_call(
                     s,
@@ -3450,7 +3450,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                             h.mutable_loan = true;
                             h.keeps = vec![(IPlace::Loc(parent), Mode::Mut)];
                         }
-                        h.token = Some((k, ex));
+                        h.deed = Some((k, ex));
                         h.logical_results
                             .extend(self.lr.iter().enumerate().filter_map(|(i, &(_, key))| {
                                 let binder = logical_names.get(i).copied();
@@ -3562,7 +3562,7 @@ impl<'a, 'p> Cx<'a, 'p> {
 impl<'p> Worker<'p> {
     /// A function definition.
     pub fn check_fn(&mut self, d: &Decls<'p>, f: &'p FnDecl, sig: &Sig) -> Chk<()> {
-        self.check_fn_with_context(d, f, sig, None, None, ResourceChecks::Absent)
+        self.check_fn_with_context(d, f, sig, None, None, CharterChecks::Absent)
     }
     fn check_fn_with_context(
         &mut self,
@@ -3571,7 +3571,7 @@ impl<'p> Worker<'p> {
         sig: &Sig,
         source: Option<&'p crate::source_fact_scope::Code>,
         function_lookups: Option<&mut Vec<Name>>,
-        resource_checks: ResourceChecks,
+        charter_checks: CharterChecks,
     ) -> Chk<()> {
         if let Some(code) = source {
             if f.typed_postcondition.is_some() {
@@ -3733,16 +3733,16 @@ impl<'p> Worker<'p> {
             scope: &mut self.scope,
             store: &mut self.store,
             lists: &mut self.lists,
-            resource_checks,
-            unchecked_token_steps: false,
-            typed_token_returns: f.token_contract.is_some(),
+            charter_checks,
+            unchecked_deed_steps: false,
+            typed_deed_returns: f.deed_contract.is_some(),
         };
         let body = match source {
             Some(code) => lower.source_stmt(code),
             None => lower.stmt(body),
         };
-        if lower.unchecked_token_steps {
-            return Err("a token step requires a checked Resource interface and body".into());
+        if lower.unchecked_deed_steps {
+            return Err("a deed step requires a checked Charter interface and body".into());
         }
 
         let st = &mut self.store;
@@ -3776,7 +3776,7 @@ impl<'p> Worker<'p> {
                 .needs
                 .iter()
                 .rev()
-                .map(|p| (Key::Token(p.name), st.var(p.entry)))
+                .map(|p| (Key::Deed(p.name), st.var(p.entry)))
                 .collect(),
             facts: sig
                 .needs_p
@@ -3866,8 +3866,8 @@ pub fn check_program_with_memo(
 }
 
 /// Release checks the instantiated certificate with the premises retained
-/// by specialization from its already checked resource ledger.
-pub(super) fn check_specialized_with_resource_proofs(prog: &Program) -> Chk<()> {
+/// by specialization from its already checked deed ledger.
+pub(super) fn check_specialized_with_charter_proofs(prog: &Program) -> Chk<()> {
     check_program_impl(prog, 0, &[], None, true)
 }
 
@@ -3876,7 +3876,7 @@ fn check_program_impl(
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
-    specialized_resource_proofs: bool,
+    specialized_charter_proofs: bool,
 ) -> Chk<()> {
     crate::typed_postcondition::check_requirement_coverage(prog)?;
     let mut source_ids = std::collections::BTreeSet::new();
@@ -3906,8 +3906,8 @@ fn check_program_impl(
             .iter()
             .any(|f| f.definition.typed_postcondition.is_some())
         || prog.generics.traits.iter().any(|t| {
-            t.resource
-                || t.resource_location.is_some()
+            t.charter
+                || t.charter_asset.is_some()
                 || t.logical_interface.is_some()
                 || !t.logical_models.is_empty()
                 || t.logical_self_snapshot
@@ -3923,7 +3923,7 @@ fn check_program_impl(
         }))
     .then(|| crate::proof_kernel::CheckedLogicEnv::new(prog.logical_definitions.clone()))
     .transpose()?;
-    let check_ledger = prog.generics.traits.iter().any(|t| t.resource);
+    let check_ledger = prog.generics.traits.iter().any(|t| t.charter);
     if !check_ledger
         && prog
             .generics
@@ -3931,20 +3931,20 @@ fn check_program_impl(
             .iter()
             .any(|decl| decl.layout.is_some())
     {
-        return Err("permission record layouts require the checked Resource interface".into());
+        return Err("permission record layouts require the checked Charter interface".into());
     }
-    let resource_checks = if check_ledger {
-        ResourceChecks::Ledger
-    } else if specialized_resource_proofs {
-        ResourceChecks::Specialized
+    let charter_checks = if check_ledger {
+        CharterChecks::Ledger
+    } else if specialized_charter_proofs {
+        CharterChecks::Specialized
     } else {
-        ResourceChecks::Absent
+        CharterChecks::Absent
     };
     if let Some(environment) = &mut logic {
         crate::runtime_model::validate(environment, prog)?;
         crate::logical_witness::check(environment, prog)?;
         if check_ledger {
-            crate::token_steps::check(environment, prog)?;
+            crate::deed_steps::check(environment, prog)?;
         }
         for f in &prog.fns {
             crate::typed_postcondition::check(environment, prog, f, &[], &[])
@@ -4024,7 +4024,7 @@ fn check_program_impl(
     ) {
         f.check_trust()?;
     }
-    crate::resource_steps::check(prog)?;
+    crate::permission_steps::check(prog)?;
     for f in &prog.fns {
         crate::intrinsics::check(prog, f, &Default::default())?;
     }
@@ -4036,10 +4036,10 @@ fn check_program_impl(
     }
     for member in prog.generics.impls.iter().flat_map(|d| &d.members) {
         if member.definition.intrinsic.is_some()
-            || (member.definition.resource_step && member.definition.token_contract.is_none())
+            || (member.definition.permission_step && member.definition.deed_contract.is_none())
         {
             return Err(
-                "an intrinsic or erased resource-step binding requires a free declaration".into(),
+                "an intrinsic or erased permission-step binding requires a free declaration".into(),
             );
         }
     }
@@ -4051,7 +4051,7 @@ fn check_program_impl(
         .find(|member| {
             member.definition.trusted.is_some()
                 || member.definition.intrinsic.is_some()
-                || (member.definition.resource_step && member.definition.token_contract.is_none())
+                || (member.definition.permission_step && member.definition.deed_contract.is_none())
         })
     {
         return Err(format!(
@@ -4078,7 +4078,7 @@ fn check_program_impl(
             &Default::default(),
             BodyChecks {
                 sources: &scoped,
-                resource_checks,
+                charter_checks,
             },
             memo,
         )
@@ -4106,7 +4106,7 @@ fn check_program_impl(
                 &prepared.shape_slots,
                 BodyChecks {
                     sources: &scoped,
-                    resource_checks,
+                    charter_checks,
                 },
                 memo.as_deref_mut(),
             )?;
@@ -4117,7 +4117,7 @@ fn check_program_impl(
 
 struct BodyChecks<'a> {
     sources: &'a std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
-    resource_checks: ResourceChecks,
+    charter_checks: CharterChecks,
 }
 
 fn check_prepared(
@@ -4128,7 +4128,7 @@ fn check_prepared(
     shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
     BodyChecks {
         sources,
-        resource_checks,
+        charter_checks,
     }: BodyChecks<'_>,
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
@@ -4155,7 +4155,7 @@ fn check_prepared(
             discard_types,
             shape_slots,
             sources,
-            resource_checks != ResourceChecks::Absent,
+            charter_checks != CharterChecks::Absent,
         )
     });
     let pending = plan.as_ref().map(|plan| &plan.pending);
@@ -4203,7 +4203,7 @@ fn check_prepared(
                                 &d.fns[i],
                                 source,
                                 Some(&mut lookups),
-                                resource_checks,
+                                charter_checks,
                             )?;
                             lookups.sort_unstable_by_key(|n| n.index());
                             lookups.dedup();
@@ -4219,7 +4219,7 @@ fn check_prepared(
                                 &d.fns[i],
                                 source,
                                 None,
-                                resource_checks,
+                                charter_checks,
                             )
                         }
                     });

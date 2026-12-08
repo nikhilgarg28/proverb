@@ -1,0 +1,23 @@
+
+logic fn release_right<R: ?Discard + Charter, key: Asset<R>>() -> Deed<R>(key, R::empty())
+    needs(owned: CapturedRight<R>(key))
+{
+    let CapturedRight { count, owned: deed, evidence } = owned;
+    deed
+}
+
+logic fn borrow_and_release<R: ?Discard + Charter, key: Asset<R>>() -> Deed<R>(key, R::empty())
+    needs(owned: CapturedRight<R>(key), view: &CapturedRight<R>(key))
+{
+    let valid = Deed<R>::validate(&view.owned);
+    let CapturedRight { count, owned: deed, evidence } = owned;
+    deed
+}
+
+fn release_right_with_data<R: ?Discard + Charter, key: Asset<R>>(number: u32)
+    -> (returned: Deed<R>(key, R::empty()), answer: u32)
+    needs(owned: CapturedRight<R>(key))
+{
+    let CapturedRight { count, owned: deed, evidence } = owned;
+    (deed, number)
+}

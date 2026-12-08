@@ -583,9 +583,8 @@ impl<'w> R<'w> {
                 Def::Builtin(i) => {
                     ["Nat", "Int", "Prop", "Seq", "Set"].contains(&BUILTIN[i as usize].0)
                 }
-                Def::Planned(i) => {
-                    ["Lifetime", "AllocId", "Addr", "Loc", "Bool"].contains(&PLANNED[i as usize].0)
-                }
+                Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
+                    .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
                 Def::Item(id) => {
                     let it = self.w.item(id);
@@ -593,7 +592,8 @@ impl<'w> R<'w> {
                         continue;
                     }
                     let f = self.w.file(it.file);
-                    f.parsed.tree.node(it.node).child(Kind::Bounds).is_some_and(|bs| {
+                    let decl = f.parsed.tree.node(it.node);
+                    crate::package::is_perm_record(decl) || decl.child(Kind::Bounds).is_some_and(|bs| {
                         let mut r = Self::imported_file(self.w, it.file);
                         r.type_namespace = true;
                         bs.children().flat_map(|b| b.children()).filter(|b| b.kind() == Kind::PathType)

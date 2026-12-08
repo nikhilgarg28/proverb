@@ -52,7 +52,7 @@ pub struct Checked<'p> {
 
 /// Runtime layout recipes. Unlike `Checked`, these are not independent core
 /// programs: generic compilation may insert adapter skeletons here. This
-/// private type can never be used as a checking or executable-entry token.
+/// private type can never be used as a checking or executable-entry deed.
 struct LoweringInput<'p> {
     source: &'p core::Program,
     pub(crate) program: Program,
