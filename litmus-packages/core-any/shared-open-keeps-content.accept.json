@@ -1,7 +1,6 @@
 {
   "question": "After a trait value place is opened and closed without a write to its payload, is its content unchanged?",
   "spec": [
-    "core.any.open",
     "core.any.close",
     "gen.any.model"
   ],

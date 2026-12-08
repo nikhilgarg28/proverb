@@ -1,9 +1,8 @@
 {
   "question": "Is a permission taken from an opened logical trait value, whose type mentions the open's name and which nothing can end, rejected at the exit?",
   "spec": [
-    "core.any.held",
     "core.any.exit",
-    "core.syntax.steps"
+    "gen.any.held"
   ],
   "rfc": "0021",
   "entry": "app",

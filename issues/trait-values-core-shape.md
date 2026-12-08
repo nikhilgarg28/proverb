@@ -3,13 +3,13 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** rebasing build PR #107's core onto the conformed core ([core-conformance](core-conformance.md)); does not block core conformance itself
-- **Rules:** `core.any.type`, `core.any.construct`, `core.any.witness`, `core.any.open`, `core.any.close`, `core.any.exit`, `core.any.held`, `core.any.dyn`, `core.syntax.none`
+- **Rules:** `gen.any.keys`, `core.any.type`, `core.any.construct`, `core.any.witness`, `core.any.open`, `core.any.close`, `core.any.exit`, `core.any.held`, `core.any.dyn`, `core.syntax.none`
 
 ## Question
 
 RFC 0012 says the core has "an existential type with an introduction and a
 statement that eliminates it by binding type variables for a block", and no
-more. RFC 0021 proposes the forms. Three choices are the owner's.
+more. RFC 0021 proposes the forms. Four choices are the owner's.
 
 ### C1. The form of the elimination
 
@@ -31,9 +31,11 @@ more. RFC 0021 proposes the forms. Three choices are the owner's.
   `gen.any.type` says of source types.
 - **(b) Syntactic,** with elaboration choosing binder names (what #107
   does). Correctness then rests on an unchecked convention of elaboration,
-  and serialized core input written another way is wrongly rejected. The
-  owner left this to the agent on 2026-12-07, preferring (b) when unsure.
-  RFC 0021 recommends (a) for the reasons above.
+  and serialized core input written another way is wrongly rejected.
+
+On 2026-12-07 the owner left this to the agent's judgement, keeping (b) if
+unsure (see the log). RFC 0021 departs from that deliberately and
+recommends (a), so the choice is put back to the owner.
 
 ### C3. Logical trait values (`gen.any.held`)
 
@@ -43,11 +45,36 @@ more. RFC 0021 proposes the forms. Three choices are the owner's.
 - **(b) A second open on a permission variable,** `open k as <S>(k2) { s }`.
   Shorter erased code, a second form with its own rules.
 
+### C4. Lifetime parameters as keys (`gen.any.keys`)
+
+`gen.any.keys` counts `using` keys, not a generic function's lifetime
+parameters, so `fn wrap<k: Lifetime>(r: Ref<k, Set<u32>>) -> AnyShow`
+can hide `Keep<k>`, and a caller can instantiate `k` with a `using` key:
+the decided case `key-through-signature.reject` with the construction moved
+behind a generic function. See
+[trait-values-key-parameters](trait-values-key-parameters.md).
+
+- **(a) Count lifetime parameters as keys** (recommended): the revision in
+  `spec/24-proposed-core-trait-values.md`. A generic function can still hide
+  a type mentioning `k` if the trait value type mentions `k`, for example by
+  `Needs = Alive(k)`.
+- **(b) Make lifetime parameters non-`Prebuilt` instead.** Rejects the same
+  programs through `gen.any.prebuilt`, but conflates two rules the spike keeps
+  apart.
+
 ## Log
+
+### 2026-12-07, owner, project thread (C2)
+
+Asked whether the core should compare trait value types up to renaming of
+binders, the owner answered: "I don't know about this - defer to your
+judgement? If unsure, better to keep it the way it is - can be changed
+later."
 
 ### 2026-12-08, RFC 0021 (draft)
 
 Opened with RFC 0021 after the core conformance task made chapter 13 the
 target for the core. The owner ranked trait values fourth (after the audit
 fixes, the rest of the handoff and std), so #107 is not rebased until the
-core rework lands; this issue settles the shape it is rebased into.
+core rework lands; this issue settles the shape it is rebased into. An
+independent review of the draft found the gap behind C4.

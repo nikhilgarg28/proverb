@@ -16,10 +16,16 @@ core, reuses `pack`, and adds one kind of resource step. Destructuring
 through `&` and `&mut`, logical trait values (`gen.any.held`) and logical
 binders need no further forms.
 
-It changes no source rule of chapter 23. It revises `core.syntax.types`,
+It revises `core.syntax.types`, `core.syntax.places`,
 `core.syntax.statements`, `core.syntax.steps`, `core.syntax.none`,
 `core.dyn.erasure` and `core.dyn.steps`, and adds the rules of
 [spec/24-proposed-core-trait-values.md](../../spec/24-proposed-core-trait-values.md).
+Writing the core rules exposed one gap in an accepted source rule:
+`gen.any.keys` does not count a generic function's lifetime parameters as
+keys, so a key can be hidden by constructing the trait value behind a
+generic function. The RFC proposes a revision (decision C4), and
+[issues/trait-values-key-parameters.md](../../issues/trait-values-key-parameters.md)
+records the program.
 
 Nothing in this RFC has run. The forms are close to what build PR #107
 implemented in the Lean core and the Rust core (`existIntro`, `existOpen`,
@@ -69,14 +75,15 @@ Everything else follows from rules chapter 13 already has:
 
 - **By value** is moving the payload out of the open place.
 - **By `&` and `&mut`** is opening a place that is itself only readable, or
-  writable: a parameter held by `&` or `&mut`, or a name bound by `hold`.
-  The payload place inherits that access. No mode is written on the open.
+  writable: a parameter held by `&` or `&mut`, a name bound by `hold`, or a
+  path through one. The payload place has the access chapter 13 gives that
+  path. No mode is written on the open.
 - **The scope rule** is lexical scoping plus join points: a join point or
   loop declared outside the block cannot mention a name introduced inside
   it, so nothing that mentions one can be passed out.
-- **Model facts** are contents: a payload that was not written leaves the
-  trait value's content as it was; one that was written makes it a new
-  variable.
+- **Model facts** are contents: closing a place opened with read access
+  keeps the trait value's content; closing one opened with `&mut` or owned
+  access makes it a new variable, as `gen.any.model` says.
 
 ### Core syntax
 
@@ -89,14 +96,14 @@ r ::= ..
 
 s ::= ..
     | open p as <S.., a..> { s }               open a trait value place for a block (core.any.open)
-    | pack p; s                                close it again (core.any.close)
+    | pack p using (); s                       close it again (core.any.close)
 
 g ::= ..                                       a resource step
     | Any<|..| T>[C..; t..](k)                 construct a trait value whose body holds a permission
 ```
 
-`pack p` without `using` is the existing statement; for an open trait value
-place it is the close of `core.any.close`.
+`pack p using ()` is the existing statement; for an open trait value place
+it is the close of `core.any.close`.
 
 ### The three source destructures
 
@@ -104,12 +111,13 @@ For the three functions of the motivation, elaboration writes:
 
 ```
 fn look(d: & AnyShow) -> (val u32) {
+    var n: u32;
     open d as <S> {                            // d is lent(&): d@any is only read
         hold r = Box::get<S>(&d@any) -> ();    // the Box's accessor, as for any Box<S>
         n := Show::show<S>(&r);
         release r;
-        pack d;                                // d@any was not written: d keeps its entry content
-        return (n)
+        pack d using ();                       // read access: d keeps its content
+        return (copy n)
     }
 }
 
@@ -118,12 +126,13 @@ fn poke(d: &mut AnyShow) -> (val ()) {
         hold r = Box::get_mut<S>(&mut d@any) -> ();
         () := Show::bump<S>(&mut r);
         release r;
-        pack d;                                // d@any was written: d's content is a fresh variable
+        pack d using ();                       // &mut access: d's content is a new variable
         return ()
     }
 }
 
 fn eat(d: AnyShow) -> (val u32) {
+    var n: u32;
     open d as <S> {
         var b: Box<S>;
         b := move d@any;                       // d is now moved-out
@@ -132,7 +141,7 @@ fn eat(d: AnyShow) -> (val u32) {
         release r;
         () := drop<Box<S>>(move b);
         end b;
-        return (n)
+        return (copy n)                        // d@any moved out: d is moved-out
     }
 }
 ```
@@ -154,11 +163,14 @@ witness rules of chapter 23 that make compilation and lifetimes sound
 (`core.any.witness`), because chapter 13's checks apply to serialized core
 input as well as to elaborated input.
 
-A trait value whose body contains a permission, such as
+A trait value whose body is a logical type, such as
 `Held<Any<|S: Show| BoxIn<a, S>>>` = `Any<|S: Show| Held<BoxIn<a, S>>>`
-(`gen.any.held`), is a logical trait value. Chapter 13 already makes the
-construction of a logical struct holding a permission a resource step, so
-constructing one of these is a step too. Taking it apart needs the scope, so
+(`gen.any.held`), is a logical trait value. (A run-time body with
+permission fields, such as `BoxIn<a, S>`, does not make one.) Chapter 13
+already makes the construction of a logical struct holding a permission a
+resource step, so constructing one of these is a step too. `gen.any.held`
+exempts it from `gen.any.prebuilt`, `gen.any.layout` and `gen.any.compile`,
+and its `open` erases. Taking it apart needs the scope, so
 it goes through a place: `put` it in a place, `open` that place, and `take`
 the payload out.
 
@@ -210,24 +222,27 @@ witness list.
 |---|---|
 | `core.any.type` | `litmus-packages/core-any/equal-up-to-renaming.accept.json`, `litmus-packages/core-any/bound-mismatch.reject.json` |
 | `core.any.construct` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/witness-without-impl.reject.json` |
-| `core.any.witness` | `litmus-packages/core-any/rehide-destructured.accept.json`, `litmus-packages/core-any/compound-witness.reject.json` |
-| `core.any.open` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/shared-open-keeps-content.accept.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/write-through-shared-open.reject.json` |
+| `core.any.witness` | `litmus-packages/core-any/rehide-destructured.accept.json`, `litmus-packages/core-any/compound-witness.reject.json`, `litmus-packages/core-any/key-via-lifetime-parameter.reject.json` |
+| `core.any.open` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/logical-binder-open.accept.json`, `litmus-packages/core-any/open-enum-payload.accept.json`, `litmus-packages/core-any/write-through-shared-open.reject.json`, `litmus-packages/core-any/move-from-borrowed-field.reject.json` |
 | `core.any.close` | `litmus-packages/core-any/shared-open-keeps-content.accept.json`, `litmus-packages/core-any/exclusive-open-forgets-content.reject.json` |
-| `core.any.exit` | `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json` |
-| `core.any.held` | `litmus-packages/core-any/held-open.accept.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
+| `core.any.exit` | `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
+| `core.any.held` | `litmus-packages/core-any/held-open.accept.json` |
 | `core.any.dyn` | `litmus-packages/core-any/construct-and-open.accept.json` |
-| `core.syntax.types` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json` |
-| `core.syntax.places` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json` |
-| `core.syntax.statements` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json` |
-| `core.syntax.none` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json` |
-| `core.dyn.erasure` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json` |
-| `core.dyn.steps` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json` |
-| `core.syntax.steps` | `litmus-packages/core-any/held-open.accept.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
+| `core.syntax.types` | `litmus-packages/core-any/construct-and-open.accept.json` |
+| `core.syntax.places` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/open-enum-payload.accept.json` |
+| `core.syntax.statements` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/logical-binder-open.accept.json` |
+| `core.syntax.steps` | `litmus-packages/core-any/held-open.accept.json` |
+| `core.syntax.none` | `litmus-packages/core-any/construct-and-open.accept.json` |
+| `core.dyn.erasure` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/held-open.accept.json` |
+| `core.dyn.steps` | `litmus-packages/core-any/construct-and-open.accept.json` |
+| `gen.any.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/core-any/key-via-lifetime-parameter.reject.json` |
 
-`core.any.dyn` states run-time meaning and has no rejected side: a
-program it would reject is rejected by `core.any.open` or `core.any.construct`.
-The revised rules of chapter 13 (`core.syntax.*`, `core.dyn.*` rows) are cited by the examples of the forms
-they add.
+Some rows have no rejected example, deliberately. `core.any.dyn` and the
+revisions of `core.dyn.erasure` and `core.dyn.steps` state run-time meaning
+and reject nothing. The revisions of `core.syntax.*` add forms; a program
+using them wrongly is rejected by the `core.any.*` check rules, whose rows
+have the rejected examples. `core.any.held` says how a logical trait value
+is taken apart; what it rejects is rejected by `core.any.exit`.
 
 The examples are package cases with paper source, as RFC 0012's are. They
 are source programs, as the examples of chapter 13's other rules are, and
@@ -260,9 +275,10 @@ special hold into a core that has no references. Under this RFC #107's
 
 **Open an operand, not a place.** `open o as <S>(x: T) { s }` consumes a
 value. It cannot express `&` and `&mut` destructures without references in
-the core, and a library function `Ref<k, Any<..T>> -> Any<..Ref<k, T>>`
-cannot be written either: it would be generic over the trait value type's
-shape, which Proverb's generics cannot express.
+the core. A function `Ref<k, AnyShow> -> Any<|S: Show| Ref<k, Box<S>>>`,
+emitted per trait value type, does not help: its body needs a borrowed open
+itself (or must be trusted), it needs a key from `enter`, and the `&mut`
+form loses the write-back of the payload into the trait value.
 
 **A separate form for logical trait values.** `open k as <S>(k2) { s }` on a
 permission variable saves two statements in erased code but is a second
@@ -290,10 +306,22 @@ witnesses.
 
 The owner's choices are in
 [issues/trait-values-core-shape.md](../../issues/trait-values-core-shape.md):
-the form of the open (one block-scoped place open, recommended), type
-equality (up to renaming, recommended), and logical trait values (through a
-place, recommended). None blocks the core conformance task; all three block
-rebasing #107's core onto the conformed core.
+C1, the form of the open (one block-scoped place open, recommended); C2,
+type equality (up to renaming, recommended, a deliberate departure from the
+owner's 2026-12-07 "keep it if unsure"); C3, logical trait values (through a
+place, recommended); and C4, counting lifetime parameters as keys in
+`gen.any.keys` (recommended; it closes the gap in
+[issues/trait-values-key-parameters.md](../../issues/trait-values-key-parameters.md)).
+None blocks the core conformance task; all four block rebasing #107's core
+onto the conformed core.
+
+**Review.** An independent review of the first draft found four blocking
+problems (payload access taken from the root place alone; a hold on the
+payload outliving the open; the key reading; the test for a logical trait
+value) and eight smaller ones. All are addressed in this draft; the key
+reading became C4. The review did not check how a `logic fn` body that
+mentions a permission is checked in the core, nor the spike's `Exist`,
+`Held` and `Layout` models.
 
 **Implementation sequence.** After core conformance step 1 states chapter
 13's judgements as Lean relations: state `open`, `pack` (for trait values),
