@@ -1,7 +1,8 @@
 # The record layout checker for split stacks
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of all four recommendations on 2026-12-08, recorded below
 - **Blocks:** the RFC for split stacks; the record layout checker in the compiler
 
 ## Question
@@ -80,3 +81,16 @@ program computes with.
 
 Raised while writing the model. The owner adopted split stacks (C11) the
 same day and asked for the model before the RFC.
+
+### 2026-12-08, decided
+
+The owner accepted the recommendation on each question:
+
+- **Q1.** L2 is two conditions: one at a store, one at a call.
+- **Q2.** The checker validates a liveness certificate and computes none.
+- **Q3.** `scope` starts or ends a slot's scope and ends a loan, with A4.
+- **Q4.** Calls that may suspend clobber every register, and a check after
+  register allocation finds no spill slot live across them.
+
+The RFC for split stacks states these as rules and brings A1 to A3 into
+the trust model.
