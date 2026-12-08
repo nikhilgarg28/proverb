@@ -4476,6 +4476,78 @@ fn resource_locations_retain_their_carrier() {
 }
 
 #[test]
+fn opaque_keys_preserve_their_resource_location_and_carrier() {
+    let laws = include_str!("resource-laws.prvb");
+    let other = laws
+        .split("logic fn empty_is_valid")
+        .next()
+        .unwrap()
+        .replace("use std::perm::Resource;", "")
+        .replace("Piece", "Other")
+        .replace("unique", "other_unique");
+    let wrapper = "
+use std::perm::Loc as Location;
+#[derive(Logical, Copy)]
+struct Key { at: Location<Piece> }
+
+logic fn wrap(at: Location<Piece>) -> Key { Key { at } }
+logic fn unwrap(key: Key) -> Location<Piece> { key.at }
+logic fn location_preserved(at: Location<Piece>) -> @((Key { at }).at === at) { _ }
+
+use std::perm::Token;
+logic fn issue() ->
+    (at: Location<Piece>, key: Key, exact: @(key.at === at),
+    owned: Token<Piece>(at, Piece::empty())) {
+    let (at, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let key = Key { at };
+    let exact = prove(key.at === at);
+    (at, key, exact, owned)
+}
+fn main() -> u32 {
+    let (at, key, exact, owned) = issue();
+    let valid = Token<Piece>::validate(&owned);
+    42
+}
+";
+    let source = format!(
+        "{}{other}{wrapper}",
+        laws.replace("fn main() -> u32 { 42 }", "")
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(core.program.structs.is_empty());
+
+    let wrong = "logic fn wrong(at: Location<Other>) -> Key { Key { at } }";
+    let (_, diagnostics) = elaborate(&format!("{source}{wrong}"));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let wrong_location = source.replace(
+        "    let key = Key { at };",
+        "    let (other, other_owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let key = Key { at: other };",
+    );
+    let (_, diagnostics) = elaborate(&wrong_location);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("key.at === at"),
+        "{diagnostics}"
+    );
+
+    let missing = "
+#[derive(Logical, Copy)]
+enum Missing { Empty }
+#[derive(Logical, Copy)]
+struct Invalid { at: Location<Missing> }
+";
+    let (_, diagnostics) = elaborate(&format!("{source}{missing}"));
+    assert!(
+        diagnostics.contains("logical evidence for this trait application")
+            && diagnostics.contains("struct Invalid"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};

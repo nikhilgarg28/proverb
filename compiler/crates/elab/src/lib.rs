@@ -441,6 +441,7 @@ fn run(
         })
         .collect();
     let mut logical_definitions = Vec::new();
+    let mut location_representations = Vec::new();
     for (id, adt) in &adts {
         if unlowered_std(adt.file)
             && !source_std.types.contains(id)
@@ -448,9 +449,17 @@ fn run(
         {
             continue;
         }
-        if let Some(definition) = logic::opaque_type(resolved, &checked.sigs, adt) {
-            names.logical_types.insert(**id, definition.name.clone());
-            logical_definitions.extend(logic::opaque_definitions(definition));
+        if let Some(opaque) = logic::opaque_type(resolved, &checked.sigs, adt) {
+            match opaque {
+                logic::OpaqueType::Ready(definition) => {
+                    names.logical_types.insert(**id, definition.name.clone());
+                    logical_definitions.extend(logic::opaque_definitions(definition));
+                }
+                logic::OpaqueType::Location(location) => {
+                    names.logical_types.insert(**id, location.name.clone());
+                    location_representations.push(location);
+                }
+            }
             continue;
         }
         names
@@ -938,6 +947,13 @@ fn run(
             AdtKind::Union => {
                 diags.push((adt.file, codes::not_yet(at, "a union", "a union")));
             }
+        }
+    }
+
+    for location in &location_representations {
+        match location.definitions(resolved, checked, &names, &program) {
+            Ok(definitions) => program.logical_definitions.extend(definitions),
+            Err(error) => diags.push((sigs.adts[&location.declaration].file, *error)),
         }
     }
 
@@ -1703,6 +1719,7 @@ fn run(
             proofs: &proof_sites,
             typed_contracts: &typed_contracts,
             resource_sites: &resource_sites,
+            location_representations: &location_representations,
         },
         &mut program,
         &mut diags,
