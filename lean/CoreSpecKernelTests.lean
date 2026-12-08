@@ -337,7 +337,11 @@ def main : IO UInt32 := do
         (Proverb.checkProgram (Proverb.GenericLitmus.deedRecordProgram t) (some env))
         (DeedLitmus.recordProgram base t).check do
       differ := differ + 1
-  let total := DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
+  let loans := Proverb.GenericLitmus.exclusiveRecordFieldCases
+  for (t, P) in loans.zip (DeedLitmus.fieldLoanPrograms base) do
+    unless ← agree s!"deed field loans, {t.name}" (Proverb.checkProgram t.prog (some env)) P.check do
+      differ := differ + 1
+  let total := loans.length + DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
     DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length + DeedLitmus.resultCases.length +
     DeedLitmus.transferCases.length
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
