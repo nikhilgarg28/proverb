@@ -18,7 +18,8 @@ constructor where a term is checked.
 
 What is represented: `bool`, the integer types, structs without type
 parameters or indices, and their logical fields of a closed type in
-`Type`. A permission's snapshot is the unit. Every other type has the
+`Type`. The snapshot of a permission record is its logical values, and of
+any other permission the unit. Every other type has the
 logical type `KTy.none`, which nothing has, so a program that needs a
 proof about such a value is rejected, not accepted unchecked.
 
@@ -51,6 +52,8 @@ inductive KTm where
   | record (s : Shape) (values : KTms)
   /-- `@(t === V)` for a `bool`. -/
   | isBool (t : KTm) (value : Bool)
+  /-- A snapshot type, as a type of the kernel. -/
+  | shapeTy (s : Shape)
   /-- A term of a type that is not represented. -/
   | unrepresented (what : String)
 inductive KTms where
@@ -106,6 +109,7 @@ def KTm.subst (σ : List (String × KTm)) : KTm → KTm
   | .setField t f v => .setField (t.subst σ) f (v.subst σ)
   | .record s vs => .record (s.subst σ) (vs.subst σ)
   | .isBool t b => .isBool (t.subst σ) b
+  | .shapeTy s => .shapeTy (s.subst σ)
   | t => t
 def KTms.subst (σ : List (String × KTm)) : KTms → KTms
   | .nil => .nil
@@ -128,6 +132,7 @@ def KTm.anyVar (p : String → Bool) : KTm → Bool
   | .field t _ | .isBool t _ => t.anyVar p
   | .setField t _ v => t.anyVar p || v.anyVar p
   | .record s vs => s.anyVar p || vs.anyVar p
+  | .shapeTy s => s.anyVar p
   | _ => false
 def KTms.anyVar (p : String → Bool) : KTms → Bool
   | .nil => false
@@ -214,6 +219,17 @@ def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
 
 abbrev Ty := CTy KTm KTy
 
+/-- A permission record `perm Name(indices) { values; fields }`
+(`perm.record`): its indices with their types, its logical value fields,
+and its permission fields. A value's type may mention the indices; a
+permission field's type may mention the indices and the values. -/
+structure PermRecord where
+  name : String
+  linear : Bool := true
+  indices : List (String × KTm) := []
+  values : List (String × KTm) := []
+  fields : List (String × KTy) := []
+
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
@@ -223,6 +239,7 @@ structure Program where
   structs : List (String × List (String × Ty) × Bool) := []
   /-- Permission types, with whether each is linear. -/
   perms : List (String × Bool) := []
+  records : List PermRecord := []
   fns : List (String × FnSig KTm KTy) := []
   steps : List (String × StepSig KTy) := []
 
@@ -241,6 +258,37 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, _ => none
 
 def fuel : Nat := 64
+
+/-- The type of a permission record at the given indices. -/
+def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
+  .perm r.name (.ofList indices)
+
+/-- The snapshot type of a permission record at the given indices: its
+logical values. -/
+def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
+  let σ := (r.indices.map Prod.fst).zip indices
+  .record r.name (.ofList (r.values.map fun e => (e.1, .scalar (e.2.subst σ))))
+
+/-- The two steps a permission record's declaration gives
+(`core.syntax.steps`). `Name::new<; indices>(values; fields) -> (r, is)`
+consumes the permission fields and gives the record with a proof that its
+snapshot holds the values. `Name::open<; indices>(r) -> (fields)` consumes
+the record and gives its fields at the values of its snapshot. -/
+def PermRecord.steps (r : PermRecord) : List (String × StepSig KTy) :=
+  let indices := r.indices.map fun e => KTm.var e.1
+  let shape := r.shape indices
+  let fromSnapshot := r.values.map fun e => (e.1, KTm.field (.var "r") e.1)
+  [(r.name ++ "::new",
+    { generic := r.indices.map fun e => (e.1, .ty e.2)
+      args := (r.values.map fun e => { name := e.1, ty := .ty e.2 }) ++
+        r.fields.map fun e => { name := e.1, ty := e.2, perm := true }
+      gives := [("r", r.type indices),
+        ("is", .ty (apps (.const "Eq" [1]) [.shapeTy shape, .var "r",
+          .record shape (.ofList (r.values.map fun e => .var e.1))]))] }),
+   (r.name ++ "::open",
+    { generic := r.indices.map fun e => (e.1, .ty e.2)
+      args := [{ name := "r", ty := r.type indices, perm := true }]
+      gives := r.fields.map fun e => (e.1, e.2.subst fromSnapshot) })]
 
 /-! ## Lowering to the kernel -/
 
@@ -298,6 +346,7 @@ partial def lower (L : List (String × KTy)) (names : List String) (depth : Nat)
   | .isBool t b =>
     return kapps (kc "Eq" [1])
       [kc "Bool", ← lower L names depth t, kc (if b then "Bool.true" else "Bool.false")]
+  | .shapeTy s => lowerShape L names depth s
   | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
 partial def lowerShape (L : List (String × KTy)) (names : List String) (depth : Nat) :
     Shape → Except String KTerm
@@ -372,9 +421,17 @@ def logic (P : Program) : Logic KTm KTy where
     | .perm _ _ => true
     | _ => false
   isLinear
-    | .perm n _ => (P.perms.lookup n).getD true
+    | .perm n _ =>
+      match P.records.find? (·.name == n) with
+      | some r => r.linear
+      | none => (P.perms.lookup n).getD true
     | _ => false
-  permSnap _ := .snap (.scalar unitTy)
+  permSnap
+    | .perm n is =>
+      match P.records.find? (·.name == n) with
+      | some r => .snap (r.shape is.toList)
+      | none => .snap (.scalar unitTy)
+    | _ => .none
   subst σ A := A.subst σ.terms
   substTm σ t := t.subst σ.terms
   mentionsFinal A := A.anyVar isFinal
@@ -427,7 +484,7 @@ def decls (P : Program) : Decls KTm KTy where
     | .fn f => P.fns.lookup f
     | _ => none
   steps
-    | .fn g => P.steps.lookup g
+    | .fn g => (P.steps ++ P.records.flatMap PermRecord.steps).lookup g
     | _ => none
   implements _ _ := False
   copy T := isCopy T = true
