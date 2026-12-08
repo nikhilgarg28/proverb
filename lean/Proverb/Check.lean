@@ -1552,7 +1552,10 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
     if p.ty.isUnsized && p.mode == .val then err s!"parameter {p.name}: a value of an unsized type is not passed by value"
   if prog.isEnter f.name && prog.isExit f.name then err s!"{f.name} implements both enter and exit"
   match f.body with
-  | none => pure ()
+  | none =>
+      if f.trusted.isSome then
+        if let some signature := f.tokenContract then
+          TokenSteps.checkDeclaration kernelEnvironment prog genericScope signature
   | some body => do
       TokenSteps.check kernelEnvironment prog genericScope f.tokenContract
         (f.typedPostcondition.isSome && f.trusted.isNone && f.intrinsic.isNone &&
@@ -1823,7 +1826,9 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
     if let some signature := f.tokenContract then
       unless (fns.filter (·.name == f.name)).length == 1 do
         err "typed resource call needs a unique free function"
-      unless f.body.isSome && f.trusted.isNone &&
+      let admissible := (f.body.isSome && f.trusted.isNone) ||
+        (f.resourceStep && f.body.isNone && f.trusted.isSome)
+      unless admissible &&
           (signature.indexInputs.isEmpty ||
             ((f.resourceStep || signature.hasRecordInputs || !signature.recordGives.isEmpty) &&
               prog.genericFns.any (·.definition.name == f.name))) &&

@@ -334,8 +334,8 @@ fn standard_lifetime_resource_creates_and_ends_the_same_location() {
     let app = "use std::lifetime::exercise_resource; fn main() -> u32 { exercise_resource(42) }";
     let body = r#"
 pub fn exercise_resource(value: u32) -> u32 {
-    let (at, live) = new_live();
-    let ended = end_live<at>(live);
+    let (key, live) = new_live();
+    let ended = end_live(key, live);
     let _valid = Token<State>::validate(&ended);
     value
 }
@@ -385,16 +385,49 @@ fn standard_lifetime_contract_moves_a_checked_live_contribution() {
         fn main() -> u32 { exercise_checked_lifetime(42) }
     ";
     let body = include_str!("std-lifetime-resource-contract.prvb");
-    let (program, diagnostics) = elaborate_lifetime_extension(app, body);
+    let (mut program, diagnostics) = elaborate_lifetime_extension(app, body);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&program).unwrap();
+    let end = program
+        .fns
+        .iter()
+        .position(|function| function.name.ends_with("::certify_death"))
+        .expect("the selected End declaration is emitted");
+    let finish_end = &mut program.fns[end];
+    assert!(finish_end.body.is_none());
+    let reason = finish_end
+        .trusted
+        .take()
+        .expect("End has a recorded reason");
+    let missing_trust = proverb_core::check_program(&program).unwrap_err();
+    assert!(
+        missing_trust.contains("must be marked trusted")
+            || missing_trust.contains("invalid typed token signature"),
+        "{missing_trust}"
+    );
+    let finish_end = &mut program.fns[end];
+    finish_end.trusted = Some(reason);
+    finish_end.token_contract.as_mut().unwrap().results[0] =
+        proverb_core::proof_kernel::Term::Nat { value: "1".into() };
+    let wrong_result = proverb_core::check_program(&program).unwrap_err();
+    assert!(wrong_result.contains("certify_death"), "{wrong_result}");
 
     let twice = body.replace(
-        "    let valid = Token<State>::validate(&ended);",
-        "    let second = end_checked() # {held: alive};",
+        "    let death = end_checked() # {held: alive};",
+        "    let death = end_checked() # {held: alive};\n    let second = end_checked() # {held: alive};",
     );
     let (_, diagnostics) = elaborate_lifetime_extension(app, &twice);
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let wrong = body.replace(
+        "    forward_death(key, death)",
+        "    let (other, fresh) = new_live();\n    forward_death(other, death)",
+    );
+    let (_, diagnostics) = elaborate_lifetime_extension(app, &wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("forward_death(other, death)"),
+        "{diagnostics}"
+    );
 }
 
 #[test]

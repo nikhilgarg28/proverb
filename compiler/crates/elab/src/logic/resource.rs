@@ -2732,6 +2732,20 @@ fn header(
     f: &FnSig,
     decl: Node<'_>,
 ) -> Result<Header> {
+    let trusted = decl
+        .child(K::TrustedNote)
+        .filter(|_| {
+            f.resource_step
+                && f.owner.is_none()
+                && f.trait_owner.is_none()
+                && decl.child(K::Block).is_none()
+                && cx
+                    .resolved
+                    .world
+                    .in_std(cx.resolved.world.file(f.file).module)
+        })
+        .and_then(|note| note.child(K::Str))
+        .and_then(|reason| proverb_syntax::lex::string_value(reason.text(cx.text)));
     let supported_owner = f.owner.is_none_or(|id| {
         let owner = &cx.checked.sigs.impls[id.0 as usize];
         (f.resource_step || owner.interface.is_some())
@@ -2764,7 +2778,7 @@ fn header(
             })
         })
         || decl.child(K::WhereClause).is_some()
-        || decl.child(K::TrustedNote).is_some()
+        || decl.child(K::TrustedNote).is_some() && trusted.is_none()
         || f.generics.iter().any(|p| {
             p.kind == GenericKind::Const
                 || p.kind == GenericKind::Logical
@@ -3322,6 +3336,7 @@ fn header(
         equalities: vec![],
         logical: false,
         definition: FnDecl {
+            trusted,
             resource_step: f.resource_step,
             lparams: index_inputs.clone(),
             token_contract: Some(TokenContract {
@@ -4079,6 +4094,10 @@ pub(super) fn elaborate(
         if !f.resource_step {
             continue;
         }
+        if header.declaration.definition.trusted.is_some() {
+            bodies.push((id, None));
+            continue;
+        }
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         if f.trait_owner.is_some() && decl.child(K::Block).is_none() {
             continue;
@@ -4137,7 +4156,7 @@ pub(super) fn elaborate(
         let result = body(&mut cx, decl, calls, header, tokens);
         environment = cx.environment;
         match result {
-            Ok(body) => bodies.push((id, body)),
+            Ok(body) => bodies.push((id, Some(body))),
             Err(error) => diags.push((f.file, *error)),
         }
     }
@@ -4207,11 +4226,11 @@ pub(super) fn elaborate(
     }
     for (id, body) in bodies {
         if let Some(target) = members.get(&id) {
-            target.definition_mut(program).body = Some(body);
+            target.definition_mut(program).body = body;
             continue;
         }
         let mut f = headers.remove(&id).unwrap().declaration;
-        f.definition.body = Some(body);
+        f.definition.body = body;
         let target =
             if f.parameters.is_empty() && f.bounds.is_empty() && f.definition.lparams.is_empty() {
                 let index = program.fns.len();

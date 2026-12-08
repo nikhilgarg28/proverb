@@ -126,6 +126,15 @@ theorem end_dead {world : Resource.World Piece} {key : Nat} {rest : List Piece}
   have empty := live_frame_empty (Resource.sum rest) valid
   exact ⟨issued, by simpa [Resource.Ledger.set] using empty_sum_has_no_live empty⟩
 
+/-- An ended contribution at an issued location certifies the ledger fact
+recorded by the standard lifetime End declaration. -/
+theorem ended_dead {world : Resource.World Piece} {key : Nat}
+    (inv : Resource.Inv world.ledger) (issued : key ∈ world.issued)
+    (ended : Piece.ended ∈ world.ledger key) : DeadAt world key := by
+  refine ⟨issued, ?_⟩
+  intro live
+  exact (Resource.validate_two_borrowed inv live ended (by decide)) rfl
+
 /-- The public death fact survives further lawful token operations. In the
 Create case, historical freshness is needed even if the key has no tokens. -/
 theorem dead_preserved {world next : Resource.World Piece} {key : Nat}

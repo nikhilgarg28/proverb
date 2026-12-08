@@ -927,6 +927,12 @@ def checkMembers (env : Option Lean.Environment) (p : Program) : Except String U
             expected.needs.map tokenInputShape == actual.needs.map tokenInputShape do
           throw "typed token member must preserve the declared contract after substitution"
 
+def checkDeclaration (env : Option Lean.Environment) (p : Program)
+    (scope : Generics.Scope) (signature : TokenContract) : Except String Unit := do
+  let some kernel := env | throw "token steps require the checked Resource interface"
+  unless p.traits.any (·.resource) do throw "token steps require the checked Resource interface"
+  discard (seed kernel p scope signature false)
+
 def check (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
     (contract : Option TokenContract) (certified : Bool) (body : Stmt) : Except String Unit := do
   unless contract.isSome || containsStep body do return

@@ -1770,3 +1770,34 @@ uses 69.2% fewer elaboration instructions than `269ee453`, with peak
 RSS falling from 447,188 to 96,852 KiB. The independent resolver
 comparison agrees on all 649 programs and 15,690 names in its
 supported corpus.
+
+### 2026-12-08, produce a checked first-class death proof
+
+The private standard helper constructs the opaque lifetime around its newly
+issued typed location. Ending it takes the live contribution at that
+location, performs the checked frame-preserving update, and consumes the
+ended contribution to return `@Dead(key)`. The bodyless erased declaration
+for the existing End rule appears in the build's trust report. Both Core
+checkers validate its typed signature even if no call uses it. The Lean
+resource model also derives death from the ended contribution and validity.
+
+The standard-source fixture binds the returned proof and forwards it as an
+ordinary argument. Reusing the consumed live capability or forwarding a
+proof for a different key rejects. Removing the marker or supplying an
+ill-typed proof result also rejects. This checkpoint exercises the private
+resource-backed helper. Public `Alive` and the scoped `Ref` and `RefMut`
+bindings still use the existing protocol.
+
+All 448 Rust logical-source tests and 1,437 fixed Lean cases passed. Lean
+also checked and ran the exact emitted Core at 32 and 64 bits. Changing
+the type of the standard End result fails in both Core checkers. C,
+Cranelift and LLVM in development and release all return 42, with the
+same instruction disassembly as the control that omits the proof.
+
+Against `10bf228f`, ordinary elaboration uses 0.071% fewer instructions.
+The same opaque Lifetime client uses 0.13% more and the existing scoped
+shared-reference client uses 0.71% more. On the same compiler with the
+previous and new standard relay sources, three interleaved runs put
+median elaboration at 1,560 and 1,590 ms and Core checking plus erasure
+preparation at 834 and 794 ms. These timings include the private resource
+proofs and have overlapping samples.
