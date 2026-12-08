@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn rule_identifiers() {
-        assert!(valid_rule_id("ops.using.token"));
+        assert!(valid_rule_id("ops.using.deed"));
         assert!(valid_rule_id("perm.rules.validate-two"));
         assert!(!valid_rule_id("ops"));
         assert!(!valid_rule_id("Ops.using"));

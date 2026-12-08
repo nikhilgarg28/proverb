@@ -17,7 +17,7 @@ and bitwise operators. Boolean bitwise operators retain boolean results.
 Shift counts and nonzero divisors have been proved before erasure. A hold on a local or dereference reuses its storage.
 A projected hold captures its address once, including any dynamic index.
 The model's trusted monomorphic lifetime declarations use the same
-one-pointer representation as legacy references. Logical keys and tokens
+one-pointer representation as legacy references. Logical keys and deeds
 never become pointer fields. General accessor bodies, arbitrary trusted
 accessor implementations, projected references beyond the represented
 place forms, and generic source elaboration remain unsupported.

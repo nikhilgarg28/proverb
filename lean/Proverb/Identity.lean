@@ -1,7 +1,7 @@
 /- Erased cell identity (mem.cell.identity, mem.cell.origin).
 
 This is the ghost model, not a machine representation or an allocator.
-Create's historical freshness is stronger than an empty token list.
+Create's historical freshness is stronger than an empty deed list.
 The core-checker refinement to this model remains a separate obligation.
 -/
 import Proverb.Ledger
@@ -34,8 +34,8 @@ theorem distinct_slots (p : Pointer) {i j : Nat} (h : i ≠ j) :
 /-- A raw-address cast preserves the byte address but supplies no owned cell. -/
 def rawAddress (p : Pointer) : Nat := p.address
 
-namespace Resource
-variable {R : Type} [Resource R]
+namespace Charter
+variable {R : Type} [Charter R]
 
 structure World (R : Type) where
   ledger : Ledger R
@@ -44,21 +44,21 @@ structure World (R : Type) where
 /-- The issuance history accounts for every occupied ledger entry. -/
 def World.Accounted (w : World R) : Prop := ∀ l, l ∉ w.issued → w.ledger l = []
 
-omit [Resource R] in
+omit [Charter R] in
 theorem World.empty_accounted : World.Accounted (⟨fun _ => [], []⟩ : World R) :=
   fun _ _ => rfl
 
-omit [Resource R] in
+omit [Charter R] in
 private theorem accounted_set {w : World R} (h : w.Accounted)
     {issued : List Nat} (retained : ∀ k, k ∈ w.issued → k ∈ issued)
-    {loc : Nat} (known : loc ∈ issued) (tokens : List R) :
-    World.Accounted ⟨w.ledger.set loc tokens, issued⟩ := by
+    {loc : Nat} (known : loc ∈ issued) (deeds : List R) :
+    World.Accounted ⟨w.ledger.set loc deeds, issued⟩ := by
   intro k missing
   have other : k ≠ loc := fun eq => missing (eq ▸ known)
   have notIssued : k ∉ w.issued := fun mem => missing (retained k mem)
   simpa [Ledger.set, other] using h k notIssued
 
-/-- Complete token rules including Create's historical freshness. `Step`
+/-- Complete deed rules including Create's historical freshness. `Step`
 is their ledger projection, whose validity-preservation proof is reused. -/
 inductive WorldStep : World R → World R → Prop
   | create (w : World R) (l : Nat) (v : R) :
@@ -101,7 +101,7 @@ theorem WorldStep.accounted {w w' : World R} (step : WorldStep w w') (h : w.Acco
       exact accounted_set h (fun _ mem => mem) (occupied (perm_cons_ne_nil entries)) (b :: rest)
 
 /-- Create needs only a proof of validity at an accounted world. A finite
-history leaves a fresh location available even when earlier locations are
+history leaves a fresh asset available even when earlier assets are
 empty again. The chosen natural is internal to this ghost construction. -/
 theorem World.can_create {w : World R} (h : w.Accounted) {v : R} (hv : valid v) :
     ∃ l w', l ∉ w.issued ∧ w'.ledger l = [v] ∧ WorldStep w w' := by
@@ -118,7 +118,7 @@ theorem World.can_create {w : World R} (h : w.Accounted) {v : R} (hv : valid v) 
   exact ⟨fresh, ⟨w.ledger.set fresh [v], fresh :: w.issued⟩, missing,
     by simp [Ledger.set], .create w fresh v missing (h fresh missing) hv⟩
 
-/-- Finishing all tokens never erases the fact that an origin was issued. -/
+/-- Finishing all deeds never erases the fact that an origin was issued. -/
 theorem WorldStep.remembers {w w' : World R} (s : WorldStep w w') {l : Nat}
     (h : l ∈ w.issued) : l ∈ w'.issued := by
   cases s <;> simp_all
@@ -144,5 +144,5 @@ theorem no_reuse {w w' : World R} (s : WorldSteps w w') {old fresh : Nat}
     (ho : old ∈ w.issued) (hf : fresh ∉ w'.issued) : old ≠ fresh := by
   intro e
   exact hf (e ▸ s.remembers ho)
-end Resource
+end Charter
 end Proverb

@@ -78,7 +78,7 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
         typed,
         mut function,
     } = serde_json::from_slice(bytes).ok()?;
-    // Literal symbols use file token indices, and typed proof metadata
+    // Literal symbols use file deed indices, and typed proof metadata
     // contains both source nodes and byte spans. Recompute when these
     // position-dependent artifacts move.
     if !function.literals.is_empty() && decl.index() != node
@@ -90,7 +90,7 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
     if let Some(markers) = &mut function.source_scopes {
         markers.relocate_locations(node, decl.index(), decl.end_index())?;
     }
-    for site in &mut function.resource_sites {
+    for site in &mut function.charter_sites {
         for source in std::iter::once(&mut site.source)
             .chain(site.snapshots.iter_mut().map(|capture| &mut capture.source))
             .chain(site.snapshot_binding.iter_mut())
@@ -121,7 +121,7 @@ pub(crate) struct ProofSnapshot {
     pub predicate: Option<TypedPostcondition>,
     pub postcondition: Option<TypedPostcondition>,
     #[serde(default)]
-    pub resource_body: Option<proverb_core::Stmt>,
+    pub charter_body: Option<proverb_core::Stmt>,
 }
 
 impl<'a> ProofCache<'a> {

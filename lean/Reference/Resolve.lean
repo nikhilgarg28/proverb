@@ -368,11 +368,12 @@ def canonical (w : World) (d : Def) (fuel : Nat := w.items.size + 1) : Def :=
 def logicalType (w : World) (d : Def) : Bool :=
   match w.canonical d with
   | .builtin _ n | .planned _ n =>
-    ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Loc", "Bool"].contains n
+    ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"].contains n
   | .item i =>
     let it := w.items[i]!
     if it.kind == "TraitItem" then false else
     let f := w.files[it.file]!.src
+    f.isPermRecord it.node ||
     ((f.child it.node "Bounds").map fun bs => (f.nodes bs).any fun b =>
       (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "class" "Logical")).getD false
   | .loc _ "generic" => true

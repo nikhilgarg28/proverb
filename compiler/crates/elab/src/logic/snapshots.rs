@@ -10,7 +10,7 @@ fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Targe
 
 enum SnapshotSource {
     LogicalValue,
-    SharedPrimitiveToken,
+    SharedPrimitiveDeed,
     Runtime(Receiver),
 }
 
@@ -188,7 +188,7 @@ impl Context<'_> {
                 })
             }),
             Some(Def::Item(item)) => self.checked.sigs.adts.get(&item).is_some_and(|adt| {
-                adt.logical && adt.copy && !self.names.token_records.contains(&item)
+                adt.logical && adt.copy && !self.names.deed_records.contains(&item)
             }),
             _ => false,
         }
@@ -209,8 +209,8 @@ impl Context<'_> {
     fn snapshot_source(&self, place: Node<'_>) -> Result<SnapshotSource> {
         if capture_form(self.resolved, self.file, place) == Some("final") {
             return match self.snapshot_source(final_operand(place)?)? {
-                SnapshotSource::SharedPrimitiveToken => {
-                    Err(unsupported(place, "a final snapshot of a shared token"))
+                SnapshotSource::SharedPrimitiveDeed => {
+                    Err(unsupported(place, "a final snapshot of a shared deed"))
                 }
                 source => Ok(source),
             };
@@ -266,13 +266,13 @@ impl Context<'_> {
         let receiver = if local.kind == proverb_resolve::LocalKind::Result {
             Receiver::from_type(self.checked, scope.ret, &scope.generics)
         } else if let Some(param) = scope.params.iter().find(|p| p.decl == local.decl) {
-            if scope.resource_step
+            if scope.permission_step
                 && param.mode == proverb_types::Mode::Shr
-                && resource::token(self.checked, param.ty)
+                && charter::deed(self.checked, param.ty)
             {
                 // The typed ledger keeps the shared parameter live throughout
-                // the step. A primitive token's snapshot carries only unit.
-                return Ok(SnapshotSource::SharedPrimitiveToken);
+                // the step. A primitive deed's snapshot carries only unit.
+                return Ok(SnapshotSource::SharedPrimitiveDeed);
             }
             if scope.logic
                 && self
@@ -304,7 +304,7 @@ impl Context<'_> {
     }
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
         if let Some((_, position)) = self
-            .resource_snapshots
+            .charter_snapshots
             .iter()
             .find(|(node, _)| *node == at.index())
         {
@@ -319,7 +319,7 @@ impl Context<'_> {
         }
         let receiver = match self.snapshot_source(place)? {
             SnapshotSource::LogicalValue => return self.expr(place),
-            SnapshotSource::SharedPrimitiveToken => return Ok(cu("PUnit.unit", vec![1])),
+            SnapshotSource::SharedPrimitiveDeed => return Ok(cu("PUnit.unit", vec![1])),
             SnapshotSource::Runtime(receiver) => receiver,
         };
         let ty = self
@@ -519,8 +519,8 @@ impl Context<'_> {
         let [arg] = arguments.as_slice() else {
             return Err(unsupported(path, "a snapshot without one type argument"));
         };
-        if resource::token_path(self.resolved, self.file, *arg) {
-            resource::token_type(self, *arg)?;
+        if charter::deed_path(self.resolved, self.file, *arg) {
+            charter::deed_type(self, *arg)?;
             return Ok(cu("PUnit", vec![1]));
         }
         if arg.kind() == K::ProofType {

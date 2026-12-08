@@ -178,14 +178,14 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
         }
         Stmt::Loop(_, b) => statement(b, out),
         Stmt::StepInstance(call, ..) => target(call, out),
-        Stmt::TokenStep(step) => match step.as_ref() {
-            crate::TokenStep::CallInstance(call, ..) => target(call, out),
-            crate::TokenStep::RuntimeReturn(value, ..) => operand(value, out),
-            crate::TokenStep::RuntimeCallInstance(_, call, arguments, ..) => {
+        Stmt::DeedStep(step) => match step.as_ref() {
+            crate::DeedStep::CallInstance(call, ..) => target(call, out),
+            crate::DeedStep::RuntimeReturn(value, ..) => operand(value, out),
+            crate::DeedStep::RuntimeCallInstance(_, call, arguments, ..) => {
                 target(call, out);
                 args(arguments, out);
             }
-            crate::TokenStep::RuntimeCall(_, name, arguments, ..) => {
+            crate::DeedStep::RuntimeCall(_, name, arguments, ..) => {
                 out.push(Query {
                     operation: Operation::Function(name.clone()),
                     arguments: vec![],

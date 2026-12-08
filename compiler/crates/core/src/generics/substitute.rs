@@ -169,33 +169,33 @@ impl Substitution {
             Stmt::Let(n, t) => Stmt::Let(n.clone(), self.term(t)),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o), k.clone()),
-            Stmt::TokenStep(step) => match step.as_ref() {
-                TokenStep::RuntimeReturn(value, logical, tokens) => Stmt::TokenStep(Box::new(
-                    TokenStep::RuntimeReturn(self.operand(value), logical.clone(), tokens.clone()),
+            Stmt::DeedStep(step) => match step.as_ref() {
+                DeedStep::RuntimeReturn(value, logical, deeds) => Stmt::DeedStep(Box::new(
+                    DeedStep::RuntimeReturn(self.operand(value), logical.clone(), deeds.clone()),
                 )),
-                TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
-                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                DeedStep::RuntimeCall(destination, name, args, logical, deeds, results) => {
+                    Stmt::DeedStep(Box::new(DeedStep::RuntimeCall(
                         destination.clone(),
                         name.clone(),
                         args.iter().map(|arg| self.arg(arg)).collect(),
                         logical.clone(),
-                        tokens.clone(),
+                        deeds.clone(),
                         results.clone(),
                     )))
                 }
-                TokenStep::RuntimeCallInstance(
+                DeedStep::RuntimeCallInstance(
                     destination,
                     target,
                     args,
                     logical,
-                    tokens,
+                    deeds,
                     results,
-                ) => Stmt::TokenStep(Box::new(TokenStep::RuntimeCallInstance(
+                ) => Stmt::DeedStep(Box::new(DeedStep::RuntimeCallInstance(
                     destination.clone(),
                     self.target(target),
                     args.iter().map(|arg| self.arg(arg)).collect(),
                     logical.clone(),
-                    tokens.clone(),
+                    deeds.clone(),
                     results.clone(),
                 ))),
                 _ => s.clone(),
@@ -238,8 +238,8 @@ impl Substitution {
             name: f.name.clone(),
             trusted: f.trusted.clone(),
             intrinsic: f.intrinsic,
-            resource_step: f.resource_step,
-            token_contract: f.token_contract.clone(),
+            permission_step: f.permission_step,
+            deed_contract: f.deed_contract.clone(),
             linkage: f.linkage.clone(),
             params: f.params.iter().map(param).collect(),
             lparams: f.lparams.clone(),

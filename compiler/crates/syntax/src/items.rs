@@ -763,12 +763,28 @@ impl P<'_> {
     /// its body: generic parameters, logical indices, bounds, `where`.
     fn header(&mut self, what: &str, indices: bool) {
         let class = !self.at(Trait) && !self.at(OldInterface);
+        let keyword = self.tok(0);
         self.bump();
         self.expect(Ident, what);
         if self.at(Lt) {
             self.generics();
         }
         if indices && self.at(LParen) {
+            if keyword.kind == Struct {
+                // `struct Name(index: T) { .. }` was the spelling of a
+                // permission record. It is still parsed, for one error.
+                self.report(|_| {
+                    let span = keyword.span();
+                    Diagnostic::new(
+                        codes::OLD_SPELLING,
+                        "a record with indices is a permission, declared with `perm`",
+                        span,
+                        "not written so",
+                    )
+                    .fix("write `perm`".to_string(), span, "perm")
+                    .note("a `perm` is always `Logical`, so `#[derive(Logical)]` is not written on it")
+                });
+            }
             self.params(RParen);
         }
         if self.at(Colon) {
@@ -800,37 +816,42 @@ impl P<'_> {
     fn structure(&mut self) -> Kind {
         self.header("the name of the struct", true);
         if self.at(LBrace) {
-            self.list(RBrace, FieldList, "the fields", P::at_field, |p| {
-                if p.at(DotDot) {
-                    let m = p.open();
-                    p.bump();
-                    p.close(m, Elided);
-                    return;
-                }
-                let m = p.open();
-                while p.at(Hash) {
-                    p.attr();
-                }
-                if p.at(Pub) && p.explicit_modules {
-                    p.module_visibility();
-                } else if p.at(Pub) {
-                    let v = p.open();
-                    p.bump();
-                    if p.eat(LParen) {
-                        p.eat(Ident);
-                        p.expect(RParen, "`)`");
-                    }
-                    p.close(v, Vis);
-                }
-                p.expect(Ident, "the name of the field");
-                p.expect(Colon, "`:` and the field's type");
-                p.ty();
-                p.close(m, Field);
-            });
+            self.fields();
         } else if !self.eat(Semi) {
             self.expected("`{` and the struct's fields, or `;`");
         }
         StructItem
+    }
+
+    /// `{ name: Type, .. }`: the fields of a struct or of a permission record.
+    fn fields(&mut self) {
+        self.list(RBrace, FieldList, "the fields", P::at_field, |p| {
+            if p.at(DotDot) {
+                let m = p.open();
+                p.bump();
+                p.close(m, Elided);
+                return;
+            }
+            let m = p.open();
+            while p.at(Hash) {
+                p.attr();
+            }
+            if p.at(Pub) && p.explicit_modules {
+                p.module_visibility();
+            } else if p.at(Pub) {
+                let v = p.open();
+                p.bump();
+                if p.eat(LParen) {
+                    p.eat(Ident);
+                    p.expect(RParen, "`)`");
+                }
+                p.close(v, Vis);
+            }
+            p.expect(Ident, "the name of the field");
+            p.expect(Colon, "`:` and the field's type");
+            p.ty();
+            p.close(m, Field);
+        });
     }
 
     fn at_field(&self) -> bool {
@@ -937,9 +958,25 @@ impl P<'_> {
         kind
     }
 
-    /// `prop P(params) { Ctor(params) => { .. } .. }` or `perm K(params);`
+    /// `prop P(params) { Ctor(params) => { .. } .. }`, `perm K(params);` or
+    /// `perm K(params) { fields }`. The last is a permission record: a
+    /// logical struct with indices, and a `StructItem` in the tree.
     fn proposition(&mut self) -> Kind {
         let kind = if self.at(Prop) { PropItem } else { PermItem };
+        if kind == PermItem && self.at_perm_record() {
+            // The word is a node of its own, so that the name is the
+            // declaration's first identifier, as it is in a struct.
+            let word = self.open();
+            self.bump();
+            self.close(word, PermWord);
+            self.expect(Ident, "the name");
+            if self.at(Lt) {
+                self.generics();
+            }
+            self.params(RParen);
+            self.fields();
+            return StructItem;
+        }
         self.bump();
         self.expect(Ident, "the name");
         if self.at(Lt) {
@@ -983,6 +1020,22 @@ impl P<'_> {
             self.expect_after(Semi, "after the declaration");
         }
         kind
+    }
+
+    /// Whether the `perm` here declares a record: indices, then `{`.
+    fn at_perm_record(&mut self) -> bool {
+        let state = self.save();
+        self.bump();
+        self.eat(Ident);
+        if self.at(Lt) {
+            self.generics();
+        }
+        let record = self.at(LParen) && {
+            self.params(RParen);
+            self.at(LBrace)
+        };
+        self.restore(state);
+        record
     }
 
     // Lists.

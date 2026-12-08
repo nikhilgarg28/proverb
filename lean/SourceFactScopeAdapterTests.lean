@@ -64,13 +64,13 @@ def run : IO Unit := do
   require "hidden nested control is rejected" (flag hidden "core" && !flag hidden "accepted")
   let malformed := result (request ret (obj "Scope" (arr [toJson (1 : Nat)])))
   require "malformed scope arity is invalid" (!flag malformed "ok")
-  let location := fun n body => obj "Located" (arr [toJson (n : Nat),body])
-  let located := result (request body (seq (scope 1 assertion) (seq (location 73 (leaf prove)) (leaf ret))))
-  require "diagnostic locations preserve scope rejection"
+  let asset := fun n body => obj "Located" (arr [toJson (n : Nat),body])
+  let located := result (request body (seq (scope 1 assertion) (seq (asset 73 (leaf prove)) (leaf ret))))
+  require "diagnostic assets preserve scope rejection"
     (flag located "ok" && !flag located "accepted" &&
       ((located.getObjValAs? String "error").toOption.getD "").startsWith "source site 73:")
-  require "diagnostic locations preserve acceptance"
-    (flag (result (request ret (location 9 (leaf ret)))) "accepted")
+  require "diagnostic assets preserve acceptance"
+    (flag (result (request ret (asset 9 (leaf ret)))) "accepted")
   IO.println "Source fact scope JSON: 16 provenance, identity and malformed-metadata controls passed"
 
 #eval run

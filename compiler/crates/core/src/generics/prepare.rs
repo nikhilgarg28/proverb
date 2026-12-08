@@ -445,7 +445,7 @@ impl Builder<'_> {
             }
             Stmt::StepInstance(target, needs, gives) => {
                 if !matches!(target, CallTarget::Function(..)) {
-                    return Err("a resource step requires a free declaration".into());
+                    return Err("a permission step requires a free declaration".into());
                 }
                 Stmt::Step(
                     self.call(scope, rename, target)?,
@@ -453,40 +453,40 @@ impl Builder<'_> {
                     gives.clone(),
                 )
             }
-            Stmt::TokenStep(step) => match step.as_ref() {
-                TokenStep::RuntimeReturn(value, logical, tokens) => {
-                    Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(
+            Stmt::DeedStep(step) => match step.as_ref() {
+                DeedStep::RuntimeReturn(value, logical, deeds) => {
+                    Stmt::DeedStep(Box::new(DeedStep::RuntimeReturn(
                         self.operand(scope, rename, value)?,
                         logical.clone(),
-                        tokens.clone(),
+                        deeds.clone(),
                     )))
                 }
-                TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
+                DeedStep::RuntimeCall(destination, name, args, logical, deeds, results) => {
                     self.import_ordinary(scope, rename, name)?;
-                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                    Stmt::DeedStep(Box::new(DeedStep::RuntimeCall(
                         destination.clone(),
                         name.clone(),
                         self.args(scope, rename, args)?,
                         logical.clone(),
-                        tokens.clone(),
+                        deeds.clone(),
                         results.clone(),
                     )))
                 }
-                TokenStep::RuntimeCallInstance(
+                DeedStep::RuntimeCallInstance(
                     destination,
                     target,
                     args,
                     logical,
-                    tokens,
+                    deeds,
                     results,
                 ) => {
                     let name = self.call(scope, rename, target)?;
-                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                    Stmt::DeedStep(Box::new(DeedStep::RuntimeCall(
                         destination.clone(),
                         name,
                         self.args(scope, rename, args)?,
                         logical.clone(),
-                        tokens.clone(),
+                        deeds.clone(),
                         results.clone(),
                     )))
                 }

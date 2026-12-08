@@ -37,7 +37,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         return selected;
     }
     let w = &resolved.world;
-    let opaque_locations: Vec<_> = sigs
+    let opaque_assets: Vec<_> = sigs
         .adts
         .iter()
         .filter_map(|(&id, adt)| {
@@ -45,7 +45,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 return None;
             }
             match crate::logic::opaque_type(resolved, sigs, adt) {
-                Some(crate::logic::OpaqueType::Location(_)) => Some((id, adt)),
+                Some(crate::logic::OpaqueType::Asset(_)) => Some((id, adt)),
                 _ => None,
             }
         })
@@ -200,15 +200,15 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                             .then_some(Dependency::Implementation(ImplId(index as u32)))
                     }));
                 }
-                if w.is_std_item(id, "perm", "Resource") {
+                if w.is_std_item(id, "perm", "Charter") {
                     if !selected.logical_traits.insert(id) {
                         continue;
                     }
                     // Pure logical calls use the proof environment. Ordinary
-                    // and resource-step instances need the trait in Core to
+                    // and permission-step instances need the trait in Core to
                     // check their generic bounds.
                     if !sigs.fns.iter().any(|f| {
-                        (!f.logic || f.resource_step)
+                        (!f.logic || f.permission_step)
                             && f.bounds.iter().any(|bound| bound.interface == id)
                     }) && !sigs.adts.iter().any(|(item, declaration)| {
                         declaration.bounds.iter().any(|bound| bound.interface == id)
@@ -227,10 +227,10 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 (item.file, w.file(item.file).parsed.tree.node(item.node))
             }
             Dependency::TypeDeclaration(id) => {
-                if opaque_locations.iter().any(|(opaque, _)| *opaque == id) {
+                if opaque_assets.iter().any(|(opaque, _)| *opaque == id) {
                     continue;
                 }
-                // Typed token contracts can depend on a concrete resource
+                // Typed deed contracts can depend on a concrete charter
                 // through their carrier type even without an ordinary method
                 // call that records the implementation in Body.
                 let implementations = sigs.impls_of.get(&id).map_or(&[][..], Vec::as_slice);
@@ -238,7 +238,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 for &implementation in implementations {
                     if matches!(sigs.impls[implementation.0 as usize].interface,
                         Some((Def::Item(interface), _))
-                            if w.is_std_item(interface, "perm", "Resource")
+                            if w.is_std_item(interface, "perm", "Charter")
                                 || w.is_std_item(interface, "perm", "Fungible")
                                     && sigs.erased_permission_record(resolved, id))
                     {
@@ -300,7 +300,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             }
         };
         let file = w.file(file_id);
-        for &(id, adt) in &opaque_locations {
+        for &(id, adt) in &opaque_assets {
             let field = &adt.fields[0];
             if !selected.opaque_representations.contains(&id)
                 && w.visibility_permits(field.vis, adt.file, file_id)

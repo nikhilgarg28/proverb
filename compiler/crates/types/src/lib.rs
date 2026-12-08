@@ -273,7 +273,7 @@ fn copy(sigs: &Sigs, adt: &AdtSig, t: Ty) -> Option<bool> {
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
         Kind::Std(Std::Ptr, _) => Some(true),
-        Kind::Std(Std::Token, _) => Some(false),
+        Kind::Std(Std::Deed, _) => Some(false),
         Kind::Tuple(l) => i
             .global_list(l)
             .iter()
@@ -292,7 +292,7 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
-        Kind::Std(Std::Ptr | Std::Token, _) => Some(false),
+        Kind::Std(Std::Ptr | Std::Deed, _) => Some(false),
         // a tuple or an array is linear when a part is
         Kind::Tuple(l) => {
             let mut any = Some(false);

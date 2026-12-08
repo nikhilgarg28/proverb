@@ -594,18 +594,18 @@ impl<'a, 'p> Lower<'a, 'p> {
                     empty()
                 }
             }
-            c::Stmt::TokenStep(step) => match step.as_ref() {
-                c::TokenStep::RuntimeReturn(value, ..) => {
+            c::Stmt::DeedStep(step) => match step.as_ref() {
+                c::DeedStep::RuntimeReturn(value, ..) => {
                     (Stmt::Return(self.operand(value)?), false)
                 }
-                c::TokenStep::RuntimeCall(destination, name, args, ..) => {
+                c::DeedStep::RuntimeCall(destination, name, args, ..) => {
                     let (value, ty) =
                         self.value(&c::RVal::Call(name.clone(), args.clone(), vec![], vec![]))?;
                     (self.assignment(destination, value, ty)?, true)
                 }
-                c::TokenStep::RuntimeCallInstance(..) => {
+                c::DeedStep::RuntimeCallInstance(..) => {
                     return Err(Error::new(
-                        "a runtime token call instance needs generic lowering",
+                        "a runtime deed call instance needs generic lowering",
                     ));
                 }
                 _ => empty(),
@@ -1109,7 +1109,7 @@ pub(super) fn function<'p>(
         result = l.pointer_type(result);
     }
     let body = match f.intrinsic {
-        None if f.resource_step => {
+        None if f.permission_step => {
             // Ghost steps are erased at the call. Reserve the function index
             // with an inert body so it cannot become an external binding.
             l.statements.push(Stmt::Return(Operand::Unit));

@@ -367,8 +367,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             });
         }
         self.program.generics.traits.push(core::TraitDecl {
-            resource: false,
-            resource_location: None,
+            charter: false,
+            charter_asset: None,
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,
@@ -752,7 +752,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                     .parse()
                     .map_err(|_| "unknown source trait")?,
             );
-            let token = sigs
+            let deed = sigs
                 .traits
                 .get(&id)
                 .and_then(|t| t.associated.iter().find(|a| a.name == *member))
@@ -762,7 +762,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 .chain(args)
                 .map(|t| decode(store, sigs, t, trait_scope))
                 .collect::<Result<Vec<_>>>()?;
-            Kind::Associated(id, token, store.mk_list(&ts))
+            Kind::Associated(id, deed, store.mk_list(&ts))
         }
         _ => return Err("unrepresented query result".into()),
     };
@@ -1002,8 +1002,8 @@ pub(crate) fn extend_method_bounds(
         pending.extend(tr.bounds.iter().map(|b| b.interface));
         let bounds = builder.bounds(&tr.bounds, true)?;
         builder.program.generics.traits.push(core::TraitDecl {
-            resource: false,
-            resource_location: None,
+            charter: false,
+            charter_asset: None,
             name: trait_name(id),
             parameters: parameters(&tr.generics, false)?,
             bounds,
@@ -1328,7 +1328,7 @@ mod tests {
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
             "impl Family for char { type Out=fn(); }",
-            "struct Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
+            "perm Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
             "struct Plain {} type Alias=Plain(7); impl Family for char { type Out=Alias; }",
             "trait Missing {} impl Family for char where char:Missing { type Out=u32; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
@@ -1344,7 +1344,7 @@ mod tests {
     }
     #[test]
     fn custom_drop_is_not_misreported_as_missing_discard() {
-        let source = "#[derive(!Discard)] struct Token {} struct Auto { token: Token } impl Drop for Auto { fn drop(&mut self) {} } trait Family { type Out; } impl Family for Auto { type Out=u32; } fn query() -> <Auto as Family>::Out;";
+        let source = "#[derive(!Discard)] struct Deed {} struct Auto { deed: Deed } impl Drop for Auto { fn drop(&mut self) {} } trait Family { type Out; } impl Family for Auto { type Out=u32; } fn query() -> <Auto as Family>::Out;";
         assert_eq!(
             query(source),
             Err("unrepresented Drop implementation".into())

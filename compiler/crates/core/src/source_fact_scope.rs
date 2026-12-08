@@ -167,7 +167,7 @@ impl Case {
 
 impl Code {
     /// A validated root-only scope never retires facts before an obligation.
-    /// Keep proof/location overlays even here: unlike ordinary core admission,
+    /// Keep proof/asset overlays even here: unlike ordinary core admission,
     /// they also reject proof statements in an unreachable suffix.
     pub fn root_scope_is_redundant(&self) -> bool {
         fn plain(code: &Code) -> bool {

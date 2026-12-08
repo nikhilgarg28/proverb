@@ -1,0 +1,29 @@
+use std::perm::{Asset, Deed};
+
+logic fn choose<R: ?Discard + Charter, key: Asset<R>>(
+    flag: bool,
+    held: &Deed<R>(key, R::empty())
+) -> (chosen: bool) gives(@(flag === chosen)) {
+    if flag {
+        let valid = Deed<R>::validate(&held);
+        true
+    } else {
+        let valid = Deed<R>::validate(&held);
+        false
+    }
+}
+
+logic fn confirm<R: ?Discard + Charter, key: Asset<R>>(
+    expected: bool, chosen: bool, held: &Deed<R>(key, R::empty())
+) needs(@(expected === chosen)) {
+    let valid = Deed<R>::validate(&held);
+}
+
+fn main() -> u32 {
+    let (key, held) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let yes # (yes_fact) = choose<Piece, key>(true, &held);
+    let no # (no_fact) = choose<Piece, key>(false, &held);
+    confirm<Piece, key>(true, yes, &held) # (yes_fact);
+    confirm<Piece, key>(false, no, &held) # (no_fact);
+    42
+}

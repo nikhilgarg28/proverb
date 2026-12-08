@@ -34,9 +34,9 @@ pub enum Origin {
     CallResult(String),
     EntryRequirement,
     CallGuarantee,
-    ResourceProof(String),
-    ResourceValue(String),
-    ResourceSnapshotRange,
+    CharterProof(String),
+    CharterValue(String),
+    CharterSnapshotRange,
     ComparisonResult(String),
     ComparisonFacts,
     BranchGuard(bool),
@@ -70,7 +70,7 @@ pub struct PointState {
 pub enum Step {
     Point(Boundary, PointState),
     Intro(Binder),
-    ResourceRequirement(String, Term),
+    CharterRequirement(String, Term),
     Split(Vec<Step>, Vec<Step>),
     Goal(Term),
 }
@@ -86,7 +86,7 @@ fn erase(steps: &[Step]) -> Result<Term> {
         match (step, goal.take()) {
             (Step::Point(..), body) => goal = body,
             (Step::Intro(binder), Some(body)) => goal = Some(pi(binder.domain.clone(), body)),
-            (Step::ResourceRequirement(_, required), Some(body)) => {
+            (Step::CharterRequirement(_, required), Some(body)) => {
                 goal = Some(conjunction(required.clone(), body));
             }
             (Step::Goal(body), None) => goal = Some(body.clone()),
@@ -653,8 +653,8 @@ impl SourceContext {
         let category = match binder.origin {
             Origin::EntryRequirement => Some("requirement"),
             Origin::CallGuarantee => Some("call"),
-            Origin::ResourceProof(_) => Some("resource"),
-            Origin::ResourceSnapshotRange => Some("resourceRange"),
+            Origin::CharterProof(_) => Some("charter"),
+            Origin::CharterSnapshotRange => Some("charterRange"),
             Origin::ComparisonFacts => Some("comparison"),
             Origin::BranchGuard(_) => Some("guard"),
             Origin::EnumGuard(_) => Some("enumGuard"),
@@ -873,7 +873,7 @@ pub(super) fn with_events_mode(
                     collect(environment, a, events, view.clone(), points)?;
                     collect(environment, b, events, view.clone(), points)?;
                 }
-                Step::Goal(_) | Step::ResourceRequirement(..) => {}
+                Step::Goal(_) | Step::CharterRequirement(..) => {}
             }
         }
         Ok(())

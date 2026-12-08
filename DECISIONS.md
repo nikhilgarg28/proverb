@@ -76,7 +76,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | A `match` with a `&` or `&mut` scrutinee can be a place | `Option` can define its own payload accessor |
 | Distinct fields of a struct borrow independently | Needed by every method that reads one field while lending another |
 | `Drop` interface; destructor, then fields in declaration order | |
-| `drop` may leave fields moved out | A destructor must be able to hand its tokens to `free` |
+| `drop` may leave fields moved out | A destructor must be able to hand its deeds to `free` |
 | A type implementing `Drop` is not made linear by its fields; `drop` must consume them | Leak-freedom without making every container linear |
 | Prefix `*r`; `.` dereferences its left side and nothing else does | Explicit where a value is passed or compared; quiet where a member is reached |
 | `Ptr<T>` is non-null; `Option<Ptr<T>>` is a nullable pointer | A null test is a `match` |
@@ -89,7 +89,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Types classify; no `ghost` keyword | |
 | `Int` built in, `Nat` a refined `Int`; bounded integer snapshots without arithmetic | |
 | `logic fn` is total; a lemma is a logic fn returning a proof | One notion |
-| A logic fn with a permission in its signature is a resource step, not a term | Creating a token must give a fresh location each time; the signature decides, so no new keyword |
+| A logic fn with a permission in its signature is a permission step, not a term | Creating a deed must give a fresh asset each time; the signature decides, so no new keyword |
 | A snapshot describes permissions and never contains one | A snapshot can be duplicated |
 | Totality: structural recursion or `#[decreases(e)]` | |
 | Logical operators are total (`a / 0` is `0`) | No undefined terms in the logic |
@@ -100,7 +100,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | `rewrite t => u [using e];` makes the checker compare modulo one equality or equivalence, to the end of the block; both terms are always written | Explicit, directional, and no search. A rewrite changes how things are compared, not the facts, so scoping needs no undoing |
 | No list of chosen facts and no braces form for `rewrite` | `subst` handles one fact; a plain block narrows the extent |
 | Equalities are otherwise used through `sym`, `trans`, `congr`, `subst` | Library lemmas, no language rule |
-| `cast` stays for assigning a token across an index equality | |
+| `cast` stays for assigning a deed across an index equality | |
 | Holes try a known fact, `compute`, `linear`, and nothing else | Deterministic, explainable proof search |
 | No procedure for sequences; the procedure list stays narrow | |
 | No loop-invariant construct; kept facts and kept permissions are `let mut` bindings | One general mechanism |
@@ -121,7 +121,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Choice is the library functions `choose` and `choose_spec`, not a form of matching | A call does not read as taking a proof apart |
 | An initialized cell is the home of what its stored value holds; `PointsTo` is only the right to reach the cell | Fractions of the right can be split without splitting what is stored |
 | A witness may also be returned as a logical result | Sometimes the value reads better beside the proof than inside it |
-| A permission with state stays a permission: it may sit in `needs` and `gives` and be found by type | Stating primitives on fully indexed tokens was considered and costs more than it gives |
+| A permission with state stays a permission: it may sit in `needs` and `gives` and be found by type | Stating primitives on fully indexed deeds was considered and costs more than it gives |
 | Proofs in `needs` are discharged as holes; permissions are found by exact type | |
 | `#` at a call passes or binds entries explicitly | A second, optional channel |
 | Permissions take the same three modes as data | |
@@ -167,25 +167,25 @@ is the authority on what a rule says; this file records that it was chosen.
 | Decision | Reason |
 |---|---|
 | Three sorts: data, proofs, permissions | |
-| One primitive, `Token<R>(loc, v)`, over a `Resource` interface, with five rules | Everything else is library |
-| A sixth rule, Validate-two, for two borrowed tokens with different values | Two `&` arguments may be one token; unequal values show they are not |
+| One primitive, `Deed<R>(asset, v)`, over a `Charter` interface, with five rules | Everything else is library |
+| A sixth rule, Validate-two, for two borrowed deeds with different values | Two `&` arguments may be one deed; unequal values show they are not |
 | Permissions may be fields of any struct, enum or union | No built-in permission collections |
 | A permission may be declared `!Discard` | |
-| The stored value is the token's state, not a type index | A write through a `&mut` place must not change a type |
-| Struct fields may depend on sibling fields, including a sibling token's state | A container's tokens are typed by its own fields |
-| Index mismatches on named tokens become equality obligations | Exact matching is too strict for arithmetic |
+| The stored value is the deed's state, not a type index | A write through a `&mut` place must not change a type |
+| Struct fields may depend on sibling fields, including a sibling deed's state | A container's deeds are typed by its own fields |
+| Index mismatches on named deeds become equality obligations | Exact matching is too strict for arithmetic |
 | Memory is blocks, ranges and offsets; no pointer-integer casts | |
-| The memory permissions are `!Discard` for every `T`; `vacate` empties cells of `Copy` values without reading them | No class that depends on `Copy`; a dropped token would strand its allocation anyway |
+| The memory permissions are `!Discard` for every `T`; `vacate` empties cells of `Copy` values without reading them | No class that depends on `Copy`; a dropped deed would strand its allocation anyway |
 | `Block` is `!Discard` | A leaked allocation is a compile error |
 | `free` needs a block of more than zero cells; an empty block is discarded, not freed | An empty block can be made at any address and must not be authority to deallocate |
 | Range place primitives; a bulk `move_range` | |
-| The block token names its allocator and is a library permission over an authoritative map | Authority to free belongs to a particular allocator; mixing allocators is a type error |
+| The block deed names its allocator and is a library permission over an authoritative map | Authority to free belongs to a particular allocator; mixing allocators is a type error |
 | A byte-level view of memory, with trusted steps between uninitialized bytes and uninitialized cells | Without it an allocator cannot be written in the language |
 | A container takes its allocator per call, carries the allocator's identity in its type, and is `!Discard` | A value cannot hold a reference to an arena; linearity makes the explicit style safe |
 | Functions that take an allocator return a `Result` on failure | The caller chose the allocator and can handle its exhaustion |
-| A whole structure in an arena is released by an erased walk: `Held<T>`, `held(x)`, the trusted `abandon`, and a `Dissolve` interface | Following pointers at run time only to return tokens that are not in memory is wasted work |
+| A whole structure in an arena is released by an erased walk: `Held<T>`, `held(x)`, the trusted `abandon`, and a `Dissolve` interface | Following pointers at run time only to return deeds that are not in memory is wasted work |
 | Everyday containers (`Vec<T>`) are wrappers over the allocator-taking form at the system allocator | The two have different interfaces, and a wrapper needs no language rule |
-| A union (an enum with a logical tag) for inline, partly initialized storage | Address-keyed tokens cannot describe storage that moves |
+| A union (an enum with a logical tag) for inline, partly initialized storage | Address-keyed deeds cannot describe storage that moves |
 
 ## Trust
 

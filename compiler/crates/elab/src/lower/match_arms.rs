@@ -204,7 +204,7 @@ impl<'a> Lw<'a> {
         let (result, ended) = self.match_result(body, dst, returning)?;
         self.emit(result);
         if !ended {
-            self.release(self.scopes.len(), last_token(arm), true)?;
+            self.release(self.scopes.len(), last_deed(arm), true)?;
             if let Some(permissions) = &permissions {
                 self.check_scope_permissions(permissions, body.span())?;
             }
@@ -452,8 +452,8 @@ impl<'a> Lw<'a> {
                 continue;
             }
             let literal = match (pattern.kind(), self.tys.kind(ty), pattern.child(K::Int)) {
-                (K::LitPat, Kind::Int(t), Some(token)) => {
-                    self.integer_literal_operand(token, t, pattern.child(K::Minus).is_some())?
+                (K::LitPat, Kind::Int(t), Some(deed)) => {
+                    self.integer_literal_operand(deed, t, pattern.child(K::Minus).is_some())?
                 }
                 (K::LitPat, _, _) if pattern.child(K::Char).is_some() => self.literal(pattern)?,
                 _ => return Err(ny(pattern.span(), "here", "this scalar pattern")),
@@ -630,7 +630,7 @@ impl<'a> Lw<'a> {
                                 name,
                                 at,
                                 lifetime: None,
-                                token_field: None,
+                                deed_field: None,
                                 borrowed_permission: None,
                                 temporary: false,
                                 guard_binding: true,

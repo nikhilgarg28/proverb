@@ -355,9 +355,9 @@ impl Context<'_> {
                         .map(|r| (parameter.decl, r))
                 })
                 .collect();
-            // Callee token indices belong to a different source context. An
+            // Callee deed indices belong to a different source context. An
             // unbound callee parameter must never accidentally name a caller
-            // parameter with the same token number.
+            // parameter with the same deed number.
             fn substitute(
                 receiver: &Receiver,
                 bindings: &BTreeMap<u32, Receiver>,

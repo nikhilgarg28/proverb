@@ -188,6 +188,8 @@ kinds! {
         StaticItem,
         PropItem,
         PermItem,
+        // the word `perm` at the start of a permission record, which is a `StructItem`
+        PermWord,
         Generics,
         GenericParam,
         ConstParam,
