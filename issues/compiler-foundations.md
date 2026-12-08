@@ -1790,3 +1790,26 @@ rejects evidence for the wrong width. Quantifying over the carrier does
 not supply a snapshot value for a particular runtime place. Public
 contracts observing a `model!(place)` with an abstract component still
 need that versioned value at function entry and at calls.
+
+### 2026-12-08, save the explicit snapshot carrier checkpoint on #98
+
+The generic snapshot carrier checkpoint and its paired measurements are
+available in this draft. The focused source fixture is
+[`generic-snapshot-contract.prvb`](../compiler/crates/elab/tests/generic-snapshot-contract.prvb).
+The three fixed Core cases come from
+`LogicalWitnessLitmus.runtimeSnapshotArgumentTests`, and the
+`runtime-snapshot-argument` exporter drives the generated comparison.
+Lean admitted the generic requirement and rejected both a missing
+carrier and a proof for the wrong snapshot width. The previous source
+run executed the positive case on C, Cranelift and LLVM in both profiles
+and checked the emitted Core in Lean. On the recorded small Core
+control, checking used 14,087,480 instructions before this change and
+14,088,573 after.
+
+This is the paused and still stacked checkpoint. Reconcile it with
+current main before marking it ready. Preserve the newer resource and
+lifetime work from #50 and #109 when resolving the overlap in typed
+contracts and the logical witness machinery. Rerun the full model export
+and source/backend comparisons on the reconciled branch. The next
+feature here is to supply actual versioned snapshot values for abstract
+components in public contracts, including their entry and call models.
