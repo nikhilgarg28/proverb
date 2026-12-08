@@ -1203,8 +1203,11 @@ fn run(
                     definition: decl,
                     logical: f.logic && !f.resource_step,
                 };
-                let indexed_record_needs = !f.record_needs.is_empty()
-                    && f.generics.iter().any(logic::resource::ledger_generic);
+                let indexed_record_contract = (!f.record_needs.is_empty()
+                    || !f.record_gives.is_empty())
+                    && f.generics
+                        .iter()
+                        .any(|p| p.kind == proverb_types::GenericKind::Logical);
                 if let Some((outer, is_trait, id)) =
                     logic::resource::member_owner(resolved, checked, f)
                 {
@@ -1222,7 +1225,7 @@ fn run(
                 } else if (f.generics.is_empty()
                     || names.token_steps.contains(&(i as u32))
                         && generic.parameters.is_empty()
-                        && !indexed_record_needs
+                        && !indexed_record_contract
                     || (f.resource_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
                     && generic.bounds.is_empty()
                 {

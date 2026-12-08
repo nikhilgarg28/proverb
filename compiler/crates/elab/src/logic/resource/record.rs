@@ -227,6 +227,12 @@ pub(super) struct Parameter {
     pub layout: Rc<LocalRecord>,
 }
 
+pub(super) enum SignaturePort<'a> {
+    Fields,
+    PreferPacked,
+    Contract(&'a [String]),
+}
+
 /// Temporary ledger names for the fields borrowed by a single source action.
 /// Repeated shared arguments reuse the same token instead of duplicating it.
 #[derive(Default)]
@@ -942,12 +948,16 @@ impl Schemas {
         at: Node<'_>,
         ty: proverb_types::Ty,
         mode: Mode,
-        nominal: bool,
-        input_indices: &[String],
+        port: SignaturePort<'_>,
     ) -> Result<(LocalRecord, Rc<Schema>)> {
         let indices = at.child(K::ValueArgs).or_else(|| self_indices(cx, at, ty));
-        let schema = self.for_type(cx, at, ty, false, indices)?;
-        let permission = if nominal && schema.indices.is_empty() {
+        let mut schema = self.for_type(cx, at, ty, false, indices)?;
+        let input_indices = match port {
+            SignaturePort::PreferPacked if schema.indices.is_empty() => Some(&[][..]),
+            SignaturePort::Contract(indices) => Some(indices),
+            _ => None,
+        };
+        let permission = input_indices.and_then(|indices| {
             let global = &cx.checked.sigs.interner;
             self.permission(
                 cx,
@@ -957,11 +967,17 @@ impl Schemas {
                 },
                 ty,
                 &schema,
-                input_indices,
+                indices,
             )
-        } else {
-            None
-        };
+        });
+        if permission.is_some() && !schema.indices.is_empty() {
+            // The nominal port checks these indices as part of the permission
+            // type. The separate equality arguments belong to flattened ports.
+            Rc::get_mut(&mut schema)
+                .expect("indexed record signature has its own instantiated layout")
+                .indices
+                .clear();
+        }
         cx.parameters.extend(
             schema
                 .domains
@@ -1401,6 +1417,12 @@ pub(super) fn infer_record_indices(
     records: &Records,
     values: &mut [Option<Term>],
 ) -> Result<()> {
+    let signature = header
+        .declaration
+        .definition
+        .token_contract
+        .as_ref()
+        .unwrap();
     let ordinary = header
         .record_parameters
         .iter()
@@ -1417,6 +1439,26 @@ pub(super) fn infer_record_indices(
         };
         let binding = local_binding(cx, place)?;
         let (_, actual) = records.read(binding).ok_or_else(|| cx.mismatch(argument))?;
+        if let (Some(Ty::Apply(expected, _, formal)), Some(Ty::Apply(chosen, _, supplied))) =
+            (parameter.layout.permission(), actual.permission())
+            && expected == chosen
+        {
+            for (formal, supplied) in formal.iter().zip(supplied) {
+                let (proverb_core::Term::Var(formal), proverb_core::Term::Var(supplied)) =
+                    (formal, supplied)
+                else {
+                    continue;
+                };
+                if let Some(position) = signature
+                    .index_inputs
+                    .iter()
+                    .position(|name| name == formal)
+                    && let Some(evidence) = super::named_resource_index(cx, supplied)
+                {
+                    super::assign_argument_index(cx, argument, position, evidence, values)?;
+                }
+            }
+        }
         let depth = parameter.layout.depth - header.witness_depth;
         for (formal, evidence) in parameter
             .layout
