@@ -194,6 +194,9 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                     if !sigs.fns.iter().any(|f| {
                         (!f.logic || f.resource_step)
                             && f.bounds.iter().any(|bound| bound.interface == id)
+                    }) && !sigs.adts.iter().any(|(item, declaration)| {
+                        declaration.bounds.iter().any(|bound| bound.interface == id)
+                            && sigs.erased_permission_head(resolved, *item)
                     }) {
                         continue;
                     }

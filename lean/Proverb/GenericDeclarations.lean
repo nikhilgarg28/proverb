@@ -126,6 +126,8 @@ def checkDeclarations (p : Program) : Except String Unit := do
       throw s!"duplicate permission type declaration: {d.name}"
     unique "permission type parameter" (d.parameters.map (·.name))
     unique "permission logical parameter" d.indices
+    let scope : Scope := {parameters := d.parameters,bounds := d.bounds}
+    for b in d.bounds do applicationWellFormed p scope b
   unless p.genericPermissions.isEmpty do
     let check scope ty := normalize p scope ty >>= checkRuntimeType p
     for d in p.structs do

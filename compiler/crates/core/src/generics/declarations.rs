@@ -179,6 +179,14 @@ pub fn check(program: &Program) -> Result<()> {
             "permission logical parameter",
             d.indices.iter().map(String::as_str),
         )?;
+        let scope = Scope {
+            parameters: d.parameters.clone(),
+            bounds: d.bounds.clone(),
+            ..Scope::default()
+        };
+        for bound in &d.bounds {
+            env.application_well_formed(&scope, bound)?;
+        }
     }
     if !g.permissions.is_empty() {
         let scope = Scope::default();

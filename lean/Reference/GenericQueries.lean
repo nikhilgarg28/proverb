@@ -199,10 +199,10 @@ private def readData (w : World) (key : String) : Build Unit := do
       a.generics.all (·.kind == .type) && a.fields.all (·.logical) &&
       a.fields.any (fun field => match field.ty with | .adt "Token" [_] => true | _ => false) then
     let scope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
-    unless (boundsOf w scope).isEmpty do throw "unrepresented permission requirements"
     let ps ← parameters w a.file a.generics
+    let requirements ← genericBounds w scope false
     modify fun s => {s with program := {s.program with genericPermissions :=
-      s.program.genericPermissions ++ [{name := dataName key,parameters := ps}]}}
+      s.program.genericPermissions ++ [{name := dataName key,parameters := ps,bounds := requirements}]}}
     return
   if a.kind == "UnionItem" || a.fields.any (·.logical) then throw "unrepresented data class dependencies"
   for fi in [:w.files.size] do

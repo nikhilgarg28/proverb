@@ -682,7 +682,7 @@ impl<'p> Environment<'p> {
                     .iter()
                     .find(|d| d.name == *n)
                 {
-                    (&d.parameters, &d.indices, &[])
+                    (&d.parameters, &d.indices, &d.bounds)
                 } else {
                     return Err(format!("unknown generic type {n}"));
                 };

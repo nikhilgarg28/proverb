@@ -40,6 +40,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         "an erased generic helper forwards checked evidence indexed by a logical input",
         "an erased permission head determines its associated output",
         "a permission law proves equality of two independently borrowed states",
+        "erased permission evidence checks the declared carrier bound",
     ]
     .into_iter()
     .map(|name| {
@@ -74,6 +75,10 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-fungible-record.prvb"),
     );
+    let bounded_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-bounded-permission.prvb"),
+    );
     let sources = [
         text,
         relay,
@@ -81,6 +86,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         indexed_trait,
         nominal_permission,
         fungible,
+        bounded_permission,
     ]
     .map(|text| {
         let resolved =

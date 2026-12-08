@@ -445,6 +445,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .ok_or("unavailable data declaration")?;
         if self.sigs.erased_permission_head(self.reader.resolved, id) {
             self.generic_bounds(a.file, &a.generics)?;
+            let bounds = self.bounds(&a.bounds, false)?;
             self.program
                 .generics
                 .permissions
@@ -453,6 +454,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     parameters: parameters(&a.generics, false)?,
                     indices: vec![],
                     discard: false,
+                    bounds,
                 });
             return Ok(());
         }
@@ -663,6 +665,10 @@ pub(crate) fn nonterminating_components(reader: &Reader<'_>, sigs: &Sigs) -> Vec
                 .generics
                 .structs
                 .extend(piece.generics.structs.iter().cloned());
+            program
+                .generics
+                .permissions
+                .extend(piece.generics.permissions.iter().cloned());
             program
                 .generics
                 .traits

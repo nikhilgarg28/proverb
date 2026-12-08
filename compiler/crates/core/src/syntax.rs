@@ -773,6 +773,8 @@ pub struct GenericPermissionDecl {
     pub indices: Vec<String>,
     #[serde(default)]
     pub discard: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<TraitApplication>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

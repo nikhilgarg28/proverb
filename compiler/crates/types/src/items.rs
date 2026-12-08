@@ -329,7 +329,6 @@ impl Sigs {
             && adt.not_discard
             && !adt.copy
             && !adt.foreign
-            && adt.bounds.is_empty()
             && adt.generics.iter().all(|p| p.kind == GenericKind::Type)
             && adt.fields.iter().all(|f| f.logical)
             && adt

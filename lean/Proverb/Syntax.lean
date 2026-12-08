@@ -1013,6 +1013,7 @@ structure GenericPermissionDecl where
   parameters : List TypeParameter := []
   indices : List String := []
   discard : Bool := false
+  bounds : List TraitApplication := []
   deriving Inhabited
 
 structure AssociatedDecl where

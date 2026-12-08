@@ -1169,3 +1169,28 @@ Against `ca92fef7`, matched instruction counts change by -0.010% for
 indexed resource elaboration and +0.222% for indexed trait typing. The
 new source takes 1,723.427M elaboration instructions and a 299.310 ms
 median. The base reports 3 diagnostics on the same program.
+
+### 2026-12-08, declared bounds on nominal permission heads
+
+An erased record can carry ordinary trait requirements on its generic
+parameters. Core substitutes the written type and index arguments and
+checks the same declared bounds used by source associated-type lookup.
+An undeclared trait in the record and an unsatisfied carrier bound reject
+even when they appear only in unused declarations. Nominal identity
+still gives no way to construct or move an owned permission.
+
+The Lean model passes 1,371 fixed cases and its generated checks.
+Removing the permission-bound check admits the new unused-declaration
+rejection. In the focused source comparison, the independent frontend
+agrees on 17 types and zero diagnostics at each pointer width. A source
+record using `R: Resource` can also be constructed, opened and consumed
+through the existing typed resource path while retaining its declared
+bound in Core.
+
+The matched instruction counts against `d2554d76` change by -0.019%
+for 5,000 Core trait calls, +0.019% for ordinary elaboration, -0.002%
+for indexed resource elaboration, +0.222% for indexed trait typing and
++0.009% for concrete permission law elaboration. The new bounded
+associated-output case uses 1,006.469M elaboration instructions and a
+755.721 ms median sampled while checks were running. The base
+reports two diagnostics on this source.

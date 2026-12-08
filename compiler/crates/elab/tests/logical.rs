@@ -3398,6 +3398,32 @@ fn an_erased_permission_head_selects_the_associated_type_by_ordinary_arguments()
 }
 
 #[test]
+fn nominal_permission_evidence_requires_the_declared_carrier_bound() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-bounded-permission.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert_eq!(core.program.generics.permissions[0].bounds.len(), 1);
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let wrong = source
+        .replace(
+            "BoundedRight<bool> as Output",
+            "BoundedRight<u32> as Output",
+        )
+        .replace("    selected\n", "    42\n");
+    let resolved = resolve(PackageSource::from_example(&wrong));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
 fn a_concrete_fungible_law_proves_equality_of_borrowed_records() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

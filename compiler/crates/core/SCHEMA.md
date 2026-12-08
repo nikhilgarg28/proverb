@@ -116,10 +116,12 @@ family. The carrier is the same checked model as the selected witness uses.
 ## Retained logical model identity
 
 The optional `generics.permissions` list declares nominal erased
-permission heads with a `name`, ordinary `parameters`, logical `indices`
-and a `discard` class. Applications use `Ty::Apply` and participate in
-ordinary evidence selection and associated type normalization, with the
-same index agreement check as other generic applications. The declaration
+permission heads with a `name`, ordinary `parameters`, logical `indices`,
+optional trait `bounds` and a `discard` class. Applications use
+`Ty::Apply` and participate in ordinary evidence selection and
+associated type normalization. Both checkers substitute the actual type
+and index arguments into the declaration's bounds and require matching
+evidence, as for other generic applications. The declaration
 has no runtime layout, snapshot type or authority to issue a permission.
 Neither runtime storage nor ordinary runtime generic instantiation can
 materialize this type. An associated type selected through the head may
