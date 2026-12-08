@@ -3293,13 +3293,21 @@ fn inherent_resource_member_retains_its_owner_index() {
             "impl<key: Loc<Piece>, tag: Loc<Piece>> Packet(key, tag)",
         )
         .replace("&Packet(key)", "&Packet(key, tag)")
-        .replace(": Packet(key) =", ": Packet(key, key) =")
-        .replace(": Packet(different) =", ": Packet(different, different) =");
+        .replace(
+            "let record: Packet(key) =",
+            "let (tag, tag_token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let record: Packet(key, tag) =",
+        )
+        .replace(": Packet(different) =", ": Packet(different, tag) =");
     let (core, diagnostics) = elaborate(&tagged);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let different = source.replace(
+    let with_self = tagged.replace("&Packet(key, tag)", "&Self");
+    let (core, diagnostics) = elaborate(&with_self);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let different = with_self.replace(
         "Packet::inspect(&record, &record)",
         "Packet::inspect(&record, &peer)",
     );
