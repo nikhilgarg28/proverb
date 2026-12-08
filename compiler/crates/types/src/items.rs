@@ -483,6 +483,24 @@ pub(crate) fn last_args(path: Node<'_>) -> Option<Node<'_>> {
         .and_then(|seg| seg.child(K::GenericArgs))
 }
 
+pub(crate) fn index_binding(reader: &Reader<'_>, file: FileId, arg: Node<'_>) -> Option<u32> {
+    if !matches!(arg.kind(), K::PathType | K::PathExpr) || arg.child(K::ValueArgs).is_some() {
+        return None;
+    }
+    let mut segments = arg.children().filter(|node| node.kind() == K::PathSeg);
+    let segment = segments.next()?;
+    if segments.next().is_some() || segment.child(K::GenericArgs).is_some() {
+        return None;
+    }
+    let name = segment
+        .children()
+        .find(|node| matches!(node.kind(), K::Ident | K::SelfLower | K::SelfUpper))?;
+    match reader.def(file, name.index())? {
+        Def::Local(local) => Some(local.decl),
+        _ => None,
+    }
+}
+
 pub(crate) struct Lower<'a, 'r, S: Store> {
     pub heads: &'a crate::associated::HeadIndex,
     pub reader: &'a Reader<'r>,
@@ -709,21 +727,23 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn index_argument(&mut self, arg: Node<'r>, expected: ItemId) -> Ty {
-        if matches!(arg.kind(), K::PathType | K::PathExpr)
-            && arg.children().filter(|n| n.kind() == K::PathSeg).count() == 1
-            && last_args(arg).is_none()
-            && arg.child(K::ValueArgs).is_none()
-            && let Some(Def::Local(local)) =
-                last_segment(arg).and_then(|name| self.reader.def(self.file, name.index()))
-        {
-            if let Some(&(scope, opaque)) =
-                self.scoped_indices.and_then(|keys| keys.get(&local.decl))
+        self.index_argument_with_binding(arg, expected, index_binding(self.reader, self.file, arg))
+    }
+
+    pub(crate) fn index_argument_with_binding(
+        &mut self,
+        arg: Node<'r>,
+        expected: ItemId,
+        binding: Option<u32>,
+    ) -> Ty {
+        if let Some(decl) = binding {
+            if let Some(&(scope, opaque)) = self.scoped_indices.and_then(|keys| keys.get(&decl))
                 && opaque == expected
             {
                 return self.mk(Kind::ScopedIndex(scope, opaque));
             }
             if let Some((i, _)) = self.generics.iter().enumerate().find(|(_, parameter)| {
-                parameter.decl == local.decl && parameter.opaque_index == Some(expected)
+                parameter.decl == decl && parameter.opaque_index == Some(expected)
             }) {
                 return self.mk(Kind::Param(i as u32));
             }
@@ -2438,8 +2458,9 @@ fn function(
         }
         Some(r) => match r.child(K::NamedRet) {
             Some(named) => {
-                // Retain the carrier of a token result for ordinary type inference.
-                // Its location and contribution are checked in the resource telescope.
+                // Retain token carriers and opaque logical result types for
+                // ordinary inference. Resource telescopes check their indices
+                // and contributions.
                 let mut tys = Vec::new();
                 let mut mode = Mode::Val;
                 for p in named.children().filter(|c| c.kind() == K::Param) {
@@ -2451,17 +2472,20 @@ fn function(
                     {
                         continue;
                     }
-                    let token = tnode.kind() == K::PathType
-                        && last_segment(tnode)
-                            .and_then(|name| reader.def(file, name.index()))
-                            .is_some_and(|def| {
-                                matches!(def, Def::Item(id)
-                                if reader.resolved.world.is_std_item(id, "perm", "Token"))
-                            });
+                    let declaration = if tnode.kind() == K::PathType {
+                        last_segment(tnode).and_then(|name| reader.def(file, name.index()))
+                    } else {
+                        None
+                    };
+                    let token = matches!(declaration, Some(Def::Item(id))
+                        if reader.resolved.world.is_std_item(id, "perm", "Token"));
                     returns_named_token |= logic && token;
                     if logical_type_node(lower.reader, file, tnode)
                         && !token
                         && !linear_logical_result(lower.reader, file, tnode)
+                        && !(logic
+                            && declaration
+                                .is_some_and(|def| opaque_index_type(reader, def).is_some()))
                     {
                         tys.push(lower.interner.mk(Kind::Unknown));
                         continue;

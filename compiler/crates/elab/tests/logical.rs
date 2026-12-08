@@ -412,12 +412,33 @@ fn standard_lifetime_contract_moves_a_checked_live_contribution() {
     let wrong_result = proverb_core::check_program(&program).unwrap_err();
     assert!(wrong_result.contains("certify_death"), "{wrong_result}");
 
+    let end_call = "    let death = end_checked<key>() # {held: alive};";
     let twice = body.replace(
-        "    let death = end_checked() # {held: alive};",
-        "    let death = end_checked() # {held: alive};\n    let second = end_checked() # {held: alive};",
+        end_call,
+        &format!("{end_call}\n    let second = end_checked<key>() # {{held: alive}};"),
     );
     let (_, diagnostics) = elaborate_lifetime_extension(app, &twice);
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let wrong_index = body.replace(
+        end_call,
+        "    let other # {held: spare} = issue_checked();\n    let death = end_checked<other>() # {held: alive};",
+    );
+    let (_, diagnostics) = elaborate_lifetime_extension(app, &wrong_index);
+    assert!(
+        diagnostics.contains("P0224")
+            && diagnostics.contains("end_checked<other>()")
+            && diagnostics.contains("this argument supplies a different index"),
+        "{diagnostics}"
+    );
+
+    let same_index = body.replace(
+        end_call,
+        "    let alias = key;\n    let death = end_checked<alias>() # {held: alive};",
+    );
+    let (program, diagnostics) = elaborate_lifetime_extension(app, &same_index);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&program).unwrap();
 
     let wrong = body.replace(
         "    forward_death(key, death)",

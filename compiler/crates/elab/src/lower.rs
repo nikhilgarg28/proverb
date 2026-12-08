@@ -129,6 +129,7 @@ pub(crate) enum RuntimeTokenSite {
     RecordDestruct(u32),
     RecordMove { source: u32, destination: u32 },
     RecordAlias { source: u32, destination: u32 },
+    LogicalAlias(u32),
     TokenFieldAlias(u32),
     ReleaseTokenFieldAlias(u32),
 }
@@ -4637,16 +4638,32 @@ impl<'a> Lw<'a> {
             return Ok(false);
         };
         if statement.kind() == K::LetStmt
-            && statement.child(K::IdentPat).is_some()
+            && let Some(pattern) = statement.child(K::IdentPat)
             && call.kind() == K::PathExpr
-            && (statement
+        {
+            let ty = self.ty_of(call)?;
+            let action = if statement
                 .child(K::PathType)
                 .is_some_and(|path| resource::token_path(self.resolved, self.file, path))
-                || resource::token(self.checked, self.ty_of(call)?))
-        {
-            let marker = self.resource_site(statement, vec![], None, None);
-            self.emit(Stmt::Var(marker, CTy::Unit));
-            return Ok(true);
+                || resource::token(self.checked, ty)
+            {
+                Some(None)
+            } else if pattern.child(K::Mut).is_none()
+                && self.local_of(call).is_some()
+                && let Some(name) = pattern.child(K::Ident)
+                && let Kind::Adt(item, _) = self.tys.kind(ty)
+                && self.checked.sigs.adts[&item].logical
+                && self.checked.sigs.adts[&item].copy
+            {
+                Some(Some(RuntimeTokenSite::LogicalAlias(name.index())))
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                let marker = self.resource_site(statement, vec![], None, action);
+                self.emit(Stmt::Var(marker, CTy::Unit));
+                return Ok(true);
+            }
         }
         if call.kind() == K::WithPerms
             && let Some(inner) = resource::direct_call(call)

@@ -9,7 +9,7 @@
 use crate::codes;
 use crate::items::{
     AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
-    TraitApplication, is_type_node, last_args, last_segment, segments, std_name,
+    TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
 use proverb_resolve::names::Standing;
@@ -695,6 +695,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(i as usize)
                 .map_or_else(|| "_".to_string(), |g| g.name.clone()),
             Kind::ScopedIndex(..) => "the scope's lifetime".into(),
+            Kind::LocalIndex(decl, _) => self
+                .locals
+                .get(&decl)
+                .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -2474,7 +2478,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         for (i, given) in given.into_iter().take(own).enumerate() {
             if let Some(expected) = f.generics[offset + i].opaque_index {
-                arguments[offset + i] = self.type_lowerer().index_argument(given, expected);
+                let binding = index_binding(&self.cx.reader, self.file, given);
+                // Erased calls check the live value in the resource
+                // telescope. Keep its declaration identity for unification.
+                arguments[offset + i] = if f.resource_step
+                    && let Some(decl) = binding
+                    && self.locals.get(&decl).is_some_and(|local| {
+                        !local.mutable
+                            && !local.deferred
+                            && matches!(self.kind(local.ty), Kind::Adt(item, _) if item == expected)
+                    }) {
+                    self.mk(Kind::LocalIndex(decl, expected))
+                } else {
+                    self.type_lowerer()
+                        .index_argument_with_binding(given, expected, binding)
+                };
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
                     self.lower(given)
@@ -4515,7 +4533,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .any(|n| world.is_std_item(b.interface, "cmp", n))
                 })
             }
-            Kind::ScopedIndex(..) => false,
+            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
             Kind::Tuple(l) => (0..self.tys.list(l).len())
                 .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
             Kind::Adt(id, args) => self

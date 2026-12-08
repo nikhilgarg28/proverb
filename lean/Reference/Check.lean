@@ -1735,13 +1735,25 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
         if w.kinds[key]? == some "PermItem" then return true
   return false
 
+private def hasTypedTokenPort (s : FnSig) : Bool :=
+  let isToken : Ty → Bool := fun t => match t with
+    | .adt "Token" [_] => true
+    | _ => false
+  s.params.any (fun p => isToken p.ty) || match s.ret with
+    | .tuple parts => parts.any isToken
+    | ty => isToken ty
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
   let b ← f.child s.node "Block"
   if let some pos := externFunctionError w s then
     return .ok { errors := #[("P0221", f.line pos)] }
-  if (s.logic && !hasPermissionContract w s) || toCome f b then none
+  if toCome f b then none
+  if s.logic && !hasPermissionContract w s then
+    if hasTypedTokenPort s then
+      return .error "typed token bodies are checked by the Core reference"
+    else none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
