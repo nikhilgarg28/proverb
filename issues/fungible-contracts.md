@@ -1,7 +1,8 @@
 # Choices for contracts: fungible entries and capabilities
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0003 on 2026-12-08, after the F23 audit and a fresh review, with every review question answered as the log says
 - **Blocks:** permission lookup in elaboration (`elab.perm-search`); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of `abort`, `assert`, the integer operators and the containers in `std`; what an entry may need
 - **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.determined.gives`, `fn.contract.find`, `fn.contract.find.choice`, `overview.rule.signatures`, `ops.split`, `ops.abort`, `ops.assert`, `ops.int.convert`, `mem.containers.sys`, `static.mut.acquire`, `trust.import.all-trusted`, `perm.root`, `fn.entry.roots`, `ops.abort.authority`, `ops.no-test`, `ops.as.value`, `ops.assurance`, `mem.alloc.heap`, `static.mut.globals`, `trust.import.roots`
 
@@ -347,3 +348,14 @@ a type that holds one, unless its `needs` block takes that root by value.
 Added as `trust.import.roots.give`, checked on the declaration, with one
 accepted and two rejected package examples. All six questions from the
 review are settled.
+
+### 2026-12-08, owner, acceptance
+
+The owner accepted RFC 0003. Before accepting, the owner agreed that the
+guarantee "does not end the process" holds up to exhausting the stack, as
+it does up to `debug`, and that further roots for the host (`Stdio`, `Fs`,
+`Net`, `Env`, `Clock`, `Random`, `Process`, `Threads` later, and a
+catch-all `Host`), with `Heap` widened to all memory from the operating
+system, follow in a separate RFC that extends `perm.root`. The decided
+examples change as the F23 audit lists when the build lands.
+

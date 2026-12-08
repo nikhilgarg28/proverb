@@ -1,14 +1,15 @@
-# 18. Proposed: contracts, fungibility and capabilities (RFC 0003)
+# 18. Contracts, fungibility and capabilities (RFC 0003)
 
-**Every rule in this chapter is proposed by
-[RFC 0003](../design/rfcs/0003-fungible-contracts.md). None is accepted
-and none is implemented.** If the RFC is accepted, `perm.fungible`,
+**Every rule in this chapter is accepted by
+[RFC 0003](../design/rfcs/0003-fungible-contracts.md) and none is
+implemented yet.** When the build lands, `perm.fungible`,
 `perm.fungible.builtin` and `perm.root` move to chapter 8, the
 `fn.contract.` rules and `fn.entry.roots` move to chapter 4,
 `ops.abort.authority`, `ops.no-test`, `ops.as.value` and `ops.assurance`
 move to chapter 6, `mem.alloc.heap` moves to chapter 9, `static.mut.globals`
-to chapter 3 and `trust.import.roots` to chapter 11, and the existing rules
-listed at the end of this chapter are revised as it says.
+to chapter 3 and `trust.import.roots` and `trust.import.roots.give` to
+chapter 11, and the existing rules listed at the end of this chapter are
+revised as it says.
 
 ## The interface
 
@@ -254,8 +255,8 @@ trusted contract can bring a root into existence
 
 ## Existing rules this chapter would revise
 
-These revisions are not in force. The rules named keep their accepted text
-until the owner decides the RFC.
+These revisions are accepted and take effect with the build. Until then the
+rules named keep their present text in their chapters.
 
 | Rule | Revision |
 |---|---|
