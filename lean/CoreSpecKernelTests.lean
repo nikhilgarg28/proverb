@@ -292,4 +292,26 @@ def main : IO UInt32 := do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
   IO.println s!"\n{cases.length - bad} of {cases.length} programs behave as specified"
-  pure (if bad == 0 then 0 else 1)
+  -- The model's deed litmus programs: its checker on its own syntax, and
+  -- this checker on the same programs in chapter 13 form.
+  let verdict (e : Except String Unit) : String := match e with
+    | .ok _ => "accept"
+    | .error e => s!"reject ({e})"
+  let agree (name : String) (old new : Except String Unit) : IO Bool := do
+    let same := accepted old == accepted new
+    IO.println s!"{if same then "ok  " else "FAIL"} {name}\n       model:      {verdict old}\n       chapter 13: {verdict new}"
+    pure same
+  let mut differ := 0
+  for (name, t) in DeedLitmus.stepCases do
+    unless ← agree s!"deed steps, {name}"
+        (Proverb.checkProgram (Proverb.GenericLitmus.deedStepProgram t) (some env))
+        (checkFn base DeedLitmus.mainSig (DeedLitmus.stepProgram t)) do
+      differ := differ + 1
+  for (name, t) in DeedLitmus.pairCases do
+    unless ← agree s!"deed pairs, {name}"
+        (Proverb.checkProgram (Proverb.GenericLitmus.deedPairProgram t) (some env))
+        (checkFn base DeedLitmus.mainSig (DeedLitmus.pairProgram t)) do
+      differ := differ + 1
+  let total := DeedLitmus.stepCases.length + DeedLitmus.pairCases.length
+  IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
+  pure (if bad == 0 && differ == 0 then 0 else 1)

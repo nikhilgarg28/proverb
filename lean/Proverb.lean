@@ -40,3 +40,4 @@ import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.Deeds
+import Proverb.CoreSpec.DeedLitmus
