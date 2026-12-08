@@ -27,8 +27,9 @@ open Lean (Json toJson fromJson?)
 private def tagged (ctor : String) (fields : List (String × Json)) : Json :=
   Json.mkObj [(ctor, Json.mkObj fields)]
 
-/- The term family is written by hand: a list of terms is an array, and
-the fields of a shape an array of pairs. -/
+/- The term family is written by hand: a list of terms is an array, the
+fields of a shape an array of pairs, and a numeral a string of digits, as
+in the kernel's own form, since it may exceed 64 bits. -/
 mutual
 partial def KTm.toJson : KTm → Json
   | .var x => tagged "var" [("x", x)]
@@ -39,7 +40,7 @@ partial def KTm.toJson : KTm → Json
   | .lam d b => tagged "lam" [("domain", d.toJson), ("body", b.toJson)]
   | .pi d b => tagged "pi" [("domain", d.toJson), ("body", b.toJson)]
   | .letE A v b => tagged "letE" [("ty", A.toJson), ("value", v.toJson), ("body", b.toJson)]
-  | .nat n => tagged "nat" [("n", n)]
+  | .nat n => tagged "nat" [("n", toString n)]
   | .field t f => tagged "field" [("t", t.toJson), ("f", f)]
   | .setField t f v => tagged "setField" [("t", t.toJson), ("f", f), ("v", v.toJson)]
   | .record s vs =>
@@ -68,7 +69,9 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   | "lam" => return .lam (← tm "domain") (← tm "body")
   | "pi" => return .pi (← tm "domain") (← tm "body")
   | "letE" => return .letE (← tm "ty") (← tm "value") (← tm "body")
-  | "nat" => return .nat (← v.getObjValAs? Nat "n")
+  | "nat" =>
+    let some n := (← v.getObjValAs? String "n").toNat? | throw "a numeral is a string of digits"
+    return .nat n
   | "field" => return .field (← tm "t") (← v.getObjValAs? String "f")
   | "setField" => return .setField (← tm "t") (← v.getObjValAs? String "f") (← tm "v")
   | "record" =>
@@ -123,10 +126,61 @@ def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
     perms := E.perms, records := E.records, fns := E.fns, steps := E.steps
     stepDefs := E.stepDefs, bodies := E.bodies }
 
-/-- The program written as JSON text and read back. -/
-def Program.reread (P : Program) : Except String Program := do
-  let json ← Json.parse (toJson P.exported).compress
-  return (← (fromJson? json : Except String Exported)).program P.env
+/-- The declarations of `E` after those of `prelude`. The prelude is the
+part every program of a corpus shares (the deed rules, the `Charter`
+vocabulary, the witnesses), written once; each of its lists must begin the
+program's list of the same kind, so that `after` gives the program back. -/
+def Exported.own (E prelude : Exported) : Except String Exported := do
+  let rest {α : Type} [ToJson α] (kind : String) (xs ys : List α) : Except String (List α) :=
+    if (xs.take ys.length).map (fun x => (toJson x).compress) == ys.map (fun y => (toJson y).compress)
+    then pure (xs.drop ys.length)
+    else throw s!"the program's {kind} do not begin with the prelude's"
+  return {
+    definitions := ← rest "definitions" E.definitions prelude.definitions
+    structs := ← rest "structs" E.structs prelude.structs
+    traits := ← rest "traits" E.traits prelude.traits
+    impls := ← rest "impls" E.impls prelude.impls
+    perms := ← rest "perms" E.perms prelude.perms
+    records := ← rest "records" E.records prelude.records
+    fns := ← rest "fns" E.fns prelude.fns
+    steps := ← rest "steps" E.steps prelude.steps
+    stepDefs := ← rest "stepDefs" E.stepDefs prelude.stepDefs
+    bodies := ← rest "bodies" E.bodies prelude.bodies }
+
+/-- A program's own declarations after the prelude's. -/
+def Exported.after (E prelude : Exported) : Exported :=
+  { definitions := prelude.definitions ++ E.definitions
+    structs := prelude.structs ++ E.structs
+    traits := prelude.traits ++ E.traits
+    impls := prelude.impls ++ E.impls
+    perms := prelude.perms ++ E.perms
+    records := prelude.records ++ E.records
+    fns := prelude.fns ++ E.fns
+    steps := prelude.steps ++ E.steps
+    stepDefs := prelude.stepDefs ++ E.stepDefs
+    bodies := prelude.bodies ++ E.bodies }
+
+/-- The program's own declarations written as JSON text, read back, and
+put after the prelude. -/
+def Program.reread (prelude : Exported) (P : Program) : Except String Program := do
+  let json ← Json.parse (toJson (← P.exported.own prelude)).compress
+  return ((← (fromJson? json : Except String Exported)).after prelude).program P.env
+
+/-- One litmus program in the chapter 13 form, with this checker's verdict
+and, for a rejection, its message. -/
+structure Fixture where
+  name : String
+  accept : Bool
+  error : Option String := none
+  program : Exported
+  deriving ToJson, FromJson
+
+/-- The program's own declarations, with its verdict. -/
+def fixture (prelude : Exported) (name : String) (P : Program) : Except String Fixture := do
+  let program ← P.exported.own prelude
+  return match P.check with
+  | .ok _ => { name, accept := true, program }
+  | .error e => { name, accept := false, error := some e, program }
 
 end Kernel
 end Proverb.CoreSpec

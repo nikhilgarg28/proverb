@@ -34,10 +34,36 @@ def assetDefinition : ProofKernel.Definition :=
     opaqueBody := true }
 
 def asset (C : KTm) : KTm := .app (c "Asset") C
+/-- A closed term as a definition of the kernel, at the type the kernel
+infers for it. A term the kernel rejects, or one that could not be built,
+gives a definition whose admission fails, so every check that names it is
+rejected. -/
+def named (env : Lean.Environment) (name : String) (value : Except String KTerm)
+    (type : Option KTerm := none) : ProofKernel.Definition :=
+  let rejected : ProofKernel.Definition :=
+    { name, type := .constant "False" [], value := .constant "True.intro" [] }
+  match value with
+  | .error _ => rejected
+  | .ok t =>
+    match type with
+    | some ty => { name, type := ty, value := t }
+    | none =>
+      match ProofKernel.infer env [] t with
+      | .ok ty => { name, type := ty, value := t }
+      | .error _ => rejected
+
+/-- `Charter`, the family of the types of the trait's logical members and
+laws, and its `join` and `valid`, named once so that terms mention them by
+name. -/
+def charterDefinitions (env : Lean.Environment) : List ProofKernel.Definition :=
+  [named env "Charter" (.ok LogicalWitness.charterInterface),
+   named env "Charter.join" LogicalWitness.charterJoin,
+   named env "Charter.valid" LogicalWitness.charterValidity]
+
 /-- The type of a witness of `Charter` for the carrier `C`. -/
-def charter (C : KTm) : KTm := .app (embed LogicalWitness.charterInterface) C
-def join (C w a b : KTm) : KTm := apps (closed LogicalWitness.charterJoin) [C, w, a, b]
-def valid (C w a : KTm) : KTm := apps (closed LogicalWitness.charterValidity) [C, w, a]
+def charter (C : KTm) : KTm := .app (c "Charter") C
+def join (C w a b : KTm) : KTm := apps (c "Charter.join") [C, w, a, b]
+def valid (C w a : KTm) : KTm := apps (c "Charter.valid") [C, w, a]
 
 /-- `Deed<C>(x, a)` under the witness `w`. -/
 def deed (C w x a : KTm) : KTy := .perm "Deed" (.ofList [C, w, x, a])
@@ -115,8 +141,8 @@ deed is move-only and may be dropped (`perm.value`); `valid_part` is the
 law that keeps `perm.invariant` when one is. -/
 def withDeeds (P : Program) : Program :=
   { P with
-    definitions := assetDefinition :: P.definitions
-    traits := { name := "Charter", interface := embed LogicalWitness.charterInterface } :: P.traits
+    definitions := assetDefinition :: charterDefinitions P.env ++ P.definitions
+    traits := { name := "Charter", interface := c "Charter" } :: P.traits
     perms := ("Deed", false) :: P.perms
     steps := rules ++ [("Deed::cast", cast)] ++ P.steps }
 
