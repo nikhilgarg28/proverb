@@ -202,36 +202,6 @@ fn contains(term: &Term, needle: &Term) -> bool {
     visit(term, &mut LiftedNeedle::new(needle), 0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rewrite_only_matches_the_captured_application_under_a_let() {
-        let outer = Term::Bound { index: 0 };
-        let outer_under_let = Term::Bound { index: 1 };
-        let needle = app(c("Nat.succ"), outer.clone());
-        let local = needle.clone();
-        let opened = Term::LetE {
-            r#type: Box::new(c("Nat")),
-            value: Box::new(needle.clone()),
-            body: Box::new(apps(
-                c("Nat.add"),
-                [local.clone(), app(c("Nat.succ"), outer_under_let.clone())],
-            )),
-        };
-        let expected = Term::LetE {
-            r#type: Box::new(c("Nat")),
-            value: Box::new(outer.clone()),
-            body: Box::new(apps(c("Nat.add"), [local, outer_under_let])),
-        };
-
-        assert!(contains(&opened, &needle));
-        assert_eq!(replace(&opened, &needle, &outer), expected);
-        assert!(!contains(&expected, &needle));
-    }
-}
-
 impl Rewrite {
     fn lift(&self, parameters: usize) -> Self {
         let by = (parameters - self.parameters) as u32;
@@ -774,5 +744,35 @@ impl Context<'_> {
             proof = opening.fold(&original, proof, 0);
         }
         self.check(proof.clone(), goal.clone()).then_some(proof)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrite_only_matches_the_captured_application_under_a_let() {
+        let outer = Term::Bound { index: 0 };
+        let outer_under_let = Term::Bound { index: 1 };
+        let needle = app(c("Nat.succ"), outer.clone());
+        let local = needle.clone();
+        let opened = Term::LetE {
+            r#type: Box::new(c("Nat")),
+            value: Box::new(needle.clone()),
+            body: Box::new(apps(
+                c("Nat.add"),
+                [local.clone(), app(c("Nat.succ"), outer_under_let.clone())],
+            )),
+        };
+        let expected = Term::LetE {
+            r#type: Box::new(c("Nat")),
+            value: Box::new(outer.clone()),
+            body: Box::new(apps(c("Nat.add"), [local, outer_under_let])),
+        };
+
+        assert!(contains(&opened, &needle));
+        assert_eq!(replace(&opened, &needle, &outer), expected);
+        assert!(!contains(&expected, &needle));
     }
 }
