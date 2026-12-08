@@ -605,7 +605,7 @@ of types.
 | C8 | The standard library ships `Blocking`, `Local` and `Sim` | Yes |
 | C9 | One OS thread at first | Yes, until threads are designed |
 | C10 | Compiled state machines | Not now |
-| C11 | Split stacks: records on a task's own record stack, one native stack per thread | Yes, on backends that honour B1 |
+| C11 | Split stacks: records on a task's own record stack, one native stack per thread | Decided 2026-12-08: yes, as the fiber design for now, on backends that honour B1 |
 | C12 | One record extent per call | Decided 2026-12-07: yes |
 | C13 | The backend rule B1 to B3 as the starting contract | Decided 2026-12-07: yes |
 | C14 | The Lean model proves the layout checker, not the layout algorithm | Decided 2026-12-07: yes |

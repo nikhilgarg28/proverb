@@ -2,12 +2,12 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** the Lean model of the record layout checker; record layout in the compiler
+- **Blocks:** fibers on the C backend (C16)
 
 ## Question
 
-Should fibers use split stacks, and does the C backend keep a native stack
-per task? See
+Should fibers use split stacks (decided: yes), and does the C backend keep
+a native stack per task? See
 [design/async.md, Dense tasks](../design/async.md#dense-tasks-split-stacks).
 
 **C11.** Split stacks. A frame's slots live across a call that may suspend
@@ -39,3 +39,10 @@ breaks B1.
 
 Recorded from the fiber-compaction spike. The owner decided the layout
 details, C12 to C15. These two stay open.
+
+### 2026-12-08, C11 decided
+
+The owner adopted split stacks (C11) as the fiber design for now. The Lean
+model of the record layout checker goes first, with its assumptions about
+the calling convention stated in it; a numbered RFC for split stacks
+follows once the model is proved. C16 stays open.
