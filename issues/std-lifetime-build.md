@@ -1707,3 +1707,31 @@ Removing Lean's call consumption makes the rejected case pass.
 Six matched elaboration sources changed by -0.062% to -0.013% in
 instruction count against `f8aec193`. The newly supported fixture uses
 1.37 billion instructions. The base reports two diagnostics instead.
+
+### 2026-12-08, reduce the cost of checking lifetime frame proofs
+
+The proof kernel interns exact binder telescopes and reuses equality
+transport reductions in the same context. It skips unaffected subterms
+when lifting or substituting binders. Elaboration borrows application
+arguments during inspection, lifts each rewrite pattern once per binder
+depth, and lifts a sequence of checked proof statements directly to
+their final depths. The resulting terms retain all of their proof
+checks.
+
+The standalone lifetime frame proof uses 28.2% fewer elaboration
+instructions than `269ee453`. Five interleaved runs put median
+elaboration at 2.2677 s, down from 2.6146 s. Ordinary source elaboration
+and the 5,000-call trait Core control move by −0.014% and −0.034% in
+instruction count. The [performance log](../perf/log.jsonl) has the
+measurements. The full source resource experiment can check a live
+contribution's update to ended, and a false claim of validity for a
+live contribution joined with an ended frame rejects. Connecting this
+carrier to the public lifetime API remains work.
+
+Lean independently checks the emitted permission control-flow program
+at 32 and 64 bits. The C, Cranelift and LLVM builds in dev and release
+produce the same runtime instructions as the matched controls and
+return 42. The typed proof comparison sends 1,834 terms to the two
+kernels with zero disagreements. Mutating scope reuse, binder
+substitution, rewrite capture and statement lifting makes the
+corresponding Rust tests fail.
