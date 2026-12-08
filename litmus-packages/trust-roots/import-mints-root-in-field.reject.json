@@ -1,0 +1,16 @@
+{
+  "question": "May a trusted import return a value that holds a root it does not take?",
+  "spec": [
+    "trust.import.roots.give"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct CanStop { authority: Abort, id: u32 }\nuse \"grant.h\" {\n    trusted \"hands out the right to stop\"\n    fn grant() -> CanStop;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a trusted declaration cannot give Abort it does not take"
+  }
+}

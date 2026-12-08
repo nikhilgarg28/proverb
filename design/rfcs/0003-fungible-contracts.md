@@ -935,7 +935,11 @@ block takes (`trust.import.all-trusted`). The assertion grows by one
 clause (`trust.import.roots`): the function performs no operation of a
 root unless its `needs` block borrows that root. For example, an import
 that can end the process lists `&Abort`. Its declaration appears in the
-build trust report.
+build trust report. A trusted declaration also may not give a root, or a
+value of a type that holds one, unless it takes that root by value
+(`trust.import.roots.give`). Unlike the clause above, this is checked on
+the declaration: without it, `trusted fn grant() gives(Abort);` would
+bring a root into existence that no entry was granted.
 
 The existing package and dependency trust rules continue to apply.
 
@@ -994,6 +998,7 @@ to existing rules that acceptance would make.
 | `mem.alloc.heap` | `litmus-packages/mem-heap/system-needs-heap.accept.json`, `litmus-packages/mem-heap/generic-states-the-need.accept.json`, `litmus-packages/mem-heap/push-without-heap.reject.json`, `litmus-packages/mem-heap/container-not-released.reject.json` |
 | `static.mut.globals` | `litmus-packages/static-globals/acquire-with-globals.accept.json`, `litmus-packages/static-globals/lent-storage-written.accept.json`, `litmus-packages/static-globals/acquire-without-globals.reject.json` |
 | `trust.import.roots` | `litmus-packages/trust-roots/import-lists-abort.accept.json`, `litmus-packages/trust-roots/call-without-abort.reject.json` |
+| `trust.import.roots.give` | `litmus-packages/trust-roots/import-returns-root-taken.accept.json`, `litmus-packages/trust-roots/import-mints-root.reject.json`, `litmus-packages/trust-roots/import-mints-root-in-field.reject.json` |
 
 The examples are single programs written as package cases. A new file
 under `litmus/` adds a line to the recorded results in
@@ -1047,7 +1052,8 @@ Three notes on the examples of the second part.
 - `trust.import.roots` has no example that rejects a declaration. A
   trusted declaration is not checked against the function it describes;
   that is what trusted means. Its rejected example is a caller that lacks
-  the root the declaration lists.
+  the root the declaration lists. `trust.import.roots.give` is checked on
+  the declaration, and its rejected example is a declaration.
 - `ops.abort.authority` has no example in the core's own syntax. Its two
   examples are source programs; the core checker's rejection of an `abort`
   with no operand is an example for the build work to add beside the
