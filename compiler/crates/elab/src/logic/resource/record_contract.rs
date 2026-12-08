@@ -9,6 +9,7 @@ use proverb_resolve::ItemId;
 pub(super) fn require_fungible(
     cx: &Context<'_>,
     item: ItemId,
+    source_ty: proverb_types::Ty,
     actual: &Ty,
     at: Node<'_>,
 ) -> Result<()> {
@@ -17,7 +18,7 @@ pub(super) fn require_fungible(
         let implementation = &cx.checked.sigs.impls[id.0 as usize];
         matches!(implementation.interface, Some((Def::Item(interface), _))
             if cx.resolved.world.is_std_item(interface, "perm", "Fungible"))
-            && applicable_law(cx, implementation, actual)
+            && applicable_law(cx, implementation, source_ty, actual)
     });
     if matching.next().is_some() && matching.next().is_none() {
         return Ok(());
@@ -36,6 +37,7 @@ pub(super) fn require_fungible(
 fn applicable_law(
     cx: &Context<'_>,
     implementation: &proverb_types::items::ImplSig,
+    source_ty: proverb_types::Ty,
     actual: &Ty,
 ) -> bool {
     if cx
@@ -62,18 +64,13 @@ fn applicable_law(
     let Some((head, parameters, indices)) = law_pattern(cx, implementation, law) else {
         return false;
     };
-    if parameters
-        .iter()
-        .any(|parameter| parameter.copy || parameter.discard)
-    {
-        return false;
-    }
     let Some(matched) = match_receiver(&head, actual, &parameters, &indices) else {
         return false;
     };
     if !matched.constraints.is_empty()
         || matched.substitution.types.len() != parameters.len()
         || matched.substitution.indices.len() != indices.len()
+        || !has_classes(cx, source_ty, actual, &parameters, &matched.substitution)
     {
         return false;
     }
@@ -89,6 +86,54 @@ fn applicable_law(
             && matches!(cx.checked.sigs.interner.global_kind(bound.receiver), Kind::Param(position)
                 if implementation.generics.get(position as usize).is_some_and(|p|
                     arguments.contains(&Ty::Param(p.name.clone()))))
+    })
+}
+
+fn has_classes(
+    cx: &Context<'_>,
+    source_ty: proverb_types::Ty,
+    actual: &Ty,
+    parameters: &[proverb_core::TypeParameter],
+    substitution: &Substitution,
+) -> bool {
+    let mut required = parameters.iter().filter(|p| p.copy || p.discard);
+    if required.clone().next().is_none() {
+        return true;
+    }
+    let global = &cx.checked.sigs.interner;
+    let (Kind::Adt(_, arguments), Ty::Apply(_, ordinary, _), Some(scope)) =
+        (global.global_kind(source_ty), actual, cx.scope())
+    else {
+        return false;
+    };
+    let candidates = ordinary.iter().zip(global.global_list(arguments));
+    let store = proverb_types::ty::Types::new(global);
+    required.all(|parameter| {
+        let Some(chosen) = substitution.types.get(&parameter.name) else {
+            return false;
+        };
+        let Some((_, &source)) = candidates.clone().find(|(core, _)| *core == chosen) else {
+            return false;
+        };
+        let classes = match global.global_kind(source) {
+            Kind::Param(position) => scope
+                .generics
+                .get(position as usize)
+                .map(|declared| (declared.copy, !declared.maybe_linear)),
+            Kind::Adt(item, arguments) if global.global_list(arguments).is_empty() => cx
+                .checked
+                .sigs
+                .adts
+                .get(&item)
+                .map(|declared| (declared.copy, !declared.not_discard)),
+            _ => {
+                proverb_types::class_evidence(cx.resolved, &cx.checked.sigs, &store, scope, source)
+                    .ok()
+            }
+        };
+        classes.is_some_and(|(copy, discard)| {
+            (!parameter.copy || copy) && (!parameter.discard || discard)
+        })
     })
 }
 

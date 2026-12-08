@@ -1489,3 +1489,25 @@ The Lean frontend still omits resource bodies and logical index metadata.
 Against `c3abe4cc`, the matched ordinary, certified runtime, and erased
 record-proof controls use +0.090%, +0.001% and +0.017% elaboration
 instructions. The mixed contract first becomes measurable here.
+
+### Class prerequisites of a Fungible law
+
+An applicable `Fungible` implementation can require `Copy` or `Discard`
+on a carrier. The typed contract checks these prerequisites using the
+carrier's declared classes and the caller's generic bounds. A generic
+helper cannot use a law requiring `Copy` when its signature declares
+only `?Discard + Resource`. A helper with `Copy + Resource` and a helper
+with a concrete copyable carrier can both use that law. A checked
+`Resource` witness remains a separate prerequisite.
+
+Removing the class check makes the missing-bound source case compile and
+fails its rejection test. The exact accepted source, including its
+explicit law call, checks and returns 42 in Lean at 32 and 64 bits. The
+source eligibility check stays in Rust. All six native runs return 42
+and emit the control's object instructions. The frontend reference
+still omits resource bodies and logical type-index metadata. More
+general law selection through associated types and `where` constraints
+remains open in this build.
+
+Against `91fb4a80`, ordinary elaboration uses 0.104% more instructions
+and the mixed runtime record-proof control uses 0.013% fewer.

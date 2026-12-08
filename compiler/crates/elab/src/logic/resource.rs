@@ -2789,7 +2789,7 @@ fn header(
             )
         })?;
         let item = record_item(cx.checked, cx.names, ty).ok_or_else(|| cx.mismatch(annotation))?;
-        record_contract::require_fungible(cx, item, permission, annotation)?;
+        record_contract::require_fungible(cx, item, ty, permission, annotation)?;
         cx.shared_record_values
             .insert(binding, layout.shared_values(item, schema));
         record_needs.push(record::Parameter {
