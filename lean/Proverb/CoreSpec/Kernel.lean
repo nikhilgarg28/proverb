@@ -225,7 +225,8 @@ and its permission fields. A value's type may mention the indices; a
 permission field's type may mention the indices and the values. -/
 structure PermRecord where
   name : String
-  linear : Bool := true
+  /-- Declared `!Discard` (`perm.linear`). -/
+  linear : Bool := false
   indices : List (String × KTm) := []
   values : List (String × KTm) := []
   fields : List (String × KTy) := []
@@ -383,9 +384,27 @@ def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except 
       term := types.foldr .lam term
       type := types.foldr .pi type }
 
-/-- Two logical types are equal: permission types by name and by their
-indices as written after lowering; other types where the kernel converts
-one to the other. -/
+/-- Two terms under the telescope are equal for the kernel: `a` is given
+its inferred type, and `Eq.refl a` is checked at `a = b`. -/
+def sameTerm (P : Program) (types : List KTerm) (a b : KTerm) : Except String Unit := do
+  if a == b then return
+  let under (t : KTerm) : Except String KTerm := do
+    let mut type ← ProofKernel.infer P.env P.definitions (types.foldr .lam t)
+    for _ in types do
+      let .pi _ body := type | throw "the inferred telescope differs"
+      type := body
+    pure type
+  let A ← under a
+  let .sort u ← under A | throw "the type of an index is not in a universe"
+  ProofKernel.check P.env
+    { definitions := P.definitions
+      term := types.foldr .lam (kapps (kc "Eq.refl" [u]) [A, a])
+      type := types.foldr .pi (kapps (kc "Eq" [u]) [A, a, b]) }
+
+/-- Two logical types are equal (`core.check.call`, `core.check.step`):
+permission types of one name whose indices the kernel converts pairwise,
+and other types where the kernel converts one to the other. An equality
+that needs a proof is a `cast` step, not this. -/
 def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except String Unit := do
   let (names, types) := telescope L
   match A, B with
@@ -393,7 +412,8 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     unless n == m do throw "permission types of different names"
     let is ← is.toList.mapM (lower L names 0)
     let js ← js.toList.mapM (lower L names 0)
-    unless is == js do throw "permission types with different indices"
+    unless is.length == js.length do throw "permission types with different numbers of indices"
+    for (i, j) in is.zip js do sameTerm P types i j
   | _, _ =>
     let a ← lowerTy L names 0 A
     let b ← lowerTy L names 0 B

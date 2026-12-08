@@ -1228,19 +1228,27 @@ snapshot. The snapshot of a record is its logical values. A value's type
 may mention the indices only, for now. Lending one field of a borrowed
 record is question 5 of `issues/core-conformance-stages.md`.
 
-`CoreSpecKernelTests.lean` checks twenty-six programs whose proofs are kernel
-terms at `return`, at a call and at a step, each accepted program beside a
-planted mistake: a field's value, an integer constant, a struct value, a
-`needs` proof, and for deeds split and join, create, validate and update
-over the one-point charter, with half a deed returned as the whole, a deed
-used twice, a deed dropped, and deeds of two assets joined; and a
-permission record built, taken apart, taken apart twice, and returned in
-place of its field. Seen to fail:
-with `hasType` always true, the rejections of a wrong proof are accepted.
+`CoreSpecKernelTests.lean` checks thirty-one programs whose proofs are
+kernel terms at `return`, at a call and at a step, each accepted program
+beside a planted mistake: a field's value, an integer constant, a struct
+value, a `needs` proof; for deeds, over the litmus programs' charter of
+`bool`, split and join, create, validate, update and validate-two, with
+half a deed returned as the whole, a deed used twice, deeds of two assets
+joined, one deed passed twice to validate-two, and equal stakes; a deed
+dropped, which is accepted because `Deed` is not `!Discard`, beside a
+linear permission dropped; and a permission record built, taken apart,
+taken apart twice, and returned in place of its field. Seen to fail: with
+`hasType` always true, the rejections of a wrong proof are accepted.
+
+Two permission types are equal when the kernel converts their indices
+pairwise (`core.check.step`: "equal the declared type given the proofs in
+scope"); an equality that needs a proof is a `cast`. Over the one-point
+charter this makes every stake equal to every other, so the deed examples
+use the charter of `bool`.
+
 This is stage A of `issues/core-conformance-stages.md`. Still to come:
 enums, sequences, pointers, a permission field whose type depends on a
-value of its record, a charter with more than one stake (so `validate_two` has an accepted
-example), and trait members in the logic.
+value of its record, and trait members in the logic.
 
 ### How the contexts are represented
 
