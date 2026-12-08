@@ -484,6 +484,7 @@ enum Change<'a> {
     Declare(&'a str),
     Record(&'a str),
     Consume(&'a str, Owned<'a>),
+    ConsumeRecord(&'a str, Box<Record<'a>>),
     ReleaseLoan(&'a str, records::Loan<'a>),
 }
 
@@ -498,7 +499,13 @@ struct Entry {
 struct LoopEdges<'a> {
     label: &'a str,
     entry: Entry,
-    exit: Option<Vec<&'a str>>,
+    exit: Option<ConsumedPermissions<'a>>,
+}
+
+#[derive(Default)]
+struct ConsumedPermissions<'a> {
+    tokens: Vec<&'a str>,
+    records: Vec<&'a str>,
 }
 
 fn contains_step(statement: &Stmt) -> bool {
@@ -706,6 +713,9 @@ impl<'a> State<'a> {
                 Change::Consume(name, owned) => {
                     self.tokens.insert(name, owned);
                 }
+                Change::ConsumeRecord(name, record) => {
+                    self.records.insert(name, *record);
+                }
                 Change::Record(name) => {
                     self.records.remove(name);
                 }
@@ -718,34 +728,47 @@ impl<'a> State<'a> {
         self.domains.truncate(entry.domains);
     }
 
-    fn leave_region(&mut self, entry: Entry, joined: Option<Vec<&'a str>>) -> bool {
+    fn leave_region(&mut self, entry: Entry, joined: Option<ConsumedPermissions<'a>>) -> bool {
         self.region -= 1;
         self.recording = entry.was_recording;
         let Some(consumed) = joined else { return false };
-        for name in consumed {
+        for name in consumed.tokens {
             self.consume(name);
+        }
+        for name in consumed.records {
+            self.consume_record(name);
         }
         true
     }
 
-    /// Entry tokens are immutable while live. An edge is described by the
-    /// entry tokens it consumed, independent of its new local bindings.
-    fn consumed(&self, entry: Entry) -> impl Iterator<Item = &'a str> + '_ {
-        self.changes[entry.changes..]
-            .iter()
-            .filter_map(move |change| match change {
-                Change::Consume(name, owned) if owned.introduced_at <= entry.changes => Some(*name),
-                _ => None,
-            })
+    /// An edge records which inherited permissions were consumed.
+    fn consumed(&self, entry: Entry) -> ConsumedPermissions<'a> {
+        let mut consumed = ConsumedPermissions::default();
+        for change in &self.changes[entry.changes..] {
+            match change {
+                Change::Consume(name, owned) if owned.introduced_at <= entry.changes => {
+                    consumed.tokens.push(*name);
+                }
+                Change::ConsumeRecord(name, record) if record.region < entry.region => {
+                    consumed.records.push(*name);
+                }
+                _ => {}
+            }
+        }
+        consumed
     }
 
-    fn merge_edge(&self, entry: Entry, joined: &mut Option<Vec<&'a str>>) -> Result<()> {
+    fn merge_edge(&self, entry: Entry, joined: &mut Option<ConsumedPermissions<'a>>) -> Result<()> {
         self.require_consumed(entry.region)?;
-        let mut consumed: Vec<_> = self.consumed(entry).collect();
-        consumed.sort_unstable();
+        let mut consumed = self.consumed(entry);
+        consumed.tokens.sort_unstable();
+        consumed.records.sort_unstable();
         if let Some(previous) = joined {
-            if *previous != consumed {
+            if previous.tokens != consumed.tokens {
                 return Err("paths disagree on live primitive tokens".into());
+            }
+            if previous.records != consumed.records {
+                return Err("paths disagree on live permission records".into());
             }
         } else {
             *joined = Some(consumed);
@@ -755,11 +778,14 @@ impl<'a> State<'a> {
 
     fn check_backedge(&self, entry: Entry) -> Result<()> {
         self.require_consumed(entry.region)?;
-        if self.consumed(entry).next().is_some() {
-            Err("loop backedge changes live primitive tokens".into())
-        } else {
-            Ok(())
+        let consumed = self.consumed(entry);
+        if !consumed.tokens.is_empty() {
+            return Err("loop backedge changes live primitive tokens".into());
         }
+        if !consumed.records.is_empty() {
+            return Err("loop backedge changes live permission records".into());
+        }
+        Ok(())
     }
 
     fn type_in(&self, owned: &Owned<'a>) -> Result<Token<'a>> {
@@ -1013,9 +1039,7 @@ impl<'a> State<'a> {
         }
         for (name, mode) in supplied.into_iter().flatten() {
             if mode == Mode::Val {
-                // An owned input must belong to this region. Any region
-                // rollback already forgets its declaration.
-                self.records.remove(name);
+                self.consume_record(name);
             }
         }
         let (logical, permissions) = results.split_at(signature.results.len());

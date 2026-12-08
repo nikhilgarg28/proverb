@@ -4280,6 +4280,37 @@ fn main() -> u32 {
 }
 
 #[test]
+fn whole_record_transfers_follow_runtime_control_flow() {
+    let client = include_str!("token-fungible-record.prvb")
+        .replace(
+            "    let CapturedRight { count, owned: returned, evidence } = other;\n    let CapturedRight { count, owned, evidence } = value;\n    let valid = Token<Piece>::validate(&owned);\n    42",
+            "    let carried # {returned: carried_right} = return_from_branch<Piece, key>(42, true) #{owned: other};\n    let answer = drain_in_branches<Piece, key>(carried, true) #{owned: carried_right};\n    drain_on_exit<Piece, key>() #{owned: value};\n    answer",
+        ) + include_str!("token-record-edges.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let one_branch = source.replace(
+        "    } else {\n        drain_right<R, key>() #{owned: owned};\n    }",
+        "    } else {}",
+    );
+    let (_, diagnostics) = elaborate(&one_branch);
+    assert!(
+        diagnostics.contains("paths that merge must agree on which resource tokens are still held"),
+        "{diagnostics}"
+    );
+
+    let backedge = source.replace("        break;\n", "        continue;\n");
+    let (_, diagnostics) = elaborate(&backedge);
+    assert!(
+        diagnostics
+            .contains("a loop iteration must preserve the resource tokens held at its start"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

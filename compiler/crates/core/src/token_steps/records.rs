@@ -28,7 +28,7 @@ struct PermissionInstance {
 pub(super) struct Record<'a> {
     fields: Vec<(&'a str, Field<'a>)>,
     depth: usize,
-    region: usize,
+    pub(super) region: usize,
     packed: bool,
     linear: bool,
     mode: Mode,
@@ -141,6 +141,17 @@ impl<'a> State<'a> {
             return Err("token record operations cannot cross a control-flow region".into());
         }
         Ok(record)
+    }
+
+    pub(super) fn consume_record(&mut self, name: &'a str) {
+        let record = self
+            .records
+            .remove(name)
+            .expect("checked live permission record");
+        if self.recording && record.region < self.region {
+            self.changes
+                .push(Change::ConsumeRecord(name, Box::new(record)));
+        }
     }
 
     fn stored(&self, ty: Token<'a>) -> Owned<'a> {
@@ -515,7 +526,7 @@ impl<'a> State<'a> {
                 if record.mode != Mode::Val {
                     return Err("cannot transfer a borrowed permission".into());
                 }
-                self.record(name)?.require_unborrowed()?;
+                record.require_unborrowed()?;
             }
             Mode::Mut => {
                 if record.mode == Mode::Shr {

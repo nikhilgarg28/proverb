@@ -3923,6 +3923,51 @@ def generatedRecordResultIndexChecks (env : Lean.Environment) (count : Nat) : Bo
       (checkProgram program (some env)).isOk == accept &&
         (!accept || runMain program == .returned (toString sample))
 
+private inductive RecordEdgeCase where
+  | bothArms | oneArm | loopExit | backedge | staleAfterJoin
+  deriving BEq, Inhabited
+
+private def recordEdgeProgram (which : RecordEdgeCase) (number := 42) : Except String Program := do
+  let base ← ownedPermissionPortProgram .checked number
+  let [entry] := base.fns | throw "expected the record caller"
+  let branch yes no := Stmt.caseE (.bool true) (.cons "true" [] yes (.cons "false" [] no .nil))
+  let rec rewrite : Stmt → Stmt
+    | .seq a b => .seq (rewrite a) (rewrite b)
+    | stmt@(.tokenStep (.callInstance ..)) =>
+      if which == .loopExit then .loop "done" (blk [stmt,.brk "done"])
+      else if which == .backedge then .loop "again" (blk [stmt,.cont "again"])
+      else branch stmt (if which == .oneArm then .skip else stmt)
+    | .tokenStep (.validate "recovered" _) =>
+      if which == .staleAfterJoin then blk [
+        .tokenStep (.record (.unpack "right")),
+        .tokenStep (.record (.take "right" "held" "duplicate"))] else .skip
+    | stmt => stmt
+  return {base with fns := [{entry with body := entry.body.map rewrite}]}
+
+private def recordEdgeCases : List Test :=
+  let test which name accept : Test := {
+    name,rule := "fn.contract",accept,
+    prog := match recordEdgeProgram which with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .bothArms "matching branches may transfer the same inherited permission record" true,
+   test .oneArm "branches cannot disagree about transferring an inherited permission record" false,
+   test .loopExit "a loop exit carries the transfer of an inherited permission record" true,
+   test .backedge "a loop backedge cannot consume an inherited permission record" false,
+   test .staleAfterJoin "a record transferred in both arms is unavailable after their join" false]
+
+def generatedRecordEdgeChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[RecordEdgeCase.bothArms,.oneArm,.loopExit,.backedge,.staleAfterJoin][sample % 5]!
+    match recordEdgeProgram which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .bothArms || which == .loopExit
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
+
 def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -4224,7 +4269,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ recordResultIndexCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ recordResultIndexCases ++ recordEdgeCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

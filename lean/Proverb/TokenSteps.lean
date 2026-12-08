@@ -432,7 +432,6 @@ private def permissionValues (env : Lean.Environment) (p : Program) (scope : Gen
   matchPermission env p scope s actual expected
   if mode == .val then
     if record.mode != .val then throw "cannot transfer a borrowed permission"
-    discard <| recordAt s name
     requireUnborrowed s name
   else if mode == .mut then
     if record.mode == .shr then throw "cannot borrow a shared permission exclusively"
@@ -724,17 +723,23 @@ entry state to keep exactly those inherited tokens that survive the edge. -/
 private def surviving (entry exit : State) : State :=
   {entry with
     tokens := entry.tokens.filter fun (name, _) => (exit.tokens.lookup name).isSome
+    records := entry.records.filter fun (name, _) => (exit.records.lookup name).isSome
     loans := entry.loans.filter fun (name, _) => (exit.loans.lookup name).isSome}
 
 private def sameTokens (left right : State) : Bool :=
   (left.tokens.map Prod.fst) == (right.tokens.map Prod.fst)
 
+private def sameRecords (left right : State) : Bool :=
+  (left.records.map Prod.fst) == (right.records.map Prod.fst)
+
 private def join (entry : State) (paths : List State) : Except String (Option State) := do
   let first :: rest := paths | return none
   for path in paths do requireConsumed path (entry.region + 1)
   let result := surviving entry first
-  unless rest.all (fun path => sameTokens result (surviving entry path)) do
-    throw "paths disagree on live primitive tokens"
+  for path in rest do
+    let survivor := surviving entry path
+    unless sameTokens result survivor do throw "paths disagree on live primitive tokens"
+    unless sameRecords result survivor do throw "paths disagree on live permission records"
   return some result
 
 private structure Transfer where
@@ -778,8 +783,10 @@ mutual
       let (edges, outer) := flow.transfers.partition (·.label == label)
       let backedges := flow.next.toList ++ (edges.filter (·.back)).map (·.state)
       for path in backedges do requireConsumed path (s.region + 1)
-      unless backedges.all (fun path => sameTokens s (surviving s path)) do
-        throw "loop backedge changes live primitive tokens"
+      for path in backedges do
+        let survivor := surviving s path
+        unless sameTokens s survivor do throw "loop backedge changes live primitive tokens"
+        unless sameRecords s survivor do throw "loop backedge changes live permission records"
       let exits := (edges.filter fun edge => !edge.back).map (·.state)
       return {next := ← join s exits, transfers := outer}
     | .caseE _ arms | .casePlace _ _ arms => do
