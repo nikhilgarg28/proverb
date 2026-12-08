@@ -103,6 +103,7 @@ pub(crate) struct Names {
     ordinary_permissions: HashMap<FnId, OrdinaryPermissions>,
     token_steps: std::collections::BTreeSet<u32>,
     token_records: std::collections::HashSet<ItemId>,
+    erased_permission_heads: std::collections::HashSet<ItemId>,
     has_permission_fields: bool,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
@@ -350,6 +351,7 @@ fn run(
         ordinary_permissions: HashMap::default(),
         token_steps: Default::default(),
         token_records: Default::default(),
+        erased_permission_heads: Default::default(),
         has_permission_fields: false,
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
@@ -406,6 +408,9 @@ fn run(
             })
         {
             names.token_records.insert(**id);
+            if sigs.erased_permission_head(resolved, **id) {
+                names.erased_permission_heads.insert(**id);
+            }
         }
     }
     names.token_steps = sigs
@@ -643,6 +648,18 @@ fn run(
         fns: Vec::new(),
     };
     for (id, adt) in adts {
+        if names.erased_permission_heads.contains(id) {
+            program
+                .generics
+                .permissions
+                .push(proverb_core::GenericPermissionDecl {
+                    name: names.items[id].clone(),
+                    parameters: generic_parameters(&adt.generics),
+                    indices: vec![],
+                    discard: false,
+                });
+            continue;
+        }
         if !names.items.contains_key(id) || (adt.logical && names.token_records.contains(id)) {
             continue;
         }
@@ -1530,7 +1547,7 @@ fn run(
                 .and_then(|(ts, indices)| {
                     Some(proverb_core::TraitApplication {
                         name: name.clone(),
-                        receiver: lw.core_ty(d.self_ty)?,
+                        receiver: lw.evidence_ty(d.self_ty)?,
                         types: ts.iter().map(|t| lw.core_ty(*t)).collect::<Option<_>>()?,
                         indices,
                     })

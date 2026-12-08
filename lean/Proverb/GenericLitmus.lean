@@ -2404,6 +2404,53 @@ private def indexedResourceRelayCases : List Test :=
    check .missingEvidence "an erased generic helper needs declared evidence at its input index" false,
    check .localShadowsIndex "creating a local key cannot retarget declared resource evidence" false]
 
+private inductive NominalPermissionCase where
+  | projected | differentDeclaration | overlap | materialized | runtimeArgument
+  deriving BEq
+
+private def nominalPermissionProgram (which : NominalPermissionCase) : Program :=
+  let record : GenericPermissionDecl := {
+    name := "Right", parameters := [{name := "Carrier", discard := false}], indices := ["key"] }
+  let key := Term.var "key"
+  let application carrier key : TraitApplication :=
+    {name := "Output", receiver := .apply record.name [carrier] [key]}
+  let provided name carrier result : ImplDecl := {
+    name, indices := ["key"], application := application carrier key
+    associated := [{name := "Value", value := result}]}
+  let name := if which == .differentDeclaration then "OtherRight" else record.name
+  let receiver := Ty.apply name [.bool] [.nat 7]
+  let output := Ty.assoc "Output" receiver [] [] "Value" []
+  let runtimeFn : GenericFnDecl := {
+    parameters := [{name := "T", discard := false}]
+    definition := {name := "ordinary local", ret := u32, body := some (blk [
+      .var "place" (.param "T"), .ret (.nat 42) []])}}
+  let body := if which == .materialized then blk [ .var "invented" receiver, .ret (.nat 42) []]
+    else if which == .runtimeArgument then blk [
+      .var "result" u32,
+      .assign (.loc "result") (.instance (.function "ordinary local" [receiver] []) [] [] []),
+      .ret (.copy (.loc "result")) []]
+    else blk [.var "answer" output, .assign (.loc "answer") (.use (.nat 42)),
+      .ret (.copy (.loc "answer")) []]
+  { genericPermissions := [record, {record with name := "OtherRight"}]
+    genericFns := if which == .runtimeArgument then [runtimeFn] else []
+    traits := [{name := "Output", associated := [{name := "Value"}]}]
+    impls := [provided "boolean right" .bool u32, provided "integer right" u32 .bool] ++
+      (if which == .overlap then [{
+        name := "same ordinary head at a different key"
+        application := application .bool (.nat 81)
+        associated := [{name := "Value", value := u32}]}] else [])
+    fns := [{name := "main", ret := u32, body := some body}] }
+
+private def nominalPermissionCases : List Test :=
+  let case which name accept : Test := {
+    name, rule := "core.check.generic", accept, prog := nominalPermissionProgram which
+    run := if accept then some (.returned "42") else none }
+  [case .projected "an erased permission head determines its associated output" true,
+   case .differentDeclaration "an erased permission with another name has no selected evidence" false,
+   case .overlap "permission keys do not distinguish overlapping ordinary heads" false,
+   case .materialized "a nominal erased permission cannot be declared as a runtime local" false,
+   case .runtimeArgument "an ordinary generic cannot materialize an erased permission argument" false]
+
 private inductive ResourceCallChain where
   | selected | default_ | cycle | defaultCycle | unusedDefaultCycle
   deriving BEq
@@ -3514,7 +3561,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

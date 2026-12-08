@@ -1,0 +1,25 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct Right<Carrier: ?Discard> {
+    key: Loc<Piece>,
+    token: Token<Piece>(key, Piece::empty()),
+}
+
+trait Output { type Value; }
+impl Output for Right<bool> { type Value = u32; }
+impl Output for Right<u32> { type Value = bool; }
+
+logic fn inspect(value: &Right<bool>) -> @(Piece::valid(Piece::empty())) {
+    Token<Piece>::validate(&value.token)
+}
+
+fn main() -> u32 {
+    let (key, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right: Right<bool> = Right { key, token };
+    let valid = inspect(&right);
+    let (another, token) = Token<Piece>::create(Piece::empty(), valid);
+    let Right { key, token } = right;
+    let selected: <Right<bool> as Output>::Value = 42;
+    selected
+}

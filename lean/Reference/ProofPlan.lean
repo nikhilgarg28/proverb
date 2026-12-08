@@ -511,6 +511,14 @@ private def genericEnum (j : Json) : Except String GenericEnumDecl := do
     linear := ← (field j "linear" (.bool false)).getBool?
     definition := ← enumDecl (← j.getObjVal? "definition")}
 
+private def genericPermission (j : Json) : Except String GenericPermissionDecl := do
+  fields j ["name","parameters","indices","discard"]
+  return {
+    name := ← (field j "name").getStr?
+    parameters := ← items typeParameter j "parameters"
+    indices := ← items Json.getStr? j "indices"
+    discard := ← (field j "discard" (.bool false)).getBool? }
+
 private def requireEmpty (j : Json) (names : List String) : Except String Unit := do
   for name in names do
     unless (← (field j name (.arr #[])).getArr?).isEmpty do
@@ -519,7 +527,7 @@ private def program (j : Json) : Except String Program := do
   fields j ["logical_definitions","generics","target","type_exports","structs","enums","perms","fns","scopes","statics"]
   requireEmpty j ["type_exports","statics"]
   let generic := field j "generics" (Json.mkObj [])
-  fields generic ["functions","structs","enums","traits","impls"]
+  fields generic ["functions","structs","enums","permissions","traits","impls"]
   let target := field j "target"
   let pointerBits ← if target.isNull then pure none else do
     fields target ["pointer_width","endian"]
@@ -537,6 +545,7 @@ private def program (j : Json) : Except String Program := do
     genericStructs := ← items genericStruct generic "structs"
     enums := ← items enumDecl j "enums"
     genericEnums := ← items genericEnum generic "enums"
+    genericPermissions := ← items genericPermission generic "permissions"
     logicalDefinitions := ← items (fromJson? (α := ProofKernel.Definition)) j "logical_definitions"
     fns := ← items function j "fns"
     genericFns := ← items genericFunction generic "functions"

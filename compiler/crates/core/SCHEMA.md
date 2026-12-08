@@ -115,6 +115,16 @@ family. The carrier is the same checked model as the selected witness uses.
 
 ## Retained logical model identity
 
+The optional `generics.permissions` list declares nominal erased
+permission heads with a `name`, ordinary `parameters`, logical `indices`
+and a `discard` class. Applications use `Ty::Apply` and participate in
+ordinary evidence selection and associated type normalization, with the
+same index agreement check as other generic applications. The declaration
+has no runtime layout, snapshot type or authority to issue a permission.
+Neither runtime storage nor ordinary runtime generic instantiation can
+materialize this type. An associated type selected through the head may
+still normalize to a runtime type with its own layout.
+
 Concrete struct and enum declarations may carry `model_origin`, an object with a source
 `name` and `arguments` (closed typed-kernel model terms). Layout specialization
 uses it to retain the original constructor and model arguments when assigning a

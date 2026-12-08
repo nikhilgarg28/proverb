@@ -119,7 +119,25 @@ def checkDeclarations (p : Program) : Except String Unit := do
   for d in p.statics do checkTargetWidth d.ty
   unique "function declaration" (p.fns.map (·.name) ++ p.genericFns.map (·.definition.name))
   unique "type declaration" (p.structs.map (·.name) ++ p.enums.map (·.name) ++
-    p.genericStructs.map (·.definition.name) ++ p.genericEnums.map (·.definition.name))
+    p.genericStructs.map (·.definition.name) ++ p.genericEnums.map (·.definition.name) ++
+    p.genericPermissions.map (·.name))
+  for d in p.genericPermissions do
+    if (p.perms.lookup d.name).isSome then
+      throw s!"duplicate permission type declaration: {d.name}"
+    unique "permission type parameter" (d.parameters.map (·.name))
+    unique "permission logical parameter" d.indices
+  unless p.genericPermissions.isEmpty do
+    let check scope ty := normalize p scope ty >>= checkRuntimeType p
+    for d in p.structs do
+      for (_,ty) in d.fields do check {} ty
+    for d in p.enums do
+      for (_,fields) in d.variants do fields.forM (check {})
+    for d in p.statics do check {} d.ty
+    for d in p.genericStructs do
+      for (_,ty) in d.definition.fields do check {parameters := d.parameters, bounds := d.bounds} ty
+    for d in p.genericEnums do
+      for (_,fields) in d.definition.variants do
+        fields.forM (check {parameters := d.parameters, bounds := d.bounds})
   unique "trait declaration" (p.traits.map (·.name))
   unique "implementation declaration" (p.impls.map (·.name))
   for f in p.genericFns do checkMember p {} f

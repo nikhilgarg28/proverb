@@ -38,6 +38,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         "an erased helper dispatches to a typed resource default",
         "a typed resource member uses the selected trait index as its logical input",
         "an erased generic helper forwards checked evidence indexed by a logical input",
+        "an erased permission head determines its associated output",
     ]
     .into_iter()
     .map(|name| {
@@ -64,7 +65,18 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-indexed-trait.prvb"),
     );
-    let sources = [text, relay, indexed_owner, indexed_trait].map(|text| {
+    let nominal_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-nominal-permission.prvb"),
+    );
+    let sources = [
+        text,
+        relay,
+        indexed_owner,
+        indexed_trait,
+        nominal_permission,
+    ]
+    .map(|text| {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());

@@ -1101,3 +1101,33 @@ uses 1,041.067M elaboration instructions and a 232.031 ms
 median. The base reports one elaboration diagnostic. Untied
 index expressions and independent source-level query coverage
 for the positive indexed bodies remain open.
+
+### 2026-12-08, nominal evidence for erased permission records
+
+An erased record containing a typed token can supply nominal trait
+evidence. For example, `Right<bool>` and `Right<u32>` can select different
+associated types even though neither carries runtime storage. Both Core
+checkers preserve the nominal declaration and ordinary argument identity.
+Logical keys agree after selection and cannot separate overlapping
+implementation heads.
+
+Lean checks 1,364 fixed programs and the generated proof and token
+checks. The fixture export and differential checks agree with Rust.
+Removing the Lean local-storage guard flips the corresponding negative
+case to acceptance. The source example checks in Lean from emitted Core
+at 32 and 64 bits and returns 42 in C, Cranelift and LLVM dev and release.
+Its instructions match a control with the same ordinary local and no
+permission operations.
+
+The focused source type comparison agrees on 17 types and zero
+diagnostics at each width. The full source comparison disagrees on
+primitive token expressions and logical body coverage in the frontend
+reference. The checked source descriptor covers direct unindexed
+records. Indexed source heads, whole-record ledger arguments, dependent
+snapshot selection and permission-backed `Fungible::same` remain open.
+
+Against `be5b615b`, the matched 5,000 Core trait calls use +0.021%
+instructions. The ordinary and indexed resource elaboration controls
+use -0.191% and +0.016%. The new source uses 1,020.113M elaboration
+instructions with a 216.222 ms median. The base reports three
+diagnostics on this source.

@@ -379,10 +379,15 @@ def implDecl (d : ImplDecl) : String := jobj (
   ("associated",jarr (d.associated.map fun a => jobj [
     ("name",jstr a.name),("indices",strs a.indices),("value",ty a.value)]))])
 
-def generics (p : Program) : String := jobj [
+private def genericPermission (d : GenericPermissionDecl) : String := jobj [
+  ("name",jstr d.name), ("parameters",jarr (d.parameters.map typeParameter)),
+  ("indices",strs d.indices), ("discard",jbool d.discard)]
+
+def generics (p : Program) : String := jobj ([
   ("functions",jarr (p.genericFns.map genericFn)),("structs",jarr (p.genericStructs.map genericStruct)),
   ("enums",jarr (p.genericEnums.map genericEnum)),("traits",jarr (p.traits.map traitDecl)),
-  ("impls",jarr (p.impls.map implDecl))]
+  ("impls",jarr (p.impls.map implDecl))] ++
+  (if p.genericPermissions.isEmpty then [] else [("permissions",jarr (p.genericPermissions.map genericPermission))]))
 
 def program (p : Program) : String := jobj ([
   ("structs", jarr (p.structs.map fun d => jobj ([
@@ -406,7 +411,7 @@ def program (p : Program) : String := jobj ([
     | none => []) ++
   (if p.logicalDefinitions.isEmpty then [] else
     [("logical_definitions", (Lean.toJson p.logicalDefinitions).compress)]) ++
-  (if p.genericFns.isEmpty && p.genericStructs.isEmpty && p.genericEnums.isEmpty &&
+  (if p.genericFns.isEmpty && p.genericStructs.isEmpty && p.genericEnums.isEmpty && p.genericPermissions.isEmpty &&
       p.traits.isEmpty && p.impls.isEmpty then [] else [("generics",generics p)]) ++
   (if p.typeExports.isEmpty then [] else
     [("type_exports", jarr (p.typeExports.map fun (n, t) => jarr [jstr n, ty t]))]) ++

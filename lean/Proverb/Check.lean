@@ -1168,9 +1168,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
   | .var x t, s, a => do
       Generics.checkTargetWidth t
       if !env.prog.genericFns.isEmpty || !env.prog.genericStructs.isEmpty ||
-          !env.prog.genericEnums.isEmpty || !env.prog.traits.isEmpty then
+          !env.prog.genericEnums.isEmpty || !env.prog.traits.isEmpty ||
+          !env.prog.genericPermissions.isEmpty then
         Generics.wellFormed env.prog env.genericScope t
       let t ← Generics.normalize env.prog env.genericScope (t.substIdx (scopedLogical s))
+      unless env.prog.genericPermissions.isEmpty do Generics.checkRuntimeType env.prog t
       if t.isUnsized then err s!"{x}: a local of an unsized type is not declared (core.ctx.unsized)" else
       let s1 ← declareLocal s x t (.flat .moved)
       let linear := (Generics.structInfo env.prog t).map (·.linear) |>.getD false

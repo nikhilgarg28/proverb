@@ -59,6 +59,13 @@ pub fn instantiate(
         type_variables(t, &mut avoid_types);
         index_variables(t, &mut avoid_terms);
         env.well_formed(scope, t)?;
+        if !env.program.generics.permissions.is_empty()
+            && !template.logical
+            && !template.definition.resource_step
+        {
+            let ty = env.normalize(scope, t)?;
+            env.check_runtime_type(&ty)?;
+        }
     }
     for t in indices {
         term_variables(t, &mut avoid_terms);
@@ -133,6 +140,15 @@ pub fn resolve(
                 .iter()
                 .find(|m| m.definition.name == *name)
                 .ok_or_else(|| format!("unknown trait member {name}"))?;
+            if !env.program.generics.permissions.is_empty()
+                && !declared.logical
+                && !declared.definition.resource_step
+            {
+                for ty in std::iter::once(&app.receiver).chain(&app.types) {
+                    let ty = env.normalize(scope, ty)?;
+                    env.check_runtime_type(&ty)?;
+                }
+            }
             let mut parent = env.arguments(scope, &trait_decl.parameters, &app.types)?;
             parent.types.insert("Self".into(), app.receiver.clone());
             parent.indices.extend(

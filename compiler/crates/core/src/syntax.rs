@@ -762,6 +762,19 @@ pub struct GenericEnumDecl {
     pub definition: EnumDecl,
 }
 
+/// A nominal erased record used in evidence and associated type queries.
+/// Its fields are represented by the resource ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenericPermissionDecl {
+    pub name: String,
+    #[serde(default)]
+    pub parameters: Vec<TypeParameter>,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    #[serde(default)]
+    pub discard: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssociatedDecl {
     pub name: String,
@@ -842,6 +855,8 @@ pub struct GenericDeclarations {
     pub structs: Vec<GenericStructDecl>,
     #[serde(default)]
     pub enums: Vec<GenericEnumDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<GenericPermissionDecl>,
     #[serde(default)]
     pub traits: Vec<TraitDecl>,
     #[serde(default)]
@@ -852,6 +867,7 @@ impl GenericDeclarations {
         self.functions.is_empty()
             && self.structs.is_empty()
             && self.enums.is_empty()
+            && self.permissions.is_empty()
             && self.traits.is_empty()
             && self.impls.is_empty()
     }
