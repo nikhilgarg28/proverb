@@ -29,7 +29,7 @@ pub mod typed_postcondition;
 pub use check::{check_program, check_program_on};
 pub use syntax::*;
 pub use token_steps::{
-    TokenCallResults, TokenCheckError, token_call_argument_type, token_call_needs,
+    TokenCallInputs, TokenCallResults, TokenCheckError, token_call_argument_type, token_call_needs,
     token_call_results,
 };
 

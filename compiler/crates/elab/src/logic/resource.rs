@@ -9,7 +9,8 @@ use primitives::Primitive;
 use proverb_core::generics::{calls::member_scope, environment::Scope};
 use proverb_core::{
     Arg, CallTarget, FnDecl, GenericFnDecl, LArg, Linkage, Mode, Operand, Place, Program, Stmt,
-    TokenCallResults, TokenContract, TokenInput, TokenParam, TokenProof, TokenStep, TokenType, Ty,
+    TokenCallInputs, TokenCallResults, TokenContract, TokenInput, TokenParam, TokenProof,
+    TokenStep, TokenType, Ty,
 };
 use proverb_types::{FnSig, GenericKind, Kind, Std};
 pub(super) use record::Schema as RecordSchema;
@@ -1277,13 +1278,46 @@ fn infer_argument_index(
     Ok(())
 }
 
+fn index_argument(
+    calls: &Calls<'_>,
+    cx: &Context<'_>,
+    at: Node<'_>,
+    value: &Term,
+) -> Result<proverb_core::Term> {
+    let Term::Bound { index } = value else {
+        return Err(unsupported(
+            at,
+            "a resource index that is not a logical binder",
+        ));
+    };
+    let position = cx
+        .parameters
+        .len()
+        .checked_sub(*index as usize + 1)
+        .ok_or_else(|| cx.mismatch(at))?;
+    let (binding, _) = &cx.parameters[position];
+    let name = cx
+        .resource_index_sources
+        .get(binding)
+        .or_else(|| {
+            let header = calls.headers.get(&cx.function_id().0)?;
+            let signature = header.declaration.definition.token_contract.as_ref()?;
+            signature
+                .index_inputs
+                .get(position.checked_sub(calls.witness_depth)?)
+        })
+        .ok_or_else(|| unsupported(at, "an index without a checked resource binder"))?;
+    Ok(proverb_core::Term::Var(name.clone()))
+}
+
 fn call_indices(
+    calls: &Calls<'_>,
     cx: &mut Context<'_>,
     call: Node<'_>,
     callee: &FnSig,
     signature: &TokenContract,
 ) -> Result<Vec<(proverb_core::Term, Term)>> {
-    if signature.index_inputs.is_empty() {
+    if signature.index_inputs.is_empty() || callee.trait_owner.is_none() {
         return Ok(vec![]);
     }
     let qualifier = call
@@ -1307,34 +1341,7 @@ fn call_indices(
         .filter(|(_, formal)| ledger_generic(formal))
         .map(|(argument, _)| {
             let value = cx.expr(argument)?;
-            let Term::Bound { index } = value else {
-                return Err(unsupported(
-                    argument,
-                    "a resource trait index that is not a logical binder",
-                ));
-            };
-            let position = cx
-                .parameters
-                .len()
-                .checked_sub(index as usize + 1)
-                .ok_or_else(|| cx.mismatch(argument))?;
-            let (binding, _) = &cx.parameters[position];
-            let name = cx
-                .resource_index_sources
-                .get(binding)
-                .map(String::as_str)
-                .or_else(|| {
-                    let scope = cx.scope()?;
-                    let (outer, ..) = member_owner(cx.checked, scope)?;
-                    scope.generics[..outer]
-                        .iter()
-                        .find(|p| p.decl == *binding && ledger_generic(p))
-                        .map(|p| p.name.as_str())
-                })
-                .ok_or_else(|| {
-                    unsupported(argument, "a trait index without a checked resource binder")
-                })?;
-            Ok((proverb_core::Term::Var(name.to_owned()), value))
+            Ok((index_argument(calls, cx, argument, &value)?, value))
         })
         .collect()
 }
@@ -1451,9 +1458,10 @@ fn call(
             .filter_map(|(value, param)| param.token_mode().map(|mode| (value, mode)))
     };
     let name = declaration.definition.name.clone();
-    let (indices, mut logical): (Vec<_>, Vec<_>) = call_indices(cx, call, callee, signature)?
-        .into_iter()
-        .unzip();
+    let (mut indices, mut logical): (Vec<_>, Vec<_>) =
+        call_indices(calls, cx, call, callee, signature)?
+            .into_iter()
+            .unzip();
     let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
     let (ordinary, member) = if generic {
         let types = crate::lower::Types {
@@ -1474,7 +1482,7 @@ fn call(
                     .ok_or_else(|| unsupported(call, "this resource call's type argument"))
             })
             .collect::<Result<Vec<_>>>()?;
-        let member = types.member_target(selected, &arguments, indices, call.span())?;
+        let member = types.member_target(selected, &arguments, indices.clone(), call.span())?;
         let ordinary = if let Some(CallTarget::Member(application, _, types, _)) = &member {
             std::iter::once(application.receiver.clone())
                 .chain(application.types.iter().cloned())
@@ -1594,6 +1602,15 @@ fn call(
                 .collect::<Result<Vec<_>>>()?;
         }
     }
+    if member.is_none() && !signature.index_inputs.is_empty() {
+        let prefix = logical
+            .get(..signature.index_inputs.len())
+            .ok_or_else(|| cx.mismatch(call))?;
+        indices = prefix
+            .iter()
+            .map(|value| index_argument(calls, cx, call, value))
+            .collect::<Result<_>>()?;
+    }
     let mut tokens = vec![];
     let supply = |cx: &Context<'_>, value, mode| {
         let name = argument(cx, value, mode, bound)?.name.clone();
@@ -1619,9 +1636,12 @@ fn call(
                     calls.program,
                     &calls.scope,
                     declaration,
-                    &ordinary,
-                    &logical,
-                    depth,
+                    TokenCallInputs {
+                        types: &ordinary,
+                        indices: &indices,
+                        logical: &logical,
+                        depth,
+                    },
                 )
                 .map_err(|_| cx.mismatch(value))?;
                 let family = runtime_body::proof_predicate(
@@ -1687,9 +1707,12 @@ fn call(
                     calls.program,
                     &calls.scope,
                     declaration,
-                    &ordinary,
-                    &logical,
-                    cx.parameters.len() - calls.witness_depth,
+                    TokenCallInputs {
+                        types: &ordinary,
+                        indices: &indices,
+                        logical: &logical,
+                        depth: cx.parameters.len() - calls.witness_depth,
+                    },
                 )
                 .map_err(|_| cx.mismatch(value))?;
                 logical.push(prove_index_equality(cx, value, &equality)?);
@@ -1704,9 +1727,12 @@ fn call(
             calls.program,
             &calls.scope,
             declaration,
-            &ordinary,
-            &logical,
-            cx.parameters.len() - calls.witness_depth,
+            TokenCallInputs {
+                types: &ordinary,
+                indices: &indices,
+                logical: &logical,
+                depth: cx.parameters.len() - calls.witness_depth,
+            },
         )
         .map_err(|_| cx.mismatch(call))?;
         let proof =
@@ -1730,9 +1756,12 @@ fn call(
             calls.program,
             &calls.scope,
             declaration,
-            &ordinary,
-            &logical,
-            cx.parameters.len() - calls.witness_depth,
+            TokenCallInputs {
+                types: &ordinary,
+                indices: &indices,
+                logical: &logical,
+                depth: cx.parameters.len() - calls.witness_depth,
+            },
             contract_start..contract_start + explicit_tokens.len(),
         )
         .map_err(|_| cx.mismatch(call))?;
@@ -1786,9 +1815,12 @@ fn call(
             calls.program,
             &calls.scope,
             declaration,
-            &ordinary,
-            &logical,
-            cx.parameters.len() - calls.witness_depth,
+            TokenCallInputs {
+                types: &ordinary,
+                indices: &indices,
+                logical: &logical,
+                depth: cx.parameters.len() - calls.witness_depth,
+            },
             bind_tokens,
         )
         .map_err(|_| cx.mismatch(call))?
@@ -1941,7 +1973,7 @@ fn call(
         results.splice(after_fields..after_fields, proof_names);
     }
     let instance =
-        member.or_else(|| generic.then(|| CallTarget::Function(name.clone(), ordinary, vec![])));
+        member.or_else(|| generic.then(|| CallTarget::Function(name.clone(), ordinary, indices)));
     logical.drain(..signature.index_inputs.len());
     let operation = if let Destination::Runtime {
         place, arguments, ..
@@ -2191,13 +2223,29 @@ fn header(
     };
     let bounds = bind_signature_witnesses(cx, f, decl)?;
     let entry = cx.parameters.len();
-    let index_inputs = member_owner(cx.checked, f).map_or_else(Vec::new, |(outer, ..)| {
+    let index_inputs: Vec<String> = if let Some((outer, ..)) = member_owner(cx.checked, f) {
         f.generics[..outer]
             .iter()
             .filter(|p| ledger_generic(p))
             .map(|p| p.name.clone())
             .collect()
-    });
+    } else if f.resource_step && bounds.iter().any(|bound| !bound.indices.is_empty()) {
+        let logical: Vec<_> = f.generics.iter().filter(|p| ledger_generic(p)).collect();
+        let last = logical.iter().rposition(|p| {
+            bounds.iter().any(|bound| {
+                bound
+                    .indices
+                    .iter()
+                    .any(|term| matches!(term, proverb_core::Term::Var(name) if name == &p.name))
+            })
+        });
+        logical[..last.map_or(0, |last| last + 1)]
+            .iter()
+            .map(|p| p.name.clone())
+            .collect()
+    } else {
+        vec![]
+    };
     if f.generics.iter().any(|p| p.kind == GenericKind::Logical) {
         let owner = f
             .trait_owner
@@ -2520,6 +2568,7 @@ fn header(
         logical: false,
         definition: FnDecl {
             resource_step: f.resource_step,
+            lparams: index_inputs.clone(),
             token_contract: Some(TokenContract {
                 domains,
                 index_inputs,

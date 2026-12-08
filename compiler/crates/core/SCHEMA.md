@@ -78,7 +78,10 @@ can refer to the full input and output telescope.
 `TokenStep.CallInstance` has the same arguments and results, with a free
 `CallTarget.Function` in place of the name. Its ordinary type arguments
 select the checked models and logical trait witnesses in declaration order.
-For `CallTarget.Member`, the optional `token_contract.index_inputs` names
+For an erased `CallTarget.Function`, the optional `token_contract.index_inputs`
+matches the function's `lparams`. The call target supplies those inputs
+through its indices for selecting any declared evidence. For
+`CallTarget.Member`, `token_contract.index_inputs` names
 the telescope prefix corresponding to the declaration's erased trait or
 implementation indices. A call supplies that prefix through the trait
 application. Each index must name a live logical binder. The Core checker
@@ -97,8 +100,8 @@ token in the call. The call consumes moved inputs, binds fresh logical
 results with the declared types, then binds tokens with indices instantiated
 from those results. The call is included in the erased call graph. This
 fragment supports by-value, shared and exclusive permission inputs.
-Indexed trait calls in this fragment are erased. Runtime calls use the separately checked `RuntimeCall`
-and `RuntimeCallInstance` operations.
+Indexed calls in this fragment are erased. Runtime calls use the
+separately checked `RuntimeCall` and `RuntimeCallInstance` operations.
 
 A trait declaration may set `resource` to mark the program's `Resource`
 interface. The checker requires the single carrier model binder `Self`

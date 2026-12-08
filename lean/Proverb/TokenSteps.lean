@@ -55,6 +55,10 @@ private def typeIn (s : State) (owned : Owned) : TokenType :=
 private def bindToken (s : State) (token : String) (ty : TokenType) (mode : Mode := .val) : State :=
   {s with tokens := (token, {ty, depth := s.domains.length, mode}) :: s.tokens}
 
+private def indexResult (scope : Generics.Scope) (s : State) (name : String) : State :=
+  if scope.bounds.any fun bound => bound.indices.contains (.var name) then s
+  else {s with indexValues := (name,s.domains.length) :: s.indexValues}
+
 private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKernel.Term)
     (term goal : ProofKernel.Term) : Except String Unit :=
   ProofKernel.check env {
@@ -308,9 +312,7 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   out := {out with tokens := out.tokens.filter fun (n,_) => !taken.contains n}
   for ((type,name),count) in (contract.results.zip results).zipIdx do
     let type ← RuntimeModel.substitute (resultImages images count) type
-    out := {out with
-      domains := out.domains ++ [type]
-      indexValues := (name,out.domains.length) :: out.indexValues}
+    out := {indexResult scope out name with domains := out.domains ++ [type]}
   let images := resultImages images contract.results.length
   for (name,ty) in (results.drop contract.results.length).zip contract.gives do
     out := bindToken out name (← instantiate images ty)
@@ -359,15 +361,17 @@ private def callInstance (env : Lean.Environment) (p : Program) (scope : Generic
     (s : State) (runtime : Bool) (target : CallTarget) (args : List ProofKernel.Term) (tokens : List LArg)
     (results : List String) : Except String State := do
   let (contract, calleeScope, typeArguments, indices, indexArgs) ← match target with
-    | .function name types [] => do
+    | .function name types indices => do
       let [callee] := p.genericFns.filter (·.definition.name == name)
         | throw "typed resource call needs a unique free function"
       if callee.definition.resourceStep == runtime then
         throw "a typed call must match the callee's execution kind"
       let some contract := callee.definition.tokenContract
         | throw "typed resource call needs a typed token signature"
-      discard <| Generics.instantiate p scope callee types []
-      pure (contract, Generics.memberScope {} callee, types, [], [])
+      discard <| Generics.instantiate p scope callee types indices
+      let indexArgs ← indices.mapM (indexValue s)
+      pure (contract, Generics.memberScope {} callee, types,
+        callee.definition.lparams.zip indices, indexArgs)
     | .member application name types _ => do
       let resolved ← Generics.resolveCall p scope target
       unless resolved.logical == !runtime && resolved.signature.resourceStep == !runtime do
@@ -379,7 +383,6 @@ private def callInstance (env : Lean.Environment) (p : Program) (scope : Generic
       let indexArgs ← application.indices.mapM (indexValue s)
       pure (contract, calleeScope, application.receiver :: application.types ++ types,
         interface.indices.zip application.indices, indexArgs)
-    | _ => throw "typed resource instance needs ordinary type arguments"
   let types := (calleeScope.parameters.map (·.name)).zip typeArguments
   let witnesses ← witnessImages p scope calleeScope types indices
   let witnessArguments := witnesses.map (LogicalWitness.liftTerm s.domains.length)
@@ -404,9 +407,7 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
     let s ← declare s [location,token]
     let (domains, required, locType) ← LogicalWitness.createResult p scope s.domains carrier value
     checkInput env p scope s domains required validity
-    return bindToken {s with
-      domains := s.domains ++ [locType]
-      indexValues := (location,s.domains.length) :: s.indexValues} token
+    return bindToken {indexResult scope s location with domains := s.domains ++ [locType]} token
       {carrier, location := .bound 0, contribution := LogicalWitness.liftTerm 1 value}
   | .split token left right first second =>
     let some owned := s.tokens.lookup token | throw "Split needs a live resource token"

@@ -133,10 +133,11 @@ fn instance_witnesses(
     scope: &Scope,
     template: &GenericFnDecl,
     types: &[Ty],
+    indices: &[crate::Term],
     depth: usize,
 ) -> Result<(Vec<Term>, Substitution)> {
     let mut environment = Environment::new(program);
-    instantiate(&mut environment, scope, template, types, &[])?;
+    instantiate(&mut environment, scope, template, types, indices)?;
     let substitution = Substitution {
         types: template
             .parameters
@@ -144,7 +145,13 @@ fn instance_witnesses(
             .map(|parameter| parameter.name.clone())
             .zip(types.iter().cloned())
             .collect(),
-        ..Substitution::default()
+        indices: template
+            .definition
+            .lparams
+            .iter()
+            .cloned()
+            .zip(indices.iter().cloned())
+            .collect(),
     };
     let witnesses = witness_arguments(
         &mut environment,
@@ -204,26 +211,27 @@ pub struct TokenCallResults {
     pub tokens: Vec<TokenType>,
 }
 
+pub struct TokenCallInputs<'a> {
+    pub types: &'a [Ty],
+    pub indices: &'a [crate::Term],
+    pub logical: &'a [Term],
+    pub depth: usize,
+}
+
 /// Derive one logical formal's type at the caller's preceding arguments.
 pub fn token_call_argument_type(
     program: &Program,
     scope: &Scope,
     callee: &GenericFnDecl,
-    types: &[Ty],
-    preceding: &[Term],
-    depth: usize,
+    arguments: TokenCallInputs<'_>,
 ) -> Result<Term> {
     let domain = callee
         .definition
         .token_contract
         .as_ref()
-        .and_then(|contract| contract.domains.get(preceding.len()))
+        .and_then(|contract| contract.domains.get(arguments.logical.len()))
         .ok_or("typed resource call has no such logical formal")?;
-    if callee.parameters.is_empty() && callee.bounds.is_empty() {
-        return substitute(preceding, domain);
-    }
-    let (mut images, _) = instance_witnesses(program, scope, callee, types, depth)?;
-    images.extend_from_slice(preceding);
+    let (images, _) = token_call_images(program, scope, callee, arguments)?;
     substitute(&images, domain)
 }
 
@@ -231,15 +239,20 @@ fn token_call_images<'a>(
     program: &Program,
     scope: &Scope,
     callee: &GenericFnDecl,
-    types: &[Ty],
-    arguments: &'a [Term],
-    depth: usize,
+    arguments: TokenCallInputs<'a>,
 ) -> Result<(Cow<'a, [Term]>, Option<Substitution>)> {
-    if callee.parameters.is_empty() && callee.bounds.is_empty() {
-        return Ok((Cow::Borrowed(arguments), None));
+    if callee.parameters.is_empty() && callee.bounds.is_empty() && arguments.indices.is_empty() {
+        return Ok((Cow::Borrowed(arguments.logical), None));
     }
-    let (mut witnesses, substitution) = instance_witnesses(program, scope, callee, types, depth)?;
-    witnesses.extend_from_slice(arguments);
+    let (mut witnesses, substitution) = instance_witnesses(
+        program,
+        scope,
+        callee,
+        arguments.types,
+        arguments.indices,
+        arguments.depth,
+    )?;
+    witnesses.extend_from_slice(arguments.logical);
     Ok((Cow::Owned(witnesses), Some(substitution)))
 }
 
@@ -248,9 +261,7 @@ pub fn token_call_needs(
     program: &Program,
     scope: &Scope,
     callee: &GenericFnDecl,
-    types: &[Ty],
-    arguments: &[Term],
-    depth: usize,
+    arguments: TokenCallInputs<'_>,
     slots: std::ops::Range<usize>,
 ) -> Result<Vec<TokenType>> {
     let contract = callee
@@ -258,15 +269,14 @@ pub fn token_call_needs(
         .token_contract
         .as_ref()
         .ok_or("typed resource call needs a typed token signature")?;
-    if arguments.len() != contract.domains.len() {
+    if arguments.logical.len() != contract.domains.len() {
         return Err("typed resource call has the wrong logical arity".into());
     }
     let needs = contract
         .needs
         .get(slots)
         .ok_or("typed resource call has no such permission formals")?;
-    let (images, substitution) =
-        token_call_images(program, scope, callee, types, arguments, depth)?;
+    let (images, substitution) = token_call_images(program, scope, callee, arguments)?;
     let mut environment = Environment::new(program);
     needs
         .iter()
@@ -289,9 +299,7 @@ pub fn token_call_results(
     program: &Program,
     scope: &Scope,
     callee: &GenericFnDecl,
-    types: &[Ty],
-    arguments: &[Term],
-    depth: usize,
+    arguments: TokenCallInputs<'_>,
     bind_tokens: bool,
 ) -> Result<TokenCallResults> {
     let contract = callee
@@ -299,11 +307,10 @@ pub fn token_call_results(
         .token_contract
         .as_ref()
         .ok_or("typed resource call needs a typed token signature")?;
-    if arguments.len() != contract.domains.len() {
+    if arguments.logical.len() != contract.domains.len() {
         return Err("typed resource call has the wrong logical arity".into());
     }
-    let (inputs, substitution) =
-        token_call_images(program, scope, callee, types, arguments, depth)?;
+    let (inputs, substitution) = token_call_images(program, scope, callee, arguments)?;
     let logical = contract
         .results
         .iter()
@@ -445,6 +452,19 @@ fn is_closed(term: &Term) -> bool {
 }
 
 impl<'a> State<'a> {
+    fn index_result(&mut self, scope: &Scope, name: &'a str) {
+        // A freshly introduced value cannot stand for an index in a
+        // caller's declared abstract bound.
+        if !scope.bounds.iter().any(|bound| {
+            bound
+                .indices
+                .iter()
+                .any(|index| matches!(index, crate::Term::Var(key) if key == name))
+        }) {
+            self.index_values.insert(name, self.domains.len());
+        }
+    }
+
     fn applied_family(&self, witnesses: usize, family: &TokenFamily) -> Result<Term> {
         let (family, captures) = family.parts();
         // The two contexts have different binders. Only explicit arguments
@@ -869,7 +889,7 @@ impl<'a> State<'a> {
         } else {
             for (count, (name, domain)) in logical.iter().zip(&signature.results).enumerate() {
                 self.declare(name)?;
-                self.index_values.insert(name, self.domains.len());
+                self.index_result(scope, name);
                 self.domains.push(result_domain(&inputs, count, domain)?);
             }
             instantiated = result_images(&inputs, logical.len())?;
@@ -893,12 +913,6 @@ impl<'a> State<'a> {
     ) -> Result<()> {
         let (contract, witness_arguments, substitution) = match target {
             CallTarget::Function(name, types, indices) => {
-                if !indices.is_empty() {
-                    return Err(
-                        "typed resource instance takes logical arguments in its typed telescope"
-                            .into(),
-                    );
-                }
                 let template = cx
                     .templates
                     .get(name.as_str())
@@ -911,19 +925,27 @@ impl<'a> State<'a> {
                     .token_contract
                     .as_ref()
                     .expect("indexed typed templates");
-                let (witnesses, substitution) =
-                    instance_witnesses(cx.program, cx.scope, template, types, self.domains.len())?;
+                let (witnesses, substitution) = instance_witnesses(
+                    cx.program,
+                    cx.scope,
+                    template,
+                    types,
+                    indices,
+                    self.domains.len(),
+                )?;
                 (contract, witnesses, substitution)
             }
             CallTarget::Member(..) => {
                 members::resolve_call(cx.program, cx.scope, target, self.domains.len(), runtime)?
             }
         };
-        let arguments = if let CallTarget::Member(application, ..) = target
-            && !application.indices.is_empty()
-        {
-            let mut inputs = Vec::with_capacity(application.indices.len() + arguments.len());
-            for term in &application.indices {
+        let indices = match target {
+            CallTarget::Function(_, _, indices) => indices,
+            CallTarget::Member(application, ..) => &application.indices,
+        };
+        let arguments = if !indices.is_empty() {
+            let mut inputs = Vec::with_capacity(indices.len() + arguments.len());
+            for term in indices {
                 let crate::Term::Var(name) = term else {
                     return Err("typed resource trait index needs a live logical binder".into());
                 };
@@ -1027,7 +1049,7 @@ impl<'a> State<'a> {
                 let (domains, required, loc_type) =
                     create_result_types(program, scope, &self.domains, carrier, value)?;
                 self.check_input(cx, &domains, &required, validity)?;
-                self.index_values.insert(location, self.domains.len());
+                self.index_result(scope, location);
                 self.domains.push(loc_type);
                 self.bind(
                     token,

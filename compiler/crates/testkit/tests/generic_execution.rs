@@ -37,6 +37,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         "an erased helper dispatches to a typed resource override",
         "an erased helper dispatches to a typed resource default",
         "a typed resource member uses the selected trait index as its logical input",
+        "an erased generic helper forwards checked evidence indexed by a logical input",
     ]
     .into_iter()
     .map(|name| {
