@@ -28,7 +28,7 @@ def checkSig : Sig :=
 
 def program (env : Lean.Environment) : Program :=
   { env
-    structs := [("Pair", [("a", .bool), ("b", .bool)], true)]
+    structs := [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }]
     fns := [("check", checkSig)] }
 
 /-- `fn first(p: Pair) -> (bool; pf: @(result = p.<f>))`. -/
@@ -332,7 +332,12 @@ def main : IO UInt32 := do
         (Proverb.checkProgram (Proverb.GenericLitmus.deedTransferProgram t) (some env))
         (DeedLitmus.transferProgram base t).check do
       differ := differ + 1
-  let total := DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
+  for (name, t) in DeedLitmus.recordCases do
+    unless ← agree s!"deed records, {name}"
+        (Proverb.checkProgram (Proverb.GenericLitmus.deedRecordProgram t) (some env))
+        (DeedLitmus.recordProgram base t).check do
+      differ := differ + 1
+  let total := DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
     DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length + DeedLitmus.resultCases.length +
     DeedLitmus.transferCases.length
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"

@@ -19,7 +19,7 @@ the same verdict.
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
 open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase
-  DeedTransferCase)
+  DeedTransferCase DeedRecordCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -333,6 +333,74 @@ def transferProgram (base : Program) (which : DeedTransferCase) : Program :=
 def transferCases : List (String × DeedTransferCase) :=
   [("correct", .correct), ("missingAssetEquality", .missingAssetEquality),
    ("wrongStakeProof", .wrongStakeProof), ("borrowed", .borrowed), ("moved", .moved)]
+
+/-- `GenericLitmus.deedRecordProgram`: the model's local record of deeds,
+built with `declare`, `put`, `take`, `pack`, `unpack` and `move` deed
+steps. In chapter 13 it is a local of a struct type whose one field is a
+permission, `struct Holder<; x> { owned: Deed(x, true) }`, and the same
+statements are `var` with `unpack`, `put`, `take`, `pack`, `unpack`, and an
+assignment of `move`. `Holder` is plain: a deed may be dropped.
+
+One case is not statement for statement. `reusedAfterMove` has the model
+`unpack` the record after moving it, which the model rejects. In chapter 13
+`unpack` of a moved-out local opens it as a destination
+(`core.check.unpack`), so that statement alone is no mistake; the case
+here takes the field of the moved record instead, which is the use the
+model's case stands for. -/
+def recordProgram (base : Program) (which : DeedRecordCase) : Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let no := Kernel.c "Bool.false"
+  let holderTy : Ty := .named "Holder" [] [v "first"]
+  let owned (record : String) : Place KTm KTy := .field (.loc record) "owned"
+  let declare (record : String) : S → S := fun rest =>
+    .var record holderTy (.unpack (.loc record) rest)
+  let setup : List (S → S) :=
+    [c.create yes (refl boolTy yes) "first" "original",
+     c.create no (refl boolTy no) "second" "different",
+     declare "holder"]
+  let put (deed : String) : S → S := .put (owned "holder") deed
+  let take (deed : String) : S → S := .take deed (owned "holder")
+  let pack : S → S := .pack (.loc "holder") []
+  let move (target : String) : S → S := fun rest =>
+    .var target holderTy (.assign (.loc target) (.use (.move (.loc "holder"))) rest)
+  let operations : List (S → S) := match which with
+    | .stale => [put "different", pack]
+    | .empty => [pack]
+    | .filled => [put "different", put "original"]
+    | .alreadyTaken => [put "original", take "first take", take "second take"]
+    | .packed => [put "original", pack, take "first take"]
+    | .moved =>
+      [put "original", pack, move "forwarded", .unpack (.loc "forwarded"),
+       .take "restored" (owned "forwarded"),
+       c.validate "first" yes "restored" "valid",
+       c.create yes (v "valid") "third" "third deed"]
+    | .reusedAfterMove => [put "original", pack, move "forwarded", take "stale"]
+    | .movedWhileOpen => [put "original", move "forwarded"]
+    | .moveIntoUsedBinding => [put "original", pack, move "different"]
+    | .localArms | .escaped => []
+    | .correct =>
+      [put "different", take "actual", c.validate "second" no "actual" "valid",
+       c.create no (v "valid") "third" "third deed",
+       put "original", pack, .unpack (.loc "holder"), take "restored"]
+  let body : S :=
+    if which == .localArms || which == .escaped then
+      let arm : S := (setup ++ [put "original", pack, .endE "holder"]).foldr (· ·) (.jump "after" [])
+      .join "after" [] []
+        ((if which == .escaped then .unpack (.loc "holder") else id) finish)
+        (.case (.const (.bool true)) "which" [("true", [], arm), ("false", [], arm)])
+    else seq (setup ++ operations)
+  { base with
+    structs := [{ name := "Holder", indices := ["x"], plain := true
+                  fields := [("owned", .logical (deed c.C c.W (v "x") yes))] }]
+    fns := [("main", mainSig)]
+    bodies := [("main", body)] }
+
+def recordCases : List (String × DeedRecordCase) :=
+  [("correct", .correct), ("stale", .stale), ("empty", .empty), ("filled", .filled),
+   ("alreadyTaken", .alreadyTaken), ("packed", .packed), ("localArms", .localArms),
+   ("escaped", .escaped), ("moved", .moved), ("reusedAfterMove", .reusedAfterMove),
+   ("movedWhileOpen", .movedWhileOpen), ("moveIntoUsedBinding", .moveIntoUsedBinding)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),

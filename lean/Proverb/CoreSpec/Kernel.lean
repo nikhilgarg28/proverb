@@ -16,8 +16,8 @@ type of a struct is a product with a nominal marker, as `RuntimeModel`
 builds it, and these three forms are lowered to its projections and
 constructor where a term is checked.
 
-What is represented: `bool`, the integer types, structs without type
-parameters or indices, and their logical fields of a closed type in
+What is represented: `bool`, the integer types, the empty tuple, structs
+without type parameters, and their logical fields of a closed type in
 `Type`. The snapshot of a permission record is its logical values, and of
 any other permission the unit. Every other type has the
 logical type `KTy.none`, which nothing has, so a program that needs a
@@ -219,6 +219,19 @@ def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
 
 abbrev Ty := CTy KTm KTy
 
+/-- A struct with no type parameters. A field's type may mention the
+indices by name. -/
+structure StructDecl where
+  name : String
+  indices : List String := []
+  fields : List (String × Ty)
+  plain : Bool := false
+
+/-- The fields of the struct at the given indices. -/
+def StructDecl.fieldsAt (d : StructDecl) (indices : List KTm) : List (String × Ty) :=
+  let σ := d.indices.zip indices
+  d.fields.map fun f => (f.1, f.2.subst [] (KTm.subst σ) (KTy.subst σ))
+
 /-- A permission record `perm Name(indices) { values; fields }`
 (`perm.record`): its indices with their types, its logical value fields,
 and its permission fields. A value's type may mention the indices; a
@@ -235,9 +248,7 @@ structure PermRecord where
 structure Program where
   env : Lean.Environment
   definitions : List ProofKernel.Definition := []
-  /-- Structs without type parameters or indices: fields, and whether the
-  struct is plain. -/
-  structs : List (String × List (String × Ty) × Bool) := []
+  structs : List StructDecl := []
   /-- Permission types, with whether each is linear. -/
   perms : List (String × Bool) := []
   records : List PermRecord := []
@@ -259,9 +270,9 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .int w s => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
-  | fuel + 1, .named n [] [] => do
-    let (fs, _) ← P.structs.lookup n
-    let shapes ← fs.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
+  | fuel + 1, .named n [] is => do
+    let d ← P.structs.find? (·.name == n)
+    let shapes ← (d.fieldsAt is).mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
     some (.record n (.ofList shapes))
   | _, _ => none
 
@@ -504,7 +515,7 @@ def isCopy : Ty → Bool
 
 def isPlain (P : Program) : Ty → Bool
   | .bool | .int _ _ | .tuple [] => true
-  | .named n [] [] => ((P.structs.lookup n).map (·.2)).getD false
+  | .named n [] _ => ((P.structs.find? (·.name == n)).map (·.plain)).getD false
   | _ => false
 
 def decls (P : Program) : Decls KTm KTy where
@@ -521,7 +532,7 @@ def decls (P : Program) : Decls KTm KTy where
   plain T := isPlain P T = true
   droppable _ := False
   fields
-    | .named n [] [] => (P.structs.lookup n).map (·.1)
+    | .named n [] is => (P.structs.find? (·.name == n)).map (·.fieldsAt is)
     | _ => none
   dependedOn _ _ := False
   destructible _ := True
