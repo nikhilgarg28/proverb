@@ -112,3 +112,37 @@ The owner agreed to:
   (step 6);
 - state the core rules as Lean relations before code (step 1);
 - proofs at each exit ([core-proof-sites](core-proof-sites.md)).
+
+### 2026-12-08, progress at handover
+
+Handed to a fresh session at the owner's request. State of each step of
+"Required behavior":
+
+1. **Lean first:** in flight. The first cut is done in PR #121 (branch
+   `claude/core-conformance-1-lean-rules`, off `main`), ready for review.
+   It adds `lean/Proverb/CoreSpec/{Syntax,Rules,Examples}.lean`: the
+   judgement `D; J; G; L |- s : R` as an inductive relation `Checks` over
+   a new spec-shaped syntax, parametric in the logic. It covers move,
+   copy, assign, call, step, take, put, case, join and jump, loop with
+   continue and break, hold, release, enter and exit, return, abort and
+   end, over locals only. The examples prove one accepted program and two
+   rejections. CI is red there only on `main`'s known clippy and
+   litmus-core failures (fixed in #116).
+   Still open, as step 1b: fields and elements, pack and unpack,
+   destructure, select and accessors, closures, pointers, statics,
+   generics, `&mut` snapshot versions, and the agreement check of
+   `Check.lean` against `CoreSpec.Rules` on the litmus corpus. Not started;
+   no branch yet.
+2. **One contract and one step form:** open, not started. To be stacked
+   on the rename build branch `claude/charter-deed-build` (PR #120), which
+   may be rewritten: fetch and reset before stacking.
+3. **Proofs at each exit:** open, not started.
+4. **Lifetimes out of the core:** open, not started.
+5. **No meaning from names:** open; waits on RFC 0018 (PR #113, draft),
+   which lands after the macros RFC (#61).
+6. **Each item checked once, std as a package:** open, not started.
+
+Related: the dyn thread's RFC 0021 (draft PR #125) assumes chapter 13's
+case, pack, hold and join; tell that thread if step 1b shapes pack or
+unpack differently. PR #125 and PR #115 both add a `spec/24-…` file; one
+must renumber.
