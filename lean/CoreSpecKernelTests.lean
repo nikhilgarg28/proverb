@@ -1,7 +1,9 @@
 /-
 The chapter 13 checker over the proof kernel (`CoreSpec.Kernel`), on small
 programs whose proofs are kernel terms at the sites chapter 13 gives them:
-the `gives` proofs at `return` and the `needs` proofs at a call. Each
+the `gives` proofs at `return`, the `needs` proofs at a call, and the
+arguments of the six deed rules, which are steps like any other
+(`CoreSpec.Deeds`). Each
 accepted program stands beside the same program with one planted mistake,
 which must be rejected by the named rule.
 
@@ -68,6 +70,149 @@ def callerBody (b : Bool) : S :=
         [.term (refl boolTy (c "Bool.true"))] [] [])
       (.ret (.copy (loc "r")) []))
 
+/-! ## Deeds: the six rules as steps (`perm.rules`, `core.check.step`) -/
+
+section Deeds
+open Proverb.CoreSpec.Kernel.Deeds
+abbrev KT := Proverb.ProofKernel.Term
+
+/-- `body` with its outermost bound variable replaced. -/
+def instantiateOne (argument : KT) (body : KT) : KT :=
+  let rec go (depth : Nat) : KT → KT
+    | .bound index =>
+      if index == depth then Proverb.RuntimeModel.shift depth argument
+      else .bound (if index > depth then index - 1 else index)
+    | .app f x => .app (go depth f) (go depth x)
+    | .lam d b => .lam (go depth d) (go (depth + 1) b)
+    | .pi d b => .pi (go depth d) (go (depth + 1) b)
+    | .letE d t b => .letE (go depth d) (go depth t) (go (depth + 1) b)
+    | t => t
+  go 0 body
+
+def kapps (name : String) (levels : List Nat) (xs : List KT) : KT :=
+  xs.foldl .app (.constant name levels)
+
+/-- A witness of `Charter` for a carrier, from its fields in order. -/
+def witnessOf (carrier : KT) (fields : List KT) : Except String KT := do
+  let rec pack (type : KT) : List KT → Except String KT
+    | [] => pure (.constant "True.intro" [])
+    | value :: rest => do
+      let .app (.app (.constant "PSigma" levels) domain) (.lam binder body) := type
+        | throw "malformed Charter witness"
+      let tail ← pack (instantiateOne value body) rest
+      return kapps "PSigma.mk" levels [domain, .lam binder body, value, tail]
+  let .lam _ body := Proverb.LogicalWitness.charterInterface | throw "malformed Charter family"
+  pack (instantiateOne carrier body) fields
+
+def unitK : KT := .constant "PUnit" [1]
+def starK : KT := .constant "PUnit.unit" [1]
+
+/-- The charter of the one-point type: every stake is the unit, and
+`valid(a)` is `() = a`. -/
+def unitWitness : KTm :=
+  let equal (value : KT) := kapps "Eq" [1] [unitK, starK, value]
+  let reflexive := kapps "Eq.refl" [1] [unitK, starK]
+  let unique (value : KT) := kapps "PUnit.rec" [0, 1] [.lam unitK (equal (.bound 0)), reflexive, value]
+  let over : KT → KT := .lam unitK
+  match witnessOf unitK [over (over starK), over (equal (.bound 0)), starK,
+      over (over reflexive), over (over (over reflexive)), over (unique (.bound 0)),
+      over (over (.lam (equal starK) (unique (.bound 2)))), reflexive] with
+  | .ok t => embed t
+  | .error e => .unrepresented e
+
+def U : KTm := c "PUnit" [1]
+def star : KTm := c "PUnit.unit" [1]
+def W : KTm := unitWitness
+def deedOf (x a : KTm) : KTy := deed U W x a
+/-- The generic arguments every rule starts with: the carrier and its
+witness. -/
+def rule (name : String) (rest : List KTm) : Target KTm KTy :=
+  { callee := .fn name, indices := [U, W] ++ rest }
+def k (name : String) : LArg KTm KTy := .perm name .val
+
+/-- `fn round<; x, a, b>(; k: Deed(x, join(a, b))) -> (bool; k2: Deed(x, join(a, b)))` -/
+def roundSig : Sig :=
+  { generic := [("x", .ty (asset U)), ("a", .ty U), ("b", .ty U)]
+    params := []
+    needs := [{ name := "k", ty := deedOf (v "x") (join U W (v "a") (v "b")), perm := true }]
+    ret := .owned .bool
+    gives := [("k2", deedOf (v "x") (join U W (v "a") (v "b")))] }
+
+def xab : List KTm := [v "x", v "a", v "b"]
+def retTrue (gs : List (LArg KTm KTy)) : S := .ret (.const (.bool true)) gs
+
+/-- `step k1, k2 := split(k); step k3 := join(k1, k2); return true [k3]` -/
+def roundBody : S :=
+  .step ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.step ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k3"]))
+
+/-- Planted: one half is returned as the whole. -/
+def roundHalf : S :=
+  .step ["k1", "k2"] (rule "split" xab) [k "k"] (retTrue [k "k1"])
+
+/-- Planted: the deed is used after `split` consumed it. -/
+def roundTwice : S :=
+  .step ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.step ["k3", "k4"] (rule "split" xab) [k "k"] (retTrue [k "k1"]))
+
+/-- Planted: the halves are joined and the whole is dropped. -/
+def roundLeak : S :=
+  .step ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.step ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue []))
+
+/-- `fn make() -> (bool; x: Asset, k: Deed(x, ()))` -/
+def makeDeedSig : Sig :=
+  { params := [], ret := .owned .bool
+    gives := [("x", .ty (asset U)), ("k", deedOf (v "x") star)] }
+
+/-- `step x, k := create<; ()>(proof); return true [x, k]` -/
+def makeDeedBody (proof : KTm) : S :=
+  .step ["y", "k"] (rule "create" [star]) [.term proof] (retTrue [.term (v "y"), k "k"])
+
+/-- `fn mix<; x, y, a, b>(; k1: Deed(x, a), k2: Deed(y, b)) -> (bool; k: Deed(x, join(a, b)))` -/
+def mixSig : Sig :=
+  { generic := [("x", .ty (asset U)), ("y", .ty (asset U)), ("a", .ty U), ("b", .ty U)]
+    params := []
+    needs := [{ name := "k1", ty := deedOf (v "x") (v "a"), perm := true },
+              { name := "k2", ty := deedOf (v "y") (v "b"), perm := true }]
+    ret := .owned .bool
+    gives := [("k", deedOf (v "x") (join U W (v "a") (v "b")))] }
+
+/-- Planted: deeds of two assets are joined. -/
+def mixBody : S :=
+  .step ["k"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k"])
+
+/-- `fn known<; x, a>(; &k: Deed(x, a)) -> (bool; h: @valid(a))` -/
+def knownSig : Sig :=
+  { generic := [("x", .ty (asset U)), ("a", .ty U)]
+    params := []
+    needs := [{ name := "k", mode := .shr, ty := deedOf (v "x") (v "a"), perm := true }]
+    ret := .owned .bool
+    gives := [("h", .ty (valid U W (v "a")))] }
+
+/-- `step h := validate(&k); return true [h]` -/
+def knownBody (proof : KTm) : S :=
+  .step ["h"] (rule "validate" [v "x", v "a"]) [.perm "k" .shr] (retTrue [.term proof])
+
+/-- `fn change<; x, a, b>(; k: Deed(x, a)) -> (bool; k2: Deed(x, b))` -/
+def changeSig : Sig :=
+  { generic := [("x", .ty (asset U)), ("a", .ty U), ("b", .ty U)]
+    params := []
+    needs := [{ name := "k", ty := deedOf (v "x") (v "a"), perm := true }]
+    ret := .owned .bool
+    gives := [("k2", deedOf (v "x") (v "b"))] }
+
+/-- `step k2 := update(k, frame); return true [k2]` -/
+def changeBody (frame : KTm) : S :=
+  .step ["k2"] (rule "update" xab) [k "k", .term frame] (retTrue [k "k2"])
+
+/-- In the one-point charter every stake is valid, so every update is
+frame-preserving. -/
+def unitFrame : KTm :=
+  .lam U (.lam (valid U W (join U W (v "a") (.bound 0))) (refl U star))
+
+end Deeds
+
 structure Case where
   name : String
   sig : Sig
@@ -84,12 +229,23 @@ def cases : List Case := [
   ⟨"a field of a struct value built here", makeSig, makeBody (.copy (loc "x")), "ok"⟩,
   ⟨"the field holds another value", makeSig, makeBody (.const (.bool true)), "core.check.join"⟩,
   ⟨"a needs proof at a call", callerSig, callerBody true, "ok"⟩,
-  ⟨"the needs proof is of another argument", callerSig, callerBody false, "core.check.call"⟩]
+  ⟨"the needs proof is of another argument", callerSig, callerBody false, "core.check.call"⟩,
+  ⟨"a deed split and joined again", roundSig, roundBody, "ok"⟩,
+  ⟨"half a deed returned as the whole", roundSig, roundHalf, "core.check.step"⟩,
+  ⟨"a deed used after split consumed it", roundSig, roundTwice, "core.check.step"⟩,
+  ⟨"a joined deed dropped", roundSig, roundLeak, "core.check.join"⟩,
+  ⟨"create with a proof of validity", makeDeedSig, makeDeedBody (refl U star), "ok"⟩,
+  ⟨"create with another proof", makeDeedSig, makeDeedBody (c "True.intro"), "core.check.step"⟩,
+  ⟨"deeds of two assets joined", mixSig, mixBody, "core.check.step"⟩,
+  ⟨"validate gives the stake's validity", knownSig, knownBody (v "h"), "ok"⟩,
+  ⟨"a proof of validity not from validate", knownSig, knownBody (c "True.intro"), "core.check.join"⟩,
+  ⟨"update with a frame proof", changeSig, changeBody unitFrame, "ok"⟩,
+  ⟨"update with no frame proof", changeSig, changeBody (c "True.intro"), "core.check.step"⟩]
 
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let P := program env
+  let P := Deeds.withDeeds (program env)
   let mut bad := 0
   for t in cases do
     let got := match checkFn P t.sig t.body with

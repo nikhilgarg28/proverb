@@ -409,7 +409,8 @@ def largs (step : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsPar
   | [], [], σ => pure (S, σ, [], [], [])
   | .term t :: as, q :: qs, σ => do
     need (!q.perm) s!"core.check.call: {q.name} is a permission and a term is passed"
-    need (O.hasType S.logic t (K.subst σ q.ty)) s!"core.check.call: the proof for {q.name} does not check"
+    need (O.hasType S.logic t (K.subst σ q.ty))
+      s!"core.check.{if step then "step" else "call"}: the term for {q.name} does not check"
     largs step S as qs (σ.bind q.name t)
   | .perm k .val :: as, q :: qs, σ => do
     need (q.perm && q.mode == .val) s!"core.check.call: {q.name} is not a permission taken by value"
