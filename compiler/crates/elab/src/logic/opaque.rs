@@ -17,6 +17,17 @@ pub(crate) struct LocationRepresentation {
 }
 
 impl LocationRepresentation {
+    /// An imported API may name the opaque carrier without any representation
+    /// operations. It only needs an abstract type in that compilation.
+    pub(crate) fn abstract_type(&self) -> Definition {
+        Definition {
+            name: self.name.clone(),
+            r#type: Term::Sort { level: 1 },
+            value: cu("PUnit", vec![1]),
+            opaque_body: true,
+        }
+    }
+
     pub(crate) fn definitions(
         &self,
         resolved: &Resolved,
@@ -155,12 +166,11 @@ impl Context<'_> {
         let Receiver::Item(id) = receiver else {
             return None;
         };
-        let name = self.names.logical_types.get(id)?;
-        self.checked.sigs.adts[id]
-            .generics
-            .is_empty()
-            .then_some(name)
-            .map(String::as_str)
+        let adt = self.checked.sigs.adts.get(id)?;
+        if !adt.generics.is_empty() || self.names.abstract_logical_types.contains(id) {
+            return None;
+        }
+        self.names.logical_types.get(id).map(String::as_str)
     }
 
     pub(super) fn opaque_constructor(&mut self, expression: Node<'_>) -> Result<Term> {
@@ -171,11 +181,13 @@ impl Context<'_> {
         let Receiver::Item(id) = receiver else {
             return Err(unsupported(path, "this logical struct constructor"));
         };
-        let name = self
-            .opaque_struct(&receiver)
+        let adt = self
+            .checked
+            .sigs
+            .adts
+            .get(&id)
+            .filter(|_| self.names.logical_types.contains_key(&id))
             .ok_or_else(|| unsupported(path, "this logical struct constructor"))?;
-        let constructor = c(&pack(name));
-        let adt = &self.checked.sigs.adts[&id];
         let [field] = adt.fields.as_slice() else {
             return Err(unsupported(path, "this logical struct constructor"));
         };
@@ -197,6 +209,10 @@ impl Context<'_> {
             )));
         };
         self.visible_model_field(adt, field.vis, label)?;
+        let name = self
+            .opaque_struct(&receiver)
+            .ok_or_else(|| unsupported(path, "this logical struct constructor"))?;
+        let constructor = c(&pack(name));
         let Term::Pi { domain, .. } = self.infer(constructor.clone(), path)? else {
             return Err(self.mismatch(path));
         };

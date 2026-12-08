@@ -340,22 +340,7 @@ pub fn exercise_resource(value: u32) -> u32 {
     value
 }
 "#;
-    let run = |body: &str| {
-        let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
-        let std = packages.iter_mut().find(|p| p.standard).unwrap();
-        let (_, text) = std
-            .files
-            .iter_mut()
-            .find(|(path, _)| path == "lifetime/lifetime.prvb")
-            .unwrap();
-        text.push_str(body);
-        let resolved = resolve(packages);
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        let mut diagnostics = format!("{}{}", resolved.render(), checked.render(&resolved));
-        let compiled = proverb_elab::elaborate(&resolved, &checked, 1);
-        diagnostics.push_str(&compiled.render(&resolved));
-        (compiled.program, diagnostics)
-    };
+    let run = |body| elaborate_lifetime_extension(app, body);
     let (program, diagnostics) = run(body);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&program).unwrap();
@@ -373,6 +358,43 @@ pub fn exercise_resource(value: u32) -> u32 {
         diagnostics.contains("this function uses a token after transferring it"),
         "{diagnostics}"
     );
+}
+
+fn elaborate_lifetime_extension(app: &str, body: &str) -> (proverb_core::Program, String) {
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    let (_, text) = std
+        .files
+        .iter_mut()
+        .find(|(path, _)| path == "lifetime/lifetime.prvb")
+        .unwrap();
+    text.push('\n');
+    text.push_str(body);
+    let resolved = resolve(packages);
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let mut diagnostics = format!("{}{}", resolved.render(), checked.render(&resolved));
+    let compiled = proverb_elab::elaborate(&resolved, &checked, 1);
+    diagnostics.push_str(&compiled.render(&resolved));
+    (compiled.program, diagnostics)
+}
+
+#[test]
+fn standard_lifetime_contract_moves_a_checked_live_contribution() {
+    let app = "
+        use std::lifetime::exercise_checked_lifetime;
+        fn main() -> u32 { exercise_checked_lifetime(42) }
+    ";
+    let body = include_str!("std-lifetime-resource-contract.prvb");
+    let (program, diagnostics) = elaborate_lifetime_extension(app, body);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&program).unwrap();
+
+    let twice = body.replace(
+        "    let valid = Token<State>::validate(&ended);",
+        "    let second = end_checked() # {held: alive};",
+    );
+    let (_, diagnostics) = elaborate_lifetime_extension(app, &twice);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]
@@ -5433,9 +5455,27 @@ fn standard_lifetime_is_an_opaque_logical_value_type() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     assert!(core.program.structs.is_empty());
+    assert!(
+        core.program.generics.impls.iter().all(|implementation| {
+            implementation
+                .application
+                .receiver
+                .decl_name()
+                .is_none_or(|name| !name.ends_with("::lifetime::State"))
+        }),
+        "using the opaque Lifetime API does not require the private resource witness"
+    );
 
     for (bad, expected) in [
         ("logic fn forge(n: Nat) -> Lifetime { n }", "P0200"),
+        (
+            "logic fn inspect(k: Lifetime) -> () { k.location }",
+            "P0204",
+        ),
+        (
+            "logic fn construct() -> Lifetime { Lifetime { location: 0 } }",
+            "P0204",
+        ),
         (
             "#[derive(Logical, Copy)] struct Key { n: Nat }
           logic fn wrong(k: Lifetime) -> Key { k }",

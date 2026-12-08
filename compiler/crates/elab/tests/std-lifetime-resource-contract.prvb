@@ -1,0 +1,42 @@
+use std::logical::sym;
+use std::perm::Fungible;
+
+#[derive(Logical, !Discard)]
+struct CheckedAlive(key: Lifetime) {
+    live: Token<State>(key.location, State::Live),
+}
+
+impl<key: Lifetime> Fungible for CheckedAlive(key) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+logic fn issue_checked_key()
+    -> (key: Lifetime, live: Token<State>(key.location, State::Live))
+{
+    let (location, live) = new_live();
+    let key = Lifetime { location };
+    let projection = prove(key.location === location);
+    prove(location === key.location) by sym(projection);
+    let issued: Token<State>(key.location, State::Live) = live;
+    (key, issued)
+}
+
+logic fn issue_checked() -> (key: Lifetime) gives(held: CheckedAlive(key)) {
+    let (key, live) = issue_checked_key();
+    let alive: CheckedAlive(key) = CheckedAlive { live };
+    key
+}
+
+logic fn end_checked<key: Lifetime>() -> Token<State>(key.location, State::Ended)
+    needs(held: CheckedAlive(key))
+{
+    let CheckedAlive { live } = held;
+    Token<State>::update(live, State::Ended, State::end_frame())
+}
+
+pub fn exercise_checked_lifetime(value: u32) -> u32 {
+    let key # {held: alive} = issue_checked();
+    let ended = end_checked() # {held: alive};
+    let valid = Token<State>::validate(&ended);
+    value
+}
