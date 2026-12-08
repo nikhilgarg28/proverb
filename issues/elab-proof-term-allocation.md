@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** open
-- **Rules:** none (compile time, `design/performance.md`)
+- **Blocks:** nothing; the `elab` stage's compile time
 
 ## Task
 
