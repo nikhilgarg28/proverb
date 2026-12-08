@@ -2815,11 +2815,11 @@ private def deedResultCases : List Test :=
     test .malformedDomain "typed charter signature validates each logical result type" false,
     test .untypedReturn "typed deed return needs a typed signature" false]
 
-private inductive RuntimeDeedResultCase where
+inductive RuntimeDeedResultCase where
   | correct | wrongProof | missingProof | wrongData
   deriving BEq, Inhabited
 
-private def runtimeDeedResultProgram (which : RuntimeDeedResultCase) (numberValue : Nat := 42)
+def runtimeDeedResultProgram (which : RuntimeDeedResultCase) (numberValue : Nat := 42)
     (contributes : Bool := true) : Program := Id.run do
   let base := deedResultProgram .validate
   let [main,make,validator] := base.fns | panic! "expected charter result fixtures"

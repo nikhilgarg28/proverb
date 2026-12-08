@@ -19,7 +19,7 @@ the same verdict.
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
 open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase
-  DeedTransferCase DeedRecordCase)
+  DeedTransferCase DeedRecordCase RuntimeDeedResultCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -436,6 +436,52 @@ def fieldLoanPrograms (base : Program) : List Program :=
    program [left, .hold "overlapping" true (field "left") [], .release "overlapping" [], closeLeft],
    program [left, .unpack (.loc "record"), closeLeft],
    program [left]]
+
+/-- `GenericLitmus.runtimeDeedResultProgram`: the runtime function
+`forward(number: u32; borrowed: Deed(x, s)) -> (u32; value: bool, proof: @valid(value), out: Deed(x, value))`
+returns data, a logical value, its proof and a deed. The model's
+`runtimeReturn` deed step is `return`. -/
+def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let no := Kernel.c "Bool.false"
+  let u32 : Ty := .int 32 false
+  let make : StepSig KTy :=
+    { generic := [("s", .ty boolTy), ("h", .ty (eq boolTy (v "s") (v "s")))]
+      args := []
+      gives := [("at", .ty (asset c.C)), ("out", deed c.C c.W (v "at") (v "s"))] }
+  let makeBody : S :=
+    c.create (v "s") (v "h") "asset" "deed" (.ret (.const .unit) [.term (v "asset"), own "deed"])
+  let forward : FnSig KTm KTy :=
+    { generic := [("x", .ty (asset c.C)), ("s", .ty boolTy)]
+      params := [("number", .val, u32)]
+      needs := [{ name := "borrowed", ty := deed c.C c.W (v "x") (v "s"), perm := true }]
+      ret := .owned u32
+      gives := [("value", .ty boolTy), ("proof", .ty (eq boolTy (v "value") (v "value"))),
+        ("out", deed c.C c.W (v "x") (v "value"))] }
+  let data : Operand KTm KTy :=
+    if which == .wrongData then .const (.bool true) else .copy (.loc "number")
+  let forwardBody : S :=
+    c.validate "x" (v "s") "borrowed" "valid"
+      (if which == .missingProof then .ret data [own "borrowed"]
+       else .ret data [.term (v "s"),
+         .term (if which == .wrongProof then refl boolTy no else v "valid"), own "borrowed"])
+  let run : List (S → S) :=
+    [.step ["loc", "first"] (c.declared "make" [yes, refl boolTy yes]) [],
+     .var "answer" u32,
+     .assign (.loc "answer")
+       (.call { callee := .fn "forward", indices := [v "loc", yes] }
+         [.val (.const (.int 42 32 false))] [own "first"] ["value", "valid", "returned"] []),
+     c.create (v "value") (v "valid") "next loc" "next",
+     c.validate "loc" (v "value") "returned" "still valid"]
+  { base with
+    fns := [("main", mainSig), ("forward", forward)]
+    bodies := [("main", run.foldr (· ·) (.ret (.copy (.loc "answer")) [])), ("forward", forwardBody)]
+    stepDefs := [("make", make, some makeBody)] }
+
+def runtimeResultCases : List (String × RuntimeDeedResultCase) :=
+  [("correct", .correct), ("wrongProof", .wrongProof), ("missingProof", .missingProof),
+   ("wrongData", .wrongData)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),

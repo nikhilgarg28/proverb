@@ -1246,17 +1246,18 @@ scope"); an equality that needs a proof is a `cast`. Over the one-point
 charter this makes every stake equal to every other, so the deed examples
 use the charter of `bool`.
 
-`CoreSpec.DeedLitmus` writes seven of the model's litmus generators for
+`CoreSpec.DeedLitmus` writes nine of the model's litmus generators for
 deeds, `deedStepProgram`, `deedPairProgram`, `deedCallProgram`,
-`runtimeDeedProgram`, `deedResultProgram`, `deedTransferProgram` and
-`deedRecordProgram`, in
+`runtimeDeedProgram`, `deedResultProgram`, `deedTransferProgram`,
+`deedRecordProgram`, `exclusiveRecordFieldCases` and
+`runtimeDeedResultProgram`, in
 chapter 13 form, case for case and statement for statement. In the third a
 permission step has a body and a `deedContract`; here that contract is the
 step's one signature, and the body is checked as a function with no
 runtime parameters and the result `()` (reading 11 of
 `issues/core-relations-readings.md`), against the steps declared before
 it. `CoreSpecKernelTests.lean` runs the model's checker on the model's
-programs and `CoreSpec.Kernel` on these: all 75 get the same verdict, and
+programs and `CoreSpec.Kernel` on these: all 85 get the same verdict, and
 each rejection has the same cause (a consumed deed, a borrowed deed passed
 by value, another asset or stake, a name already bound, a proof or an index
 the kernel rejects, a step that calls itself, a step with no body, the
@@ -1272,7 +1273,11 @@ local record of deeds is a local of a struct type whose field is a
 permission, and its `declare`, `put`, `take`, `pack`, `unpack` and `move`
 deed steps are the chapter's own statements; one case is rewritten,
 because `unpack` of a moved-out local is a destination in chapter 13 and
-not a mistake. This is the agreement step 1 of
+not a mistake. In the eighth the model's `borrow`, `borrowMut` and
+`release` deed steps on the deed fields of a packed local record are
+`hold x = & p`, `hold x = &mut p` and `release x`. In the ninth a runtime
+function returns data, a logical value, its proof and a deed, and the
+model's `runtimeReturn` deed step is `return`. This is the agreement step 1 of
 `issues/core-conformance.md` asks for, on the first programs converted;
 the rest of the corpus follows as each stage converts its generators.
 
