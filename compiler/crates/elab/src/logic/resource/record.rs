@@ -509,6 +509,7 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
             .ok_or_else(|| unsupported(parameter, "this token record index"))?;
         let annotation = one(parameter)?;
         let ty = cx.ty(annotation)?;
+        cx.remember_model(binding.index(), Some(annotation), None);
         cx.parameters.push((binding.index(), ty));
     }
     let prefix = cx.parameters.len();
@@ -516,6 +517,7 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
         if !is_token {
             let domain = cx.ty(annotation)?;
             cx.parameters.push((u32::MAX, domain));
+            cx.remember_model(label.index(), Some(annotation), None);
             cx.local_values
                 .push((label.index(), Term::Bound { index: 0 }, cx.parameters.len()));
         }
@@ -1335,13 +1337,22 @@ impl LocalRecord {
         }
         let mut indices = Vec::with_capacity(self.indices.len());
         for index in 0..self.indices.len() {
-            let (position, domain) = values.next().expect("checked record index result");
+            let (_, domain) = values.next().expect("checked record index result");
             cx.parameters.push((u32::MAX, domain));
             logical_names.push(format!("$token record index {binding} {index}"));
-            indices.push(Term::Bound {
-                index: (scope_size - 1 - position) as u32,
-            });
-            let (_, equality) = values.next().expect("checked record index equality");
+            let (position, equality) = values.next().expect("checked record index equality");
+            let (head, arguments) = search::spine(&equality);
+            let (Term::Constant { name, .. }, [_, declared, Term::Bound { index: 0 }]) =
+                (head, arguments.as_slice())
+            else {
+                unreachable!("a record index result proves equality with its declared value");
+            };
+            debug_assert_eq!(name, "Eq");
+            // Token results are already instantiated at the declared index.
+            // Keep that same value for subsequent calls that infer the index
+            // from this record. The additional binder carries the checked
+            // equality from the returned index back to this declared value.
+            indices.push(traits::shifted(declared, (scope_size - position) as u32, 0));
             cx.parameters.push((u32::MAX, equality));
             logical_names.push(format!("$token record index equality {binding} {index}"));
         }

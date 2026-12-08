@@ -2699,7 +2699,9 @@ fn header(
                 p.kind == GenericKind::Type
                     || f.resource_step
                         && p.kind == GenericKind::Logical
-                        && (owner.interface.is_none() || ledger_generic(p))
+                        && (owner.interface.is_none()
+                            || ledger_generic(p)
+                            || concrete_fungible_law(cx.resolved, cx.checked, f))
             })
     });
     let supported_receiver = f.receiver.is_none()

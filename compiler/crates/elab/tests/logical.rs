@@ -4548,6 +4548,40 @@ struct Invalid { at: Location<Missing> }
 }
 
 #[test]
+fn packed_permissions_can_project_an_opaque_index() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-opaque-indexed-wrapper.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let changed = source.replace(
+        "    let key = Key { at };",
+        "    let (other, other_owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let key = Key { at: other };",
+    );
+    let (_, diagnostics) = elaborate(&changed);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("key.at === at"),
+        "{diagnostics}"
+    );
+
+    let different = source.replace(
+        "    let equal = Right::same(&right, &right);",
+        "    let (other_key, other) = issue();
+    let equal = Right::same(&right, &other);
+    let Right { owned: different } = other;",
+    );
+    let (_, diagnostics) = elaborate(&different);
+    assert!(
+        diagnostics.contains("arguments disagree on a logical parameter"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
