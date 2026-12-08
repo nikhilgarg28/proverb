@@ -68,7 +68,7 @@ its `Budget` becomes a parameter. The memory primitives that leave `f`,
 `lo`, `hi` and `n` to the permission found (`mem.trusted`), and
 `Scope::exit`, keep their declarations, and each call fixes them with a
 generic argument or by passing the permission. One decided example is
-retired and four have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Token<k>` gain a
+retired and six have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Token<k>` gain a
 bound. From the second part: the checked column of `ops.split` joins the
 proved column, which reverses the decision that arithmetic is checked at
 run time; `ops.checked.elide`, `compile.overflow` and `mem.containers.sys`
@@ -386,9 +386,12 @@ for.
 This is what makes the justification local. What a call asks for can be
 read from the signature and what the call writes. A permission added to
 the scope is either of the type needed, and then the same as the others,
-or of another type, and then not looked at. So adding one never turns an
-accepted call into a rejected one, and changes nothing about a call but
-which of several equal permissions it takes. Lookup is an exact match,
+or of another type, and then not looked at. So adding one never makes a
+call's permission step fail, and changes nothing about the step but which
+of several equal permissions it takes. A proposition the contract states
+about the permission taken is then checked against that one
+(`fn.contract.find.choice`), so a fact known only of an older
+permission can stop proving it; the call names the one it means with `#`. Lookup is an exact match,
 with no search for a permission that makes the parameters come out.
 
 `#` has three uses: to give a proof that a hole does not find, to say
@@ -528,7 +531,7 @@ have no fields.
 
 A value of a root type therefore exists only because an entry was granted
 it. A root permission is otherwise an ordinary permission (`perm.value`):
-never `Copy`, `Discard`, borrowed by `&`, and allowed in a field
+never `Copy`, but `Discard`, borrowed by `&`, and allowed in a field
 (`perm.fields`). A use costs a line in the signature and nothing at the
 call:
 
@@ -976,7 +979,7 @@ to existing rules that acceptance would make.
 | `fn.contract.unit` | `litmus-packages/fn-contract-entries/positional-unit.accept.json`, `litmus-packages/fn-contract-entries/missing-positional-unit.reject.json`, `litmus-packages/fn-contract-entries/implicit-unit.accept.json`, `litmus-packages/fn-contract-entries/aliased-explicit-unit.reject.json` |
 | `perm.tuple.mut` | `litmus-packages/fn-contract-entries/borrow-tuple-place.accept.json`, `litmus-packages/fn-contract-entries/borrow-separate-places.reject.json` |
 | `perm.root` | `litmus-packages/perm-root/borrowed-down.accept.json`, `litmus-packages/perm-root/held-in-a-field.accept.json`, `litmus-packages/perm-root/made-from-nothing.reject.json` |
-| `fn.entry.roots` | `litmus-packages/fn-entry/main-lists-roots.accept.json`, `litmus-packages/fn-entry/extern-cannot-request-root.reject.json`, `litmus-packages/fn-entry/main-lists-a-proof.reject.json`, `litmus-packages/fn-entry/entry-called-without-root.reject.json` |
+| `fn.entry.roots` | `litmus-packages/fn-entry/main-lists-roots.accept.json`, `litmus-packages/fn-entry/extern-cannot-request-root.reject.json`, `litmus-packages/fn-entry/main-lists-a-proof.reject.json`, `litmus-packages/fn-entry/entry-called-without-root.reject.json`, `litmus-packages/fn-entry/main-lists-a-root-twice.reject.json`, `litmus-packages/fn-entry/main-borrows-a-root.reject.json` |
 | `ops.abort.authority` | `litmus-packages/ops-abort/abort-with-authority.accept.json`, `litmus-packages/ops-abort/abort-without-authority.reject.json` |
 | `ops.no-test` | `litmus-packages/ops-no-test/increment-below-bound.accept.json`, `litmus-packages/ops-no-test/assert-then-add.accept.json`, `litmus-packages/ops-no-test/increment-unbounded.reject.json`, `litmus-packages/ops-no-test/abort-does-not-excuse.reject.json` |
 | `ops.as.value` | `litmus-packages/ops-as/widening.accept.json`, `litmus-packages/ops-as/narrowing-bounded.accept.json`, `litmus-packages/ops-as/narrowing-unbounded.reject.json`, `litmus-packages/ops-as/bool-source.reject.json` |
@@ -1318,8 +1321,9 @@ Limits of what has been verified:
 - That a struct of permissions with dependent fields derives `Fungible`
   through its shape has not been tried.
 - The claim of "What is and is not guaranteed" is argued, not proved.
-- No fresh-session adversarial review has been done; the RFC stays `draft`
-  until one is.
+- A fresh-session adversarial review was done on 2026-12-08; its findings
+  and their answers are logged in
+  [fungible-contracts](../../issues/fungible-contracts.md).
 
 Verification of the build: the examples as litmus programs on every
 stage; each new check weakened in turn to see its rejected examples

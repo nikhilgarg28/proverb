@@ -291,3 +291,37 @@ should supply the fraction so it still reaches the authority error.
 The migration now has one retirement and six rewrites. Their paths and
 changes are listed under Rules in RFC 0003. Submission of the draft
 leaves all decided fixtures intact.
+
+### 2026-12-08, fresh-session adversarial review
+
+A review in a separate session read the RFC, chapter 18, its examples,
+the linked issues and the accepted chapters it revises. It found three
+blockers, eight should-fix items and four nits.
+
+Fixed on the branch: the revision table names `mem.alloc.trait` (not
+`mem.alloc.interface`), adds `mem.containers` (`VecIn` spelled `Vec`),
+`ops.int.div` and the end of "no checked variants" in `ops.assert`, says
+that `abort!()` is a call of `abort` whose `&Abort` is found as any
+`needs` entry is, and drops the row for "entry obligations of the
+executable launcher", which no accepted rule defines. The entry examples
+moved to `src/main.prvb`, so `main` is the selected entry, and two
+rejected examples were added (a root listed twice, a borrowed root). Two
+fungible examples passed `&a` where `a: &T` and now pass `a`. The
+monotonicity claim is limited to the permission step. The F23 reading
+gained the missed `Vec<T>` users, the schematic `Set`/`String` users and
+the retirement of `perm-ambiguous`. Nits corrected: six rewrites, not
+four; roots are `Discard`; this review is recorded.
+
+Answered without change: `extern-cannot-request-root` cites
+`trust.abi.definition` as the rule `fn.entry.roots` defers to.
+`trust.import.roots` counts only the operation the import performs; what
+it does inside the host is part of that operation (`perm.root`).
+`perm.fungible.same.kind`'s purity branch stays untestable until purity
+is designed, as F-notes already say.
+
+Put to the owner: whether a trusted import may give a root it was not
+given; whether `Abort` covers every ending other than returning from the
+entry, `exit` included; whether a generated test entry is a grant point;
+how `Termination::report` obtains `Abort`; that an operator lowers to a
+proved core primitive with the meaning of `add<Proved>`; and whether
+agreement of indices in `fn.contract.determined` is a proof obligation.

@@ -261,15 +261,16 @@ until the owner decides the RFC.
 | `perm.token`, `perm.define`, `mod.std.builtin` | `Token` and the three roots are the primitive permission types; every other permission is defined from `Token`. The specification declares the roots |
 | `types.logical` | Says that `()` is the one type that is both a logical type and a runtime type. It has one value and no size, so no rule tells the two apart |
 | `ops.split` | The checked column is withdrawn and its operations join the proved column ([ops.no-test](#stopping-arithmetic-and-conversion)) |
-| `ops.abort`, `ops.assert` | Need `&Abort` ([ops.abort.authority](#stopping-arithmetic-and-conversion)) |
+| `ops.abort`, `ops.assert` | Need `&Abort` ([ops.abort.authority](#stopping-arithmetic-and-conversion)). The source form `abort!()` is a call of `abort`, so its `&Abort` is found as any `needs` entry is. "There are no checked variants of proved operations" goes: each proved operation has a method taking an assurance ([ops.assurance](#stopping-arithmetic-and-conversion)), and `assert` before the operation remains one way to check |
+| `ops.int.div` | "Retains its overflow rule in `ops.split`" now refers to the proved column, since the checked column is withdrawn: signed `MIN / -1` is an obligation at the use ([ops.no-test](#stopping-arithmetic-and-conversion)) |
 | `ops.checked.elide`, `compile.overflow` | Withdrawn: there is no built-in test to omit or to promise |
 | `ops.int.convert` | Restated by [ops.as.value](#stopping-arithmetic-and-conversion). `T::narrow<A>(x)` joins `truncate` and `try_from` as the conversion that takes an assurance |
 | `core.check.prim`, and the core's `abort` | The checked primitives that may abort leave the core. `abort` takes a permission operand |
-| Entry obligations of the executable launcher | The selected `main` may list its root permissions by value ([fn.entry.roots](#root-permissions)) |
+| `mem.containers` | `VecIn<a, T>` is spelled `Vec<a, T>` throughout, with its declarations unchanged |
 | `mem.containers.sys` | Withdrawn. There is one family of containers, each taking its allocator: `Vec<a, T>` is the container written `VecIn<a, T>`, and no `Vec<T>` is bound to `System` |
 | `mem.alloc.failure` | "A type bound to the system allocator may abort instead" goes. A function that takes an allocator returns a `Result`, and a caller that would rather stop says so with `or_abort`, which needs `&Abort` |
 | `mem.alloc.sys` | The trusted declaration of the allocating function needs `&Heap` |
-| `mem.alloc.interface` | `Allocator` gains `type Needs: ?Discard + Fungible`, borrowed by `alloc` ([mem.alloc.heap](#allocation-global-state-and-imports)) |
+| `mem.alloc.trait` | `Allocator` gains `type Needs: ?Discard + Fungible`, borrowed by `alloc` ([mem.alloc.heap](#allocation-global-state-and-imports)) |
 | `static.mut.acquire` | Needs `&Globals` ([static.mut.globals](#allocation-global-state-and-imports)) |
 | `trust.import.all-trusted` | Gains the clause of [trust.import.roots](#allocation-global-state-and-imports) |
 | `trust.base` | Gains the grant of [fn.entry.roots](#root-permissions) |
