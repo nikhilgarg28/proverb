@@ -1246,19 +1246,20 @@ scope"); an equality that needs a proof is a `cast`. Over the one-point
 charter this makes every stake equal to every other, so the deed examples
 use the charter of `bool`.
 
-`CoreSpec.DeedLitmus` writes twelve of the model's litmus generators for
+`CoreSpec.DeedLitmus` writes thirteen of the model's litmus generators for
 deeds, `deedStepProgram`, `deedPairProgram`, `deedCallProgram`,
 `runtimeDeedProgram`, `deedResultProgram`, `deedTransferProgram`,
 `deedRecordProgram`, `exclusiveRecordFieldCases`,
 `runtimeDeedResultProgram`, `recordCallProgram`,
-`runtimeDeedInstanceProgram` and `recordCarrierProgram`, in
+`runtimeDeedInstanceProgram`, `recordCarrierProgram` and
+`sharedRecordProgram`, in
 chapter 13 form, case for case and statement for statement. In the third a
 permission step has a body and a `deedContract`; here that contract is the
 step's one signature, and the body is checked as a function with no
 runtime parameters and the result `()` (reading 11 of
 `issues/core-relations-readings.md`), against the steps declared before
 it. `CoreSpecKernelTests.lean` runs the model's checker on the model's
-programs and `CoreSpec.Kernel` on these: all 101 get the same verdict, and
+programs and `CoreSpec.Kernel` on these: all 115 get the same verdict, and
 each rejection has the same cause (a consumed deed, a borrowed deed passed
 by value, another asset or stake, a name already bound, a proof or an index
 the kernel rejects, a step that calls itself, a step with no body, the
@@ -1286,7 +1287,13 @@ type parameter in scope is the logical variable `R : Type` and its bound
 is the variable `R::Charter`, of the type of the trait's logical members
 and laws at `R`; a type argument replaces the two by its snapshot type and
 by what its implementation gives (readings 13 and 14 of
-`issues/core-relations-readings.md`). This is the agreement step 1 of
+`issues/core-relations-readings.md`). In the thirteenth a generic
+function reads a record by `&` with a loan of the deed field of its
+owner's record of deeds, under `case`, `loop`, `break`, `continue`, an
+early `return` and `abort`; a loan is a `hold` of the field and its use
+is the logical argument `& x`. One of its fifteen cases is left out: both
+arms of a `case` release a hold made before it, which the model accepts
+and the relation rejects (reading 15). This is the agreement step 1 of
 `issues/core-conformance.md` asks for, on the first programs converted;
 the rest of the corpus follows as each stage converts its generators.
 
