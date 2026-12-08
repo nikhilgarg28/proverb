@@ -1246,6 +1246,17 @@ scope"); an equality that needs a proof is a `cast`. Over the one-point
 charter this makes every stake equal to every other, so the deed examples
 use the charter of `bool`.
 
+`CoreSpec.DeedLitmus` writes two of the model's litmus generators for the
+deed rules, `deedStepProgram` and `deedPairProgram`, in chapter 13 form,
+case for case and statement for statement. `CoreSpecKernelTests.lean` runs
+the model's checker on the model's programs and `CoreSpec.Kernel.checkFn`
+on these: all 24 get the same verdict, and each rejection is for the same
+cause (a consumed deed, another asset, a name already bound, a proof or an
+index the kernel rejects). This is the agreement step 1 of
+`issues/core-conformance.md` asks for, on the first programs to be
+converted; the rest of the corpus follows as each stage converts its
+generators.
+
 This is stage A of `issues/core-conformance-stages.md`. Still to come:
 enums, sequences, pointers, a permission field whose type depends on a
 value of its record, and trait members in the logic.
