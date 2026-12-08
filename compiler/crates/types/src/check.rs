@@ -1606,7 +1606,69 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 local.deferred = true;
             }
         }
+        if let Some(list) = s.child(K::PermBinds)
+            && let Some(init) = init
+        {
+            self.bind_given_records(list, init);
+        }
         if diverges { self.never() } else { self.unit() }
+    }
+
+    fn bind_given_records(&mut self, list: Node<'r>, init: Node<'r>) {
+        let call = if init.kind() == K::WithPerms {
+            first_expr(init).unwrap_or(init)
+        } else {
+            init
+        };
+        let Some((_, target, types)) = self
+            .calls
+            .iter()
+            .rev()
+            .find(|call_info| call_info.0 == call.index())
+        else {
+            return;
+        };
+        let function = &self.cx.sigs.fns[target.0 as usize];
+        if function.record_gives.is_empty() {
+            return;
+        }
+        let declaration = self.cx.reader.tree(function.file).node(function.node);
+        let text = self.cx.reader.text(function.file);
+        let bindings = if let Some(named) = list.child(K::NamedPerms) {
+            let labels = crate::items::contract_entries(declaration, K::Gives)
+                .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
+                .collect::<Vec<_>>();
+            let Ok(slots) = crate::items::contract_labels(named, self.text, &labels) else {
+                return;
+            };
+            slots
+                .into_iter()
+                .map(|entry| {
+                    entry?
+                        .children()
+                        .filter(|node| node.kind() == K::Ident)
+                        .nth(1)
+                })
+                .collect::<Vec<_>>()
+        } else {
+            list.children()
+                .filter(|node| matches!(node.kind(), K::Ident | K::Underscore))
+                .map(|node| (node.kind() == K::Ident).then_some(node))
+                .collect()
+        };
+        let locals = function
+            .record_gives
+            .iter()
+            .filter_map(|entry| {
+                Some((
+                    bindings.get(entry.position).copied().flatten()?,
+                    self.tys.subst(entry.ty, types),
+                ))
+            })
+            .collect::<Vec<_>>();
+        for (name, ty) in locals {
+            self.bind(name, ty, false, Mode::Val);
+        }
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
@@ -3278,6 +3340,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || self.f.ret_mode != Mode::Val
             || !f.unit_needs.is_empty()
             || !f.record_needs.is_empty()
+            || !f.record_gives.is_empty()
         {
             self.calls.push((n.index(), fid, targs.clone()));
         }

@@ -468,6 +468,9 @@ pub struct TokenContract {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub results: Vec<crate::proof_kernel::Term>,
     pub gives: Vec<TokenType>,
+    /// Packed permissions transferred to the caller after primitive results.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_gives: Vec<Ty>,
 }
 
 impl TokenContract {
@@ -479,6 +482,10 @@ impl TokenContract {
         !self.shared_records.is_empty()
             || !self.owned_records.is_empty()
             || !self.mutable_records.is_empty()
+    }
+
+    pub(crate) fn has_record_ports(&self) -> bool {
+        self.has_record_inputs() || !self.record_gives.is_empty()
     }
 }
 

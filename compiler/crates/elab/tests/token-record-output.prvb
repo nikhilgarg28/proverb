@@ -1,0 +1,11 @@
+logic fn relay_right<R: ?Discard + Resource, key: Loc<R>>()
+    needs(held: CapturedRight<R>(key))
+    gives(returned: CapturedRight<R>(key))
+{}
+
+fn relay_right_with_data<R: ?Discard + Resource, key: Loc<R>>(number: u32) -> u32
+    needs(held: CapturedRight<R>(key))
+    gives(returned: CapturedRight<R>(key))
+{
+    number
+}

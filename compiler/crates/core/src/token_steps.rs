@@ -220,6 +220,11 @@ pub struct TokenCallResults {
     pub tokens: Vec<TokenType>,
 }
 
+pub struct RecordCallResult {
+    pub permission: Ty,
+    pub fields: TokenCallResults,
+}
+
 pub struct TokenCallInputs<'a> {
     pub types: &'a [Ty],
     pub indices: &'a [crate::Term],
@@ -334,7 +339,8 @@ pub fn token_call_results(
     callee: &GenericFnDecl,
     arguments: TokenCallInputs<'_>,
     bind_tokens: bool,
-) -> Result<TokenCallResults> {
+    record_shapes: &[TokenCallResults],
+) -> Result<(TokenCallResults, Vec<RecordCallResult>)> {
     let contract = callee
         .definition
         .token_contract
@@ -343,24 +349,45 @@ pub fn token_call_results(
     if arguments.logical.len() != contract.logical_arity() {
         return Err("typed resource call has the wrong logical arity".into());
     }
-    let (inputs, substitution) = token_call_images(program, scope, callee, contract, arguments)?;
-    let logical = contract
-        .results
-        .iter()
-        .enumerate()
-        .map(|(count, domain)| result_domain(&inputs, count, domain))
-        .collect::<Result<Vec<_>>>()?;
-    let mut tokens = vec![];
-    if bind_tokens && !contract.gives.is_empty() {
-        let images = result_images(&inputs, logical.len())?;
-        let mut environment = Environment::new(program);
-        for ty in &contract.gives {
-            let token =
-                Token::instantiate_in(ty, &images, &mut environment, scope, substitution.as_ref())?;
-            tokens.push(token.into_type());
-        }
+    if record_shapes.len() != contract.record_gives.len() {
+        return Err("typed resource call has the wrong record output shape".into());
     }
-    Ok(TokenCallResults { logical, tokens })
+    let (inputs, substitution) = token_call_images(program, scope, callee, contract, arguments)?;
+    let mut result_environment = None;
+    let mut instantiate = |domains: &[Term], outputs: &[TokenType], offset| {
+        let logical = domains
+            .iter()
+            .enumerate()
+            .map(|(count, domain)| result_domain(&inputs, offset + count, domain))
+            .collect::<Result<Vec<_>>>()?;
+        let mut tokens = Vec::with_capacity(outputs.len());
+        if !outputs.is_empty() {
+            let images = result_images(&inputs, offset + logical.len())?;
+            let environment = result_environment.get_or_insert_with(|| Environment::new(program));
+            for ty in outputs {
+                let token =
+                    Token::instantiate_in(ty, &images, environment, scope, substitution.as_ref())?;
+                tokens.push(token.into_type());
+            }
+        }
+        Ok::<_, String>(TokenCallResults { logical, tokens })
+    };
+    let ordinary = instantiate(
+        &contract.results,
+        if bind_tokens { &contract.gives } else { &[] },
+        0,
+    )?;
+    let mut offset = ordinary.logical.len();
+    let mut records = Vec::with_capacity(record_shapes.len());
+    for (ty, shape) in contract.record_gives.iter().zip(record_shapes) {
+        let fields = instantiate(&shape.logical, &shape.tokens, offset)?;
+        offset += fields.logical.len();
+        let permission = substitution
+            .as_ref()
+            .map_or_else(|| ty.clone(), |subst| subst.ty(ty));
+        records.push(RecordCallResult { permission, fields });
+    }
+    Ok((ordinary, records))
 }
 
 fn equality(env: &mut CheckedLogicEnv, domains: &[Term], ty: Term, a: Term, b: Term) -> Result<()> {
@@ -828,6 +855,7 @@ impl<'a> State<'a> {
             self.check_type(cx, ty)?;
         }
         self.domains.truncate(entry_depth);
+        self.check_record_outputs(cx, &signature.record_gives)?;
         Ok(())
     }
 
@@ -846,7 +874,8 @@ impl<'a> State<'a> {
                     + signature.shared_records.len()
                     + signature.owned_records.len()
                     + signature.mutable_records.len()
-            || results.len() != signature.results.len() + signature.gives.len()
+            || results.len()
+                != signature.results.len() + signature.gives.len() + signature.record_gives.len()
         {
             return Err("typed resource call has the wrong arity".into());
         }
@@ -963,6 +992,7 @@ impl<'a> State<'a> {
             }
         }
         let (logical, permissions) = results.split_at(signature.results.len());
+        let (permissions, records) = permissions.split_at(signature.gives.len());
         let instantiated;
         let images = if logical.is_empty() {
             inputs.as_ref()
@@ -978,6 +1008,12 @@ impl<'a> State<'a> {
         for (name, ty) in permissions.iter().zip(&signature.gives) {
             self.declare(name)?;
             self.bind(name, instantiate_type(ty, images)?, Mode::Val);
+        }
+        for (name, ty) in records.iter().zip(&signature.record_gives) {
+            let ty = callee
+                .substitution
+                .map_or(Cow::Borrowed(ty), |subst| Cow::Owned(subst.ty(ty)));
+            self.seed_permission(cx, name, &ty, Mode::Val)?;
         }
         Ok(())
     }
@@ -1062,7 +1098,7 @@ impl<'a> State<'a> {
     ) -> Result<()> {
         let count = self.domains.len() - self.input_depth;
         let mut used = HashSet::new();
-        if names.len() != signature.gives.len() {
+        if names.len() != signature.gives.len() + signature.record_gives.len() {
             return Err("typed resource return has the wrong arity".into());
         }
         if values.len() != signature.results.len() {
@@ -1104,7 +1140,14 @@ impl<'a> State<'a> {
             };
             self.match_type(cx, self.type_in(binding)?, expected)?;
         }
-        Ok(())
+        let returned = &names[signature.gives.len()..];
+        for (name, expected) in returned.iter().zip(&signature.record_gives) {
+            if !used.insert(name) {
+                return Err("typed resource return needs distinct owned permissions".into());
+            }
+            self.permission_values(cx, name, expected, Mode::Val)?;
+        }
+        self.require_consumed_except(0, returned)
     }
 
     fn step(&mut self, cx: &mut Context<'a, '_>, step: &'a TokenStep) -> Result<()> {
@@ -1427,7 +1470,6 @@ impl<'a> State<'a> {
                 if let TokenStep::Return(values, names)
                 | TokenStep::RuntimeReturn(_, values, names) = step.as_ref()
                 {
-                    self.require_consumed(0)?;
                     let erased = matches!(step.as_ref(), TokenStep::Return(..));
                     if erased != cx.resource_step {
                         return Err(
@@ -1526,9 +1568,10 @@ impl<'a> State<'a> {
                 return Ok(false);
             }
             Stmt::Ret(_, names) => {
-                self.require_consumed(0)?;
                 if let Some(signature) = cx.contract {
                     self.return_tokens(cx, signature, &[], names)?;
+                } else {
+                    self.require_consumed(0)?;
                 }
                 return Ok(false);
             }

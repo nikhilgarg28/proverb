@@ -4152,6 +4152,76 @@ fn an_exclusive_record_requirement_reborrows_and_preserves_the_record() {
 }
 
 #[test]
+fn a_contract_output_rebinds_the_whole_permission_record() {
+    let client = include_str!("token-fungible-record.prvb")
+        .replace(
+            "    let CapturedRight { count, owned: returned, evidence } = other;",
+            r#"    let _ # {returned: back} = relay_right<Piece, key>() #{held: other};
+    let answer # (again) = relay_right_with_data<Piece, key>(42) #{held: back};
+    let CapturedRight { count, owned: returned, evidence } = again;"#,
+        )
+        .replace("    42\n}", "    answer\n}")
+        + include_str!("token-record-output.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let contract = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "relay_right")
+        .and_then(|function| function.definition.token_contract.as_ref())
+        .unwrap();
+    assert_eq!(contract.record_gives.len(), 1);
+    assert!(contract.gives.is_empty());
+    proverb_core::check_program(&core.program).unwrap();
+
+    let unnamed = source.replace("let _ # {returned: back} = ", "").replace(
+        "relay_right_with_data<Piece, key>(42) #{held: back}",
+        "relay_right_with_data<Piece, key>(42)",
+    );
+    let (core, diagnostics) = elaborate(&unnamed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let missing = source.clone()
+        + r#"
+logic fn missing_right<R: ?Discard + Resource, key: Loc<R>>()
+    gives(CapturedRight<R>(key))
+{}
+"#;
+    let (_, diagnostics) = elaborate(&missing);
+    assert!(
+        diagnostics.contains("this return needs a live owned permission record"),
+        "{diagnostics}"
+    );
+
+    let pair = source
+        .replace(
+            "let _ # {returned: back} = relay_right<Piece, key>() #{held: other};",
+            "let _ # {second: back} = relay_pair<Piece, key>() #{left: value, right: other};",
+        )
+        .replace(
+            "relay_right_with_data<Piece, key>(42) #{held: back}",
+            "relay_right_with_data<Piece, key>(42)",
+        )
+        .replace(
+            "let CapturedRight { count, owned, evidence } = value;",
+            "let CapturedRight { count, owned, evidence } = back;",
+        )
+        + r#"
+logic fn relay_pair<R: ?Discard + Resource, key: Loc<R>>()
+    needs(left: CapturedRight<R>(key), right: CapturedRight<R>(key))
+    gives(first: CapturedRight<R>(key), second: CapturedRight<R>(key))
+{}
+"#;
+    let (core, diagnostics) = elaborate(&pair);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

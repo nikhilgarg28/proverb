@@ -937,6 +937,8 @@ structure TokenContract where
   postRecordDomains : List ProofKernel.Term := []
   results : List ProofKernel.Term := []
   gives : List TokenType
+  /-- Packed permissions transferred to the caller after primitive results. -/
+  recordGives : List Ty := []
   deriving Repr, Inhabited
 
 def TokenContract.hasRecordInputs (contract : TokenContract) : Bool :=

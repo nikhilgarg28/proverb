@@ -293,10 +293,10 @@ pub(super) fn lower_for_certificate<'source>(
     if cx.names.token_steps.contains(&id) {
         helpers.insert(id);
     }
-    let schemas = if helpers
-        .iter()
-        .any(|&id| !cx.checked.sigs.fns[id as usize].record_needs.is_empty())
-    {
+    let schemas = if helpers.iter().any(|&id| {
+        let signature = &cx.checked.sigs.fns[id as usize];
+        !signature.record_needs.is_empty() || !signature.record_gives.is_empty()
+    }) {
         record::Schemas::for_bodies(false)
     } else {
         record::Schemas::default()
@@ -443,7 +443,7 @@ pub(crate) fn has_token_signature(
     if f.logic && !f.resource_step {
         return false;
     }
-    if !f.record_needs.is_empty() {
+    if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
         return true;
     }
     if token(checked, f.ret) || f.params.iter().any(|p| token(checked, p.ty)) {
@@ -756,6 +756,7 @@ struct Bindings {
     field_arguments: BTreeMap<u32, BoundToken>,
     branch: Option<Vec<(u32, Option<BoundToken>)>>,
     live: Option<LiveTokens>,
+    unnamed_records: BTreeSet<String>,
     next_order: usize,
 }
 
@@ -875,7 +876,7 @@ impl Bindings {
                         mode,
                         scope,
                         order: self.next_order,
-                        unnamed: false,
+                        unnamed: self.unnamed_records.contains(name),
                         record_owner: record_owner.map(Rc::from),
                     },
                 );
@@ -981,7 +982,9 @@ impl Bindings {
                 .then_some(definition.token_contract.as_ref())
                 .flatten()
         }) {
-            for name in &results[results.len() - contract.gives.len()..] {
+            let first_permission =
+                results.len() - contract.gives.len() - contract.record_gives.len();
+            for name in &results[first_permission..] {
                 introduce(live, name, Mode::Val, None);
             }
         }
@@ -2114,7 +2117,7 @@ fn call(
     }
     tokens.extend(record_arguments);
     let token_gives = header.token_give_count();
-    let proof_gives = header.contract_gives.len() - token_gives;
+    let proof_gives = header.proof_give_count();
     let bind_tokens = token_gives != 0
         || header.record_result.is_some()
         || calls.track_token_types
@@ -2128,27 +2131,32 @@ fn call(
                     | Destination::Runtime { tail: Some(_), .. }
             )
             && !signature.gives.is_empty();
-    let mut result_types = if !bind_tokens && signature.results.is_empty() {
-        TokenCallResults {
-            logical: vec![],
-            tokens: vec![],
-        }
-    } else {
-        proverb_core::token_call_results(
-            calls.program,
-            &calls.scope,
-            declaration,
-            TokenCallInputs {
-                types: &ordinary,
-                indices: &indices,
-                logical: &logical,
-                record_fields: &record_fields,
-                depth: cx.parameters.len() - calls.witness_depth,
-            },
-            bind_tokens,
-        )
-        .map_err(|_| cx.mismatch(call))?
-    };
+    let (mut result_types, record_outputs) =
+        if !bind_tokens && signature.results.is_empty() && signature.record_gives.is_empty() {
+            (
+                TokenCallResults {
+                    logical: vec![],
+                    tokens: vec![],
+                },
+                vec![],
+            )
+        } else {
+            proverb_core::token_call_results(
+                calls.program,
+                &calls.scope,
+                declaration,
+                TokenCallInputs {
+                    types: &ordinary,
+                    indices: &indices,
+                    logical: &logical,
+                    record_fields: &record_fields,
+                    depth: cx.parameters.len() - calls.witness_depth,
+                },
+                bind_tokens,
+                &header.record_output_shapes,
+            )
+            .map_err(|_| cx.mismatch(call))?
+        };
     let mut result_record = None;
     let contract_results = result_types
         .tokens
@@ -2272,18 +2280,23 @@ fn call(
     let mut proof_names = Vec::with_capacity(proof_gives);
     let mut proof_types = contract_proofs.into_iter();
     let mut token_types = contract_results.into_iter();
+    let mut record_bindings = Vec::new();
     for (i, output) in header.contract_gives.iter().enumerate() {
         let binding = bindings.get(i).copied().flatten();
         let name = binding.map_or_else(
             || format!("$unnamed resource contract result {} {i}", call.index()),
             |binding| format!("$resource contract result {}", binding.index()),
         );
-        if output.proof {
+        if output.kind == ContractOutput::Proof {
             cx.parameters.push((
                 binding.map_or(u32::MAX, |name| name.index()),
                 proof_types.next().expect("a checked contract proof result"),
             ));
             proof_names.push(name);
+            continue;
+        }
+        if output.kind == ContractOutput::Record {
+            record_bindings.push(binding.map(|name| name.index()));
             continue;
         }
         let token = BoundToken {
@@ -2302,6 +2315,24 @@ fn call(
         let after_fields = signature.results.len() - proof_gives;
         results.splice(after_fields..after_fields, proof_names);
     }
+    let before_records = cx.parameters.len();
+    for ((layout, result), binding) in header
+        .record_output_layouts
+        .iter()
+        .zip(record_outputs)
+        .zip(record_bindings)
+    {
+        let Some((records, _)) = &mut record_ports else {
+            return Err(unsupported(call, "a whole record output in this call"));
+        };
+        let record = records.bind_output(cx, call, binding, layout, result)?;
+        let name = record::name(record);
+        if binding.is_none() {
+            bound.unnamed_records.insert(name.clone());
+        }
+        results.push(name);
+    }
+    let record_fields = cx.parameters.len() - before_records;
     let instance =
         member.or_else(|| generic.then(|| CallTarget::Function(name.clone(), ordinary, indices)));
     logical.drain(..signature.index_inputs.len());
@@ -2342,7 +2373,7 @@ fn call(
         statement,
         logical: logical_results
             .into_iter()
-            .map(|term| traits::shifted(&term, proof_gives as u32, 0))
+            .map(|term| traits::shifted(&term, (proof_gives + record_fields) as u32, 0))
             .collect(),
         tokens: token_results,
     })
@@ -2363,20 +2394,36 @@ struct Header {
     record_parameters: Vec<record::Parameter>,
     record_needs: Vec<record::Parameter>,
     record_result: Option<RecordResult>,
+    record_output_shapes: Vec<TokenCallResults>,
+    record_output_layouts: Vec<record::LocalRecord>,
 }
 
 impl Header {
     fn token_give_count(&self) -> usize {
         self.contract_gives
             .iter()
-            .filter(|entry| !entry.proof)
+            .filter(|entry| entry.kind == ContractOutput::Token)
+            .count()
+    }
+
+    fn proof_give_count(&self) -> usize {
+        self.contract_gives
+            .iter()
+            .filter(|entry| entry.kind == ContractOutput::Proof)
             .count()
     }
 }
 
 struct ContractGive {
     label: Option<String>,
-    proof: bool,
+    kind: ContractOutput,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContractOutput {
+    Proof,
+    Token,
+    Record,
 }
 
 struct ContractNeed {
@@ -2628,7 +2675,11 @@ fn header(
         || decl.child(K::Extern).is_some()
         || decl.child(K::Gives).is_some_and(|gives| {
             children(gives).into_iter().any(|item| {
-                !token_need(cx.resolved, cx.file, item) && item.child(K::ProofType).is_none()
+                !token_need(cx.resolved, cx.file, item)
+                    && item.child(K::ProofType).is_none()
+                    && f.record_gives
+                        .iter()
+                        .all(|given| given.node != item.index())
             })
         })
         || decl.child(K::WhereClause).is_some()
@@ -2654,7 +2705,7 @@ fn header(
             .filter(|p| ledger_generic(p))
             .map(|p| p.name.clone())
             .collect()
-    } else if !f.record_needs.is_empty() {
+    } else if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
         f.generics
             .iter()
             .filter(|p| ledger_generic(p))
@@ -3040,11 +3091,29 @@ fn header(
     }
     let mut contract_gives = Vec::new();
     let mut given_tokens = Vec::new();
+    let mut pending_record_outputs = Vec::new();
     let before_contract = results.len();
     for item in decl.child(K::Gives).into_iter().flat_map(children) {
         let binding = item.child(K::Ident);
         let label = binding.map(|name| name.text(cx.text).to_owned());
-        if let Some(proof) = item.child(K::ProofType) {
+        if let Some(given) = f
+            .record_gives
+            .iter()
+            .find(|given| given.node == item.index())
+        {
+            if owner.is_some()
+                || given.mode != proverb_types::Mode::Val
+                || item.child(K::If).is_some()
+            {
+                return Err(unsupported(item, "this record output contract"));
+            }
+            let annotation = path(item).ok_or_else(|| cx.mismatch(item))?;
+            pending_record_outputs.push((given.ty, annotation));
+            contract_gives.push(ContractGive {
+                label,
+                kind: ContractOutput::Record,
+            });
+        } else if let Some(proof) = item.child(K::ProofType) {
             if runtime.is_some() {
                 continue;
             }
@@ -3057,7 +3126,10 @@ fn header(
                 domain.clone(),
             ));
             results.push(domain);
-            contract_gives.push(ContractGive { label, proof: true });
+            contract_gives.push(ContractGive {
+                label,
+                kind: ContractOutput::Proof,
+            });
         } else if let Some(ty) = path(item).filter(|ty| token_path(cx.resolved, cx.file, *ty)) {
             if item.child(K::If).is_some() || need_mode(item) != Mode::Val {
                 return Err(unsupported(item, "this token result contract"));
@@ -3065,7 +3137,7 @@ fn header(
             given_tokens.push((token_type(cx, ty)?, results.len()));
             contract_gives.push(ContractGive {
                 label,
-                proof: false,
+                kind: ContractOutput::Token,
             });
         }
     }
@@ -3080,6 +3152,33 @@ fn header(
         }
         ty
     }));
+    let mut record_gives = Vec::new();
+    let mut record_output_shapes = Vec::new();
+    let mut record_output_layouts = Vec::new();
+    for (ty, annotation) in pending_record_outputs {
+        let start = cx.parameters.len();
+        let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val, true, &index_inputs)?;
+        let permission = layout.permission().ok_or_else(|| {
+            unsupported(
+                annotation,
+                "a record output without a checked nominal type and live indices",
+            )
+        })?;
+        let item = record_item(cx.checked, cx.names, ty).ok_or_else(|| cx.mismatch(annotation))?;
+        record_contract::require_fungible(cx, item, ty, permission, annotation)?;
+        record_gives.push(permission.clone());
+        record_output_shapes.push(TokenCallResults {
+            logical: cx.parameters[start..]
+                .iter()
+                .map(|(_, ty)| ty.clone())
+                .collect(),
+            tokens: layout
+                .types(cx.parameters.len())
+                .map(|(_, ty)| ty)
+                .collect(),
+        });
+        record_output_layouts.push(layout);
+    }
     cx.parameters.truncate(result_base);
     if concrete_fungible_law(cx.resolved, cx.checked, f) {
         check_fungible_contract(cx, f, decl, &results)?;
@@ -3127,6 +3226,7 @@ fn header(
                 post_record_domains,
                 results,
                 gives,
+                record_gives,
             }),
             ..erased_declaration(cx.names.fns[&cx.function_id()].clone())
         },
@@ -3146,6 +3246,8 @@ fn header(
         record_parameters,
         record_needs,
         record_result,
+        record_output_shapes,
+        record_output_layouts,
     })
 }
 
@@ -3403,7 +3505,7 @@ fn prove_contract_outputs(
     entry: usize,
     logical: &mut Vec<Term>,
 ) -> Result<()> {
-    let proofs = header.contract_gives.len() - header.token_give_count();
+    let proofs = header.proof_give_count();
     if proofs == 0 {
         return Ok(());
     }
@@ -3483,7 +3585,10 @@ fn body(
     let body = decl
         .child(K::Block)
         .ok_or_else(|| unsupported(decl, "a token helper without a checked body"))?;
-    if header.token_give_count() != 0 || has_implicit_token_call(cx, &calls, body) {
+    if header.token_give_count() != 0
+        || !header.record_output_layouts.is_empty()
+        || has_implicit_token_call(cx, &calls, body)
+    {
         bound.start_tracking(Some(header));
         calls.track_token_types = true;
     }
@@ -3675,6 +3780,7 @@ fn erased_block(
         let result = tail.unwrap_or(body);
         prove_contract_outputs(cx, header, result, entry, &mut logical)?;
         bound.append_contract_outputs(cx, result, header, entry, &logical, &mut names)?;
+        records.append_outputs(cx, result, header, &bound, &mut names)?;
         if logical.is_empty() {
             steps.push(Stmt::Ret(Operand::Unit, names));
         } else {
@@ -3729,6 +3835,7 @@ fn erased_block(
     }
     prove_contract_outputs(cx, header, value, entry, &mut logical)?;
     bound.append_contract_outputs(cx, value, header, entry, &logical, &mut tokens)?;
+    records.append_outputs(cx, value, header, &bound, &mut tokens)?;
     steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
         logical, tokens,
     ))));
