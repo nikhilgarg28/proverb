@@ -197,7 +197,7 @@ written against the type then mean the declared model.
 
 r[types.logical.snapshot.perm]
 The snapshot of a permission is a description, not a permission. For
-`Token<R>(loc, v)` it is the unit value, since the type says everything. For
+`Deed<C>(asset, stake)` it is the unit value, since the type says everything. For
 a logical struct or enum that contains permissions, it is the same struct
 or enum with each permission replaced by its snapshot; its logical fields
 are kept. A snapshot can be duplicated freely and grants nothing.
@@ -216,7 +216,7 @@ the type could be, by taking it apart where its fields are visible. A
 grants nothing, the other grants and describes nothing.
 
 r[types.logical.opaque]
-`Lifetime`, `Loc<R>`, `CellId` and `Addr` are opaque logical types: they have equality
+`Lifetime`, `Asset<C>`, `CellId` and `Addr` are opaque logical types: they have equality
 and no other operation visible outside the file that defines them. A
 logical struct is opaque in the same way wherever none of its fields is
 visible.
@@ -337,4 +337,4 @@ struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
 
 r[types.param.perm]
 A permission type takes value indices in parentheses: `Alive(k)`,
-`Token<R>(loc, v)`, `Range<T>(a, lo, hi, frac)`.
+`Deed<C>(asset, stake)`, `Range<T>(a, lo, hi, frac)`.

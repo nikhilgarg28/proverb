@@ -1,0 +1,13 @@
+//~ question: Is a scope's deed rejected when passed by value to a helper, even one that gives it back?
+//~ spec: core.check.enter.deed
+
+use std::lifetime::{Alive, Lifetime};
+
+fn relay<k: Lifetime>() needs(a: Alive(k)) gives(Alive(k)) { }
+
+fn bad(set: &Set<u32>) -> usize {
+    using (k, r) = set.lend();
+    relay(); //~ error[P0316]: the scope's deed is passed by value only to its exit
+    r.len()
+}
+//~ if-run: nothing would go wrong here; the rule is conservative, so the checker need not follow the deed through calls

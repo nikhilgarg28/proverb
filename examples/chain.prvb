@@ -15,21 +15,21 @@ enum Chain<a: AllocId, T>(p: Option<Ptr<Node<T>>>) {
 
 fn free_chain<a: AllocId, A: Allocator<a>, T>(alloc: &mut A, head: Option<Ptr<Node<T>>>, chain: Chain<a, T>(head)) {
     let mut cur = head;
-    let mut toks: Chain<a, T>(cur) = chain;       // a kept permission; its type mentions cur
+    let mut deeds: Chain<a, T>(cur) = chain;       // a kept permission; its type mentions cur
     loop {
         match cur {
             None => {
-                match toks { Nil(_) => {}, Cons { .. } => unreachable(_) }
+                match deeds { Nil(_) => {}, Cons { .. } => unreachable(_) }
                 break;
             }
-            Some(p) => match toks {
+            Some(p) => match deeds {
                 Nil(_) => unreachable(_),
                 Cons { q, is, cell, block, rest } => {
                     let node # raw = take(p) # (cell);
                     let bytes = as_bytes<Node<T>>(p, 1) # (as_range(raw));
                     alloc.free(p.cast(), size_of<Node<T>>()) # (block, bytes);
                     cur = node.next;
-                    toks = rest;                  // checked against Chain<a, T>(cur) at the new cur
+                    deeds = rest;                  // checked against Chain<a, T>(cur) at the new cur
                 }
             },
         }

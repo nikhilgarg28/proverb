@@ -386,10 +386,10 @@ block. `e` is a place whose type implements `Scope`. The statement
 trait Scope {
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the name is bound to
-    type Token<k: Key>;                // the permission held while inside
+    type Deed<k: Key>;                // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Token<k>);
-    fn exit<k: Key>(&self) needs(Token<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Deed<k>);
+    fn exit<k: Key>(&self) needs(Deed<k>);
 }
 ```
 
@@ -409,7 +409,7 @@ returned from the block or assigned to a variable declared outside it. The
 key has no name in the source unless the pattern gives one:
 `using (k, name) = e;`.
 
-r[ops.using.token]
+r[ops.using.deed]
 The permission `enter` gives is an ordinary permission in the block's
 context. Every inserted `exit` consumes it. A block in which it has been
 moved away or consumed at any exit is rejected.

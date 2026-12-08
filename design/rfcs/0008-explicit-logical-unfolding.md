@@ -188,7 +188,7 @@ constant-evaluator policy in other proposals.
 ### Proof admission and compilation
 
 Only checked pure logical definitions supply equations. Runtime operations,
-resource steps, absent/trusted bodies and incomplete definitions cannot.
+permission steps, absent/trusted bodies and incomplete definitions cannot.
 Logical totality and acyclic proof admission are prerequisites: a relation
 cannot use the very law whose proof is trying to open that relation. Existing
 structural/measure recursion keeps its separate totality checks.

@@ -24,8 +24,8 @@ predate numbered RFCs without changing their status.
 | [05-logic](05-logic.md) | The logical layer |
 | [06-operations](06-operations.md) | Proved and checked operations, control flow, loops |
 | [07-generics](07-generics.md) | Traits, laws, implementations |
-| [08-permissions](08-permissions.md) | Resources, locations, tokens, the token rules |
-| [09-memory](09-memory.md) | Memory tokens and primitives, unions |
+| [08-permissions](08-permissions.md) | Charters, assets, deeds, the deed rules |
+| [09-memory](09-memory.md) | Memory deeds and primitives, unions |
 | [10-lifetimes](10-lifetimes.md) | The lifetime library and its trusted rules |
 | [11-trust-and-c](11-trust-and-c.md) | Trusted declarations, C interop, compilation |
 | [12-deferred](12-deferred.md) | What the first version leaves out |

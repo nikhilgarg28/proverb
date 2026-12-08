@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a resource step is not a pure term"
+    "contains": "a permission step is not a pure term"
   }
 }

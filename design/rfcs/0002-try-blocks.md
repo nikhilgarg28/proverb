@@ -179,8 +179,8 @@ preconditions cannot be added by an implementation.
 Snapshot equality proves a fact, never ownership. Every runtime method
 must separately pass the existing resource checker. A module may explicitly
 consume its own representation under the usual rules; merely implementing
-Try grants no new way to discard a token, duplicate a linear payload or
-move a pinned scope token. It is not a general claim that equal snapshots
+Try grants no new way to discard a deed, duplicate a linear payload or
+move a pinned scope deed. It is not a general claim that equal snapshots
 contain interchangeable resources. The laws promise neither termination,
 no-abort behavior nor absence of side effects beyond ordinary contracts;
 no optimization may erase these calls on the strength of the laws alone.
@@ -264,14 +264,14 @@ once, calls `C::from_output` once, and takes the same cleanup path.
 
 Moving a result is not permission for a local lifetime key to escape.
 Check the result's type and contained permissions against the destination
-before accepting the transfer. A cleanup call still needs its token; a
-custom Try residual cannot take a pinned token away from Scope::exit.
+before accepting the transfer. A cleanup call still needs its deed; a
+custom Try residual cannot take a pinned deed away from Scope::exit.
 
 An owned linear local in a scope being left must already be consumed or
 be transferred into the result; it is never implicitly dropped. The same
 holds for live linear temporaries and potentially linear generic values.
 Ordinary Discard locals use their existing drop rules. A `using` scope's
-pinned token is discharged by its required exit, not rejected merely for
+pinned deed is discharged by its required exit, not rejected merely for
 being live before that exit. Borrowed places must be whole when released.
 
 An outer linear value may remain live because its scope is not left. All
@@ -295,7 +295,7 @@ postcondition early. Facts from only one branch do not leak through a join.
 Lower to ordinary calls, cases, a result place and a join point. Function
 propagation uses return after cleanup; local propagation initializes the
 result place and jumps to the block continuation. The continuation lives
-in the context outside the block. Existing outer holds and pinned tokens
+in the context outside the block. Existing outer holds and pinned deeds
 remain in that context, not as moved jump arguments. No new core statement,
 trusted declaration, unwind mechanism or runtime tag beyond library enums
 is required by the specified core. The currently implemented monomorphic
@@ -341,7 +341,7 @@ remains rejected: its failure actually leaves the ticket's scope.
 |---|---|
 | Types and interfaces | Nominal Try, associated possibly-linear Output/Residual, context-selected carrier; no GATs, blanket impls, specialization or structural opt-in |
 | Contracts, logic and proofs | Total pure view and checked runtime postconditions; exact snapshot success fact; laws add no axiom or runtime-in-logic call; function postconditions checked on propagated returns |
-| Ownership and permissions | Destination-sensitive cleanup; outer resources can survive; exited resources cannot leak; scope tokens stay pinned; joins and lifetime-key nonescape unchanged |
+| Ownership and permissions | Destination-sensitive cleanup; outer resources can survive; exited resources cannot leak; scope deeds stay pinned; joins and lifetime-key nonescape unchanged |
 | Erasure and runtime behavior | Erase views/proofs, retain ordinary protocol calls/cases and ordered cleanup; no rollback or panic catching |
 | Modules, compilation and caching | Interface contracts suffice for callers; view bodies remain file-opaque; check impls once, dictionary dispatch in dev and specialization in release under existing rules |
 | C interoperability | Try adds no foreign ABI eligibility. A checked wrapper around an imported operation can return any lawful carrier; C contracts remain the existing trust boundary |
@@ -401,7 +401,7 @@ After acceptance:
 
 1. Write a small Lean reference for the protocol/view laws and cleanup
    expansion over existing core constructs, including returning/diverging
-   paths, nested joins, holds and pinned tokens. Test that invalid resource
+   paths, nested joins, holds and pinned deeds. Test that invalid resource
    transfers remain rejected. Resolve any missing core/generic capability
    through its own accepted decision rather than bypassing checking.
 2. Add Try declarations and ordinary Option/Result implementations with
@@ -416,7 +416,7 @@ After acceptance:
    migrate it to parser diagnostic fixtures rather than mark it pending.
 4. Run all cases through source checking and the model/C/Cranelift paths
    when supported. Observe cleanup/call counts with logging scopes; mutate
-   the destination, omitted cleanup, residual identity, token transfer and
+   the destination, omitted cleanup, residual identity, deed transfer and
    join checks to ensure tests detect each loss. Unsupported is not passing.
 5. Measure same-machine elaboration and checking costs, including nested
    blocks and generic custom carriers. No performance claim is made here.

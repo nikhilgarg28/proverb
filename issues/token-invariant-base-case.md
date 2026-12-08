@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** closed
 - **Closed by:** the owner's C2 decision in the core-semantics review on 2026-11-30
-- **Rules:** `perm.invariant`, `perm.resource`
+- **Rules:** `perm.invariant`, `perm.charter`
 
 ## Question
 
@@ -22,7 +22,7 @@ The Lean model of the core ([lean/LOG.md](../lean/LOG.md), entry 3).
 
 Add `valid_empty() -> @(valid(empty()))` as the fifth law of `Resource`.
 Keep the invariant over every location, including those with no tokens.
-The accepted record is [resource-empty](../design/resource-empty.md).
+The accepted record is [charter-empty](../design/charter-empty.md).
 Empty ownership is distinct from uninitialized storage; preparing a
 resource value before creating its token remains allowed.
 

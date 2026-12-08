@@ -98,7 +98,7 @@ compared, and the count is printed.
 the examples of the diagnostic pages, and generated programs, built up in
 steps:
 
-1. Litmus programs mutated: cut, reordered, a token changed.
+1. Litmus programs mutated: cut, reordered, a deed changed.
 2. Well-typed programs of the first slice: integers, `bool`, structs and
    enums, control flow, calls, contracts over arithmetic.
 3. Each widening of elaboration widens the generator.
