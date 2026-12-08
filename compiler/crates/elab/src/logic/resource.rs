@@ -1993,8 +1993,14 @@ fn call(
                 ));
             }
         };
-        let (mut record_names, local) =
-            record.layout.result(cx, binding, record_types, proof_gives);
+        let (mut record_names, local) = record.layout.result(
+            cx,
+            binding,
+            record_types,
+            proof_gives,
+            &declaration.parameters,
+            &ordinary,
+        );
         let record_tokens = record_names.split_off(logical_count);
         names.splice(record.logical_prefix..record.logical_prefix, record_names);
         names.extend(record_tokens);
@@ -3423,8 +3429,7 @@ fn share_record_ports(
     prepared: &BTreeSet<u32>,
 ) -> bool {
     let nominal = |ty| {
-        record_item(checked, names, ty)
-            .is_some_and(|id| record::Schemas::nominal_item(checked, names, id))
+        record_item(checked, names, ty).is_some_and(|id| record::Schemas::nominal_item(names, id))
     };
     let borrows_nominal = |f: &FnSig| {
         f.params

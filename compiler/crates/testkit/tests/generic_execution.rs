@@ -44,6 +44,8 @@ fn typed_resource_members_erase_in_both_profiles() {
         "a packed nominal permission lends its checked field at the declared key",
         "a shared permission port carries one record and its dependent proof",
         "a grouped permission input keeps its checked logical index",
+        "a shared generic permission port retains its checked Resource witness",
+        "a shared indexed generic permission port carries its carrier and key",
     ]
     .into_iter()
     .map(|name| {
@@ -90,6 +92,10 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-shared-permission-port.prvb"),
     );
+    let generic_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-generic-permission-port.prvb"),
+    );
     let sources = [
         text,
         relay,
@@ -100,6 +106,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         bounded_permission,
         packed_permission,
         shared_permission,
+        generic_permission,
     ]
     .map(|text| {
         let resolved =
@@ -175,6 +182,10 @@ fn typed_runtime_members_execute_with_erased_permissions() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-runtime-mutable-receiver.prvb"),
     );
+    let returned_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-generic-logical-wrapper.prvb"),
+    );
     let sources = [
         direct,
         generic,
@@ -182,6 +193,7 @@ fn typed_runtime_members_execute_with_erased_permissions() {
         receiver,
         receiver_generic,
         exclusive,
+        returned_permission,
     ]
     .map(|text| {
         let resolved =

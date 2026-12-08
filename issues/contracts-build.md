@@ -1271,3 +1271,49 @@ indexed resource elaboration, +0.216% for indexed trait typing,
 The shared relay accepted by both revisions uses -0.018% elaboration
 instructions with grouped ports. Wall-clock samples were collected
 while checks ran and varied with the load.
+
+### Generic and indexed layouts
+
+A nominal permission whose ordinary arguments all have declared
+`Resource` models can keep those arguments through packing and grouped
+shared calls. A returned permission uses the caller's instantiation of
+its nominal type. For indexed constructions, elaboration supplies the
+checked binder of the actual live key to `PackAs`. Core stores that
+identity along with the declared field types and checked values.
+
+The independent model accepts grouped calls with the selected witness,
+with and without an index. It rejects missing bounds, a second lawful
+carrier of the same permission declaration, and a second live key.
+Removing the nominal type comparison admits the lawful but different
+carrier. Source still uses field-wise call signatures for indexed
+arguments. The checked layout is available for the contract path to
+use once its entry types and `Fungible` evidence are checked.
+
+Lean and Rust agree on 1,395 fixed cases and the generated checks. All
+429 Rust logical elaboration tests pass. The generic relay, indexed
+construction and returned permission check in the model at 32 and 64
+bits. Each source returns 42 on C, Cranelift and LLVM in dev and
+release and matches the instructions emitted by the preceding revision.
+The frontend reference still omits generic resource bodies and logical
+index metadata.
+
+The first measurement against `7d18329f` used 0.939% fewer elaboration
+instructions for the generic relay and 6.129% more for indexed
+construction. Both revisions accept both sources. The matched controls
+range from -0.014% to +6.136%.
+
+An exact reborrow of a checked nominal permission can reuse the type
+and live binders established by packing. Proof checking also validates
+the dependent telescope once for the logical fields of each record
+and once for each typed signature input or result telescope. Each field
+still has its own type check, including dependent proof fields.
+
+After both changes, the generic relay uses -1.069%
+and indexed packing uses +5.472% elaboration instructions
+relative to `7d18329f`. The concrete permission law uses
++5.479%, ordinary elaboration uses
+-0.010%, and 5,000 Core trait calls use +0.428%.
+The indexed case pays for checking its dependent layout and retaining
+the exact carrier and key. The fixed and generated Core comparisons
+still agree after batching and the three source programs still return
+42 on all six backend and profile combinations.

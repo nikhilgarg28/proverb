@@ -363,11 +363,17 @@ impl<'a> State<'a> {
         if values.len() != application.layout.values.len() {
             return Err("packed permission has the wrong number of logical fields".into());
         }
+        let mut value_types = Vec::with_capacity(values.len());
         for ((_, domain), value) in application.layout.values.iter().zip(values) {
             let expected = substitute(&application.images, domain)?;
-            cx.env
-                .check_in_context(application.domains.iter(), value, &expected)?;
+            value_types.push(expected);
             application.images.push(value.clone());
+        }
+        if !values.is_empty() {
+            cx.env.check_terms_in_context(
+                application.domains.iter(),
+                values.iter().zip(&value_types),
+            )?;
         }
         let mut environment = Environment::new(cx.program);
         let shift = self.domains.len() - record.depth;
@@ -424,6 +430,26 @@ impl<'a> State<'a> {
         actual: &PermissionInstance,
         expected: &Ty,
     ) -> Result<()> {
+        // Packing already checked this application. Reborrowing the same
+        // nominal head at the same live binders needs no new proof context.
+        if let (Ty::Apply(name, types, keys), Ty::Apply(head, arguments, _)) =
+            (expected, &actual.head)
+            && name == head
+            && types == arguments
+            && keys.len() == actual.indices.len()
+            && keys.iter().zip(&actual.indices).all(|(key, given)| {
+                let (crate::Term::Var(name), Term::Bound { index }) = (key, given) else {
+                    return false;
+                };
+                self.index_values
+                    .get(name.as_str())
+                    .is_some_and(|&position| {
+                        actual.depth.checked_sub(*index as usize + 1) == Some(position)
+                    })
+            })
+        {
+            return Ok(());
+        }
         let application = self.permission_application(cx, expected)?;
         if actual.head != application.head {
             return Err("borrowed permission has a different nominal type".into());
@@ -490,7 +516,11 @@ impl<'a> State<'a> {
         self.declare(name)?;
         for (index, (_, domain)) in layout.values.iter().enumerate() {
             let domain = result_domain(&images, index, domain)?;
-            self.check_domain(cx.env, &witness.domains, &domain)?;
+            self.domains.push(domain);
+        }
+        if !layout.values.is_empty() {
+            cx.env
+                .check_telescope(&self.with_witnesses(&witness.domains))?;
         }
         let count = layout.values.len();
         let values = (0..count).rev().map(bound).collect::<Result<_>>()?;

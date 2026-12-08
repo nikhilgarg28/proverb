@@ -897,15 +897,30 @@ impl CheckedLogicEnv {
         term: &Term,
         ty: &Term,
     ) -> Result<()> {
+        self.check_terms_in_context(domains, [(term, ty)])
+    }
+
+    /// Check several open judgements under the same dependent telescope.
+    pub(crate) fn check_terms_in_context<'a, 't>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        judgements: impl IntoIterator<Item = (&'t Term, &'t Term)>,
+    ) -> Result<()> {
         let mut context = self.checked_context(domains)?;
-        let expected = self.kernel.input(ty)?;
-        self.kernel.sort_of(&mut context, expected)?;
-        let value = self.kernel.input(term)?;
-        let inferred = self.kernel.infer(&mut context, value)?;
-        if !self.kernel.equal(&mut context, inferred, expected)? {
-            return Err("inferred and claimed types differ".into());
+        for (term, ty) in judgements {
+            let expected = self.kernel.input(ty)?;
+            self.kernel.sort_of(&mut context, expected)?;
+            let value = self.kernel.input(term)?;
+            let inferred = self.kernel.infer(&mut context, value)?;
+            if !self.kernel.equal(&mut context, inferred, expected)? {
+                return Err("inferred and claimed types differ".into());
+            }
         }
         Ok(())
+    }
+
+    pub(crate) fn check_telescope(&mut self, domains: &[Term]) -> Result<()> {
+        self.checked_context(domains).map(|_| ())
     }
 
     pub(crate) fn equal_in_context(
