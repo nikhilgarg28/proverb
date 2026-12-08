@@ -339,3 +339,11 @@ discharged as a hole. The revisions of `test.permissions`,
 `test.termination` and `builtin.assert` (its fatal diagnostic is part of
 `abort`) are added to the table. Still open: whether a trusted import may
 give a root it was not given.
+
+### 2026-12-08, owner, trusted imports and roots
+
+The owner agreed that a trusted import may not give a root, or a value of
+a type that holds one, unless its `needs` block takes that root by value.
+Added as `trust.import.roots.give`, checked on the declaration, with one
+accepted and two rejected package examples. All six questions from the
+review are settled.

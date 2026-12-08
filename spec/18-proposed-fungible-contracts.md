@@ -245,6 +245,13 @@ performs no operation of a root ([perm.root](#root-permissions)) unless
 its `needs` block borrows that root. A function that performs two needs
 both. Returning a block that the function was given needs none.
 
+r[trust.import.roots.give]
+A trusted declaration may not give a root permission, or a value of a type
+that holds one, in its result or its `gives` block, unless its `needs`
+block takes that root by value. This is checked on the declaration, so no
+trusted contract can bring a root into existence
+([fn.entry.roots](#root-permissions)).
+
 ## Existing rules this chapter would revise
 
 These revisions are not in force. The rules named keep their accepted text
