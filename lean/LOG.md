@@ -1173,6 +1173,19 @@ The relation covers every statement form of `core.syntax.statements`
 except the closure value, and every rule of "Checking statements" except
 `core.check.closure`.
 
+### The executable checker
+
+`CoreSpec.Exec.checkFn` decides `FnChecks` for a logic and declarations
+whose judgements are decided by an `Oracle`. Each function is named after
+the relation it decides. What the relation chooses and the syntax does not
+write, the checker computes: fresh variables are `%n`; the locals that merge
+as unavailable at a join point are those that differ at some jump to it,
+and at a loop head the least set stable under checking the body.
+`CoreSpec.ExecExamples` runs it on the programs of `CoreSpec.Examples`: the
+verdict, and the rejecting rule, match what is proved there. That the
+checker implies the relation is not proved; it is wanted before the checker
+replaces `Check.lean`.
+
 ### How the contexts are represented
 
 - `G` maps a name to a type, an `Access` and a content. `Access` is how the
