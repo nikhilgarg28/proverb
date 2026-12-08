@@ -1150,7 +1150,9 @@ fn run(
                     definition: decl,
                     logical: f.logic && !f.resource_step,
                 };
-                if let Some((outer, is_trait, id)) = logic::resource::member_owner(checked, f) {
+                if let Some((outer, is_trait, id)) =
+                    logic::resource::member_owner(resolved, checked, f)
+                {
                     generic.parameters = generic_parameters(&f.generics[outer..]);
                     generic.bounds=f.bounds.iter().zip(generic.bounds).filter_map(|(b,c)|matches!(sigs.interner.global_kind(b.receiver),Kind::Param(i) if i as usize>=outer).then_some(c)).collect();
                     generic.definition.name = f.name.clone();
@@ -1174,7 +1176,9 @@ fn run(
             }
             Some(Err(d)) => diags.push((f.file, *d)),
             None if f.resource_step && names.token_steps.contains(&(i as u32)) => {
-                if let Some((outer, is_trait, owner)) = logic::resource::member_owner(checked, f) {
+                if let Some((outer, is_trait, owner)) =
+                    logic::resource::member_owner(resolved, checked, f)
+                {
                     let types = lower::Types {
                         never_type_used: &names.never_type_used,
                         sigs,
@@ -1409,6 +1413,11 @@ fn run(
         let Some((interface, _)) = &d.interface else {
             continue;
         };
+        if d.methods.iter().any(|id| {
+            logic::resource::concrete_fungible_law(resolved, checked, &sigs.fns[id.0 as usize])
+        }) {
+            continue;
+        }
         let decl = resolved.world.file(d.file).parsed.tree.node(d.node);
         if decl.children().any(|c| {
             c.kind() == proverb_syntax::Kind::Ident

@@ -3342,6 +3342,73 @@ def erasedRecordSnapshotCases : List Test :=
         | .error message => panic! message,
       run := if changed then none else some (.returned "42") }
 
+private inductive PermissionLawCase where
+  | checked | wrongLocation | forgedProof
+  deriving BEq, Inhabited
+
+private def permissionLaw (which : PermissionLawCase) (count := 42) : Except String Program := do
+  let base ← erasedRecordState false
+  let [entry] := base.fns | throw "expected the permission law caller"
+  let [declaration] := base.genericFns | throw "expected the borrowed record helper"
+  let some contract := declaration.definition.tokenContract | throw "expected typed inputs"
+  let [locType, contributionType, _, _] := contract.domains | throw "expected record binders"
+  let [tokenPort] := contract.needs | throw "expected a token field"
+  let some (.seq (.tokenStep (.create carrier value validity location token)) _) := entry.body
+    | throw "expected token creation"
+  let nat : LT := .constant "Nat" []
+  let number : LT := .nat (toString count)
+  let apps name args := args.foldl ProofKernel.Term.app (.constant name [1])
+  let equal a b := apps "Eq" [nat,a,b]
+  let refl a := apps "Eq.refl" [nat,a]
+  let firstCount : LT := .bound 3
+  let secondCount : LT := .bound 1
+  let motive : LT := .lam nat (.lam (equal (.bound 2) (.bound 0))
+    (.pi (equal (.bound 5) (.bound 1)) (equal (.bound 6) (.bound 4))))
+  let agrees := if which == .forgedProof then refl firstCount else
+    .app (proofApps "Eq.rec" [0,1] [nat,secondCount,motive,
+      .lam (equal firstCount secondCount) (.bound 0),number,.bound 0]) (.bound 2)
+  let signature : TokenContract := {contract with
+    domains := [locType,contributionType,nat,equal (.bound 0) number,nat,equal (.bound 0) number]
+    needs := ["first","second"].map fun name => {tokenPort with name, ty := {
+      tokenPort.ty with location := .bound 5, contribution := .bound 4}}
+    results := [equal firstCount secondCount]}
+  let name := "compare borrowed permission state"
+  let law := {declaration with definition := {declaration.definition with
+    name, tokenContract := some signature,
+    body := some (.tokenStep (.return_ [agrees] []))}}
+  let (acquire, first, key) : List Stmt × String × LT := if which == .wrongLocation then
+    ([.tokenStep (.create carrier value validity "other location" "second")],token,.bound 1)
+    else ([.tokenStep (.split token value value "first" "second")],"first",.bound 0)
+  let steps := [Stmt.tokenStep (.create carrier value validity location token)] ++ acquire ++ [
+    .tokenStep (.callInstance (.function name [carrier] []) [key,value,number,refl number,number,refl number]
+      [.shr first,.shr "second"] ["state agrees"]),
+    .tokenStep (.validate first "first is still live"),
+    .tokenStep (.validate "second" "second is still live"),
+    .ret (.nat 42) []]
+  return {base with genericFns := [law], fns := [{entry with body := some (blk steps)}]}
+
+def permissionLawCases : List Test :=
+  let test which name accept : Test := {
+    name, rule := "perm.fungible", accept,
+    prog := match permissionLaw which with
+      | .ok prog => prog
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .checked "a permission law proves equality of two independently borrowed states" true,
+   test .wrongLocation "a permission law cannot borrow one token at a different index" false,
+   test .forgedProof "a permission law cannot replace a two-borrow proof with reflexivity" false]
+
+def generatedPermissionLawChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[PermissionLawCase.checked,.wrongLocation,.forgedProof][sample % 3]!
+    match permissionLaw which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .checked
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned "42")
+
 private def erasedLogicalBinding (forged : Bool) : Except String Program := do
   let base ← erasedRecordState false
   let [inspect] := base.genericFns | throw "expected the record reader"
@@ -3561,7 +3628,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

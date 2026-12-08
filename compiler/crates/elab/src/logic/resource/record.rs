@@ -432,6 +432,13 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
 }
 
 impl Schema {
+    pub(super) fn stable_indices(&self, depth: usize) -> impl Iterator<Item = Term> + '_ {
+        let shift = (depth - self.outer_depth) as u32;
+        self.snapshot_indices
+            .iter()
+            .map(move |(_, index)| traits::shifted(index, shift, 0))
+    }
+
     pub(in crate::logic) fn snapshot(
         &self,
         cx: &mut Context<'_>,

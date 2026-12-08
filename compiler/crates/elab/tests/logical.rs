@@ -3398,6 +3398,36 @@ fn an_erased_permission_head_selects_the_associated_type_by_ordinary_arguments()
 }
 
 #[test]
+fn a_concrete_fungible_law_proves_equality_of_borrowed_records() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-fungible-record.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let wrong_result = source.replace("snap!(other))", "snap!(value))");
+    let (_, diagnostics) = elaborate(&wrong_result);
+    assert!(
+        diagnostics.contains("the result does not match the Fungible law"),
+        "{diagnostics}"
+    );
+
+    let wrong_index = source.replace(
+        "    let captured = <CapturedRight<Piece>(key)",
+        "    let (different, fresh) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let captured = <CapturedRight<Piece>(different)",
+    );
+    let (_, diagnostics) = elaborate(&wrong_index);
+    assert!(
+        diagnostics.contains("cannot satisfy a token call")
+            && diagnostics.contains("token locations"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

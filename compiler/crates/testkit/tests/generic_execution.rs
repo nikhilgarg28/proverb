@@ -39,6 +39,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         "a typed resource member uses the selected trait index as its logical input",
         "an erased generic helper forwards checked evidence indexed by a logical input",
         "an erased permission head determines its associated output",
+        "a permission law proves equality of two independently borrowed states",
     ]
     .into_iter()
     .map(|name| {
@@ -69,12 +70,17 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-nominal-permission.prvb"),
     );
+    let fungible = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-fungible-record.prvb"),
+    );
     let sources = [
         text,
         relay,
         indexed_owner,
         indexed_trait,
         nominal_permission,
+        fungible,
     ]
     .map(|text| {
         let resolved =
