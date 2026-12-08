@@ -17,6 +17,7 @@ use proverb_types::{FnSig, GenericKind, Kind, Std};
 pub(super) use record::Schema as RecordSchema;
 pub(crate) use record::{end as end_record, item as record_item};
 pub(super) use runtime_body::mask_resource_markers;
+use std::rc::Rc;
 
 #[derive(Default)]
 pub(super) struct ProofBridges {
@@ -737,11 +738,13 @@ impl BoundToken {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct ScopedToken {
     mode: Mode,
     scope: Option<u32>,
     order: usize,
+    unnamed: bool,
+    record_owner: Option<Rc<str>>,
 }
 
 type LiveTokens = BTreeMap<String, ScopedToken>;
@@ -797,15 +800,8 @@ impl Bindings {
         let contract = entry
             .and_then(|entry| entry.declaration.definition.token_contract.as_ref())
             .into_iter();
-        let live: LiveTokens = contract
-            .clone()
+        let mut live: LiveTokens = contract
             .flat_map(|contract| contract.needs.iter().map(|p| (&p.name, p.mode)))
-            .chain(contract.flat_map(|contract| {
-                contract
-                    .shared_records
-                    .iter()
-                    .map(|(name, _)| (name, Mode::Shr))
-            }))
             .enumerate()
             .map(|(order, (name, mode))| {
                 (
@@ -814,11 +810,44 @@ impl Bindings {
                         mode,
                         scope: None,
                         order,
+                        unnamed: false,
+                        record_owner: None,
                     },
                 )
             })
             .collect();
-        self.next_order = live.len();
+        if let Some(header) = entry {
+            for parameter in &header.record_parameters {
+                if parameter.layout.shared_permission().is_some() {
+                    live.insert(
+                        record::name(parameter.binding),
+                        ScopedToken {
+                            mode: Mode::Shr,
+                            scope: None,
+                            order: live.len(),
+                            unnamed: false,
+                            record_owner: None,
+                        },
+                    );
+                }
+            }
+            let order = live.len();
+            for parameter in &header.record_needs {
+                live.insert(
+                    record::name(parameter.binding),
+                    ScopedToken {
+                        mode: parameter.layout.mode,
+                        scope: None,
+                        order: order + parameter.position,
+                        unnamed: header.explicit_needs[parameter.position].label.is_none(),
+                        record_owner: None,
+                    },
+                );
+            }
+            self.next_order = order + header.explicit_needs.len();
+        } else {
+            self.next_order = live.len();
+        }
         self.live = Some(live);
     }
 
@@ -838,31 +867,40 @@ impl Bindings {
             Stmt::TokenStep(step) => step.as_ref(),
             _ => return,
         };
-        let mut introduce = |live: &mut LiveTokens, name: &str, mode| {
-            live.insert(
-                name.to_owned(),
-                ScopedToken {
-                    mode,
-                    scope,
-                    order: self.next_order,
-                },
-            );
-            self.next_order += 1;
-        };
+        let mut introduce =
+            |live: &mut LiveTokens, name: &str, mode, record_owner: Option<&str>| {
+                live.insert(
+                    name.to_owned(),
+                    ScopedToken {
+                        mode,
+                        scope,
+                        order: self.next_order,
+                        unnamed: false,
+                        record_owner: record_owner.map(Rc::from),
+                    },
+                );
+                self.next_order += 1;
+            };
         let (call, arguments, results) = match step {
             TokenStep::Create(_, _, _, _, result)
             | TokenStep::Record(
                 TokenRecordStep::Take(_, _, result) | TokenRecordStep::PackAs(result, ..),
             ) => {
-                introduce(live, result, Mode::Val);
+                introduce(live, result, Mode::Val, None);
                 return;
             }
-            TokenStep::Record(TokenRecordStep::Borrow(_, _, result)) => {
-                introduce(live, result, Mode::Shr);
+            TokenStep::Record(
+                TokenRecordStep::Borrow(root, _, result)
+                | TokenRecordStep::BorrowAs(root, _, _, result, Mode::Shr),
+            ) => {
+                introduce(live, result, Mode::Shr, Some(root));
                 return;
             }
-            TokenStep::Record(TokenRecordStep::BorrowMut(_, _, result)) => {
-                introduce(live, result, Mode::Mut);
+            TokenStep::Record(
+                TokenRecordStep::BorrowMut(root, _, result)
+                | TokenRecordStep::BorrowAs(root, _, _, result, Mode::Mut),
+            ) => {
+                introduce(live, result, Mode::Mut, Some(root));
                 return;
             }
             TokenStep::Record(
@@ -878,14 +916,14 @@ impl Bindings {
             | TokenStep::Update(input, _, _, result)
             | TokenStep::Record(TokenRecordStep::Move(input, result)) => {
                 if live.remove(input).is_some() {
-                    introduce(live, result, Mode::Val);
+                    introduce(live, result, Mode::Val, None);
                 }
                 return;
             }
             TokenStep::Split(input, _, _, first, second) => {
                 if live.remove(input).is_some() {
-                    introduce(live, first, Mode::Val);
-                    introduce(live, second, Mode::Val);
+                    introduce(live, first, Mode::Val, None);
+                    introduce(live, second, Mode::Val, None);
                 }
                 return;
             }
@@ -893,7 +931,7 @@ impl Bindings {
                 let first = live.remove(first);
                 let second = live.remove(second);
                 if first.is_some() && second.is_some() {
-                    introduce(live, result, Mode::Val);
+                    introduce(live, result, Mode::Val, None);
                 }
                 return;
             }
@@ -944,7 +982,7 @@ impl Bindings {
                 .flatten()
         }) {
             for name in &results[results.len() - contract.gives.len()..] {
-                introduce(live, name, Mode::Val);
+                introduce(live, name, Mode::Val, None);
             }
         }
     }
@@ -1286,6 +1324,26 @@ fn select_token_input<'a>(
         Mode::Shr => LArg::Shr(name.to_owned()),
         Mode::Mut => LArg::Mut(name.to_owned()),
     })
+}
+
+fn reserve_record(
+    reserved: &mut BTreeMap<u32, Mode>,
+    root: u32,
+    mode: Mode,
+    at: Node<'_>,
+) -> Result<()> {
+    if reserved
+        .insert(root, mode)
+        .is_some_and(|previous| previous != Mode::Shr || mode != Mode::Shr)
+    {
+        return Err(Box::new(Diagnostic::new(
+            codes::PERMISSION_NOT_IN_SCOPE,
+            "two arguments overlap the same permission record",
+            at.span(),
+            "a record passed by value cannot also serve another argument",
+        )));
+    }
+    Ok(())
 }
 
 fn infer_direct_token_indices<'s>(
@@ -1848,7 +1906,7 @@ fn call(
     let mut record_fields = Vec::new();
     let mut record_arguments = Vec::new();
     if let Some((records, loans)) = &mut record_ports {
-        let mut moving_records = BTreeSet::new();
+        let mut reserved = BTreeMap::new();
         for parameter in &header.record_parameters {
             let value = arguments[parameter.position];
             let place = if value.kind() == K::RefExpr {
@@ -1859,6 +1917,7 @@ fn call(
             let binding = record::local_binding(cx, place)?;
             if parameter.layout.shared_permission().is_some() {
                 let (root, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
+                reserve_record(&mut reserved, root, Mode::Shr, value)?;
                 let (arg, fields) = local.shared_arguments(root, cx.parameters.len());
                 record_arguments.push(arg);
                 record_fields.extend(fields);
@@ -1878,9 +1937,7 @@ fn call(
                 local
             } else {
                 let local = records.owned(binding, value)?;
-                if !header.record_needs.is_empty() {
-                    moving_records.insert(binding);
-                }
+                reserve_record(&mut reserved, binding, Mode::Val, value)?;
                 local.extract(binding, value, cx.parameters.len(), &mut transfer);
                 logical.append(&mut transfer.logical);
                 tokens.extend(transfer.tokens.drain(..).map(LArg::Own));
@@ -1922,34 +1979,56 @@ fn call(
                     .zip(indices.iter().cloned())
                     .collect(),
             });
+        let mut selected = BTreeMap::new();
         for parameter in &header.record_needs {
-            let (root, local) = if let Some(value) = explicit[parameter.position] {
+            let Some(value) = explicit[parameter.position] else {
+                continue;
+            };
+            let mode = parameter.layout.mode;
+            let root = if mode == Mode::Shr {
                 if value.kind() != K::RefExpr || value.child(K::Mut).is_some() {
                     return Err(cx.mismatch(value));
                 }
                 let binding = record::local_binding(cx, one(value)?)?;
-                records.read(binding).ok_or_else(|| cx.mismatch(value))?
+                records.read(binding).ok_or_else(|| cx.mismatch(value))?.0
             } else {
-                let permission = parameter
-                    .layout
-                    .shared_permission()
-                    .expect("shared requirement");
-                let expected = substituted
-                    .as_ref()
-                    .expect("an omitted entry")
-                    .ty(permission);
-                records
-                    .select_shared(bound, &expected, loans, &moving_records)
+                let binding = record::local_binding(cx, value)?;
+                records.owned(binding, value)?;
+                binding
+            };
+            reserve_record(&mut reserved, root, mode, value)?;
+            selected.insert(parameter.position, root);
+        }
+        if let Some(substitution) = substituted {
+            let mut omitted = header
+                .record_needs
+                .iter()
+                .filter(|parameter| explicit[parameter.position].is_none())
+                .collect::<Vec<_>>();
+            omitted.sort_by_key(|parameter| parameter.position);
+            for parameter in omitted {
+                let mode = parameter.layout.mode;
+                let expected =
+                    substitution.ty(parameter.layout.permission().expect("checked requirement"));
+                let root = records
+                    .select(bound, &expected, mode, loans, &reserved)
                     .ok_or_else(|| {
                         Box::new(Diagnostic::new(
                             codes::PERMISSION_NOT_IN_SCOPE,
                             "no live record matches this call's required permission",
                             call.span(),
-                            "this call needs a shareable record of the declared type",
+                            "this call needs an available record of the declared type and mode",
                         ))
-                    })?
-            };
-            let (argument, fields) = local.shared_arguments(root, cx.parameters.len());
+                    })?;
+                reserved.insert(root, mode);
+                selected.insert(parameter.position, root);
+            }
+        }
+        for parameter in &header.record_needs {
+            let root = selected[&parameter.position];
+            let (_, local) = records.read(root).ok_or_else(|| cx.mismatch(call))?;
+            let (argument, fields) =
+                local.arguments(root, cx.parameters.len(), parameter.layout.mode);
             record_arguments.push(argument);
             record_fields.extend(fields);
         }
@@ -2678,7 +2757,8 @@ fn header(
     for item in needs(decl) {
         let binding = item.child(K::Ident);
         if let Some(need) = f.record_needs.iter().find(|need| need.node == item.index()) {
-            if owner.is_some() || mode(need.mode) != Mode::Shr || item.child(K::If).is_some() {
+            let mode = mode(need.mode);
+            if owner.is_some() || mode == Mode::Mut || item.child(K::If).is_some() {
                 return Err(unsupported(
                     item,
                     "this mode or execution kind of a record requirement",
@@ -2690,6 +2770,7 @@ fn header(
                 binding.map_or(item.index(), |name| name.index()),
                 need.ty,
                 annotation,
+                mode,
             ));
             explicit_needs.push(ContractNeed {
                 label: binding.map(|name| name.text(cx.text).to_owned()),
@@ -2779,10 +2860,12 @@ fn header(
     }
     let before_record_needs = cx.parameters.len();
     let mut record_needs = Vec::new();
-    for (position, binding, ty, annotation) in pending_record_needs {
-        let (layout, schema) =
-            schemas.signature(cx, annotation, ty, Mode::Shr, true, &index_inputs)?;
-        let permission = layout.shared_permission().ok_or_else(|| {
+    // The checked call telescope gives shared fields before owned fields.
+    // Source positions are retained for contract argument selection.
+    pending_record_needs.sort_by_key(|(_, _, _, _, mode)| *mode == Mode::Val);
+    for (position, binding, ty, annotation, mode) in pending_record_needs {
+        let (layout, schema) = schemas.signature(cx, annotation, ty, mode, true, &index_inputs)?;
+        let permission = layout.permission().ok_or_else(|| {
             unsupported(
                 annotation,
                 "a record requirement without a checked nominal type and live indices",
@@ -2790,8 +2873,10 @@ fn header(
         })?;
         let item = record_item(cx.checked, cx.names, ty).ok_or_else(|| cx.mismatch(annotation))?;
         record_contract::require_fungible(cx, item, ty, permission, annotation)?;
-        cx.shared_record_values
-            .insert(binding, layout.shared_values(item, schema));
+        if mode == Mode::Shr {
+            cx.shared_record_values
+                .insert(binding, layout.shared_values(item, schema));
+        }
         record_needs.push(record::Parameter {
             position,
             binding,
@@ -3009,6 +3094,20 @@ fn header(
                             record::name(parameter.binding),
                             parameter.layout.shared_permission()?.clone(),
                         ))
+                    })
+                    .collect(),
+                owned_records: record_needs
+                    .iter()
+                    .filter(|parameter| parameter.layout.mode == Mode::Val)
+                    .map(|parameter| {
+                        (
+                            record::name(parameter.binding),
+                            parameter
+                                .layout
+                                .permission()
+                                .expect("checked requirement")
+                                .clone(),
+                        )
                     })
                     .collect(),
                 post_record_domains,
@@ -3376,7 +3475,7 @@ fn body(
     }
     let mut steps = vec![];
     let mut records = record::Records::default();
-    for parameter in header.record_parameters.iter().chain(&header.record_needs) {
+    for parameter in &header.record_parameters {
         if parameter.layout.mode == Mode::Val {
             let storage = parameter
                 .layout
@@ -3386,6 +3485,9 @@ fn body(
             }
             steps.extend(storage);
         }
+        records.insert(parameter.binding, parameter.layout.clone());
+    }
+    for parameter in &header.record_needs {
         records.insert(parameter.binding, parameter.layout.clone());
     }
     steps.extend(erased_block(

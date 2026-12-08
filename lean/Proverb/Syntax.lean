@@ -929,6 +929,8 @@ structure TokenContract where
   /-- Whole shared permissions, after the primitive inputs in the call operands.
   Their checked logical fields extend the input telescope in declaration order. -/
   sharedRecords : List (String × Ty) := []
+  /-- Packed permissions whose custody the callee takes. -/
+  ownedRecords : List (String × Ty) := []
   /-- Explicit inputs whose types may depend on fields from a shared record. -/
   postRecordDomains : List ProofKernel.Term := []
   results : List ProofKernel.Term := []

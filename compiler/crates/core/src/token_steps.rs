@@ -30,6 +30,15 @@ use records::Record;
 
 type Result<T> = std::result::Result<T, String>;
 
+fn call_argument(argument: &LArg) -> (&str, Mode) {
+    match argument {
+        LArg::Own(name) => (name, Mode::Val),
+        LArg::Shr(name) => (name, Mode::Shr),
+        LArg::Mut(name) => (name, Mode::Mut),
+    }
+}
+
+#[derive(Clone)]
 struct Token<'a> {
     carrier: Carrier<'a>,
     location: Term,
@@ -766,8 +775,8 @@ impl<'a> State<'a> {
     }
 
     fn seed(&mut self, cx: &mut Context<'a, '_>, signature: &'a TokenContract) -> Result<()> {
-        if !signature.post_record_domains.is_empty() && signature.shared_records.is_empty() {
-            return Err("post-record inputs need a shared record port".into());
+        if !signature.post_record_domains.is_empty() && !signature.has_record_inputs() {
+            return Err("post-record inputs need a record port".into());
         }
         let witness = cx.witnesses()?;
         self.domains.extend_from_slice(&signature.domains);
@@ -781,7 +790,10 @@ impl<'a> State<'a> {
             self.index_values.insert(name, position);
         }
         for (name, ty) in &signature.shared_records {
-            self.seed_shared_permission(cx, name, ty)?;
+            self.seed_permission(cx, name, ty, Mode::Shr)?;
+        }
+        for (name, ty) in &signature.owned_records {
+            self.seed_permission(cx, name, ty, Mode::Val)?;
         }
         if !signature.post_record_domains.is_empty() {
             self.domains
@@ -826,7 +838,10 @@ impl<'a> State<'a> {
     ) -> Result<()> {
         let signature = callee.contract;
         if arguments.len() != signature.logical_arity()
-            || tokens.len() != signature.needs.len() + signature.shared_records.len()
+            || tokens.len()
+                != signature.needs.len()
+                    + signature.shared_records.len()
+                    + signature.owned_records.len()
             || results.len() != signature.results.len() + signature.gives.len()
         {
             return Err("typed resource call has the wrong arity".into());
@@ -847,20 +862,37 @@ impl<'a> State<'a> {
                 &substitute(&inputs[..witness_count + i], domain)?,
             )?;
         }
-        for ((_, permission), argument) in signature
+        let records = signature
             .shared_records
             .iter()
-            .zip(&tokens[signature.needs.len()..])
+            .map(|record| (record, Mode::Shr))
+            .chain(
+                signature
+                    .owned_records
+                    .iter()
+                    .map(|record| (record, Mode::Val)),
+            );
+        let mut supplied = (!signature.owned_records.is_empty()).then(FxMap::default);
+        for (((_, permission), expected_mode), argument) in
+            records.zip(&tokens[signature.needs.len()..])
         {
-            let LArg::Shr(name) = argument else {
-                return Err("a shared permission port needs a shared borrow".into());
-            };
+            let (name, mode) = call_argument(argument);
+            if mode != expected_mode {
+                return Err("permission record argument has the wrong mode".into());
+            }
+            if let Some(supplied) = &mut supplied
+                && supplied
+                    .insert(name, mode)
+                    .is_some_and(|previous| mode != Mode::Shr || previous != Mode::Shr)
+            {
+                return Err("typed resource call has overlapping permission records".into());
+            }
             let permission = callee
                 .substitution
                 .map_or(Cow::Borrowed(permission), |subst| {
                     Cow::Owned(subst.ty(permission))
                 });
-            let values = self.shared_permission_values(cx, name, &permission)?;
+            let values = self.permission_values(cx, name, &permission, mode)?;
             inputs.to_mut().extend(values);
         }
         for (argument, domain) in after.iter().zip(&signature.post_record_domains) {
@@ -875,11 +907,7 @@ impl<'a> State<'a> {
         };
         let mut used = FxMap::default();
         for (argument, param) in tokens.iter().zip(&signature.needs) {
-            let (name, mode) = match argument {
-                LArg::Own(name) => (name.as_str(), Mode::Val),
-                LArg::Shr(name) => (name.as_str(), Mode::Shr),
-                LArg::Mut(name) => (name.as_str(), Mode::Mut),
-            };
+            let (name, mode) = call_argument(argument);
             if mode != param.mode {
                 return Err("typed resource call uses the wrong permission mode".into());
             }
@@ -913,6 +941,13 @@ impl<'a> State<'a> {
         for (name, mode) in used {
             if mode == Mode::Val {
                 self.consume(name);
+            }
+        }
+        for (name, mode) in supplied.into_iter().flatten() {
+            if mode == Mode::Val {
+                // An owned input must belong to this region. Any region
+                // rollback already forgets its declaration.
+                self.records.remove(name);
             }
         }
         let (logical, permissions) = results.split_at(signature.results.len());

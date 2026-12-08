@@ -3642,6 +3642,74 @@ private def runtimeSharedPermissionPortCases : List Test :=
    test .certifiedRuntime "a typed runtime guarantee can hold alongside an indexed shared requirement" true,
    test .badRuntimeCertificate "a shared permission requirement cannot certify a changed runtime return" false]
 
+private inductive OwnedPermissionPortCase where
+  | checked | wrongMode | fieldLoan | useAfterTransfer | wrongKey | abandoned
+  deriving BEq, Inhabited
+
+private def ownedPermissionPortProgram (which : OwnedPermissionPortCase)
+    (number := 42) : Except String Program := do
+  let base ← sharedPermissionPortProgram (if which == .wrongKey then .wrongIndex else .checkedIndex) number
+  let [entry,_] := base.fns | throw "expected the record caller"
+  let [take] := base.genericFns | throw "expected the record callee"
+  let some contract := take.definition.tokenContract | throw "expected a record contract"
+  let [permission] := base.genericPermissions.filter (·.name == "Right")
+    | throw "expected the nominal permission layout"
+  let some layout := permission.layout | throw "expected a checked layout"
+  let [(_,held)] := layout.fields | throw "expected a token field"
+  let record (s : TokenRecordStep) := Stmt.tokenStep (.record s)
+  let abandoned := which == .abandoned
+  let body := if abandoned then .tokenStep (.return_ [] []) else blk [
+    record (.unpack "view"),record (.take "view" "held" "owned field"),
+    .tokenStep (.return_ [] ["owned field"])]
+  let take := {take with definition := {take.definition with
+    tokenContract := some {contract with
+      sharedRecords := [], ownedRecords := contract.sharedRecords,
+      results := [], gives := if abandoned then [] else [held]},
+    body := some body}}
+  let rec rewrite : Stmt → Stmt
+    | .seq a b => .seq (rewrite a) (rewrite b)
+    | .tokenStep (.callInstance target args _ _) =>
+      let argument := if which == .wrongMode then LArg.shr "right" else LArg.own "right"
+      let call := Stmt.tokenStep (.callInstance target args [argument]
+        (if abandoned then [] else ["recovered"]))
+      let before := if which == .fieldLoan then [record (.borrow "right" "held" "still borrowed")] else []
+      let after := if which == .useAfterTransfer then [record (.unpack "right"),
+        record (.take "right" "held" "duplicate token")]
+        else if abandoned then [] else [.tokenStep (.validate "recovered" "recovered proof")]
+      blk (before ++ [call] ++ after)
+    | .tokenStep (.call ..) | .tokenStep (.record (.unpack ..)) | .tokenStep (.record (.take ..)) => .skip
+    | stmt => stmt
+  return {base with
+    fns := [{entry with body := entry.body.map rewrite}]
+    genericFns := [take]
+    genericPermissions := base.genericPermissions.map fun p => {p with discard := false}}
+
+private def ownedPermissionPortCases : List Test :=
+  let test which name accept : Test := {
+    name,rule := "fn.contract",accept,
+    prog := match ownedPermissionPortProgram which with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .checked "an owned record requirement transfers custody and the callee recovers its token" true,
+   test .wrongMode "a shared record argument cannot satisfy an owned requirement" false,
+   test .fieldLoan "an active field loan bars transfer of the whole permission record" false,
+   test .useAfterTransfer "a caller cannot unpack a permission record once custody has transferred" false,
+   test .wrongKey "an owned record requirement keeps the exact live key" false,
+   test .abandoned "an owned requirement cannot silently discard a linear permission record" false]
+
+def generatedOwnedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[OwnedPermissionPortCase.checked,.wrongMode,.fieldLoan,.useAfterTransfer,
+      .wrongKey,.abandoned][sample % 6]!
+    match ownedPermissionPortProgram which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .checked
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
+
 def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -3943,7 +4011,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
