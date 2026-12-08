@@ -3,6 +3,19 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-08
+
+### Sequences, named logical constants and `Vec` (proposed RFC 0020)
+
+- Propose `Seq` as library code of `std::logical` with a private
+  representation and proved lemmas, in place of a name the specification
+  declares; an index in logical code carries a proof of its bound.
+- Propose the item `logic const NAME: T = term;`, the named constant that
+  `types.param.logical` allows as a logical type argument, so that `SYS`
+  can be declared.
+- Propose the model of `Vec<a, T>`, `Seq<ModelOf<T>>`, and the contracts
+  of its methods over that model.
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

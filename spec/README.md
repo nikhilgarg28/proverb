@@ -38,6 +38,7 @@ predate numbered RFCs without changing their status.
 | [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008) |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Proposed contract determination, permissions and capabilities (RFC 0003) |
+| [24-proposed-sequences-constants-vec](24-proposed-sequences-constants-vec.md) | Proposed sequences in `std`, named logical constants and the contracts of `Vec` (RFC 0020) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
 

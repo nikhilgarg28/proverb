@@ -1,0 +1,20 @@
+{
+  "question": "Does a client know a logical constant's value?",
+  "spec": [
+    "logic.const.opaque"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "mod ids;\nuse ids::{A, B};\n\n// Outside `ids`, A and B are known by their type alone.\nlogic fn differ() -> @(A !== B) { _ }\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/ids.prvb": "#[derive(Logical, Copy)]\npub struct Id { key: Nat }\n\npub logic const A: Id = Id { key: 0 };\npub logic const B: Id = Id { key: 1 };\n\npub struct Tagged<i: Id> { pub v: u32 }\n"
+  },
+  "unparsed": {
+    "app/ids.prvb": "logic const grammar awaits implementation"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

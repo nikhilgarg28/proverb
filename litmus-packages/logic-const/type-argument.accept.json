@@ -1,0 +1,16 @@
+{
+  "question": "May a logical constant be written as a logical type argument?",
+  "spec": [
+    "logic.const.arg"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "mod ids;\nuse ids::{A, Tagged};\n\nfn keep(t: Tagged<A>) -> Tagged<A> { t }\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/ids.prvb": "#[derive(Logical, Copy)]\npub struct Id { key: Nat }\n\npub logic const A: Id = Id { key: 0 };\npub logic const B: Id = Id { key: 1 };\n\npub struct Tagged<i: Id> { pub v: u32 }\n"
+  },
+  "unparsed": {
+    "app/ids.prvb": "logic const grammar awaits implementation"
+  }
+}

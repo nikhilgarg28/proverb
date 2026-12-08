@@ -1,0 +1,19 @@
+{
+  "question": "Can a logical constant have a runtime type?",
+  "spec": [
+    "logic.const"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic const WIDTH: u32 = 3u32;\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "logic const grammar awaits implementation"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`u32` is not a logical type"
+  }
+}

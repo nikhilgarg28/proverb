@@ -1,0 +1,19 @@
+{
+  "question": "Can a logical constant be declared without a value?",
+  "spec": [
+    "logic.const"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::False;\n\n// A constant with no value would assert that its type has one.\nlogic const ABSURD: @False;\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "logic const grammar awaits implementation"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a logical constant needs a value"
+  }
+}
