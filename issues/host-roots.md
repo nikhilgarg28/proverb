@@ -64,3 +64,13 @@ RFC 0003's roots; a root-free import's result depends only on its
 arguments and permissions, with C library state under `Globals`; no
 trusted declaration may create a thread until `Threads` exists; every
 root is in the prelude.
+
+### 2026-12-08, owner, answers to the review
+
+The owner agreed with all five recommendations: I/O through a permission
+obtained under a root needs no further root, and a raw descriptor needs
+`Host`; an import that lists a root has no function value; a root-free
+import's result depends only on its arguments and permissions, with C
+library state under `Globals`; no trusted declaration creates a thread
+until `Threads` exists; every root is in the prelude. The draft already
+said so. RFC 0019 is marked proposed; its acceptance remains the owner's.

@@ -1,6 +1,6 @@
 # RFC 0019: Root permissions for the host
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/host-roots.md
 - **Supersedes:** none
 
