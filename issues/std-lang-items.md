@@ -19,38 +19,30 @@ conformance work that remove name matching from elaboration and erasure.
 
 ## Options
 
-1. **`#[lang = "name"]` in `std`, checked against a table in the
-   specification (recommended).** There is one mechanism for rule items and
-   intrinsic bindings. Renaming `std` changes no rule. Each item is checked
-   against its rule.
-2. **A table of paths in the compiler.** There is no new syntax, but the
+1. **Mark them in `std` with the macros RFC's data attribute, carrying a
+   value of a struct the specification declares (recommended):**
+   `#[attr(Lang { item: "deed" })]`. It adds no attribute name. `Lang`'s
+   field is private to `std`, so ordinary visibility keeps the mark out of
+   user code. Each item is checked against its rule.
+2. **`#[lang = "deed"]` as its own std-only attribute.** It is shorter, but
+   it is a second mechanism beside `attr`, and it needs a rule of its own to
+   keep it out of user code.
+3. **A table of paths in the compiler.** There is no new syntax, but the
    table and `std` can disagree without anything noticing, and nothing
    checks signatures.
-3. **Keep the present matching.** This is the cheapest option, but it
-   breaks `core.check.intrinsic`, and every rename of `std`, RFC 0017's
-   included, becomes compiler work.
+4. **Keep the present matching.** This breaks `core.check.intrinsic`, and
+   every rename of `std` becomes compiler work.
 
-The owner chose option 1 in principle, and added that the grammar of
-attributes must be closed: a small table of attribute names, with users'
-macros only inside them, as in `#[derive(Trait)]` and `#[wrap(m(..))]`.
-That leaves this question: how is the std-only marker spelled?
+Sub-questions, each with a recommendation:
 
-- **A. `#[lang = "deed"]`, one row of the closed table, reserved to `std`
-  (recommended).** This is the smallest form. The table records who may
-  write each attribute.
-- **B. `#[mark(lang = "deed")]`, a general marker reserved to `std`.** It
-  leaves room for other compiler markers under one name, at the cost of
-  nesting with a single member today.
-
-Further sub-questions, each with a recommendation:
-
-- One attribute for rule items and intrinsic bindings, or two?
-  *Recommended: one.*
-- Lang names in RFC 0017's vocabulary (`charter`, `asset`, `deed`)?
+- The field name of `Lang` (`item`, or `area` as first suggested)?
+  *Recommended: `item`, since the value names one declaration.*
+- `item` names in RFC 0017's vocabulary (`charter`, `asset`, `deed`)?
   *Recommended: yes, landing after 0017.*
-- Add the operator traits (`PartialEq` and the others) to the table now?
-  *Recommended: yes, if chapter 6 names them as the meaning of the
-  operators. Otherwise add them with the RFC that does.*
+- Order relative to the macros RFC? *Recommended: after it. Otherwise 0018
+  adds `attr` limited to `Literal` struct literals.*
+- Add the operator traits to the table now? *Recommended: yes, if chapter 6
+  names them as the operators' meaning.*
 
 ## Log
 
@@ -66,3 +58,11 @@ closed table of attribute names with users' macros only inside them, with
 `lang` unusable by user code. RFC 0018 now proposes `mod.attr.closed` and
 `mod.attr.std`, and gives the spelling of the marker as the remaining
 choice.
+
+### 2026-12-08, owner, project thread
+
+The owner pointed to the macros RFC's `attr`, which takes a struct value,
+and suggested `#[attr(Lang{area: "deed"})]` or a version of it. RFC 0018 now
+uses `#[attr(Lang { item: "deed" })]`. The `lang` attribute and the rule
+`mod.attr.std` are withdrawn, and visibility of `Lang`'s field keeps the
+mark in `std`.

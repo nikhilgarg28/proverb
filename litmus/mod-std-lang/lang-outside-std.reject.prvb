@@ -1,8 +1,10 @@
-//~ question: Is a language item declared outside std rejected?
-//~ spec: mod.std.lang.outside, mod.attr.std
+//~ question: Can a declaration outside std mark itself as a language item?
+//~ spec: mod.std.lang, mod.vis.fields
 //~ rfc: 0018
 
-#[lang = "deed"]                            //~ error[P0116]: `#[lang]` is written only in `std`
+use std::lang::{Lang};
+
+#[attr(Lang { item: "deed" })]              //~ error[P0204]: the field `item` of `Lang` is not visible here
 struct Mine {}
 
 fn main() -> u32 { 0u32 }
