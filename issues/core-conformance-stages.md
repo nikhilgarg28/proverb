@@ -142,6 +142,24 @@ with the Lean model first, and keeps every decided litmus outcome.
      syntax at the end. Two refactors per stage, but one model at every
      moment.
 
+8. **How the compiler's core moves to chapter 13.** With question 7
+   decided, the compiler's core is compared with `CoreSpec.Kernel` on
+   `litmus-chapter13/`, which `compiler/crates/core/src/chapter13.rs`
+   already reads. Options:
+
+   - (a) A second checker in `compiler/crates/core`, a port of
+     `CoreSpec.Exec` over the Rust proof kernel, one function per relation,
+     on the `chapter13` types. It is compared with the model from its first
+     commit. Elaboration then emits the chapter 13 form one stage at a time
+     (deeds first, then holes, contracts, joins), and the old checker, its
+     syntax and its search are deleted when nothing emits them. The
+     signature is `chapter13::FnSig`, which answers question 6 (recommended).
+   - (b) Refactor `check.rs` and `syntax.rs` in place, stage by stage, and
+     export the old syntax from the model until the end.
+
+   (a) keeps two checkers in the crate for a while; (b) keeps the old
+   syntax, with its three contract forms, until the last stage.
+
 ## What it blocks
 
 Stages B to F. Stage A needs no answer and is in progress: the checker
@@ -165,3 +183,8 @@ of PR #126.
 Questions 6 and 7 added after reading `compiler/crates/core/src/syntax.rs`
 (`FnDecl`, `DeedContract`) for stage B. Stage A converted fourteen deed
 generators; the rest wait on question 5 or on stages D to F.
+
+### 2026-12-08, question 8
+
+Question 7 decided by the owner: compare with `CoreSpec.Kernel`. The model
+exports `litmus-chapter13/` and the compiler reads it. Question 8 added.
