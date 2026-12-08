@@ -3684,6 +3684,111 @@ fn a_record_requirement_borrows_the_selected_fungible_permission() {
 }
 
 #[test]
+fn omitted_record_requirements_select_live_shareable_places() {
+    use proverb_core::{CallTarget, LArg, Stmt, TokenRecordStep, TokenStep};
+
+    fn selections(
+        stmt: &Stmt,
+        packs: &mut Vec<String>,
+        moves: &mut Vec<(String, String)>,
+        borrows: &mut Vec<String>,
+    ) {
+        match stmt {
+            Stmt::Block(steps) => {
+                for stmt in steps {
+                    selections(stmt, packs, moves, borrows);
+                }
+            }
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::Record(TokenRecordStep::PackAs(name, ..)) => packs.push(name.clone()),
+                TokenStep::Record(TokenRecordStep::Move(source, destination)) => {
+                    moves.push((source.clone(), destination.clone()));
+                }
+                TokenStep::CallInstance(CallTarget::Function(name, ..), _, args, _)
+                    if matches!(name.as_str(), "checked_count" | "checked_with_token") =>
+                {
+                    let Some(LArg::Shr(name)) = args.last() else {
+                        panic!("missing shared record input to {name}");
+                    };
+                    borrows.push(name.clone());
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    let client = include_str!("token-fungible-record.prvb")
+        .replace("let other: CapturedRight", "let mut other: CapturedRight")
+        .replace(
+            "    let CapturedRight { count, owned: returned, evidence } = other;",
+            r#"    let reserved = checked_with_token<Piece, key>() #{token: &mut other.owned};
+    let moved = other;
+    let newest = checked_count<Piece, key>();
+    let CapturedRight { count, owned: returned, evidence } = moved;
+    let surviving = checked_count<Piece, key>();
+    let relayed = relay_count<Piece, key>();"#,
+        )
+        + include_str!("token-record-need.prvb")
+        + r#"
+logic fn checked_with_token<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
+    needs(value: &CapturedRight<R>(key), token: &mut Token<R>(key, R::empty()))
+{
+    Token<R>::validate(&value.owned)
+}
+
+logic fn relay_count<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
+    needs(value: &CapturedRight<R>(key))
+{
+    checked_count<R, key>()
+}
+"#;
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let body = core
+        .program
+        .fns
+        .iter()
+        .find(|function| function.name == "main")
+        .and_then(|function| function.body.as_ref())
+        .unwrap();
+    let mut packs = Vec::new();
+    let mut moves = Vec::new();
+    let mut borrows = Vec::new();
+    selections(body, &mut packs, &mut moves, &mut borrows);
+    let [older, newer] = packs.as_slice() else {
+        panic!("expected two checked record constructions, got {packs:?}");
+    };
+    let [(original, moved)] = moves.as_slice() else {
+        panic!("expected one moved record, got {moves:?}");
+    };
+    assert_eq!(original, newer);
+    assert_eq!(borrows, [older.clone(), moved.clone(), older.clone()]);
+
+    let unavailable = source.replace(
+        "    let valid = Token<Piece>::validate(&owned);",
+        "    let unavailable = checked_count<Piece, key>();",
+    );
+    let (_, diagnostics) = elaborate(&unavailable);
+    assert!(
+        diagnostics.contains("no live record matches this call's required permission"),
+        "{diagnostics}"
+    );
+
+    let wrong_key = source.replace(
+        "    let newest = checked_count<Piece, key>();",
+        "    let (another, unrelated) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let newest = checked_count<Piece, another>();",
+    );
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(
+        diagnostics.contains("no live record matches this call's required permission"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

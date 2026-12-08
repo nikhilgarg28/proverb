@@ -468,6 +468,7 @@ impl Body<'_, '_> {
             {
                 return Ok(false);
             }
+            Stmt::TokenStep(_) => self.track_live_tokens(stmt),
             Stmt::Ret(operand, names) => {
                 if let [marker] = names.as_slice()
                     && let Some(site) = self.sites.remove(marker.as_str())
@@ -584,6 +585,7 @@ impl Body<'_, '_> {
                             }
                             self.records.insert(destination, record);
                             *stmt = record::relocate(source, destination);
+                            self.track_live_tokens(stmt);
                             return Ok(true);
                         }
                         Some(RuntimeTokenSite::RecordAlias {
