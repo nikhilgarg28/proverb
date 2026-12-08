@@ -214,18 +214,18 @@ impl Types<'_> {
         &self,
         f: &FnSig,
         types: &[CTy],
+        indices: Vec<Term>,
         at: Span,
     ) -> R<Option<proverb_core::CallTarget>> {
         use proverb_core::{CallTarget, TraitApplication};
         if let Some(id) = f.trait_owner {
             let tr = &self.sigs.traits[&id];
-            let outer = 1 + tr.generics.len();
-            if types.len() < outer
-                || tr
-                    .generics
-                    .iter()
-                    .any(|parameter| parameter.kind != GenericKind::Type)
-            {
+            let outer = 1 + tr
+                .generics
+                .iter()
+                .filter(|p| p.kind == GenericKind::Type)
+                .count();
+            if types.len() < outer || indices.len() != 1 + tr.generics.len() - outer {
                 return Err(ny(at, "here", "a trait call with incomplete arguments"));
             }
             return Ok(Some(CallTarget::Member(
@@ -233,7 +233,7 @@ impl Types<'_> {
                     name: self.names.items[&id].clone(),
                     receiver: types[0].clone(),
                     types: types[1..outer].to_vec(),
-                    indices: vec![],
+                    indices,
                 }),
                 f.name.clone(),
                 types[outer..].to_vec(),
@@ -470,15 +470,42 @@ impl Types<'_> {
         &self,
         b: &proverb_types::items::TraitApplication,
     ) -> Option<proverb_core::TraitApplication> {
+        let declaration = self.sigs.traits.get(&b.interface)?;
+        let (types, indices) = if declaration.generics.iter().any(resource::ledger_generic) {
+            if b.arguments.len() != declaration.generics.len() {
+                return None;
+            }
+            let mut types = Vec::new();
+            let mut indices = Vec::new();
+            for (formal, argument) in declaration.generics.iter().zip(&b.arguments) {
+                if resource::ledger_generic(formal) {
+                    let Kind::Param(index) = self.kind(*argument) else {
+                        return None;
+                    };
+                    let parameter = self.parameters.get(index as usize)?;
+                    if !resource::ledger_generic(parameter) {
+                        return None;
+                    }
+                    indices.push(Term::Var(parameter.name.clone()));
+                } else {
+                    types.push(self.core_ty(*argument)?);
+                }
+            }
+            (types, indices)
+        } else {
+            (
+                b.arguments
+                    .iter()
+                    .map(|t| self.core_ty(*t))
+                    .collect::<Option<_>>()?,
+                vec![],
+            )
+        };
         Some(proverb_core::TraitApplication {
             name: self.names.items.get(&b.interface)?.clone(),
             receiver: self.core_ty(b.receiver)?,
-            types: b
-                .arguments
-                .iter()
-                .map(|t| self.core_ty(*t))
-                .collect::<Option<_>>()?,
-            indices: vec![],
+            types,
+            indices,
         })
     }
     /// Whether a value of the type is used by value any number of times.
@@ -3906,7 +3933,7 @@ impl<'a> Lw<'a> {
                     "an unresolved type or logical argument of this call",
                 )
             })?;
-        if let Some(target) = self.tys.member_target(f, &types, at)? {
+        if let Some(target) = self.tys.member_target(f, &types, vec![], at)? {
             if !indices.is_empty() {
                 return Err(ny(
                     at,

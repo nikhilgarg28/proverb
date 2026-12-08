@@ -1,0 +1,28 @@
+use std::perm::{Loc, Token};
+
+trait InspectAt<key: Loc<Piece>> {
+    logic fn observe(token: &Token<Piece>(key, Piece::empty()))
+        -> @(Piece::valid(Piece::empty()));
+
+    logic fn relay(token: &Token<Piece>(key, Piece::empty()))
+        -> @(Piece::valid(Piece::empty())) {
+        <Self as InspectAt<key>>::observe(&token)
+    }
+}
+
+impl<location: Loc<Piece>> InspectAt<location> for bool {
+    logic fn observe(token: &Token<Piece>(location, Piece::empty()))
+        -> @(Piece::valid(Piece::empty())) {
+        Token<Piece>::validate(&token)
+    }
+}
+
+fn main() -> u32 {
+    let (key, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (other, peer) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let proof = <bool as InspectAt<key>>::observe(&token);
+    let (fresh_key, fresh) = Token<Piece>::create(Piece::empty(), proof);
+    let relayed = <bool as InspectAt<fresh_key>>::relay(&fresh);
+    let (last_key, last) = Token<Piece>::create(Piece::empty(), relayed);
+    42
+}

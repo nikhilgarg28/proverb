@@ -375,6 +375,15 @@ pub(crate) fn ledger_generic(parameter: &proverb_types::Generic) -> bool {
     parameter.kind == GenericKind::Logical && parameter.opaque_index.is_none()
 }
 
+pub(crate) fn trait_arguments(path: Node<'_>) -> Vec<Node<'_>> {
+    path.children()
+        .filter(|part| part.kind() == K::PathSeg)
+        .last()
+        .and_then(|segment| segment.child(K::GenericArgs))
+        .map(children)
+        .unwrap_or_default()
+}
+
 pub(crate) fn has_token_signature(
     resolved: &Resolved,
     checked: &Checked,
@@ -1081,6 +1090,9 @@ fn bind_outputs(
         match kind {
             Output::Runtime | Output::Record => {}
             Output::Logical => {
+                if let Some(binding) = binding {
+                    cx.resource_index_sources.insert(binding, name.clone());
+                }
                 cx.parameters
                     .push((binding.unwrap_or(u32::MAX), domains.next().unwrap()));
                 logical_names.push(name);
@@ -1265,6 +1277,68 @@ fn infer_argument_index(
     Ok(())
 }
 
+fn call_indices(
+    cx: &mut Context<'_>,
+    call: Node<'_>,
+    callee: &FnSig,
+    signature: &TokenContract,
+) -> Result<Vec<(proverb_core::Term, Term)>> {
+    if signature.index_inputs.is_empty() {
+        return Ok(vec![]);
+    }
+    let qualifier = call
+        .child(K::QualifiedExpr)
+        .and_then(|q| q.children().filter(|n| n.kind().is_type_node()).nth(1))
+        .ok_or_else(|| {
+            unsupported(
+                call,
+                "an indexed resource member without an explicit qualifier",
+            )
+        })?;
+    let interface = callee.trait_owner.ok_or_else(|| cx.mismatch(qualifier))?;
+    let parameters = &cx.checked.sigs.traits[&interface].generics;
+    let arguments = trait_arguments(qualifier);
+    if arguments.len() != parameters.len() {
+        return Err(cx.mismatch(qualifier));
+    }
+    arguments
+        .into_iter()
+        .zip(parameters)
+        .filter(|(_, formal)| ledger_generic(formal))
+        .map(|(argument, _)| {
+            let value = cx.expr(argument)?;
+            let Term::Bound { index } = value else {
+                return Err(unsupported(
+                    argument,
+                    "a resource trait index that is not a logical binder",
+                ));
+            };
+            let position = cx
+                .parameters
+                .len()
+                .checked_sub(index as usize + 1)
+                .ok_or_else(|| cx.mismatch(argument))?;
+            let (binding, _) = &cx.parameters[position];
+            let name = cx
+                .resource_index_sources
+                .get(binding)
+                .map(String::as_str)
+                .or_else(|| {
+                    let scope = cx.scope()?;
+                    let (outer, ..) = member_owner(cx.checked, scope)?;
+                    scope.generics[..outer]
+                        .iter()
+                        .find(|p| p.decl == *binding && ledger_generic(p))
+                        .map(|p| p.name.as_str())
+                })
+                .ok_or_else(|| {
+                    unsupported(argument, "a trait index without a checked resource binder")
+                })?;
+            Ok((proverb_core::Term::Var(name.to_owned()), value))
+        })
+        .collect()
+}
+
 fn call(
     calls: &Calls<'_>,
     cx: &mut Context<'_>,
@@ -1377,6 +1451,9 @@ fn call(
             .filter_map(|(value, param)| param.token_mode().map(|mode| (value, mode)))
     };
     let name = declaration.definition.name.clone();
+    let (indices, mut logical): (Vec<_>, Vec<_>) = call_indices(cx, call, callee, signature)?
+        .into_iter()
+        .unzip();
     let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
     let (ordinary, member) = if generic {
         let types = crate::lower::Types {
@@ -1397,7 +1474,7 @@ fn call(
                     .ok_or_else(|| unsupported(call, "this resource call's type argument"))
             })
             .collect::<Result<Vec<_>>>()?;
-        let member = types.member_target(selected, &arguments, call.span())?;
+        let member = types.member_target(selected, &arguments, indices, call.span())?;
         let ordinary = if let Some(CallTarget::Member(application, _, types, _)) = &member {
             std::iter::once(application.receiver.clone())
                 .chain(application.types.iter().cloned())
@@ -1417,7 +1494,6 @@ fn call(
         .filter(|arguments| arguments.len() == callee.params.len())
         .ok_or_else(|| cx.mismatch(call))?;
     let mut transfer = record::Transfer::default();
-    let mut logical = vec![];
     if callee
         .generics
         .iter()
@@ -1473,7 +1549,10 @@ fn call(
                         .transpose()
                 })
                 .collect::<Result<Vec<_>>>()?;
-            if values.iter().any(Option::is_none) {
+            for (value, index) in values.iter_mut().zip(std::mem::take(&mut logical)) {
+                *value = Some(index);
+            }
+            if !signature.index_inputs.is_empty() || values.iter().any(Option::is_none) {
                 let mut fixed_by_tokens: Vec<_> = arguments
                     .iter()
                     .copied()
@@ -1863,6 +1942,7 @@ fn call(
     }
     let instance =
         member.or_else(|| generic.then(|| CallTarget::Function(name.clone(), ordinary, vec![])));
+    logical.drain(..signature.index_inputs.len());
     let operation = if let Destination::Runtime {
         place, arguments, ..
     } = destination
@@ -2076,9 +2156,9 @@ fn header(
         (f.resource_step || owner.interface.is_some())
             && owner.generics.iter().all(|p| {
                 p.kind == GenericKind::Type
-                    || (f.resource_step
-                        && owner.interface.is_none()
-                        && p.kind == GenericKind::Logical)
+                    || f.resource_step
+                        && p.kind == GenericKind::Logical
+                        && (owner.interface.is_none() || ledger_generic(p))
             })
     });
     let supported_receiver = f.receiver.is_none()
@@ -2111,17 +2191,35 @@ fn header(
     };
     let bounds = bind_signature_witnesses(cx, f, decl)?;
     let entry = cx.parameters.len();
+    let index_inputs = member_owner(cx.checked, f).map_or_else(Vec::new, |(outer, ..)| {
+        f.generics[..outer]
+            .iter()
+            .filter(|p| ledger_generic(p))
+            .map(|p| p.name.clone())
+            .collect()
+    });
     if f.generics.iter().any(|p| p.kind == GenericKind::Logical) {
-        let owner = f.owner.and_then(|id| {
-            let owner = &cx.checked.sigs.impls[id.0 as usize];
-            cx.resolved
-                .world
-                .file(owner.file)
-                .parsed
-                .tree
-                .node(owner.node)
-                .child(K::Generics)
-        });
+        let owner = f
+            .trait_owner
+            .map(|id| {
+                let owner = &cx.checked.sigs.traits[&id];
+                (owner.file, owner.node)
+            })
+            .or_else(|| {
+                f.owner.map(|id| {
+                    let owner = &cx.checked.sigs.impls[id.0 as usize];
+                    (owner.file, owner.node)
+                })
+            })
+            .and_then(|(file, node)| {
+                cx.resolved
+                    .world
+                    .file(file)
+                    .parsed
+                    .tree
+                    .node(node)
+                    .child(K::Generics)
+            });
         for generic in owner
             .into_iter()
             .chain(decl.child(K::Generics))
@@ -2424,6 +2522,7 @@ fn header(
             resource_step: f.resource_step,
             token_contract: Some(TokenContract {
                 domains,
+                index_inputs,
                 needs,
                 results,
                 gives,

@@ -50,6 +50,8 @@ def main : IO UInt32 := do
   IO.println s!"generated token records: 64; expectations agree: {tokenRecords}"
   let sharedRecords := GenericLitmus.generatedSharedRecordChecks env 64
   IO.println s!"generated shared token records: 64; expectations agree: {sharedRecords}"
+  let indexedTokenMembers := GenericLitmus.generatedIndexedTokenMemberChecks env 64
+  IO.println s!"generated indexed token member calls: 64; expectations agree: {indexedTokenMembers}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && tokenReturns && tokenProofExports && tokenValueExports && tokenProofImports && erasedWrappers && tokenTransfers && tokenRecords && sharedRecords && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && tokenReturns && tokenProofExports && tokenValueExports && tokenProofImports && erasedWrappers && tokenTransfers && tokenRecords && sharedRecords && indexedTokenMembers && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)

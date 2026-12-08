@@ -910,6 +910,9 @@ structure TokenParam where
 the logical results, whose types may mention earlier results. -/
 structure TokenContract where
   domains : List ProofKernel.Term
+  /-- The prefix of domains supplied by the declaring trait or impl's
+  erased indices. Each name binds that exact value inside the body. -/
+  indexInputs : List String := []
   needs : List TokenParam
   results : List ProofKernel.Term := []
   gives : List TokenType

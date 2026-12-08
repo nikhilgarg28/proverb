@@ -250,6 +250,19 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
         .collect()
 }
 
+fn indexed_resource_trait(
+    checked: &Checked,
+    names: &Names,
+    tr: &proverb_types::items::TraitSig,
+) -> bool {
+    tr.generics.iter().any(logic::resource::ledger_generic)
+        && tr.associated.is_empty()
+        && !tr.methods.is_empty()
+        && tr.methods.iter().all(|id| {
+            checked.sigs.fns[id.0 as usize].resource_step && names.token_steps.contains(&id.0)
+        })
+}
+
 /// Direct source calls supply these erased inputs through the typed call
 /// requirement. Trait and implementation signatures still use their own ABI.
 fn has_proof_inputs(f: &proverb_types::FnSig) -> bool {
@@ -1121,7 +1134,7 @@ fn run(
                     logical: f.logic && !f.resource_step,
                 };
                 if let Some((outer, is_trait, id)) = logic::resource::member_owner(checked, f) {
-                    generic.parameters = generic.parameters[outer..].to_vec();
+                    generic.parameters = generic_parameters(&f.generics[outer..]);
                     generic.bounds=f.bounds.iter().zip(generic.bounds).filter_map(|(b,c)|matches!(sigs.interner.global_kind(b.receiver),Kind::Param(i) if i as usize>=outer).then_some(c)).collect();
                     generic.definition.name = f.name.clone();
                     if is_trait {
@@ -1204,7 +1217,15 @@ fn run(
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
-        if let Some(span) = pending_bounds(resolved, tr.file, decl, true, &[], false) {
+        let indexed_resources = indexed_resource_trait(checked, &names, tr);
+        if let Some(span) = pending_bounds(
+            resolved,
+            tr.file,
+            decl,
+            true,
+            if indexed_resources { &tr.generics } else { &[] },
+            indexed_resources,
+        ) {
             diags.push((
                 tr.file,
                 codes::not_yet(
@@ -1250,11 +1271,10 @@ fn run(
             ));
             continue;
         }
-        if tr
-            .generics
-            .iter()
-            .any(|p| p.kind != proverb_types::GenericKind::Type)
-        {
+        if tr.generics.iter().any(|p| {
+            p.kind != proverb_types::GenericKind::Type
+                && !(indexed_resources && logic::resource::ledger_generic(p))
+        }) {
             diags.push((
                 tr.file,
                 codes::not_yet(decl.span(), "declared here", "logical trait parameters"),
@@ -1350,7 +1370,12 @@ fn run(
             logical_self_snapshot: false,
             name: names.items[&id].clone(),
             parameters: generic_parameters(&tr.generics),
-            indices: vec![],
+            indices: tr
+                .generics
+                .iter()
+                .filter(|p| logic::resource::ledger_generic(p))
+                .map(|p| p.name.clone())
+                .collect(),
             bounds,
             associated,
             members: trait_members.remove(&id).unwrap_or_default(),
@@ -1382,7 +1407,20 @@ fn run(
             ));
             continue;
         }
-        if let Some(span) = pending_bounds(resolved, d.file, decl, true, &[], false) {
+        let declared_trait = match interface {
+            proverb_resolve::Def::Item(id) => sigs.traits.get(id),
+            _ => None,
+        };
+        let indexed_resources =
+            declared_trait.is_some_and(|tr| indexed_resource_trait(checked, &names, tr));
+        if let Some(span) = pending_bounds(
+            resolved,
+            d.file,
+            decl,
+            true,
+            if indexed_resources { &d.generics } else { &[] },
+            indexed_resources,
+        ) {
             diags.push((
                 d.file,
                 codes::not_yet(
@@ -1447,14 +1485,56 @@ fn run(
             local: None,
             parameters: &d.generics,
         };
-        let application = d.interface_args.as_ref().and_then(|ts| {
-            Some(proverb_core::TraitApplication {
-                name: name.clone(),
-                receiver: lw.core_ty(d.self_ty)?,
-                types: ts.iter().map(|t| lw.core_ty(*t)).collect::<Option<_>>()?,
-                indices: vec![],
-            })
-        });
+        let indices: Vec<_> = d
+            .generics
+            .iter()
+            .filter(|p| indexed_resources && logic::resource::ledger_generic(p))
+            .map(|p| p.name.clone())
+            .collect();
+        let index_arguments = if indexed_resources {
+            let path = decl
+                .child(proverb_syntax::Kind::PathType)
+                .expect("the written trait application");
+            let tr = &sigs.traits[tr];
+            logic::resource::trait_arguments(path)
+                .into_iter()
+                .zip(&tr.generics)
+                .filter(|(_, p)| logic::resource::ledger_generic(p))
+                .map(|(node, _)| {
+                    let name = node
+                        .children()
+                        .filter(|c| c.kind() == proverb_syntax::Kind::PathSeg)
+                        .last()?
+                        .child(proverb_syntax::Kind::Ident)?;
+                    let proverb_resolve::Def::Local(local) =
+                        logic::resolved_at(resolved, d.file, name.index())?
+                    else {
+                        return None;
+                    };
+                    let parameter = d
+                        .generics
+                        .iter()
+                        .find(|p| p.decl == local.decl && logic::resource::ledger_generic(p))?;
+                    Some(parameter.name.clone())
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|args| args == &indices)
+                .map(|args| args.into_iter().map(proverb_core::Term::Var).collect())
+        } else {
+            Some(vec![])
+        };
+        let application =
+            d.interface_args
+                .as_ref()
+                .zip(index_arguments)
+                .and_then(|(ts, indices)| {
+                    Some(proverb_core::TraitApplication {
+                        name: name.clone(),
+                        receiver: lw.core_ty(d.self_ty)?,
+                        types: ts.iter().map(|t| lw.core_ty(*t)).collect::<Option<_>>()?,
+                        indices,
+                    })
+                });
         let bounds = d
             .bounds
             .iter()
@@ -1501,7 +1581,7 @@ fn run(
             logical_witness: None,
             name: format!("impl {}:{}", d.file.0, d.node),
             parameters: generic_parameters(&d.generics),
-            indices: vec![],
+            indices,
             application,
             bounds,
             equalities: vec![],

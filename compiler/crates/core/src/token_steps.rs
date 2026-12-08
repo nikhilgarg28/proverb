@@ -382,6 +382,7 @@ struct State<'a> {
     region: usize,
     names: HashSet<&'a str>,
     domains: Vec<Term>,
+    index_values: FxMap<&'a str, usize>,
     captures: FxMap<&'a str, usize>,
     changes: Vec<Change<'a>>,
     recording: bool,
@@ -590,6 +591,9 @@ impl<'a> State<'a> {
                         self.remove_record_loan(name);
                     }
                     self.names.remove(name);
+                    if !self.index_values.is_empty() {
+                        self.index_values.remove(name);
+                    }
                     if !self.captures.is_empty() {
                         self.captures.remove(name);
                     }
@@ -750,6 +754,13 @@ impl<'a> State<'a> {
         for domain in &signature.domains {
             self.check_domain(cx.env, &witness.domains, domain)?;
         }
+        if signature.index_inputs.len() > signature.domains.len() {
+            return Err("typed token signature lacks index input domains".into());
+        }
+        for (position, name) in signature.index_inputs.iter().enumerate() {
+            self.declare(name)?;
+            self.index_values.insert(name, position);
+        }
         for param in &signature.needs {
             self.check_type(cx, &param.ty)?;
             self.declare(&param.name)?;
@@ -858,6 +869,7 @@ impl<'a> State<'a> {
         } else {
             for (count, (name, domain)) in logical.iter().zip(&signature.results).enumerate() {
                 self.declare(name)?;
+                self.index_values.insert(name, self.domains.len());
                 self.domains.push(result_domain(&inputs, count, domain)?);
             }
             instantiated = result_images(&inputs, logical.len())?;
@@ -907,6 +919,25 @@ impl<'a> State<'a> {
                 members::resolve_call(cx.program, cx.scope, target, self.domains.len(), runtime)?
             }
         };
+        let arguments = if let CallTarget::Member(application, ..) = target
+            && !application.indices.is_empty()
+        {
+            let mut inputs = Vec::with_capacity(application.indices.len() + arguments.len());
+            for term in &application.indices {
+                let crate::Term::Var(name) = term else {
+                    return Err("typed resource trait index needs a live logical binder".into());
+                };
+                let position = self
+                    .index_values
+                    .get(name.as_str())
+                    .ok_or("typed resource trait index needs a live logical value")?;
+                inputs.push(bound(self.domains.len() - position - 1)?);
+            }
+            inputs.extend_from_slice(arguments);
+            Cow::Owned(inputs)
+        } else {
+            Cow::Borrowed(arguments)
+        };
         self.call(
             cx,
             CallContract {
@@ -914,7 +945,7 @@ impl<'a> State<'a> {
                 witness_arguments: &witness_arguments,
                 substitution: Some(&substitution),
             },
-            arguments,
+            &arguments,
             tokens,
             results,
         )
@@ -996,6 +1027,7 @@ impl<'a> State<'a> {
                 let (domains, required, loc_type) =
                     create_result_types(program, scope, &self.domains, carrier, value)?;
                 self.check_input(cx, &domains, &required, validity)?;
+                self.index_values.insert(location, self.domains.len());
                 self.domains.push(loc_type);
                 self.bind(
                     token,

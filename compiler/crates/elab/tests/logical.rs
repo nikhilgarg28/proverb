@@ -2790,9 +2790,13 @@ fn an_inherent_resource_function_checks_its_selected_contract() {
     proverb_core::check_program(&core.program).unwrap();
 
     let wrong_owner = source.replace("Reader<Piece>::inspect", "Reader<bool>::inspect");
-    let (_, diagnostics) = elaborate(&wrong_owner);
+    let resolved = resolve(PackageSource::from_example(&wrong_owner));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert_eq!(checked.errors(), 2, "{diagnostics}");
     assert!(
-        diagnostics.contains("does not have the required type")
+        diagnostics.contains("expected `Token<bool>`, found `Token<Piece>`")
             && diagnostics.contains("Reader<bool>::inspect"),
         "{diagnostics}"
     );
@@ -3300,6 +3304,28 @@ fn inherent_resource_member_retains_its_owner_index() {
         "Packet::inspect(&record, &peer)",
     );
     let (_, diagnostics) = elaborate(&different);
+    assert!(
+        diagnostics.contains("written token arguments disagree on a logical parameter"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn resource_member_checks_the_explicit_trait_index() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-indexed-trait.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let wrong = source.replace(
+        "<bool as InspectAt<key>>::observe(&token)",
+        "<bool as InspectAt<other>>::observe(&token)",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
     assert!(
         diagnostics.contains("written token arguments disagree on a logical parameter"),
         "{diagnostics}"
