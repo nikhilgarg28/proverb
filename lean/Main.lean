@@ -52,6 +52,8 @@ def main : IO UInt32 := do
   IO.println s!"generated shared token records: 64; expectations agree: {sharedRecords}"
   let sharedRecordInputs := GenericLitmus.generatedSharedRecordInputChecks env 64
   IO.println s!"generated dependent shared record inputs: 64; expectations agree: {sharedRecordInputs}"
+  let mutableRecords := GenericLitmus.generatedMutableRecordChecks env 64
+  IO.println s!"generated exclusive permission record inputs: 64; expectations agree: {mutableRecords}"
   let ownedRecords := GenericLitmus.generatedOwnedRecordChecks env 64
   IO.println s!"generated owned permission record inputs: 64; expectations agree: {ownedRecords}"
   let indexedTokenMembers := GenericLitmus.generatedIndexedTokenMemberChecks env 64
@@ -62,4 +64,4 @@ def main : IO UInt32 := do
   IO.println s!"generated nominal permission records: 64; expectations agree: {packedPermissions}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && tokenReturns && tokenProofExports && tokenValueExports && tokenProofImports && erasedWrappers && tokenTransfers && tokenRecords && sharedRecords && sharedRecordInputs && ownedRecords && indexedTokenMembers && permissionLaws && packedPermissions && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && tokenReturns && tokenProofExports && tokenValueExports && tokenProofImports && erasedWrappers && tokenTransfers && tokenRecords && sharedRecords && sharedRecordInputs && ownedRecords && mutableRecords && indexedTokenMembers && permissionLaws && packedPermissions && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)

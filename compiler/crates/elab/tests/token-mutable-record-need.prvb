@@ -1,0 +1,19 @@
+logic fn verify_mut<R: ?Discard + Resource, key: Loc<R>>(
+    token: &mut Token<R>(key, R::empty())
+) -> @(R::valid(R::empty())) {
+    Token<R>::validate(&token)
+}
+
+logic fn borrow_right<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
+    needs(view: &mut CapturedRight<R>(key))
+{
+    let valid = verify_mut<R, key>(&mut view.owned);
+    valid
+}
+
+fn borrow_right_with_data<R: ?Discard + Resource, key: Loc<R>>(number: u32) -> u32
+    needs(view: &mut CapturedRight<R>(key))
+{
+    let valid = borrow_right<R, key>();
+    number
+}

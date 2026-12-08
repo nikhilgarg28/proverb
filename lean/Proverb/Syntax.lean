@@ -931,11 +931,16 @@ structure TokenContract where
   sharedRecords : List (String × Ty) := []
   /-- Packed permissions whose custody the callee takes. -/
   ownedRecords : List (String × Ty) := []
-  /-- Explicit inputs whose types may depend on fields from a shared record. -/
+  /-- Packed permissions borrowed exclusively by the callee. -/
+  mutableRecords : List (String × Ty) := []
+  /-- Explicit inputs whose types may depend on logical record fields. -/
   postRecordDomains : List ProofKernel.Term := []
   results : List ProofKernel.Term := []
   gives : List TokenType
   deriving Repr, Inhabited
+
+def TokenContract.hasRecordInputs (contract : TokenContract) : Bool :=
+  !contract.sharedRecords.isEmpty || !contract.ownedRecords.isEmpty || !contract.mutableRecords.isEmpty
 
 /-- Arguments for a checked implementation certificate. They are not part of
 its public predicate and cannot add caller obligations. -/

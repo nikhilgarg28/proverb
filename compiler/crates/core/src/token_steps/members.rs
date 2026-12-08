@@ -109,6 +109,7 @@ fn shape(
         index_inputs: vec![],
         shared_records: vec![],
         owned_records: vec![],
+        mutable_records: vec![],
         post_record_domains: vec![],
         domains: contract
             .domains

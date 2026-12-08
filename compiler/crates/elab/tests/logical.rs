@@ -4113,6 +4113,45 @@ fn an_owned_record_requirement_transfers_the_whole_permission() {
 }
 
 #[test]
+fn an_exclusive_record_requirement_reborrows_and_preserves_the_record() {
+    let client = include_str!("token-fungible-record.prvb")
+        .replace("let value: CapturedRight", "let mut value: CapturedRight")
+        .replace(
+            "    let CapturedRight { count, owned: returned, evidence } = other;",
+            "    let implicit = borrow_right<Piece, key>();\n    let answer = borrow_right_with_data(42) #{view: &mut value};\n    let CapturedRight { count, owned: returned, evidence } = other;",
+        )
+        .replace("    42\n}", "    answer\n}")
+        + include_str!("token-mutable-record-need.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let contract = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "borrow_right")
+        .and_then(|function| function.definition.token_contract.as_ref())
+        .unwrap();
+    assert_eq!(contract.mutable_records.len(), 1);
+    assert!(contract.shared_records.is_empty());
+    assert!(contract.owned_records.is_empty());
+    proverb_core::check_program(&core.program).unwrap();
+
+    let immutable = source
+        .replace("let mut value: CapturedRight", "let value: CapturedRight")
+        .replace(
+            "borrow_right_with_data(42) #{view: &mut value}",
+            "borrow_right_with_data<Piece, key>(42)",
+        );
+    let (_, diagnostics) = elaborate(&immutable);
+    assert!(
+        diagnostics.contains("no live record matches this call's required permission"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

@@ -3710,6 +3710,81 @@ def generatedOwnedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
       (checkProgram program (some env)).isOk == accept &&
         (!accept || runMain program == .returned (toString sample))
 
+private inductive MutablePermissionPortCase where
+  | checked | wrongMode | activeLoan | takesOwned | overlap | reborrow | sharedReborrow
+  deriving BEq, Inhabited
+
+private def mutablePermissionPortProgram (which : MutablePermissionPortCase)
+    (number := 42) : Except String Program := do
+  let base ← sharedPermissionPortProgram .checkedIndex number
+  let [entry,_] := base.fns | throw "expected the record caller"
+  let [inspect] := base.genericFns | throw "expected the record callee"
+  let some contract := inspect.definition.tokenContract | throw "expected a record contract"
+  let [(_,ty)] := contract.sharedRecords | throw "expected one shared permission"
+  let record (s : TokenRecordStep) := Stmt.tokenStep (.record s)
+  let finish := Stmt.tokenStep (.return_ [] [])
+  let body := if which == .takesOwned then blk [record (.unpack "view"),
+    record (.take "view" "held" "stolen"),finish] else blk [
+    record (.borrowAs "view" ty "held" "exclusive field" .mut),
+    .tokenStep (.validate "exclusive field" "valid"),
+    record (.release "exclusive field"),finish]
+  let inspect := {inspect with definition := {inspect.definition with
+    tokenContract := some {contract with
+      sharedRecords := if which == .overlap then [("also",ty)] else [],
+      mutableRecords := contract.sharedRecords, results := []},
+    body := some body}}
+  let forward := which == .reborrow || which == .sharedReborrow
+  let relay := {inspect with definition := {inspect.definition with
+    name := "forward permission",
+    tokenContract := some {contract with
+      sharedRecords := if which == .sharedReborrow then contract.sharedRecords else [],
+      mutableRecords := if which == .reborrow then contract.sharedRecords else [], results := []},
+    body := some (blk [
+      .tokenStep (.callInstance (.function inspect.definition.name [] [.var "index"]) []
+        [.mut "view"] []), finish])}}
+  let rec rewrite : Stmt → Stmt
+    | .seq a b => .seq (rewrite a) (rewrite b)
+    | .tokenStep (.callInstance (.function name types keys) args _ _) =>
+      let name := if forward then relay.definition.name else name
+      let arguments := if which == .overlap then [LArg.shr "right",.mut "right"]
+        else if which == .wrongMode || which == .sharedReborrow then [LArg.shr "right"]
+        else [LArg.mut "right"]
+      let call := Stmt.tokenStep (.callInstance (.function name types keys) args arguments [])
+      if which == .activeLoan then blk [record (.borrow "right" "held" "active"),call,
+        record (.release "active")] else call
+    | .tokenStep (.call ..) => .skip
+    | stmt => stmt
+  return {base with
+    fns := [{entry with body := entry.body.map rewrite}]
+    genericFns := if forward then [inspect,relay] else [inspect]}
+
+private def mutablePermissionPortCases : List Test :=
+  let test which name accept : Test := {
+    name,rule := "fn.contract",accept,
+    prog := match mutablePermissionPortProgram which with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .checked "an exclusive record requirement lends fields and preserves caller custody" true,
+   test .wrongMode "a shared argument cannot satisfy an exclusive record requirement" false,
+   test .activeLoan "an exclusive whole record borrow conflicts with an active shared field loan" false,
+   test .takesOwned "an exclusive whole record borrower cannot open the record by value" false,
+   test .overlap "the same record cannot be borrowed both exclusively and by shared loan in a call" false,
+   test .reborrow "an exclusively borrowed permission record can be reborrowed exclusively" true,
+   test .sharedReborrow "a shared permission record cannot be reborrowed exclusively" false]
+
+def generatedMutableRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[MutablePermissionPortCase.checked,.wrongMode,.activeLoan,.takesOwned,
+      .overlap,.reborrow,.sharedReborrow][sample % 7]!
+    match mutablePermissionPortProgram which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .checked || which == .reborrow
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
+
 def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -4011,7 +4086,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

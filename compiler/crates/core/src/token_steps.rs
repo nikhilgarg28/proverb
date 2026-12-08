@@ -795,6 +795,9 @@ impl<'a> State<'a> {
         for (name, ty) in &signature.owned_records {
             self.seed_permission(cx, name, ty, Mode::Val)?;
         }
+        for (name, ty) in &signature.mutable_records {
+            self.seed_permission(cx, name, ty, Mode::Mut)?;
+        }
         if !signature.post_record_domains.is_empty() {
             self.domains
                 .extend_from_slice(&signature.post_record_domains);
@@ -842,6 +845,7 @@ impl<'a> State<'a> {
                 != signature.needs.len()
                     + signature.shared_records.len()
                     + signature.owned_records.len()
+                    + signature.mutable_records.len()
             || results.len() != signature.results.len() + signature.gives.len()
         {
             return Err("typed resource call has the wrong arity".into());
@@ -871,8 +875,16 @@ impl<'a> State<'a> {
                     .owned_records
                     .iter()
                     .map(|record| (record, Mode::Val)),
+            )
+            .chain(
+                signature
+                    .mutable_records
+                    .iter()
+                    .map(|record| (record, Mode::Mut)),
             );
-        let mut supplied = (!signature.owned_records.is_empty()).then(FxMap::default);
+        let mut supplied = (!signature.owned_records.is_empty()
+            || !signature.mutable_records.is_empty())
+        .then(FxMap::default);
         for (((_, permission), expected_mode), argument) in
             records.zip(&tokens[signature.needs.len()..])
         {
