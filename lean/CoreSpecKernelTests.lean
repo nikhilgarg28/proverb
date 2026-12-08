@@ -368,7 +368,12 @@ def main : IO UInt32 := do
         (old (Proverb.GenericLitmus.sharedRecordProgram t))
         (DeedLitmus.sharedProgram base t).check do
       differ := differ + 1
-  let total := DeedLitmus.sharedCases.length + DeedLitmus.instanceCases.length + DeedLitmus.carrierCases.length + DeedLitmus.recordCallCases.length + DeedLitmus.runtimeResultCases.length + loans.length + DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
+  for (name, t) in DeedLitmus.genericCallCases do
+    unless ← agree s!"generic permission steps, {name}"
+        (Proverb.checkProgram (Proverb.GenericLitmus.genericDeedCallProgram t) (some env))
+        (DeedLitmus.genericCallProgram base t).check do
+      differ := differ + 1
+  let total := DeedLitmus.genericCallCases.length + DeedLitmus.sharedCases.length + DeedLitmus.instanceCases.length + DeedLitmus.carrierCases.length + DeedLitmus.recordCallCases.length + DeedLitmus.runtimeResultCases.length + loans.length + DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
     DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length + DeedLitmus.resultCases.length +
     DeedLitmus.transferCases.length
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
