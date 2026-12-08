@@ -55,7 +55,7 @@ behind a generic function. See
 [trait-values-key-parameters](trait-values-key-parameters.md).
 
 - **(a) Count lifetime parameters as keys** (recommended): the revision in
-  `spec/24-proposed-core-trait-values.md`. A generic function can still hide
+  `spec/25-proposed-core-trait-values.md`. A generic function can still hide
   a type mentioning `k` if the trait value type mentions `k`, for example by
   `Needs = Alive(k)`.
 - **(b) Make lifetime parameters non-`Prebuilt` instead.** Rejects the same
