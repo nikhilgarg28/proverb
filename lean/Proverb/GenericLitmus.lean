@@ -3522,6 +3522,7 @@ private inductive SharedPermissionPortCase where
   | checked | wrongType | wrongMode | wrongValue | exclusiveField | unpackCallee | moveCallee
   | checkedIndex | wrongIndex | exclusiveCallee
   | dependentInput | mismatchedInput | missingInput
+  | certifiedRuntime | badRuntimeCertificate
   deriving BEq, Inhabited
 
 private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
@@ -3535,7 +3536,8 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
   let eq (n : LT) : LT := [nat,n,n].foldl ProofKernel.Term.app (.constant "Eq" [1])
   let refl (n : LT) : LT := [nat,n].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
   let takesProof := which == .dependentInput || which == .mismatchedInput || which == .missingInput
-  let indexed := which == .checkedIndex || which == .wrongIndex
+  let certified := which == .certifiedRuntime || which == .badRuntimeCertificate
+  let indexed := which == .checkedIndex || which == .wrongIndex || certified
   let keys := if indexed then ["index"] else []
   let schema : TokenType := {carrier,location := .bound 2,contribution := value}
   let layout : PermissionRecordLayout := {
@@ -3545,11 +3547,16 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
   let declaration : GenericPermissionDecl := {name := "Right",indices := keys,layout := some layout}
   let applied := Ty.apply declaration.name [] (keys.map Term.var)
   let record (s : TokenRecordStep) := Stmt.tokenStep (.record s)
-  let readResult := if runtime then TokenStep.runtimeReturn (.copy (.loc "number")) [.bound 1] []
+  let runtimeValue := if which == .badRuntimeCertificate then Operand.nat (number + 1)
+    else .copy (.loc "number")
+  let readResult := if runtime then TokenStep.runtimeReturn runtimeValue [.bound 1] []
     else TokenStep.return_ [.bound 1] []
+  let guarantee := [nat,.bound 0,.bound 1].foldl ProofKernel.Term.app (.constant "Eq" [1])
   let read : FnDecl := {
     name := "read permission",ret := if runtime then u32 else .unit,resourceStep := !runtime,lparams := keys,
     params := if runtime then [{name := "number",mode := .val,ty := u32}] else [],
+    typedPostcondition := if certified then some {
+      condition := .lam nat (.lam nat guarantee), proof := .lam nat (refl (.bound 0))} else none,
     tokenContract := some {
       domains := if indexed then [locationType] else []
       indexInputs := keys, needs := [], sharedRecords := [("view",applied)]
@@ -3631,7 +3638,9 @@ private def runtimeSharedPermissionPortCases : List Test :=
    test .wrongIndex "a runtime permission contract rejects a different live key" false,
    test .exclusiveField "a runtime permission contract rejects an exclusive field loan" false,
    test .dependentInput "a runtime permission contract checks a proof using a shared record field" true,
-   test .mismatchedInput "a runtime permission contract rejects a proof for a different field value" false]
+   test .mismatchedInput "a runtime permission contract rejects a proof for a different field value" false,
+   test .certifiedRuntime "a typed runtime guarantee can hold alongside an indexed shared requirement" true,
+   test .badRuntimeCertificate "a shared permission requirement cannot certify a changed runtime return" false]
 
 def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>

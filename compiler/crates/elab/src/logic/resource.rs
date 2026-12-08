@@ -267,13 +267,12 @@ pub(super) struct PreparedCertificate {
 
 pub(super) fn lower_for_certificate<'source>(
     mut cx: Context<'source>,
-    program: &Program,
+    program: &mut Program,
     scope: Scope,
     sites: &[ResourceSite],
     body: &mut Stmt,
     bridges: &ProofBridges,
 ) -> (Context<'source>, Result<PreparedCertificate>) {
-    let schemas = record::Schemas::default();
     let tree = &cx.resolved.world.file(cx.file).parsed.tree;
     let signature = &cx.checked.sigs.fns[cx.function_id().0 as usize];
     let checked_body = cx.checked.bodies[cx.function_id().0 as usize]
@@ -293,6 +292,14 @@ pub(super) fn lower_for_certificate<'source>(
     if cx.names.token_steps.contains(&id) {
         helpers.insert(id);
     }
+    let schemas = if helpers
+        .iter()
+        .any(|&id| !cx.checked.sigs.fns[id as usize].record_needs.is_empty())
+    {
+        record::Schemas::for_bodies(false)
+    } else {
+        record::Schemas::default()
+    };
     let mut headers = BTreeMap::new();
     for id in helpers {
         let signature = &cx.checked.sigs.fns[id as usize];
@@ -346,6 +353,9 @@ pub(super) fn lower_for_certificate<'source>(
             parameter_prefix,
         })
     })();
+    if result.is_ok() {
+        schemas.attach_layouts(program, cx.names);
+    }
     (cx, result)
 }
 
@@ -3765,13 +3775,8 @@ pub(super) fn elaborate(
         owners.insert(target.source_declaration(), *id);
         let entry = headers.get(&id.0);
         if let Some(entry) = entry {
-            let target = target.definition_mut(program);
-            target.token_contract = entry.declaration.definition.token_contract.clone();
-            if !entry.declaration.definition.lparams.is_empty() {
-                target
-                    .lparams
-                    .clone_from(&entry.declaration.definition.lparams);
-            }
+            target.definition_mut(program).token_contract =
+                entry.declaration.definition.token_contract.clone();
         }
         if prepared_exports.contains(&id.0)
             || (f.trait_owner.is_some() && decl.child(K::Block).is_none())

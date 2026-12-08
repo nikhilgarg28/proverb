@@ -2943,18 +2943,25 @@ pub(super) fn has_proof_item(clause: Node<'_>) -> bool {
 
 fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> {
     let mut propositions = Vec::new();
+    let function = cx.function_id();
+    let signature = &cx.checked.sigs.fns[function.0 as usize];
     for item in children(clause) {
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional typed contract"));
         }
-        if (clause.kind() == K::Needs && proverb_types::items::unit_need(item).is_some())
+        if (clause.kind() == K::Needs
+            && (proverb_types::items::unit_need(item).is_some()
+                || signature
+                    .record_needs
+                    .iter()
+                    .any(|need| need.node == item.index())))
             || crate::permissions::permission_contract_item(
                 cx.resolved,
                 cx.file,
                 clause.kind(),
                 item,
             )
-            || cx.names.token_steps.contains(&cx.function_id().0)
+            || cx.names.token_steps.contains(&function.0)
                 && resource::token_need(cx.resolved, cx.file, item)
         {
             continue;

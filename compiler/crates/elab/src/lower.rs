@@ -983,6 +983,15 @@ pub(crate) fn function(
     } else {
         None
     };
+    let logical_parameters = if runtime_token_fn && !f.record_needs.is_empty() {
+        f.generics
+            .iter()
+            .filter(|parameter| resource::ledger_generic(parameter))
+            .map(|parameter| parameter.name.clone())
+            .collect()
+    } else {
+        crate::logical_parameters(&f.generics)
+    };
     let mut has_resource_sites = runtime_token_result.is_some()
         || !names.token_records.is_empty() && body.locals.values().any(|local| {
             matches!(tys.kind(local.ty), Kind::Adt(id, _) if names.token_records.contains(&id))
@@ -1023,7 +1032,7 @@ pub(crate) fn function(
         borrowed_arms: HashMap::default(),
         guard_restores: HashMap::default(),
         uses_guard_storage: false,
-        taken: crate::logical_parameters(&f.generics).into_iter().collect(),
+        taken: logical_parameters.iter().cloned().collect(),
         next: 0,
         deferred: HashMap::default(),
         deferred_depth: HashMap::default(),
@@ -1339,7 +1348,7 @@ pub(crate) fn function(
         linkage: crate::linkage(decl, f.vis, &f.name),
         name: names.fns[&id].clone(),
         params,
-        lparams: crate::logical_parameters(&f.generics),
+        lparams: logical_parameters,
         needs: names.lifetime_needs.get(&id).cloned().unwrap_or_default(),
         needs_p,
         ret,

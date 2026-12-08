@@ -1440,3 +1440,27 @@ Against `9b86e960`, the 5,000-call Core trait control uses 0.402% more
 instructions. The matched ordinary, indexed, omitted-entry and
 dependent-proof elaboration controls change by +0.012%, +0.010%,
 +0.014% and +0.017%, respectively.
+
+### Runtime certificates and erased keys
+
+A runtime function with an indexed shared record requirement can also
+publish a checked guarantee about its runtime result. Certificate
+elaboration uses the same checked nominal layouts and logical key
+binders as ordinary call elaboration. The caller can use that guarantee
+in a checked proof. A guarantee contradicted by the body rejects in
+both the source test and the independent Core cases.
+
+A function whose only generic parameters are checked logical keys can
+use an ordinary runtime call in dev. Reinstating the dictionary adapter
+adds a third runtime body to a two-function test and fails its assertion.
+The source that previously emitted an LLVM dev stack adapter now emits
+the control's object instructions on all three backends in both profiles.
+The certified source also returns 42 on all six combinations, and both
+sources check and return 42 in Lean at 32 and 64 bits. Lean and Rust
+agree on the 1,406 fixed cases. The frontend reference still omits
+source resource bodies and logical index metadata.
+
+Against `f962c899`, development erasure uses 0.011% fewer instructions
+on the runtime record example and 0.153% more on the 5,000-call trait
+control. Ordinary elaboration changes by +0.140% and runtime record
+elaboration by −0.003%.
