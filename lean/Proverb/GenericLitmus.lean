@@ -2872,11 +2872,11 @@ def generatedRuntimeDeedResultChecks (env : Lean.Environment) (count : Nat) : Bo
     (checkProgram program (some env)).isOk == accept &&
       (!accept || runMain program == .returned (toString sample))
 
-private inductive DeedTransferCase where
+inductive DeedTransferCase where
   | correct | missingAssetEquality | wrongStakeProof | borrowed | moved
   deriving BEq, Inhabited
 
-private def deedTransferProgram (which : DeedTransferCase) (piece := true) (viaRecord := false) : Program := Id.run do
+def deedTransferProgram (which : DeedTransferCase) (piece := true) (viaRecord := false) : Program := Id.run do
   let base := deedPairProgram .pair
   let carrier := Ty.bool
   let loc := ProofKernel.Term.app (.constant assetModel.name []) deedBool

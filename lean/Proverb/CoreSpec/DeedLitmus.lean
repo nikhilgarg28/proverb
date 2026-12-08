@@ -18,7 +18,8 @@ the same verdict.
 -/
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
-open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase)
+open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase
+  DeedTransferCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -292,6 +293,46 @@ def resultCases : List (String × DeedResultCase) :=
    ("separateAssets", .separateAssets), ("wrongProof", .wrongProof),
    ("missingProof", .missingProof), ("reusedName", .reusedName),
    ("malformedDomain", .malformedDomain)]
+
+/-- `GenericLitmus.deedTransferProgram`: the model's `transfer` deed step
+with index equalities is `cast` on a deed (`perm.index-eq`). Where the
+model's form leaves an equality out and falls back on reflexivity, the
+proof written here is `refl`. -/
+def transferProgram (base : Program) (which : DeedTransferCase) : Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let loc := asset c.C
+  let borrowed := which == .borrowed
+  let cast (x a y b : KTm) (deed : String) (pa ps : KTm) (out : String) : S → S :=
+    .step [out] (c.rule "cast" [x, a, y, b]) [own deed, .term pa, .term ps]
+  -- `transfer<; x1, x2, e: @(x1 === x2), s1, s2, es: @(s1 === s2)>(input: Deed(x1, s1)) -> Deed(x2, s2)`
+  let helper : StepSig KTy :=
+    { generic := [("x1", .ty loc), ("x2", .ty loc), ("e", .ty (eq loc (v "x1") (v "x2"))),
+        ("s1", .ty boolTy), ("s2", .ty boolTy), ("es", .ty (eq boolTy (v "s1") (v "s2")))]
+      args := [{ name := "input", mode := if borrowed then .shr else .val
+                 ty := deed c.C c.W (v "x1") (v "s1"), perm := true }]
+      gives := [("out", deed c.C c.W (v "x2") (v "s2"))] }
+  let helperBody : S :=
+    cast (v "x1") (v "s1") (v "x2") (v "s2") "input"
+      (if which == .missingAssetEquality then refl loc (v "x1") else v "e")
+      (if which == .wrongStakeProof then v "e" else v "es") "moved"
+      ((if which == .moved then c.validate "x1" (v "s1") "input" "stale" else id)
+        (.ret (.const .unit) [own "moved"]))
+  let a := v "asset"
+  let run : List (S → S) :=
+    [c.create yes (refl boolTy yes) "asset" "deed",
+     .step ["output"] (c.declared "transfer" [a, a, refl loc a, yes, yes, refl boolTy yes])
+       [if borrowed then borrow "deed" else own "deed"],
+     cast a yes a yes "output" (refl loc a) (refl boolTy yes) "renamed",
+     c.validate "asset" yes "renamed" "valid"]
+  { base with
+    fns := [("main", mainSig)]
+    bodies := [("main", seq run)]
+    stepDefs := [("transfer", helper, some helperBody)] }
+
+def transferCases : List (String × DeedTransferCase) :=
+  [("correct", .correct), ("missingAssetEquality", .missingAssetEquality),
+   ("wrongStakeProof", .wrongStakeProof), ("borrowed", .borrowed), ("moved", .moved)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),
