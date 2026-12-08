@@ -1547,11 +1547,11 @@ def generatedErasedDeedWrapperChecks (env : Lean.Environment) (count : Nat) : Bo
       (checkProgram test.prog (some env)).isOk == test.accept &&
         (test.run.isNone || test.run == some (runMain test.prog))
 
-private inductive RuntimeDeedInstanceCase where
+inductive RuntimeDeedInstanceCase where
   | correct | wrongAsset | useAfterMove | untyped | erased | missingWitness
   deriving BEq
 
-private def runtimeDeedInstanceProgram (test : RuntimeDeedInstanceCase) : Except String Program := do
+def runtimeDeedInstanceProgram (test : RuntimeDeedInstanceCase) : Except String Program := do
   let base := deedStepProgram .accept
   let [main] := base.fns | throw "expected a single entry"
   let [charter] := base.traits | throw "expected a Charter declaration"
@@ -3116,11 +3116,11 @@ private def recordCallCases : List Test := [
   {name := "a generic deed record call cannot change the ordinary payload type", rule := "core.check.call",
     prog := recordCallProgram .wrongPayload true, accept := false}]
 
-private inductive RecordCarrierCase where
+inductive RecordCarrierCase where
   | correct | missingWitness | wrongAsset | withProof | wrongProof
   deriving BEq
 
-private def recordCarrierProgram (test : RecordCarrierCase) : Except String Program := do
+def recordCarrierProgram (test : RecordCarrierCase) : Except String Program := do
   let base ← runtimeDeedInstanceProgram .correct
   let [main] := base.fns | throw "expected the runtime entry"
   let [forward] := base.genericFns | throw "expected the generic relay"

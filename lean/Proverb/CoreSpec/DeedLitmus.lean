@@ -19,7 +19,8 @@ the same verdict.
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
 open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase
-  DeedTransferCase DeedRecordCase RuntimeDeedResultCase RecordCallCase)
+  DeedTransferCase DeedRecordCase RuntimeDeedResultCase RecordCallCase
+  RuntimeDeedInstanceCase RecordCarrierCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -490,14 +491,18 @@ record of deeds is a local of the struct type
 `struct Fields<; x, s> { permission: Deed(x, s) }`, and the model's
 `runtimeCall` and `runtimeReturn` deed steps are a call and `return`.
 
-The model's two cases with a generic payload, `Wrapped<T>`, are not here:
-`Kernel.StructDecl` has no type parameters yet. -/
-def recordCallProgram (base : Program) (which : RecordCallCase) : Program :=
+With `genericPayload` the record is `Wrapped<T> { number: T }` and the
+function is `forward<T>`, called at `u32`. -/
+def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload := false) :
+    Program :=
   let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let u32 : Ty := .int 32 false
-  let wrapped : Ty := .named "Wrapped" [] []
+  let wrappedAt (payload : Ty) : Ty := .named "Wrapped" (if genericPayload then [payload] else []) []
+  let wrapped : Ty := wrappedAt u32
+  let formal : Ty := wrappedAt (.param "T")
+  let typeParams : List TyParam := if genericPayload then [{ name := "T" }] else []
   let fieldsTy (x s : KTm) : Ty := .named "Fields" [] [x, s]
   let permission (record : String) : Place KTm KTy := .field (.loc record) "permission"
   let declare (record : String) (x s : KTm) : S → S := fun rest =>
@@ -509,10 +514,11 @@ def recordCallProgram (base : Program) (which : RecordCallCase) : Program :=
   let makeBody : S :=
     c.create (v "s") (v "h") "asset" "deed" (.ret (.const .unit) [.term (v "asset"), own "deed"])
   let forward : FnSig KTm KTy :=
-    { generic := [("x", .ty (asset c.C)), ("s", .ty boolTy)]
-      params := [("value", .val, wrapped)]
+    { typeParams
+      generic := [("x", .ty (asset c.C)), ("s", .ty boolTy)]
+      params := [("value", .val, formal)]
       needs := [{ name := "borrowed", ty := deed c.C c.W (v "x") (v "s"), perm := true }]
-      ret := .owned wrapped
+      ret := .owned formal
       gives := [("r", .ty (asset c.C)), ("out", deed c.C c.W (v "r") (v "s"))] }
   let forwardBody : S := .ret (.move (.loc "value")) [.term (v "x"), own "borrowed"]
   let run : List (S → S) :=
@@ -523,9 +529,10 @@ def recordCallProgram (base : Program) (which : RecordCallCase) : Program :=
      declare "initial fields" (v "asset") yes,
      .put (permission "initial fields") "first", .pack (.loc "initial fields") [],
      .unpack (.loc "initial fields"), .take "passed" (permission "initial fields"),
-     .var "result" wrapped,
+     .var "result" (if which == .wrongPayload then wrappedAt (.int 32 true) else wrapped),
      .assign (.loc "result")
-       (.call { callee := .fn "forward", indices := [v "asset", yes] }
+       (.call { callee := .fn "forward", types := if genericPayload then [u32] else []
+                indices := [v "asset", yes] }
          [.val (.move (.loc "initial"))] (if which == .omittedDeed then [] else [own "passed"])
          ["result asset", "returned"] []),
      declare "result fields" (v "result asset") (if which == .wrongStake then no else yes),
@@ -534,16 +541,142 @@ def recordCallProgram (base : Program) (which : RecordCallCase) : Program :=
      .take "recovered" (permission "result fields"),
      c.validate "result asset" yes "recovered" "valid"]
   { base with
-    structs := [{ name := "Wrapped", fields := [("number", u32)] },
+    structs := [{ name := "Wrapped", typeParams
+                  fields := [("number", if genericPayload then .param "T" else u32)] },
                 { name := "Fields", indices := ["x", "s"], plain := true
                   fields := [("permission", .logical (deed c.C c.W (v "x") (v "s")))] }]
     fns := [("main", mainSig), ("forward", forward)]
-    bodies := [("main", run.foldr (· ·) (.ret (.copy (.field (.loc "result") "number")) [])),
+    bodies := [("main", run.foldr (· ·)
+                 (.ret (if which == .wrongPayload then .const (.int 42 32 false)
+                        else .copy (.field (.loc "result") "number")) [])),
                ("forward", forwardBody)]
     stepDefs := [("make", make, some makeBody)] }
 
-def recordCallCases : List (String × RecordCallCase) :=
-  [("correct", .correct), ("omittedDeed", .omittedDeed), ("wrongStake", .wrongStake)]
+def recordCallCases : List (String × RecordCallCase × Bool) :=
+  [("correct", .correct, false), ("omittedDeed", .omittedDeed, false),
+   ("wrongStake", .wrongStake, false), ("generic correct", .correct, true),
+   ("generic wrongPayload", .wrongPayload, true)]
+
+/-- The one-point charter as a type argument, with its implementation of
+`Charter`. -/
+private def unitCarrier : Ty := .logical (.ty (Kernel.c "PUnit" [1]))
+private def unitImpl : Impl :=
+  { ty := unitCarrier, trait := "Charter", witness := witness GenericLitmus.unitCharterWitness }
+/-- The rules at the type parameter `R: Charter`. -/
+private def atR : At := { C := v "R", W := v (dictName "R" "Charter") }
+private def charterParam : List TyParam := [{ name := "R", bounds := ["Charter"] }]
+
+/-- `GenericLitmus.runtimeDeedInstanceProgram`: the generic function
+`forward<R: Charter; x: Asset<R>, s: R>(number: u32; owned: Deed<R>(x, s)) -> (u32; out: Deed<R>(x, s))`
+called at the one-point charter. The model's `runtimeCallInstance` deed
+step is a call with a type argument. In `untyped` the call has no logical
+arguments, and in `erased` a `step` names the runtime function. -/
+def instanceProgram (base : Program) (test : RuntimeDeedInstanceCase) : Program :=
+  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let star := Kernel.c "PUnit.unit" [1]
+  let u32 : Ty := .int 32 false
+  let owned := deed atR.C atR.W (v "x") (v "s")
+  let forward : FnSig KTm KTy :=
+    { typeParams := charterParam
+      generic := [("x", .ty (asset atR.C)), ("s", .ty atR.C)]
+      params := [("number", .val, u32)]
+      needs := [{ name := "owned", ty := owned, perm := true }]
+      ret := .owned u32
+      gives := [("out", owned)] }
+  let first := c.create star (refl c.C star) "asset" "deed"
+  let setup := if test == .wrongAsset then
+    [first, c.create star (refl c.C star) "other asset" "other deed"] else [first]
+  let latest := if test == .wrongAsset then "other asset" else "asset"
+  let target : Target KTm KTy :=
+    { callee := .fn "forward", types := [if test == .missingWitness then .bool else unitCarrier]
+      indices := [v latest, star] }
+  let input : List (Arg KTm KTy) := [.val (.const (.int 42 32 false))]
+  let call : S → S := match test with
+    | .untyped => .assign (.loc "answer") (.call { target with indices := [] } input [] [] [])
+    | .erased => .step ["forwarded"] target [own "deed"]
+    | _ => .assign (.loc "answer") (.call target input [own "deed"] ["forwarded"] [])
+  let inspect : List (S → S) := match test with
+    | .correct => [c.validate "asset" star "forwarded" "valid"]
+    | .useAfterMove => [c.validate "asset" star "deed" "invalid reuse"]
+    | _ => []
+  let body := (setup ++ [.var "answer" u32, call] ++ inspect).foldr (· ·)
+    (.ret (.copy (.loc "answer")) [])
+  { base with
+    impls := [unitImpl]
+    fns := [("main", mainSig), ("forward", forward)]
+    bodies := [("main", body), ("forward", .ret (.copy (.loc "number")) [own "owned"])] }
+
+def instanceCases : List (String × RuntimeDeedInstanceCase) :=
+  [("correct", .correct), ("wrongAsset", .wrongAsset), ("useAfterMove", .useAfterMove),
+   ("untyped", .untyped), ("erased", .erased), ("missingWitness", .missingWitness)]
+
+/-- `GenericLitmus.recordCarrierProgram`: the linear record
+`WrappedCarrier<R: Charter> { value: u32 }` moves through
+`forward<R: Charter>` with a deed of the charter `R`, and in two cases
+with a proof of `True`. In `missingWitness` the record's type is written at
+`bool`, which does not implement `Charter`. -/
+def carrierProgram (base : Program) (test : RecordCarrierCase) : Program :=
+  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let star := Kernel.c "PUnit.unit" [1]
+  let u32 : Ty := .int 32 false
+  let withProof := test == .withProof || test == .wrongProof
+  let wrapped (charter : Ty) : Ty := .named "WrappedCarrier" [charter] []
+  let formal := wrapped (.param "R")
+  let owned := deed atR.C atR.W (v "x") (v "s")
+  let forward : FnSig KTm KTy :=
+    { typeParams := charterParam
+      generic := [("x", .ty (asset atR.C)), ("s", .ty atR.C)]
+      params := [("record", .val, formal)]
+      needs := [{ name := "owned", ty := owned, perm := true }]
+      ret := .owned formal
+      gives := (if withProof then [("proof", .ty (Kernel.c "True"))] else []) ++ [("out", owned)] }
+  let forwardBody : S :=
+    .ret (.move (.loc "record"))
+      ((if withProof then
+          [.term (Kernel.c (if test == .wrongProof then "False" else "True.intro"))] else []) ++
+        [own "owned"])
+  let holder (x : String) : Ty := .named "Fields" [] [v x]
+  let permission (record : String) : Place KTm KTy := .field (.loc record) "permission"
+  let declare (record x : String) : S → S := fun rest =>
+    .var record (holder x) (.unpack (.loc record) rest)
+  let input (charter : Ty) : List (S → S) :=
+    [.var "input" (wrapped charter), .unpack (.loc "input"),
+     .assign (.field (.loc "input") "value") (.use (.const (.int 42 32 false))),
+     .pack (.loc "input") []]
+  let setup : List (S → S) :=
+    [c.create star (refl c.C star) "asset" "deed"] ++ input unitCarrier ++
+    [declare "in fields" "asset", .put (permission "in fields") "deed",
+     .pack (.loc "in fields") [], .unpack (.loc "in fields"),
+     .take "passed" (permission "in fields"),
+     .var "output" (wrapped unitCarrier),
+     .assign (.loc "output")
+       (.call { callee := .fn "forward", types := [unitCarrier], indices := [v "asset", star] }
+         [.val (.move (.loc "input"))] [own "passed"]
+         (if withProof then ["proof", "returned"] else ["returned"]) [])]
+  let other : List (S → S) := if test == .wrongAsset then
+    [c.create star (refl c.C star) "other asset" "other deed"] else []
+  let expected := if test == .wrongAsset then "other asset" else "asset"
+  let finish : List (S → S) :=
+    [declare "out fields" expected, .put (permission "out fields") "returned",
+     .pack (.loc "out fields") [], .destruct (.loc "output"), .unpack (.loc "out fields"),
+     .take "recovered" (permission "out fields"),
+     c.validate expected star "recovered" "valid"]
+  let body : S :=
+    if test == .missingWitness then
+      (input .bool ++ [(.destruct (.loc "input") : S → S)]).foldr (· ·)
+        (.ret (.copy (.field (.loc "input") "value")) [])
+    else (setup ++ other ++ finish).foldr (· ·) (.ret (.copy (.field (.loc "output") "value")) [])
+  { base with
+    impls := [unitImpl]
+    structs := [{ name := "WrappedCarrier", typeParams := charterParam, fields := [("value", u32)] },
+                { name := "Fields", indices := ["x"], plain := true
+                  fields := [("permission", .logical (deed c.C c.W (v "x") star))] }]
+    fns := [("main", mainSig), ("forward", forward)]
+    bodies := [("main", body), ("forward", forwardBody)] }
+
+def carrierCases : List (String × RecordCarrierCase) :=
+  [("correct", .correct), ("missingWitness", .missingWitness), ("wrongAsset", .wrongAsset),
+   ("withProof", .withProof), ("wrongProof", .wrongProof)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),

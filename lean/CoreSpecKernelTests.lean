@@ -346,12 +346,24 @@ def main : IO UInt32 := do
         (Proverb.checkProgram (Proverb.GenericLitmus.runtimeDeedResultProgram t) (some env))
         (DeedLitmus.runtimeResultProgram base t).check do
       differ := differ + 1
-  for (name, t) in DeedLitmus.recordCallCases do
+  for (name, t, genericPayload) in DeedLitmus.recordCallCases do
     unless ← agree s!"record calls, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.recordCallProgram t) (some env))
-        (DeedLitmus.recordCallProgram base t).check do
+        (Proverb.checkProgram (Proverb.GenericLitmus.recordCallProgram t genericPayload) (some env))
+        (DeedLitmus.recordCallProgram base t genericPayload).check do
       differ := differ + 1
-  let total := DeedLitmus.recordCallCases.length + DeedLitmus.runtimeResultCases.length + loans.length + DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
+  let old (p : Except String Proverb.Program) : Except String Unit :=
+    p.bind fun p => Proverb.checkProgram p (some env)
+  for (name, t) in DeedLitmus.instanceCases do
+    unless ← agree s!"generic runtime deed calls, {name}"
+        (old (Proverb.GenericLitmus.runtimeDeedInstanceProgram t))
+        (DeedLitmus.instanceProgram base t).check do
+      differ := differ + 1
+  for (name, t) in DeedLitmus.carrierCases do
+    unless ← agree s!"records with a generic charter, {name}"
+        (old (Proverb.GenericLitmus.recordCarrierProgram t))
+        (DeedLitmus.carrierProgram base t).check do
+      differ := differ + 1
+  let total := DeedLitmus.instanceCases.length + DeedLitmus.carrierCases.length + DeedLitmus.recordCallCases.length + DeedLitmus.runtimeResultCases.length + loans.length + DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
     DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length + DeedLitmus.resultCases.length +
     DeedLitmus.transferCases.length
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
