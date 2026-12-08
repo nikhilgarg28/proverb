@@ -1,0 +1,12 @@
+{
+  "question": "Does the antecedent of an implication bound an index on its right?",
+  "spec": [
+    "logic.seq.index"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::Seq;\n\n// i < s.len() is a fact at the position of s[i].\nlogic fn all_zero(s: Seq<Int>) -> Prop {\n    forall |i: Nat| i < s.len() ==> s[i] === 0\n}\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Does the declaring module learn a logical constant's value by unfolding it?",
+  "spec": [
+    "logic.const.opaque",
+    "logic.unfold.application"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "mod ids;\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/ids.prvb": "#[derive(Logical, Copy)]\npub struct Id { key: Nat }\n\npub logic const A: Id = Id { key: 0 };\npub logic const B: Id = Id { key: 1 };\n\npub struct Tagged<i: Id> { pub v: u32 }\n\nlogic fn a_is_zero() -> @(A.key === 0) {\n    rewrite A => Id { key: 0 } using unfold!(A);\n    _\n}\n"
+  },
+  "unparsed": {
+    "app/ids.prvb": "logic const grammar awaits implementation"
+  }
+}

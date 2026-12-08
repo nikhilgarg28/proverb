@@ -1,0 +1,21 @@
+{
+  "question": "Can a module other than the declaring one, or a descendant of it, unfold a logical constant?",
+  "spec": [
+    "logic.const.opaque",
+    "logic.unfold.application"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "mod ids;\nuse ids::A;\n\n// `ids` declares A; this module is its parent, not a descendant.\nlogic fn peek() -> @(A === A) {\n    let h = unfold!(A);\n    _\n}\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/ids.prvb": "#[derive(Logical, Copy)]\npub struct Id { key: Nat }\n\npub logic const A: Id = Id { key: 0 };\npub logic const B: Id = Id { key: 1 };\n\npub struct Tagged<i: Id> { pub v: u32 }\n"
+  },
+  "unparsed": {
+    "app/ids.prvb": "logic const grammar awaits implementation"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`A` is opened only in its declaring module or a descendant"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Does a client prove what a sequence holds from the library's lemmas alone?",
+  "spec": [
+    "logic.seq",
+    "mod.std.builtin"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::Seq;\n\n// The library declares Seq and proves push_len and push_last; nothing here is trusted.\nlogic fn grows(s: Seq<Int>, x: Int) -> @(s.push(x).len() === s.len() + 1) {\n    Seq::push_len(s, x)\n}\n\n// The length on the left of && bounds the index on its right.\nlogic fn last_is_pushed(s: Seq<Int>, x: Int)\n    -> @(s.push(x).len() === s.len() + 1 && s.push(x)[s.len()] === x)\n{\n    Seq::push_last(s, x)\n}\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

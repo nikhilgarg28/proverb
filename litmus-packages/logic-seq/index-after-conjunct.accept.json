@@ -1,0 +1,12 @@
+{
+  "question": "Does the left of a conjunction bound an index on its right?",
+  "spec": [
+    "logic.seq.index"
+  ],
+  "rfc": "0020",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::Seq;\n\nlogic fn zero_at(s: Seq<Int>, i: Nat) -> Prop {\n    i < s.len() && s[i] === 0\n}\n\nfn main() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}
