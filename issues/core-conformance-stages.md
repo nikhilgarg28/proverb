@@ -94,6 +94,54 @@ with the Lean model first, and keeps every decided litmus outcome.
    RFC); or a borrowed record is never opened, and a library passes whole
    records only.
 
+6. **The shape of the one contract in the compiler (stage B).** Today
+   `FnDecl` has `lparams`/`needs`/`needs_p`/`gives`/`gives_p` (untyped
+   terms), `deed_contract` (kernel terms by de Bruijn index, with six
+   separate lists for records passed whole: `shared_records`,
+   `owned_records`, `mutable_records`, `post_record_domains`,
+   `record_gives`, `record_result_indices`) and `typed_postcondition`.
+   Proposed: the compiler's signature is the model's `CoreSpec.FnSig`,
+   field for field:
+
+   ```rust
+   pub struct Contract {
+       /// The generic logical group `y: A` (may appear in types).
+       pub generic: Vec<(String, LogicalTy)>,
+       /// The `needs` block, in order: a term's type or a permission with its mode.
+       pub needs: Vec<Need>,            // { name, mode, ty: LogicalTy, after: Option<LogicalTy> }
+       /// The `gives` block; types may mention parameters, `result`, `final x`.
+       pub gives: Vec<(String, LogicalTy)>,
+   }
+   pub enum LogicalTy {
+       /// A type or proposition of the kernel.
+       Term(kernel::Term),
+       /// `Name<T..>(t..)`: a deed, or a `perm` record, by its declaration.
+       Perm { name: String, types: Vec<Ty>, indices: Vec<kernel::Term> },
+   }
+   ```
+
+   A whole `perm` record passed by value, `&` or `&mut` is one `needs`
+   entry of a `Perm` type with that mode, so the six record lists go. A
+   logical variable is written by name and the kernel adapter binds the
+   telescope where a term is checked, as `CoreSpec.Kernel` does. Options:
+   this shape (recommended); or keep de Bruijn telescopes in the stored
+   form and name variables only in diagnostics.
+
+7. **What the compiler's core is compared with.** `xtask` compares the
+   compiler's checker with the model's old checker (`Proverb.Check`) on
+   `litmus-core/*.json`, in the old syntax. Options:
+
+   - (a) From stage B on, the compiler's core is compared with
+     `CoreSpec.Kernel`. The export gains the chapter 13 form (one JSON
+     shape for `CoreSpec.Syntax`), a generator moves to it when its stage
+     lands, and the old model's forms are deleted as their last generator
+     moves. One refactor of the compiler per stage, none of the old model
+     (recommended).
+   - (b) Refactor the old model (`Proverb.Syntax`, `Check.lean`) in step
+     with the compiler at every stage and retire `CoreSpec`'s separate
+     syntax at the end. Two refactors per stage, but one model at every
+     moment.
+
 ## What it blocks
 
 Stages B to F. Stage A needs no answer and is in progress: the checker
@@ -111,3 +159,9 @@ programs.
 Raised after reading `compiler/crates/core` and `compiler/crates/elab` for
 step 2. Counts are from `lake env lean --run CoreCensus.lean` on the branch
 of PR #126.
+
+### 2026-12-08, core-conformance stage B
+
+Questions 6 and 7 added after reading `compiler/crates/core/src/syntax.rs`
+(`FnDecl`, `DeedContract`) for stage B. Stage A converted fourteen deed
+generators; the rest wait on question 5 or on stages D to F.
