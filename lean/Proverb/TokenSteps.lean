@@ -31,7 +31,7 @@ private structure Record where
   region : Nat
   packed : Bool := false
   linear : Bool := false
-  shared : Bool := false
+  mode : Mode := .val
   permission : Option PermissionInstance := none
 
 private structure RecordLoan where
@@ -198,7 +198,7 @@ private def borrowField (s : State) (name fieldName destination : String) (mode 
     Except String State := do
   let some record := s.records.lookup name | throw "unknown token record"
   unless record.packed do throw "borrow needs a packed token record"
-  if record.shared && mode != .shr then throw "a shared permission only lends shared fields"
+  if record.mode == .shr && mode != .shr then throw "a shared permission only lends shared fields"
   let some field := record.fields.lookup fieldName | throw "unknown token field"
   let some held := field.held | throw "borrow needs an occupied token field"
   if s.loans.any (fun (_, loan) => loan.record == name && loan.field == fieldName &&
@@ -249,13 +249,13 @@ private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.
   | .unpack name => do
     let record ← recordAt s name
     unless record.packed do throw "unpack needs a packed token record"
-    if record.shared then throw "cannot unpack a shared permission"
+    if record.mode != .val then throw "cannot unpack a borrowed permission"
     requireUnborrowed s name
     return updateRecord s name {record with packed := false,permission := none}
   | .move source destination => do
     let record ← recordAt s source
     unless record.packed do throw "move needs a packed token record"
-    if record.shared then throw "cannot move a shared permission"
+    if record.mode != .val then throw "cannot move a borrowed permission"
     requireUnborrowed s source
     let s ← declare s [destination]
     return {s with records := (destination, record) :: s.records.filter (·.1 != source)}
@@ -305,7 +305,7 @@ private def witnessImages (p : Program) (callerScope calleeScope : Generics.Scop
 private def memberContractShape (p : Program) (scope : Generics.Scope) (types : Generics.Types)
     (indices : Generics.Indices) (witnesses : List ProofKernel.Term)
     (contract : TokenContract) : Except String TokenContract := do
-  unless contract.sharedRecords.isEmpty && contract.ownedRecords.isEmpty && contract.postRecordDomains.isEmpty do
+  unless !contract.hasRecordInputs && contract.postRecordDomains.isEmpty do
     throw "record ports on trait members are unsupported"
   let term locals := RuntimeModel.substitute (resultImages witnesses locals)
   let token locals (ty : TokenType) : Except String TokenType := do
@@ -429,8 +429,11 @@ private def permissionValues (env : Lean.Environment) (p : Program) (scope : Gen
   let some actual := record.permission | throw "a record port needs a packed nominal permission"
   matchPermission env p scope s actual expected
   if mode == .val then
-    if record.shared then throw "cannot transfer a shared permission"
+    if record.mode != .val then throw "cannot transfer a borrowed permission"
     discard <| recordAt s name
+    requireUnborrowed s name
+  else if mode == .mut then
+    if record.mode == .shr then throw "cannot borrow a shared permission exclusively"
     requireUnborrowed s name
   else if s.loans.any fun (_,loan) => loan.record == name && loan.mode == .mut then
     throw "cannot share a permission with an exclusive field loan"
@@ -446,7 +449,8 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (witnessArguments : List ProofKernel.Term)
     (args : List ProofKernel.Term) (tokens : List LArg) (results : List String) : Except String State := do
   unless args.length == contract.domains.length + contract.postRecordDomains.length &&
-      tokens.length == contract.needs.length + contract.sharedRecords.length + contract.ownedRecords.length &&
+      tokens.length == contract.needs.length + contract.sharedRecords.length +
+        contract.ownedRecords.length + contract.mutableRecords.length &&
       results.length == contract.results.length + contract.gives.length do
     throw "typed resource call has the wrong arity"
   let instantiate := fun images (ty : TokenType) => do
@@ -459,7 +463,8 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   for (argument,domain) in args.zip contract.domains do
     prove env p domains argument (← RuntimeModel.substitute images domain)
     images := images ++ [argument]
-  let records := (contract.sharedRecords.map (·,Mode.shr)) ++ (contract.ownedRecords.map (·,Mode.val))
+  let records := (contract.sharedRecords.map (·,Mode.shr)) ++
+    (contract.ownedRecords.map (·,Mode.val)) ++ (contract.mutableRecords.map (·,Mode.mut))
   let mut supplied : List (String × Mode) := []
   for (((_,ty),expectedMode),argument) in records.zip (tokens.drop contract.needs.length) do
     let (name,mode) := callArgument argument
@@ -790,7 +795,7 @@ private def seedPermission (env : Lean.Environment) (p : Program) (scope : Gener
     indices := application.arguments.map (LogicalWitness.liftTerm count ∘ Prod.snd)
     values := (List.range count).reverse.map .bound,depth}
   return {s with records := (name,{
-    fields,depth,region := s.region,packed := true,shared := mode == .shr,
+    fields,depth,region := s.region,packed := true,mode,
     linear := mode == .val && !application.declaration.discard,
     permission := some permission}) :: s.records}
 
@@ -799,7 +804,7 @@ private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   let mut entry : State := {certified}
   unless signature.indexInputs.length ≤ signature.domains.length do
     throw "typed token signature lacks index input domains"
-  unless signature.postRecordDomains.isEmpty || !signature.sharedRecords.isEmpty || !signature.ownedRecords.isEmpty do
+  unless signature.postRecordDomains.isEmpty || signature.hasRecordInputs do
     throw "post-record inputs need a record port"
   let witness ← LogicalWitness.scope p scope.parameters scope.bounds
   for type in signature.domains do
@@ -812,6 +817,8 @@ private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     entry ← seedPermission env p scope entry name permission .shr
   for (name,permission) in signature.ownedRecords do
     entry ← seedPermission env p scope entry name permission .val
+  for (name,permission) in signature.mutableRecords do
+    entry ← seedPermission env p scope entry name permission .mut
   for type in signature.postRecordDomains do
     prove env p (witness.domains ++ entry.domains) (.lam type (.constant "True.intro" []))
       (.pi type (.constant "True" []))
@@ -851,7 +858,7 @@ def checkMembers (env : Option Lean.Environment) (p : Program) : Except String U
     let parent := Generics.traitScope interface
     for member in interface.members do
       if let some contract := member.definition.tokenContract then
-        unless contract.sharedRecords.isEmpty && contract.ownedRecords.isEmpty && contract.postRecordDomains.isEmpty do
+        unless !contract.hasRecordInputs && contract.postRecordDomains.isEmpty do
           throw "record ports on trait members are unsupported"
         let some checked := env | throw "typed token members require the proof kernel environment"
         discard <| seed checked p (Generics.memberScope parent member) contract false

@@ -459,6 +459,9 @@ pub struct TokenContract {
     /// Packed nominal records transferred to the callee after any shared inputs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owned_records: Vec<(String, Ty)>,
+    /// Packed permissions borrowed exclusively after any owned inputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutable_records: Vec<(String, Ty)>,
     /// Explicit inputs whose types can refer to logical record fields.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_record_domains: Vec<crate::proof_kernel::Term>,
@@ -473,7 +476,9 @@ impl TokenContract {
     }
 
     pub(crate) fn has_record_inputs(&self) -> bool {
-        !self.shared_records.is_empty() || !self.owned_records.is_empty()
+        !self.shared_records.is_empty()
+            || !self.owned_records.is_empty()
+            || !self.mutable_records.is_empty()
     }
 }
 

@@ -1340,7 +1340,7 @@ fn reserve_record(
             codes::PERMISSION_NOT_IN_SCOPE,
             "two arguments overlap the same permission record",
             at.span(),
-            "a record passed by value cannot also serve another argument",
+            "an exclusive borrow or transfer cannot share the same record with another argument",
         )));
     }
     Ok(())
@@ -1985,12 +1985,18 @@ fn call(
                 continue;
             };
             let mode = parameter.layout.mode;
-            let root = if mode == Mode::Shr {
-                if value.kind() != K::RefExpr || value.child(K::Mut).is_some() {
+            let root = if mode != Mode::Val {
+                if value.kind() != K::RefExpr
+                    || value.child(K::Mut).is_some() != (mode == Mode::Mut)
+                {
                     return Err(cx.mismatch(value));
                 }
                 let binding = record::local_binding(cx, one(value)?)?;
-                records.read(binding).ok_or_else(|| cx.mismatch(value))?.0
+                let (root, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
+                if mode == Mode::Mut && (root != binding || !local.allows(cx, binding, mode)) {
+                    return Err(immutable_token_place(value));
+                }
+                root
             } else {
                 let binding = record::local_binding(cx, value)?;
                 records.owned(binding, value)?;
@@ -2011,7 +2017,7 @@ fn call(
                 let expected =
                     substitution.ty(parameter.layout.permission().expect("checked requirement"));
                 let root = records
-                    .select(bound, &expected, mode, loans, &reserved)
+                    .select(cx, bound, &expected, mode, loans, &reserved)
                     .ok_or_else(|| {
                         Box::new(Diagnostic::new(
                             codes::PERMISSION_NOT_IN_SCOPE,
@@ -2758,7 +2764,7 @@ fn header(
         let binding = item.child(K::Ident);
         if let Some(need) = f.record_needs.iter().find(|need| need.node == item.index()) {
             let mode = mode(need.mode);
-            if owner.is_some() || mode == Mode::Mut || item.child(K::If).is_some() {
+            if owner.is_some() || item.child(K::If).is_some() {
                 return Err(unsupported(
                     item,
                     "this mode or execution kind of a record requirement",
@@ -2860,9 +2866,13 @@ fn header(
     }
     let before_record_needs = cx.parameters.len();
     let mut record_needs = Vec::new();
-    // The checked call telescope gives shared fields before owned fields.
+    // The checked call telescope groups shared, owned and exclusive fields.
     // Source positions are retained for contract argument selection.
-    pending_record_needs.sort_by_key(|(_, _, _, _, mode)| *mode == Mode::Val);
+    pending_record_needs.sort_by_key(|(_, _, _, _, mode)| match mode {
+        Mode::Shr => 0,
+        Mode::Val => 1,
+        Mode::Mut => 2,
+    });
     for (position, binding, ty, annotation, mode) in pending_record_needs {
         let (layout, schema) = schemas.signature(cx, annotation, ty, mode, true, &index_inputs)?;
         let permission = layout.permission().ok_or_else(|| {
@@ -2873,7 +2883,7 @@ fn header(
         })?;
         let item = record_item(cx.checked, cx.names, ty).ok_or_else(|| cx.mismatch(annotation))?;
         record_contract::require_fungible(cx, item, ty, permission, annotation)?;
-        if mode == Mode::Shr {
+        if mode != Mode::Val {
             cx.shared_record_values
                 .insert(binding, layout.shared_values(item, schema));
         }
@@ -3074,6 +3084,22 @@ fn header(
     if concrete_fungible_law(cx.resolved, cx.checked, f) {
         check_fungible_contract(cx, f, decl, &results)?;
     }
+    let record_needs_for = |mode| {
+        record_needs
+            .iter()
+            .filter(|parameter| parameter.layout.mode == mode)
+            .map(|parameter| {
+                (
+                    record::name(parameter.binding),
+                    parameter
+                        .layout
+                        .permission()
+                        .expect("checked requirement")
+                        .clone(),
+                )
+            })
+            .collect()
+    };
     let declaration = GenericFnDecl {
         parameters: crate::generic_parameters(&f.generics),
         bounds,
@@ -3096,20 +3122,8 @@ fn header(
                         ))
                     })
                     .collect(),
-                owned_records: record_needs
-                    .iter()
-                    .filter(|parameter| parameter.layout.mode == Mode::Val)
-                    .map(|parameter| {
-                        (
-                            record::name(parameter.binding),
-                            parameter
-                                .layout
-                                .permission()
-                                .expect("checked requirement")
-                                .clone(),
-                        )
-                    })
-                    .collect(),
+                owned_records: record_needs_for(Mode::Val),
+                mutable_records: record_needs_for(Mode::Mut),
                 post_record_domains,
                 results,
                 gives,

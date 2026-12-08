@@ -1544,3 +1544,29 @@ Exclusive whole-record requirements, whole-record contract outputs,
 owned fields in dependent source requirements and trait member record
 ports remain open. The Lean source reference still omits resource
 bodies and logical index metadata.
+
+### Exclusive record requirements
+
+An erased helper or a runtime function can borrow an entire permission
+record through an exclusive `needs` entry. The callee can reborrow the
+record or its token fields. The caller retains ownership and the checked
+record state. A shared input cannot supply that borrow, and a field loan
+or another use of the same record prevents an overlapping call argument.
+Implicit lookup considers only live records with the required mode.
+
+The source test covers an explicit mutable argument, an omitted argument,
+and a runtime helper that reborrows its input. A call without an eligible
+mutable place rejects. Lean passes all 1,419 fixed programs and 64
+generated exclusive input cases. Removing its field-loan check makes the
+overlap case fail. Rust agrees on the fixed programs and generated
+differential suites. The emitted program checks in Lean at both target
+widths. C, Cranelift and LLVM return 42 in dev and release and match the
+control's object instructions. The Rust Core test suite and Clippy for
+Core and elaboration pass.
+
+Against `9b7a9004`, Core checking uses 0.504% more instructions on the
+5,000-call trait control. The ordinary, mixed-contract and owned-record
+elaboration controls change by +0.129%, −0.004% and +0.003% respectively.
+
+The current checker preserves the packed field state during the call.
+Whole-record outputs and trait member record ports remain open.

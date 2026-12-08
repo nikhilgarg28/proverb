@@ -15,7 +15,7 @@ struct Field<'a> {
 enum FieldType<'a> {
     Declared(&'a TokenType),
     Instantiated(Box<Token<'a>>),
-    Shared,
+    Borrowed,
 }
 
 struct PermissionInstance {
@@ -31,7 +31,7 @@ pub(super) struct Record<'a> {
     region: usize,
     packed: bool,
     linear: bool,
-    shared: bool,
+    mode: Mode,
     loans: usize,
     permission: Option<PermissionInstance>,
 }
@@ -235,7 +235,7 @@ impl<'a> State<'a> {
                 &ty.contribution,
             ),
             FieldType::Instantiated(ty) => (ty.carrier.clone(), &ty.location, &ty.contribution),
-            FieldType::Shared => return Err("cannot open a shared permission field".into()),
+            FieldType::Borrowed => return Err("cannot open a borrowed permission field".into()),
         };
         Ok(Token {
             carrier,
@@ -255,7 +255,7 @@ impl<'a> State<'a> {
         if !record.packed {
             return Err("borrow needs a packed token record".into());
         }
-        if record.shared && mode != Mode::Shr {
+        if record.mode == Mode::Shr && mode != Mode::Shr {
             return Err("a shared permission only lends shared fields".into());
         }
         let field = record.field(label)?;
@@ -496,17 +496,28 @@ impl<'a> State<'a> {
             .as_ref()
             .ok_or("a record port needs a packed nominal permission")?;
         self.match_permission(cx, actual, expected)?;
-        if mode == Mode::Val {
-            if record.shared {
-                return Err("cannot transfer a shared permission".into());
+        match mode {
+            Mode::Val => {
+                if record.mode != Mode::Val {
+                    return Err("cannot transfer a borrowed permission".into());
+                }
+                self.record(name)?.require_unborrowed()?;
             }
-            self.record(name)?.require_unborrowed()?;
-        } else if record
-            .fields
-            .iter()
-            .any(|(_, field)| field.exclusively_borrowed)
-        {
-            return Err("cannot share a permission with an exclusive field loan".into());
+            Mode::Mut => {
+                if record.mode == Mode::Shr {
+                    return Err("cannot borrow a shared permission exclusively".into());
+                }
+                record.require_unborrowed()?;
+            }
+            Mode::Shr => {
+                if record
+                    .fields
+                    .iter()
+                    .any(|(_, field)| field.exclusively_borrowed)
+                {
+                    return Err("cannot share a permission with an exclusive field loan".into());
+                }
+            }
         }
         let shift = self.domains.len() - actual.depth;
         actual
@@ -573,7 +584,7 @@ impl<'a> State<'a> {
                         declared: if mode == Mode::Val {
                             FieldType::Instantiated(Box::new(ty.clone()))
                         } else {
-                            FieldType::Shared
+                            FieldType::Borrowed
                         },
                         held: Some(Owned {
                             ty,
@@ -597,7 +608,7 @@ impl<'a> State<'a> {
                 region: self.region,
                 packed: true,
                 linear,
-                shared: mode == Mode::Shr,
+                mode,
                 loans: 0,
                 permission: Some(PermissionInstance {
                     head,
@@ -647,7 +658,7 @@ impl<'a> State<'a> {
                     region: self.region,
                     packed: false,
                     linear,
-                    shared: false,
+                    mode: Mode::Val,
                     loans: 0,
                     permission: None,
                 };
@@ -712,8 +723,8 @@ impl<'a> State<'a> {
                 if !record.packed {
                     return Err("unpack needs a packed token record".into());
                 }
-                if record.shared {
-                    return Err("cannot unpack a shared permission".into());
+                if record.mode != Mode::Val {
+                    return Err("cannot unpack a borrowed permission".into());
                 }
                 record.require_unborrowed()?;
                 let record = self.records.get_mut(name.as_str()).unwrap();
@@ -725,8 +736,8 @@ impl<'a> State<'a> {
                 if !record.packed {
                     return Err("move needs a packed token record".into());
                 }
-                if record.shared {
-                    return Err("cannot move a shared permission".into());
+                if record.mode != Mode::Val {
+                    return Err("cannot move a borrowed permission".into());
                 }
                 record.require_unborrowed()?;
                 self.declare(destination)?;
@@ -797,6 +808,7 @@ pub(super) fn check_layouts(env: &mut CheckedLogicEnv, program: &Program) -> Res
             index_inputs: declaration.indices.clone(),
             shared_records: vec![],
             owned_records: vec![],
+            mutable_records: vec![],
             post_record_domains: vec![],
             domains: layout
                 .indices

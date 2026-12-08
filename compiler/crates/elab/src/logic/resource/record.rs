@@ -56,6 +56,7 @@ impl Records {
 
     pub fn select(
         &self,
+        cx: &Context<'_>,
         bound: &Bindings,
         expected: &Ty,
         mode: Mode,
@@ -74,7 +75,7 @@ impl Records {
             .iter()
             .filter(|&(root, record)| {
                 record.permission.as_ref() == Some(expected)
-                    && (mode != Mode::Val || record.mode == Mode::Val)
+                    && record.allows(cx, *root, mode)
                     && reserved
                         .get(root)
                         .is_none_or(|held| mode == Mode::Shr && *held == Mode::Shr)
@@ -1003,6 +1004,14 @@ fn token_name(binding: u32, field: &str) -> String {
 }
 
 impl LocalRecord {
+    pub fn allows(&self, cx: &Context<'_>, source: u32, mode: Mode) -> bool {
+        match (mode, self.mode) {
+            (Mode::Shr, _) | (Mode::Mut, Mode::Mut) | (Mode::Val, Mode::Val) => true,
+            (Mode::Mut, Mode::Val) => mutable_token_place(cx, source),
+            _ => false,
+        }
+    }
+
     pub fn permission(&self) -> Option<&Ty> {
         self.permission.as_ref()
     }
