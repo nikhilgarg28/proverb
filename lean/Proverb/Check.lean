@@ -643,7 +643,9 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   if uses.any (fun (k,m) => m != .shr && (uses.filter (fun (n,_) => n == k)).length > 1) then
     err "an exclusive permission argument aliases another argument" else
   let (s2, lb) ← passPerms env d.lparams m allow d.needs largs s1 []
-  if !(d.lparams.all fun x => ((lb ++ m).lookup x).isSome) then
+  -- The typed token checker has already verified the explicit live indices
+  -- of the instance. Ordinary calls still determine their logical binders here.
+  if kind != .typedRuntime && !(d.lparams.all fun x => ((lb ++ m).lookup x).isSome) then
     err s!"call of {f}: a logical parameter is not determined by the arguments passed" else
   -- each logical result is a fresh variable (core.check.call)
   let (lr, a2) := d.lresults.foldl (fun (acc, a) x => let (v, a') := freshT a; (acc ++ [(x, v)], a'))
@@ -1549,8 +1551,6 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
   for p in f.params do
     if p.ty.isUnsized && p.mode == .val then err s!"parameter {p.name}: a value of an unsized type is not passed by value"
   if prog.isEnter f.name && prog.isExit f.name then err s!"{f.name} implements both enter and exit"
-  if !f.resourceStep && (f.tokenContract.any fun c => !c.sharedRecords.isEmpty) then
-    err "shared record ports require a checked erased resource body"
   match f.body with
   | none => pure ()
   | some body => do
@@ -1824,7 +1824,8 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
         err "typed resource call needs a unique free function"
       unless f.body.isSome && f.trusted.isNone &&
           (signature.indexInputs.isEmpty ||
-            (f.resourceStep && prog.genericFns.any (·.definition.name == f.name))) &&
+            ((f.resourceStep || !signature.sharedRecords.isEmpty) &&
+              prog.genericFns.any (·.definition.name == f.name))) &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams == signature.indexInputs && f.lresults.isEmpty &&
           !(signature.needs.isEmpty && signature.sharedRecords.isEmpty &&

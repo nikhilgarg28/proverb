@@ -1,0 +1,14 @@
+
+fn observe_right<key: Loc<Piece>>(number: u32) -> u32
+    needs(value: &CapturedRight<Piece>(key))
+{
+    let valid = Token<Piece>::validate(&value.owned);
+    number
+}
+
+fn relay_right<R: ?Discard + Resource, key: Loc<R>>(number: u32) -> u32
+    needs(value: &CapturedRight<R>(key))
+{
+    let valid = Token<R>::validate(&value.owned);
+    number
+}

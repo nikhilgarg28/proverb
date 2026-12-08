@@ -541,6 +541,7 @@ pub(super) fn proof_assignment_value<'a>(
     children(expression).into_iter().nth(1)
 }
 
+#[derive(Clone)]
 struct SharedRecordValues {
     item: proverb_resolve::ItemId,
     depth: usize,

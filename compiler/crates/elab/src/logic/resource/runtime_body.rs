@@ -109,11 +109,13 @@ pub(super) fn lower(
         cx.witness_parameters.clone_from(&entry.witness_parameters);
         cx.runtime_models.clone_from(&entry.runtime_models);
         cx.model_values.clone_from(&entry.model_values);
+        cx.shared_record_values
+            .clone_from(&entry.shared_record_values);
     }
     let mut parameter_storage = Vec::new();
     let mut records = record::Records::default();
     if let Some(entry) = entry {
-        for p in &entry.record_parameters {
+        for p in entry.record_parameters.iter().chain(&entry.record_needs) {
             if p.layout.mode == Mode::Val {
                 parameter_storage.extend(p.layout.store(p.binding, cx.parameters.len()));
             }

@@ -3525,7 +3525,7 @@ private inductive SharedPermissionPortCase where
   deriving BEq, Inhabited
 
 private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
-    (number := 42) : Except String Program := do
+    (number := 42) (runtime := false) : Except String Program := do
   let base ← erasedRecordState false
   let [entry] := base.fns | throw "expected a record caller"
   let some (.seq (.tokenStep (.create carrier value validity location token)) _) := entry.body
@@ -3545,8 +3545,11 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
   let declaration : GenericPermissionDecl := {name := "Right",indices := keys,layout := some layout}
   let applied := Ty.apply declaration.name [] (keys.map Term.var)
   let record (s : TokenRecordStep) := Stmt.tokenStep (.record s)
+  let readResult := if runtime then TokenStep.runtimeReturn (.copy (.loc "number")) [.bound 1] []
+    else TokenStep.return_ [.bound 1] []
   let read : FnDecl := {
-    name := "read permission",ret := .unit,resourceStep := true,lparams := keys,
+    name := "read permission",ret := if runtime then u32 else .unit,resourceStep := !runtime,lparams := keys,
+    params := if runtime then [{name := "number",mode := .val,ty := u32}] else [],
     tokenContract := some {
       domains := if indexed then [locationType] else []
       indexInputs := keys, needs := [], sharedRecords := [("view",applied)]
@@ -3556,7 +3559,7 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
       else if which == .moveCallee then [record (.move "view" "stolen")] else []) ++ [
       record (.borrowAs "view" applied "held" "loan" (if which == .exclusiveCallee then .mut else .shr)),
       .tokenStep (.validate "loan" "valid"),record (.release "loan"),
-      .tokenStep (.return_ [.bound 1] [])]}
+      .tokenStep readResult]}
   let expected : FnDecl := {
     name := "expect forty-two",ret := .unit,resourceStep := true,
     tokenContract := some {
@@ -3575,19 +3578,21 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
     record (.put "right" "held" token),record (.packAs "right" actual packedValues [])]
   let steps := steps ++ (if which == .exclusiveField then
     [record (.borrowMut "right" "held" "exclusive")] else [])
-  let ask := if indexed then
-      TokenStep.callInstance (.function read.name [] [.var (if which == .wrongIndex then "other" else location)])
-        [] [borrow] ["from the record"]
-    else
-      let proof := if takesProof && which != .missingInput then
-        [refl (.nat (toString (if which == .mismatchedInput then number + 1 else number)))]
-        else []
-      TokenStep.call read.name proof [borrow] ["from the record"]
-  let steps := steps ++ [Stmt.tokenStep ask,
+  let proof := if takesProof && which != .missingInput then
+    [refl (.nat (toString (if which == .mismatchedInput then number + 1 else number)))] else []
+  let answer := Place.loc "answer"
+  let target := CallTarget.function read.name [] [.var (if which == .wrongIndex then "other" else location)]
+  let arguments := [Arg.val (.nat number)]
+  let ask := match runtime,indexed with
+    | true,true => TokenStep.runtimeCallInstance answer target arguments proof [borrow] ["from the record"]
+    | true,false => TokenStep.runtimeCall answer read.name arguments proof [borrow] ["from the record"]
+    | false,true => TokenStep.callInstance target proof [borrow] ["from the record"]
+    | false,false => TokenStep.call read.name proof [borrow] ["from the record"]
+  let steps := steps ++ (if runtime then [Stmt.var "answer" u32] else []) ++ [Stmt.tokenStep ask,
     .tokenStep (.call expected.name [.bound 0] [] ["proved"])]
   let steps := steps ++ (if which == .exclusiveField then [record (.release "exclusive")] else [])
   let body := blk (steps ++ [record (.unpack "right"),record (.take "right" "held" "recovered"),
-    .ret (.nat number) []])
+    .ret (if runtime then .copy answer else .nat number) []])
   return {base with
     genericFns := if indexed then [{definition := read}] else []
     genericPermissions := [declaration,{declaration with name := "OtherRight"}]
@@ -3613,6 +3618,20 @@ private def sharedPermissionPortCases : List Test :=
    test .dependentInput "a proof argument can depend on the logical fields of a shared input" true,
    test .mismatchedInput "a proof for a different logical field value fails the shared input contract" false,
    test .missingInput "a caller cannot omit a proof that depends on a shared permission" false]
+
+private def runtimeSharedPermissionPortCases : List Test :=
+  let test which name accept : Test := {
+    name,rule := "fn.contract",accept,
+    prog := match sharedPermissionPortProgram which 42 true with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .checked "a runtime permission contract borrows a shared record without consuming it" true,
+   test .checkedIndex "a runtime permission contract preserves the declared logical key" true,
+   test .wrongIndex "a runtime permission contract rejects a different live key" false,
+   test .exclusiveField "a runtime permission contract rejects an exclusive field loan" false,
+   test .dependentInput "a runtime permission contract checks a proof using a shared record field" true,
+   test .mismatchedInput "a runtime permission contract rejects a proof for a different field value" false]
 
 def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
@@ -3915,7 +3934,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

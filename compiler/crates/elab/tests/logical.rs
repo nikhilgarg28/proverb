@@ -3834,6 +3834,63 @@ fn a_proof_requirement_uses_the_logical_value_of_a_shared_record() {
 }
 
 #[test]
+fn runtime_calls_preserve_shared_permission_requirements() {
+    let client = include_str!("token-fungible-record.prvb")
+        .replace(
+            "    let repeated = CapturedRight::same(&value, &value);",
+            r#"    let observed = observe_right<key>(42);
+    let forwarded = relay_right(observed) #{value: &value};"#,
+        )
+        .replace("    42\n}", "    forwarded\n}")
+        + include_str!("token-runtime-record-need.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    for name in ["observe_right", "relay_right"] {
+        let function = core
+            .program
+            .generics
+            .functions
+            .iter()
+            .find(|function| function.definition.name == name)
+            .unwrap();
+        assert!(!function.definition.resource_step);
+        assert_eq!(function.definition.lparams, ["key"]);
+        assert_eq!(
+            function
+                .definition
+                .token_contract
+                .as_ref()
+                .unwrap()
+                .shared_records
+                .len(),
+            1
+        );
+    }
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_key = source.replace(
+        "    let observed = observe_right<key>(42);",
+        "    let (other_key, fresh) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let observed = observe_right<other_key>(42);",
+    );
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(
+        diagnostics.contains("no live record matches this call's required permission"),
+        "{diagnostics}"
+    );
+
+    let moved = source.replace(
+        "    let valid = Token<Piece>::validate(&value.owned);",
+        "    let taken = value;",
+    );
+    let (_, diagnostics) = elaborate(&moved);
+    assert!(
+        diagnostics.contains("cannot move a shared token record"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
