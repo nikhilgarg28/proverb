@@ -1347,14 +1347,28 @@ impl<'p> Builder<'p> {
             return Ok(name.clone());
         }
         let t = runtime::template(&mut self.env, target).map_err(err)?;
-        if t.definition.intrinsic.is_some() {
+        let index_only = matches!(target, c::CallTarget::Function(_, types, _) if types.is_empty())
+            && t.definition
+                .token_contract
+                .as_ref()
+                .is_some_and(|contract| {
+                    !t.definition.resource_step && !contract.index_inputs.is_empty()
+                });
+        if t.definition.intrinsic.is_some() || index_only {
             let mut f = t.substitution.signature(t.definition);
             f.name = self.layouts.fresh();
             f.lparams.clear();
             let name = f.name.clone();
             let f = self.signature(f)?;
             self.instances.push((target.clone(), name.clone()));
+            let index = self.functions.len();
             self.functions.push(f);
+            if index_only && let Some(body) = &t.definition.body {
+                // There is no ordinary type selection to adapt. Register the
+                // entry before lowering its body so recursive calls can use it.
+                let body = self.statement(&t.substitution.statement(body))?;
+                self.functions[index].body = Some(body);
+            }
             return Ok(name);
         }
         let plan = if let Some(i) = self.plans.iter().position(|p| p.identity == t.identity) {

@@ -3891,6 +3891,37 @@ fn runtime_calls_preserve_shared_permission_requirements() {
 }
 
 #[test]
+fn shared_permissions_are_available_in_certified_runtime_bodies() {
+    let client = include_str!("token-fungible-record.prvb")
+        .replace(
+            "    let repeated = CapturedRight::same(&value, &value);",
+            "    let observed = observe_right<key>(42);\n    prove(observed === 42);",
+        )
+        .replace("    42\n}", "    observed\n}")
+        + &include_str!("token-runtime-record-need.prvb").replace(
+            "fn observe_right<key: Loc<Piece>>(number: u32) -> u32\n    needs(value: &CapturedRight<Piece>(key))",
+            "fn observe_right<key: Loc<Piece>>(number: u32) -> (r: u32)\n    needs(value: &CapturedRight<Piece>(key))\n    gives(@(r === number))",
+        );
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let observer = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "observe_right")
+        .unwrap();
+    assert!(observer.definition.typed_postcondition.is_some());
+    assert!(observer.definition.token_contract.is_some());
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_guarantee = source.replace("gives(@(r === number))", "gives(@(r === 43))");
+    let (_, diagnostics) = elaborate(&wrong_guarantee);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
