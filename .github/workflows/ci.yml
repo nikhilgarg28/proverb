@@ -100,6 +100,7 @@ jobs:
           (cd lean && lake build Proverb.PropCases && lake env lean --run PropCasesTests.lean)
           (cd lean && lake build Proverb.PropositionFixedPoint && lake env lean PropositionFixedPointTests.lean)
           (cd lean && lake build Proverb.IntegerSnapshot && lake env lean IntegerSnapshotTests.lean)
+          (cd lean && lake build Proverb.SplitStack && lake env lean SplitStackTests.lean)
           cd compiler
           cargo xtask diff-proof-loop --fuzz 1200
           cargo xtask diff-proof --fuzz 2000
