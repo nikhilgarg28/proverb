@@ -211,6 +211,44 @@ frame-preserving. -/
 def unitFrame : KTm :=
   .lam U (.lam (valid U W (join U W (v "a") (.bound 0))) (refl U star))
 
+/-! ### A permission record: its two steps (`perm.record`, `core.syntax.steps`) -/
+
+/-- `perm Box(x: Asset) { tag: bool; d: Deed(x, ()) }` -/
+def box : PermRecord :=
+  { name := "Box"
+    indices := [("x", asset U)]
+    values := [("tag", boolTy)]
+    fields := [("d", deedOf (v "x") star)] }
+
+def boxTy : KTy := box.type [v "x"]
+def tagged (b : Bool) : KTm :=
+  .record (box.shape [v "x"]) (.ofList [c (if b then "Bool.true" else "Bool.false")])
+
+/-- `fn wrap<; x>(; k: Deed(x, ())) -> (bool; r: Box(x), pf: @(r = Box { tag: <b> }))` -/
+def wrapSig (b : Bool) : Sig :=
+  { generic := [("x", .ty (asset U))]
+    params := []
+    needs := [{ name := "k", ty := deedOf (v "x") star, perm := true }]
+    ret := .owned .bool
+    gives := [("r", boxTy),
+      ("pf", .ty (apps (c "Eq" [1]) [.shapeTy (box.shape [v "x"]), v "r", tagged b]))] }
+
+/-- `step r, e := Box::new<; x>(true; k); return true [r, e]` -/
+def wrapBody (deed : String) : S :=
+  .step ["r1", "e"] { callee := .fn "Box::new", indices := [v "x"] }
+    [.term (c "Bool.true"), k deed] (retTrue [k "r1", .term (v "e")])
+
+/-- `fn unwrap<; x>(; r: Box(x)) -> (bool; k: Deed(x, ()))` -/
+def unwrapSig : Sig :=
+  { generic := [("x", .ty (asset U))]
+    params := []
+    needs := [{ name := "r", ty := boxTy, perm := true }]
+    ret := .owned .bool
+    gives := [("k", deedOf (v "x") star)] }
+
+def openBox (bind : String) (rest : S) : S :=
+  .step [bind] { callee := .fn "Box::open", indices := [v "x"] } [k "r"] rest
+
 end Deeds
 
 structure Case where
@@ -240,12 +278,18 @@ def cases : List Case := [
   ⟨"validate gives the stake's validity", knownSig, knownBody (v "h"), "ok"⟩,
   ⟨"a proof of validity not from validate", knownSig, knownBody (c "True.intro"), "core.check.join"⟩,
   ⟨"update with a frame proof", changeSig, changeBody unitFrame, "ok"⟩,
-  ⟨"update with no frame proof", changeSig, changeBody (c "True.intro"), "core.check.step"⟩]
+  ⟨"update with no frame proof", changeSig, changeBody (c "True.intro"), "core.check.step"⟩,
+  ⟨"a record built from its field, with its snapshot", wrapSig true, wrapBody "k", "ok"⟩,
+  ⟨"the snapshot holds another value", wrapSig false, wrapBody "k", "core.check.join"⟩,
+  ⟨"a record built from a deed that is not held", wrapSig true, wrapBody "j", "core.check.step"⟩,
+  ⟨"a record taken apart", unwrapSig, openBox "k1" (retTrue [k "k1"]), "ok"⟩,
+  ⟨"a record taken apart twice", unwrapSig, openBox "k1" (openBox "k2" (retTrue [k "k1"])), "core.check.step"⟩,
+  ⟨"a record's field dropped", unwrapSig, retTrue [k "r"], "core.check.step"⟩]
 
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let P := Deeds.withDeeds (program env)
+  let P := { Deeds.withDeeds (program env) with records := [box] }
   let mut bad := 0
   for t in cases do
     let got := match checkFn P t.sig t.body with

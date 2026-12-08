@@ -42,7 +42,7 @@ with the Lean model first, and keeps every decided litmus outcome.
    |---|---|---|
    | A | Lean: `CoreSpec` instantiated with the proof kernel (`L \|- t : A` is the kernel's check; snapshot types from `RuntimeModel`). The six deed rules stated as step signatures. Litmus programs for deeds rewritten in `CoreSpec.Syntax`. | nothing yet |
    | B | Compiler: one `Contract` on `FnDecl` (logical parameters, `needs`, `gives`, in kernel terms). `deedContract` and the deed call and return forms are expressed through it. | `DeedContract`, six `DeedStep` call and return forms |
-   | C | The deed primitives become `step` on the six deed rules; `DeedRecordStep` becomes `take`, `put`, `pack`, `unpack` on a local of a `perm` type. | the rest of `DeedStep`, `DeedRecordStep`, the deed ledger as a separate pass |
+   | C | The deed primitives become `step` on the six deed rules. Building and taking apart a permission record become the two steps its declaration gives (`core.syntax.steps`). | the rest of `DeedStep`, `DeedRecordStep`, the deed ledger as a separate pass |
    | D | Elaboration resolves each hole to a kernel term: a known fact, `compute`, `linear`. The core checks the term. | `core/src/search.rs`, `core/src/linear.rs` as checker code, `Prove`, `let` by search |
    | E | Old `needs`/`gives` propositions and struct invariants move to kernel terms on the one `Contract`, with proofs at call, `return` and `pack`. | `syntax::Term`, `needs_p`, `gives_p`, `lparams` matching |
    | F | Joins and loops carry signatures and proofs at each jump (`elab.join`, `elab.kept`); `typedPostcondition` becomes `gives` entries proved at `return`. | `TypedPostcondition`, both whole-body generators |
@@ -82,9 +82,23 @@ with the Lean model first, and keeps every decided litmus outcome.
    is a call to the `Drop` member. Options: lower it to that call in stage
    E (recommended); or keep the form and add it to the chapter by RFC.
 
+5. **A field of a borrowed permission record.** `DeedRecordStep` has
+   `borrow`, `borrowMut` and `borrowAs`: from a record held by `&` or
+   `&mut`, one deed field is lent. Chapter 13 has `&k` for a permission
+   variable and `&p` for a permission in a place, and the taking apart of
+   a record is a step that consumes it; nothing lends one field of a
+   permission variable. Options: taking a record apart by `&` or `&mut` is
+   also a step, giving its fields at the same mode until the borrow ends
+   (recommended; it needs a sentence in `core.check.step`, so a short
+   RFC); or a borrowed record is never opened, and a library passes whole
+   records only.
+
 ## What it blocks
 
-Stages B to F. Stage A needs no answer and is started.
+Stages B to F. Stage A needs no answer and is in progress: the checker
+runs over the proof kernel and the six deed rules are stated as steps
+(`lean/Proverb/CoreSpec/Kernel.lean`, `Deeds.lean`,
+`lean/CoreSpecKernelTests.lean`).
 
 ## Log
 
