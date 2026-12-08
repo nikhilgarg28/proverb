@@ -74,55 +74,17 @@ def callerBody (b : Bool) : S :=
 
 section Deeds
 open Proverb.CoreSpec.Kernel.Deeds
-abbrev KT := Proverb.ProofKernel.Term
-
-/-- `body` with its outermost bound variable replaced. -/
-def instantiateOne (argument : KT) (body : KT) : KT :=
-  let rec go (depth : Nat) : KT → KT
-    | .bound index =>
-      if index == depth then Proverb.RuntimeModel.shift depth argument
-      else .bound (if index > depth then index - 1 else index)
-    | .app f x => .app (go depth f) (go depth x)
-    | .lam d b => .lam (go depth d) (go (depth + 1) b)
-    | .pi d b => .pi (go depth d) (go (depth + 1) b)
-    | .letE d t b => .letE (go depth d) (go depth t) (go (depth + 1) b)
-    | t => t
-  go 0 body
-
-def kapps (name : String) (levels : List Nat) (xs : List KT) : KT :=
-  xs.foldl .app (.constant name levels)
-
-/-- A witness of `Charter` for a carrier, from its fields in order. -/
-def witnessOf (carrier : KT) (fields : List KT) : Except String KT := do
-  let rec pack (type : KT) : List KT → Except String KT
-    | [] => pure (.constant "True.intro" [])
-    | value :: rest => do
-      let .app (.app (.constant "PSigma" levels) domain) (.lam binder body) := type
-        | throw "malformed Charter witness"
-      let tail ← pack (instantiateOne value body) rest
-      return kapps "PSigma.mk" levels [domain, .lam binder body, value, tail]
-  let .lam _ body := Proverb.LogicalWitness.charterInterface | throw "malformed Charter family"
-  pack (instantiateOne carrier body) fields
-
-def unitK : KT := .constant "PUnit" [1]
-def starK : KT := .constant "PUnit.unit" [1]
-
-/-- The charter of the one-point type: every stake is the unit, and
-`valid(a)` is `() = a`. -/
-def unitWitness : KTm :=
-  let equal (value : KT) := kapps "Eq" [1] [unitK, starK, value]
-  let reflexive := kapps "Eq.refl" [1] [unitK, starK]
-  let unique (value : KT) := kapps "PUnit.rec" [0, 1] [.lam unitK (equal (.bound 0)), reflexive, value]
-  let over : KT → KT := .lam unitK
-  match witnessOf unitK [over (over starK), over (equal (.bound 0)), starK,
-      over (over reflexive), over (over (over reflexive)), over (unique (.bound 0)),
-      over (over (.lam (equal starK) (unique (.bound 2)))), reflexive] with
+/-- The charter of `bool` from the model's litmus programs: `join` is
+"or", every stake is valid, and `valid(a)` is `a = a`. -/
+def boolWitness : KTm :=
+  match Proverb.GenericLitmus.boolCharterWitness with
   | .ok t => embed t
   | .error e => .unrepresented e
 
-def U : KTm := c "PUnit" [1]
-def star : KTm := c "PUnit.unit" [1]
-def W : KTm := unitWitness
+def U : KTm := boolTy
+def star : KTm := c "Bool.true"
+def no : KTm := c "Bool.false"
+def W : KTm := boolWitness
 def deedOf (x a : KTm) : KTy := deed U W x a
 /-- The generic arguments every rule starts with: the carrier and its
 witness. -/
@@ -155,10 +117,19 @@ def roundTwice : S :=
   .step ["k1", "k2"] (rule "split" xab) [k "k"]
     (.step ["k3", "k4"] (rule "split" xab) [k "k"] (retTrue [k "k1"]))
 
-/-- Planted: the halves are joined and the whole is dropped. -/
+/-- Planted: the halves are joined and the whole is not passed to `gives`. -/
 def roundLeak : S :=
   .step ["k1", "k2"] (rule "split" xab) [k "k"]
     (.step ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue []))
+
+/-- `fn drop<; x, a>(; k: Deed(x, a))`, or the same over `Token`, a
+permission declared `!Discard`. -/
+def dropSig (linear : Bool) : Sig :=
+  { generic := [("x", .ty (asset U)), ("a", .ty U)]
+    params := []
+    needs := [{ name := "k", perm := true
+                ty := if linear then .perm "Token" .nil else deedOf (v "x") (v "a") }]
+    ret := .owned .bool }
 
 /-- `fn make() -> (bool; x: Asset, k: Deed(x, ()))` -/
 def makeDeedSig : Sig :=
@@ -206,10 +177,25 @@ def changeSig : Sig :=
 def changeBody (frame : KTm) : S :=
   .step ["k2"] (rule "update" xab) [k "k", .term frame] (retTrue [k "k2"])
 
-/-- In the one-point charter every stake is valid, so every update is
-frame-preserving. -/
-def unitFrame : KTm :=
-  .lam U (.lam (valid U W (join U W (v "a") (.bound 0))) (refl U star))
+/-- In this charter every stake is valid, so every update preserves every
+frame. -/
+def anyFrame : KTm :=
+  .lam U (.lam (valid U W (join U W (v "a") (.bound 0))) (refl U (join U W (v "b") (.bound 1))))
+
+/-- `fn two<; x>(; &k1: Deed(x, false), &k2: Deed(x, true)) -> (bool; h: @valid(join(false, true)))` -/
+def twoSig : Sig :=
+  { generic := [("x", .ty (asset U))]
+    params := []
+    needs := [{ name := "k1", mode := .shr, ty := deedOf (v "x") no, perm := true },
+              { name := "k2", mode := .shr, ty := deedOf (v "x") star, perm := true }]
+    ret := .owned .bool
+    gives := [("h", .ty (valid U W (join U W no star)))] }
+
+/-- `step h := validate_two<; x, false, <b>>(&k1, &<second>; ne); return true [h]` -/
+def twoBody (second : String) (b : KTm) : S :=
+  .step ["h"] (rule "validate_two" [v "x", no, b])
+    [.perm "k1" .shr, .perm second .shr, .term (embed Proverb.GenericLitmus.falseNotTrue)]
+    (retTrue [.term (v "h")])
 
 /-! ### A permission record: its two steps (`perm.record`, `core.syntax.steps`) -/
 
@@ -271,14 +257,19 @@ def cases : List Case := [
   ⟨"a deed split and joined again", roundSig, roundBody, "ok"⟩,
   ⟨"half a deed returned as the whole", roundSig, roundHalf, "core.check.step"⟩,
   ⟨"a deed used after split consumed it", roundSig, roundTwice, "core.check.step"⟩,
-  ⟨"a joined deed dropped", roundSig, roundLeak, "core.check.join"⟩,
+  ⟨"a deed the signature gives is not passed", roundSig, roundLeak, "core.check.join"⟩,
+  ⟨"a deed is not linear and may be dropped", dropSig false, retTrue [], "ok"⟩,
+  ⟨"a linear permission may not be dropped", dropSig true, retTrue [], "core.check.return"⟩,
   ⟨"create with a proof of validity", makeDeedSig, makeDeedBody (refl U star), "ok"⟩,
   ⟨"create with another proof", makeDeedSig, makeDeedBody (c "True.intro"), "core.check.step"⟩,
   ⟨"deeds of two assets joined", mixSig, mixBody, "core.check.step"⟩,
   ⟨"validate gives the stake's validity", knownSig, knownBody (v "h"), "ok"⟩,
   ⟨"a proof of validity not from validate", knownSig, knownBody (c "True.intro"), "core.check.join"⟩,
-  ⟨"update with a frame proof", changeSig, changeBody unitFrame, "ok"⟩,
+  ⟨"update with a frame proof", changeSig, changeBody anyFrame, "ok"⟩,
   ⟨"update with no frame proof", changeSig, changeBody (c "True.intro"), "core.check.step"⟩,
+  ⟨"validate_two on two deeds with different stakes", twoSig, twoBody "k2" star, "ok"⟩,
+  ⟨"validate_two on one deed twice", twoSig, twoBody "k1" star, "core.check.step"⟩,
+  ⟨"validate_two with equal stakes", twoSig, twoBody "k1" no, "core.check.step"⟩,
   ⟨"a record built from its field, with its snapshot", wrapSig true, wrapBody "k", "ok"⟩,
   ⟨"the snapshot holds another value", wrapSig false, wrapBody "k", "core.check.join"⟩,
   ⟨"a record built from a deed that is not held", wrapSig true, wrapBody "j", "core.check.step"⟩,
@@ -289,7 +280,8 @@ def cases : List Case := [
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let P := { Deeds.withDeeds (program env) with records := [box] }
+  let base := Deeds.withDeeds (program env)
+  let P := { base with records := [box], perms := ("Token", true) :: base.perms }
   let mut bad := 0
   for t in cases do
     let got := match checkFn P t.sig t.body with
