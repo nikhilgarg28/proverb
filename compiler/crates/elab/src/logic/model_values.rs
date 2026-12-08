@@ -202,6 +202,10 @@ impl Context<'_> {
                 }
                 self.runtime_receiver(expression)
             }
+            K::StructExpr => self
+                .traits
+                .receiver(self, expression.child(K::PathExpr)?)
+                .ok(),
             K::FieldExpr => {
                 let base = children(expression).into_iter().next()?;
                 let receiver = self.model_value_receiver(base)?;
@@ -375,24 +379,7 @@ impl Context<'_> {
             .iter()
             .find(|f| f.name == name.text(self.text))
             .ok_or_else(|| unsupported(name, "this structural model field"))?;
-        let world = &self.resolved.world;
-        let visible = world.visibility_permits(field.vis, adt.file, self.file);
-        if !visible {
-            return Err(Box::new(
-                Diagnostic::new(
-                    proverb_types::codes::MEMBER_NOT_VISIBLE,
-                    format!(
-                        "the field `{}` of `{}` is visible only in {}",
-                        field.name,
-                        adt.name,
-                        world.visibility_reach(field.vis, adt.file)
-                    ),
-                    name.span(),
-                    "used here, outside it",
-                )
-                .help("use a public operation or prove a fact about the whole model"),
-            ));
-        }
+        self.visible_model_field(adt, field.vis, name)?;
         if let Some(view) = shared {
             return view
                 .fields
@@ -412,6 +399,9 @@ impl Context<'_> {
                 .snapshot_field(&receiver, value, name.text(self.text))
                 .ok_or_else(|| unsupported(expression, "this snapshot field"));
         }
+        if let Some(projector) = self.opaque_projector(&receiver) {
+            return Ok(app(projector, value));
+        }
         let available = self
             .runtime_models
             .iter()
@@ -427,5 +417,31 @@ impl Context<'_> {
         self.traits
             .field_model(&receiver, &available, value, name.text(self.text))
             .ok_or_else(|| unsupported(expression, "this structural model field"))
+    }
+
+    pub(super) fn visible_model_field(
+        &self,
+        adt: &proverb_types::AdtSig,
+        visibility: proverb_resolve::Vis,
+        name: Node<'_>,
+    ) -> Result<()> {
+        let world = &self.resolved.world;
+        if world.visibility_permits(visibility, adt.file, self.file) {
+            return Ok(());
+        }
+        Err(Box::new(
+            Diagnostic::new(
+                proverb_types::codes::MEMBER_NOT_VISIBLE,
+                format!(
+                    "the field `{}` of `{}` is visible only in {}",
+                    name.text(self.text),
+                    adt.name,
+                    world.visibility_reach(visibility, adt.file)
+                ),
+                name.span(),
+                "used here, outside it",
+            )
+            .help("use a public operation or prove a fact about the whole model"),
+        ))
     }
 }

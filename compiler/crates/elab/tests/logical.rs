@@ -5291,6 +5291,61 @@ fn standard_lifetime_is_an_opaque_logical_value_type() {
 }
 
 #[test]
+fn opaque_logical_fields_are_available_only_in_their_visibility_scope() {
+    let library = "
+// file: main/keys/key.prvb
+#[derive(Logical, Copy)]
+pub struct Key { number: Nat }
+#[derive(Logical, Copy)]
+pub struct Other { number: Nat }
+
+pub logic fn make(number: Nat) -> Key { Key { number } }
+pub logic fn inspect(key: Key) -> Nat { key.number }
+logic fn checked_round_trip(n: Nat) -> @((Key { number: n }).number === n) { _ }
+logic fn direct(n: Nat) -> Nat { (Key { number: n }).number }
+logic fn through_local(n: Nat) -> Nat {
+    let key = Key { number: n };
+    key.number
+}
+";
+    let client = "
+// file: main/main.prvb
+use main::keys::{Key as Imported, make, inspect};
+logic fn round(n: Nat) -> Nat { inspect(make(n)) }
+fn main() -> u32 { 42 }
+";
+    let (core, diagnostics) = elaborate(&format!("{library}{client}"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(core.program.structs.is_empty());
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (bad, expected) in [
+        (
+            "logic fn hidden(n: Nat) -> Imported { Imported { number: n } }",
+            "P0204",
+        ),
+        ("logic fn hidden(k: Imported) -> Nat { k.number }", "P0204"),
+        ("logic fn coerce(n: Nat) -> Imported { n }", "P0200"),
+    ] {
+        let (_, diagnostics) = elaborate(&format!("{library}{client}{bad}"));
+        assert!(diagnostics.contains(expected), "{bad}\n{diagnostics}");
+    }
+
+    for (bad, expected) in [
+        ("logic fn bad() -> Key { Key { number: true } }", "P0200"),
+        ("logic fn bad() -> Key { Key {} }", "P0200"),
+        ("logic fn bad(k: Other) -> Key { k }", "P0200"),
+        (
+            "logic fn wrong(n: Nat) -> @((Key { number: n }).number === n + 1) { _ }",
+            "P0312",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&format!("{library}{bad}\n{client}"));
+        assert!(diagnostics.contains(expected), "{bad}\n{diagnostics}");
+    }
+}
+
+#[test]
 fn importing_a_pending_standard_function_cannot_supply_an_executable_body() {
     let source = include_str!("source-std-functions.prvb").replace("entry(42)", "pending()");
     let mut sources = PackageSource::from_example(&source);

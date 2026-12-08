@@ -14,6 +14,7 @@ mod equality;
 mod kept;
 mod matching;
 mod model_values;
+mod opaque;
 mod opening;
 mod proof_exports;
 mod propositions;
@@ -25,6 +26,7 @@ mod sequence;
 mod snapshots;
 mod totality;
 mod traits;
+pub(crate) use opaque::opaque_definitions;
 use traits::{Receiver, Traits};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -37,7 +39,7 @@ fn c(name: &str) -> Term {
 
 /// A copyable, opaque logical struct with one scalar field has the field's
 /// representation inside its checked type definition. Clients see a distinct
-/// opaque type, and source construction and projections require their own rules.
+/// opaque type, with construction and projection guarded by field visibility.
 pub(crate) fn opaque_type(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
@@ -892,13 +894,17 @@ impl<'a> Context<'a> {
         if let Some(term) = self.traits.method(self, n)? {
             return Ok(term);
         }
-        let token = segments
-            .last()
-            .and_then(|s| {
-                s.children()
-                    .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
-            })
-            .ok_or_else(|| unsupported(n, "this logical path"))?;
+        let token = if n.kind() == K::Ident {
+            n
+        } else {
+            segments
+                .last()
+                .and_then(|s| {
+                    s.children()
+                        .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
+                })
+                .ok_or_else(|| unsupported(n, "this logical path"))?
+        };
         let target = resolved_at(self.resolved, self.file, token.index());
         if !matches!(target, Some(Def::Item(_)))
             && segments
@@ -1339,13 +1345,14 @@ impl<'a> Context<'a> {
 
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
-            K::PathExpr | K::PathType => self.path(n),
+            K::PathExpr | K::PathType | K::Ident => self.path(n),
             K::QualifiedExpr => self
                 .traits
                 .method(self, n)?
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
             K::TupleExpr if children(n).is_empty() => Ok(cu("PUnit.unit", vec![1])),
+            K::StructExpr => self.opaque_constructor(n),
             K::FieldExpr => self.model_field(n),
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
@@ -1740,14 +1747,20 @@ impl<'a> Context<'a> {
         let (head, arguments) = search::spine(original_goal);
         if let (Term::Constant { name, levels }, [ty, left, right]) = (head, arguments.as_slice())
             && name == "Eq"
-            && left == right
         {
-            let refl = apps(
-                cu("Eq.refl", levels.clone()),
-                [(*ty).clone(), (*left).clone()],
-            );
-            if self.check(refl.clone(), original_goal.clone()) {
-                return Some(refl);
+            if left == right {
+                let refl = apps(
+                    cu("Eq.refl", levels.clone()),
+                    [(*ty).clone(), (*left).clone()],
+                );
+                if self.check(refl.clone(), original_goal.clone()) {
+                    return Some(refl);
+                }
+            }
+            if let Some(proof) = self.opaque_field_equation(left)
+                && self.check(proof.clone(), original_goal.clone())
+            {
+                return Some(proof);
             }
         }
         let reduced = self
