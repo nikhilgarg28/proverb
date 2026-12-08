@@ -19,7 +19,7 @@ the same verdict.
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
 open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase
-  DeedTransferCase DeedRecordCase RuntimeDeedResultCase)
+  DeedTransferCase DeedRecordCase RuntimeDeedResultCase RecordCallCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -482,6 +482,68 @@ def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Prog
 def runtimeResultCases : List (String × RuntimeDeedResultCase) :=
   [("correct", .correct), ("wrongProof", .wrongProof), ("missingProof", .missingProof),
    ("wrongData", .wrongData)]
+
+/-- `GenericLitmus.recordCallProgram` with a `u32` payload: a call moves a
+linear record `Wrapped { number: u32 }` and, with it, the deed that the
+caller keeps in a local record of deeds. As in `recordProgram`, the local
+record of deeds is a local of the struct type
+`struct Fields<; x, s> { permission: Deed(x, s) }`, and the model's
+`runtimeCall` and `runtimeReturn` deed steps are a call and `return`.
+
+The model's two cases with a generic payload, `Wrapped<T>`, are not here:
+`Kernel.StructDecl` has no type parameters yet. -/
+def recordCallProgram (base : Program) (which : RecordCallCase) : Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let no := Kernel.c "Bool.false"
+  let u32 : Ty := .int 32 false
+  let wrapped : Ty := .named "Wrapped" [] []
+  let fieldsTy (x s : KTm) : Ty := .named "Fields" [] [x, s]
+  let permission (record : String) : Place KTm KTy := .field (.loc record) "permission"
+  let declare (record : String) (x s : KTm) : S → S := fun rest =>
+    .var record (fieldsTy x s) (.unpack (.loc record) rest)
+  let make : StepSig KTy :=
+    { generic := [("s", .ty boolTy), ("h", .ty (eq boolTy (v "s") (v "s")))]
+      args := []
+      gives := [("at", .ty (asset c.C)), ("out", deed c.C c.W (v "at") (v "s"))] }
+  let makeBody : S :=
+    c.create (v "s") (v "h") "asset" "deed" (.ret (.const .unit) [.term (v "asset"), own "deed"])
+  let forward : FnSig KTm KTy :=
+    { generic := [("x", .ty (asset c.C)), ("s", .ty boolTy)]
+      params := [("value", .val, wrapped)]
+      needs := [{ name := "borrowed", ty := deed c.C c.W (v "x") (v "s"), perm := true }]
+      ret := .owned wrapped
+      gives := [("r", .ty (asset c.C)), ("out", deed c.C c.W (v "r") (v "s"))] }
+  let forwardBody : S := .ret (.move (.loc "value")) [.term (v "x"), own "borrowed"]
+  let run : List (S → S) :=
+    [.step ["asset", "first"] (c.declared "make" [yes, refl boolTy yes]) [],
+     .var "initial" wrapped, .unpack (.loc "initial"),
+     .assign (.field (.loc "initial") "number") (.use (.const (.int 42 32 false))),
+     .pack (.loc "initial") [],
+     declare "initial fields" (v "asset") yes,
+     .put (permission "initial fields") "first", .pack (.loc "initial fields") [],
+     .unpack (.loc "initial fields"), .take "passed" (permission "initial fields"),
+     .var "result" wrapped,
+     .assign (.loc "result")
+       (.call { callee := .fn "forward", indices := [v "asset", yes] }
+         [.val (.move (.loc "initial"))] (if which == .omittedDeed then [] else [own "passed"])
+         ["result asset", "returned"] []),
+     declare "result fields" (v "result asset") (if which == .wrongStake then no else yes),
+     .put (permission "result fields") "returned", .pack (.loc "result fields") [],
+     .destruct (.loc "result"), .unpack (.loc "result fields"),
+     .take "recovered" (permission "result fields"),
+     c.validate "result asset" yes "recovered" "valid"]
+  { base with
+    structs := [{ name := "Wrapped", fields := [("number", u32)] },
+                { name := "Fields", indices := ["x", "s"], plain := true
+                  fields := [("permission", .logical (deed c.C c.W (v "x") (v "s")))] }]
+    fns := [("main", mainSig), ("forward", forward)]
+    bodies := [("main", run.foldr (· ·) (.ret (.copy (.field (.loc "result") "number")) [])),
+               ("forward", forwardBody)]
+    stepDefs := [("make", make, some makeBody)] }
+
+def recordCallCases : List (String × RecordCallCase) :=
+  [("correct", .correct), ("omittedDeed", .omittedDeed), ("wrongStake", .wrongStake)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),

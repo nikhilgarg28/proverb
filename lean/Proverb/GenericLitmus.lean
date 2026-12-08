@@ -3052,11 +3052,11 @@ def generatedDeedRecordChecks (env : Lean.Environment) (count : Nat) : Bool :=
     let program := deedTransferProgram which (sample / 5 % 2 == 0) true
     (checkProgram program (some env)).isOk == (which == .correct)
 
-private inductive RecordCallCase where
+inductive RecordCallCase where
   | correct | omittedDeed | wrongStake | wrongPayload
   deriving BEq
 
-private def recordCallProgram (which : RecordCallCase) (genericPayload : Bool := false) : Program := Id.run do
+def recordCallProgram (which : RecordCallCase) (genericPayload : Bool := false) : Program := Id.run do
   let base := runtimeDeedResultProgram .correct
   let [main,make,forward] := base.fns | panic! "expected runtime deed fixtures"
   let some contract := forward.deedContract | panic! "expected a deed signature"
