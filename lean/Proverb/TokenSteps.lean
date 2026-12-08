@@ -305,7 +305,7 @@ private def witnessImages (p : Program) (callerScope calleeScope : Generics.Scop
 private def memberContractShape (p : Program) (scope : Generics.Scope) (types : Generics.Types)
     (indices : Generics.Indices) (witnesses : List ProofKernel.Term)
     (contract : TokenContract) : Except String TokenContract := do
-  unless !contract.hasRecordInputs && contract.postRecordDomains.isEmpty do
+  unless !contract.hasRecordInputs && contract.recordGives.isEmpty && contract.postRecordDomains.isEmpty do
     throw "record ports on trait members are unsupported"
   let term locals := RuntimeModel.substitute (resultImages witnesses locals)
   let token locals (ty : TokenType) : Except String TokenType := do
@@ -439,6 +439,35 @@ private def permissionValues (env : Lean.Environment) (p : Program) (scope : Gen
     throw "cannot share a permission with an exclusive field loan"
   return actual.values.map (LogicalWitness.liftTerm (s.domains.length - actual.depth))
 
+private def seedPermission (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (name : String) (permission : Ty) (mode : Mode) : Except String State := do
+  let application ← permissionApplication env p scope s permission
+  let s ← declare s [name]
+  let mut s := s
+  let witness ← LogicalWitness.scope p scope.parameters scope.bounds
+  for ((_,type),count) in application.layout.values.zipIdx do
+    let type ← RuntimeModel.substitute (resultImages application.images count) type
+    prove env p (witness.domains ++ s.domains) (.lam type (.constant "True.intro" []))
+      (.pi type (.constant "True" []))
+    s := {s with domains := s.domains ++ [type]}
+  let count := application.layout.values.length
+  let images := resultImages application.images count
+  let depth := s.domains.length
+  let fields ← application.layout.fields.mapM fun (field,schema) => do
+    let ty ← substitute images schema
+    let carrier ← Generics.normalize p scope (Generics.subst application.types application.keys ty.carrier)
+    let ty := {ty with carrier}
+    checkType env p scope s ty
+    pure (field,{declared := ty,held := some {ty,depth,mode} : Field})
+  let permission : PermissionInstance := {
+    head := application.head
+    indices := application.arguments.map (LogicalWitness.liftTerm count ∘ Prod.snd)
+    values := (List.range count).reverse.map .bound,depth}
+  return {s with records := (name,{
+    fields,depth,region := s.region,packed := true,mode,
+    linear := mode == .val && !application.declaration.discard,
+    permission := some permission}) :: s.records}
+
 private def callArgument : LArg → String × Mode
   | .own name => (name, .val)
   | .shr name => (name, .shr)
@@ -451,7 +480,7 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   unless args.length == contract.domains.length + contract.postRecordDomains.length &&
       tokens.length == contract.needs.length + contract.sharedRecords.length +
         contract.ownedRecords.length + contract.mutableRecords.length &&
-      results.length == contract.results.length + contract.gives.length do
+      results.length == contract.results.length + contract.gives.length + contract.recordGives.length do
     throw "typed resource call has the wrong arity"
   let instantiate := fun images (ty : TokenType) => do
     let ty ← substitute images ty
@@ -491,7 +520,8 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     used := (token,mode) :: used
   let taken := (used.filter (·.2 == .val)).map Prod.fst
   let takenRecords := (supplied.filter (·.2 == .val)).map Prod.fst
-  let mut out ← declare s results
+  let tokenEnd := contract.results.length + contract.gives.length
+  let mut out ← declare s (results.take tokenEnd)
   out := {out with
     tokens := out.tokens.filter fun (n,_) => !taken.contains n
     records := out.records.filter fun (n,_) => !takenRecords.contains n}
@@ -501,6 +531,8 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   let outputs := resultImages images contract.results.length
   for (name,ty) in (results.drop contract.results.length).zip contract.gives do
     out := bindToken out name (← instantiate outputs ty)
+  for (name,ty) in (results.drop tokenEnd).zip contract.recordGives do
+    out ← seedPermission env p scope out name (Generics.subst types indices ty) .val
   return out
 
 private def callInstance (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
@@ -648,8 +680,9 @@ private def returnTokens (env : Option Lean.Environment) (p : Program) (scope : 
     (contract : TokenContract) (s : State) (values : List ProofKernel.Term)
     (names : List String) : Except String Unit := do
   let some env := env | throw "typed token returns require the proof kernel"
-  unless names.length == contract.gives.length && names.eraseDups.length == names.length do
-    throw "typed resource return needs distinct owned tokens for every result"
+  unless names.length == contract.gives.length + contract.recordGives.length &&
+      names.eraseDups.length == names.length do
+    throw "typed resource return needs distinct owned permissions for every result"
   unless values.length == contract.results.length do
     throw "typed resource return has the wrong logical result arity"
   let witness ← LogicalWitness.scope p scope.parameters scope.bounds
@@ -664,6 +697,11 @@ private def returnTokens (env : Option Lean.Environment) (p : Program) (scope : 
     let some binding := s.tokens.lookup name | throw "return needs a live token"
     if binding.borrowed then throw "return cannot transfer a borrowed token"
     matchType env p scope s (typeIn s binding) (← substitute images expected)
+  let returned := names.drop contract.gives.length
+  for (name,ty) in returned.zip contract.recordGives do
+    discard <| permissionValues env p scope s name ty .val
+  let remaining := s.records.filter fun (name,_) => !returned.contains name
+  requireConsumed {s with records := remaining} 0
 
 /-- Leaving a control-flow region forgets its local proofs, locations and
 affine tokens. An inherited token is immutable while live, and declaring a
@@ -698,7 +736,6 @@ mutual
   private def visit (env : Option Lean.Environment) (p : Program) (scope : Generics.Scope)
       (contract : Option TokenContract) (s : State) : Stmt → Except String Flow
     | .tokenStep (.return_ values names) | .tokenStep (.runtimeReturn _ values names) => do
-      requireConsumed s 0
       let some signature := contract | throw "typed token return needs a typed token signature"
       returnTokens env p scope signature s values names
       return {}
@@ -737,8 +774,8 @@ mutual
     | .brk label => pure {transfers := [{label, back := false, state := s}]}
     | .cont label => pure {transfers := [{label, back := true, state := s}]}
     | .ret _ names => do
-      requireConsumed s 0
       if let some signature := contract then returnTokens env p scope signature s [] names
+      else requireConsumed s 0
       return {}
     -- Process abort has no continuation and runs no cleanup.
     | .abort => pure {}
@@ -769,35 +806,6 @@ mutual
     | .nil => false
     | .cons _ _ body rest => containsStep body || armsContainStep rest
 end
-
-private def seedPermission (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
-    (s : State) (name : String) (permission : Ty) (mode : Mode) : Except String State := do
-  let application ← permissionApplication env p scope s permission
-  let s ← declare s [name]
-  let mut s := s
-  let witness ← LogicalWitness.scope p scope.parameters scope.bounds
-  for ((_,type),count) in application.layout.values.zipIdx do
-    let type ← RuntimeModel.substitute (resultImages application.images count) type
-    prove env p (witness.domains ++ s.domains) (.lam type (.constant "True.intro" []))
-      (.pi type (.constant "True" []))
-    s := {s with domains := s.domains ++ [type]}
-  let count := application.layout.values.length
-  let images := resultImages application.images count
-  let depth := s.domains.length
-  let fields ← application.layout.fields.mapM fun (field,schema) => do
-    let ty ← substitute images schema
-    let carrier ← Generics.normalize p scope (Generics.subst application.types application.keys ty.carrier)
-    let ty := {ty with carrier}
-    checkType env p scope s ty
-    pure (field,{declared := ty,held := some {ty,depth,mode} : Field})
-  let permission : PermissionInstance := {
-    head := application.head
-    indices := application.arguments.map (LogicalWitness.liftTerm count ∘ Prod.snd)
-    values := (List.range count).reverse.map .bound,depth}
-  return {s with records := (name,{
-    fields,depth,region := s.region,packed := true,mode,
-    linear := mode == .val && !application.declaration.discard,
-    permission := some permission}) :: s.records}
 
 private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (signature : TokenContract) (certified : Bool) : Except String State := do
@@ -835,6 +843,8 @@ private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     output := {output with domains := output.domains ++ [type]}
   for ty in signature.gives do
     checkType env p scope output ty
+  for ty in signature.recordGives do
+    discard <| permissionApplication env p scope entry ty
   return entry
 
 /-- An implementation sees the declared contract in its own witness telescope.
@@ -858,7 +868,7 @@ def checkMembers (env : Option Lean.Environment) (p : Program) : Except String U
     let parent := Generics.traitScope interface
     for member in interface.members do
       if let some contract := member.definition.tokenContract then
-        unless !contract.hasRecordInputs && contract.postRecordDomains.isEmpty do
+        unless !contract.hasRecordInputs && contract.recordGives.isEmpty && contract.postRecordDomains.isEmpty do
           throw "record ports on trait members are unsupported"
         let some checked := env | throw "typed token members require the proof kernel environment"
         discard <| seed checked p (Generics.memberScope parent member) contract false

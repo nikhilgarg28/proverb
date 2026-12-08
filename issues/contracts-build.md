@@ -1570,3 +1570,31 @@ elaboration controls change by +0.129%, −0.004% and +0.003% respectively.
 
 The current checker preserves the packed field state during the call.
 Whole-record outputs and trait member record ports remain open.
+
+### Whole-record contract outputs
+
+An erased helper or a runtime function can return a whole permission
+through `gives`. It selects an owned record of the exact nominal type
+and live key. The caller gets a new binding with custody of the packed
+record. Written bindings support both the full list and a named subset.
+An unnamed output remains available to implicit lookup.
+
+The source test rebinds a record across an erased call and a runtime
+call, consumes an unnamed output, and binds a subset of two record
+outputs. A function that lacks the required output fails. Lean checks
+1,424 fixed programs and 64 generated output cases. Allowing a borrowed
+return makes the borrowed-output test fail. Rust agrees on the fixed
+programs and generated differential suites. Core and types unit tests and
+Clippy for Core, types and elaboration pass. The emitted program checks
+and returns 42 in Lean at 32 and 64 bits. C, Cranelift and LLVM return 42
+in dev and release with the matched control's object instructions.
+
+Against `056afbc0`, the 5,000-call Core control uses 0.138% more
+instructions. The ordinary source control uses 0.654% more to type-check
+and 0.118% more to elaborate. The existing contract elaboration controls
+change by −0.007% to +0.022%.
+
+This path handles logical indices already determined on entry. Using a
+new logical result as a record's index is the next step for creating
+`Lifetime` and returning its `Alive`. Trait member record ports and the
+independent source comparison for resource signatures remain open.

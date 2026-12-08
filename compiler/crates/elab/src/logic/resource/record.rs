@@ -28,11 +28,39 @@ pub(super) struct LocalRecord {
 pub(super) struct Records {
     locals: BTreeMap<u32, Rc<LocalRecord>>,
     aliases: BTreeMap<u32, u32>,
+    anonymous: u32,
 }
 
 impl Records {
     pub fn insert(&mut self, binding: u32, record: Rc<LocalRecord>) {
         self.locals.insert(binding, record);
+    }
+
+    pub fn bind_output(
+        &mut self,
+        cx: &mut Context<'_>,
+        at: Node<'_>,
+        binding: Option<u32>,
+        layout: &LocalRecord,
+        result: proverb_core::RecordCallResult,
+    ) -> Result<u32> {
+        let binding = if let Some(binding) = binding {
+            binding
+        } else {
+            // Syntax nodes are allocated from the start of the arena.
+            // Unnamed contract outputs need a separate, internal binding.
+            self.anonymous += 1;
+            let binding = u32::MAX - self.anonymous;
+            let tree = &cx.resolved.world.file(cx.file).parsed.tree;
+            if binding < tree.root().end_index() {
+                return Err(unsupported(at, "more implicit permission bindings"));
+            }
+            binding
+        };
+        let (_, mut local) = layout.result(cx, binding, result.fields, 0, &[], &[]);
+        local.permission = Some(result.permission);
+        self.insert(binding, Rc::new(local));
+        Ok(binding)
     }
 
     pub fn alias(&mut self, source: u32, destination: u32, at: Node<'_>) -> Result<()> {
@@ -105,6 +133,42 @@ impl Records {
             .ok_or_else(|| unsupported(at, "this token record binding"))?;
         record.require_owned(at)?;
         Ok(record)
+    }
+
+    pub fn append_outputs(
+        &self,
+        cx: &Context<'_>,
+        at: Node<'_>,
+        header: &Header,
+        bound: &Bindings,
+        names: &mut Vec<String>,
+    ) -> Result<()> {
+        let contract = header
+            .declaration
+            .definition
+            .token_contract
+            .as_ref()
+            .unwrap();
+        if contract.record_gives.is_empty() {
+            return Ok(());
+        }
+        let mut reserved = BTreeMap::new();
+        let loans = Loans::default();
+        for expected in &contract.record_gives {
+            let root = self
+                .select(cx, bound, expected, Mode::Val, &loans, &reserved)
+                .ok_or_else(|| {
+                    Box::new(Diagnostic::new(
+                        codes::PERMISSION_NOT_IN_SCOPE,
+                        "this return needs a live owned permission record",
+                        at.span(),
+                        "no available record matches the declared permission",
+                    ))
+                })?;
+            reserved.insert(root, Mode::Val);
+            names.push(name(root));
+        }
+        Ok(())
     }
 }
 

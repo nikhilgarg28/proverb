@@ -87,7 +87,7 @@ fn shape(
     substitution: &Substitution,
     contract: &TokenContract,
 ) -> Result<TokenContract> {
-    if contract.has_record_inputs() || !contract.post_record_domains.is_empty() {
+    if contract.has_record_ports() || !contract.post_record_domains.is_empty() {
         return Err("record ports on trait members are unsupported".into());
     }
     let witnesses = witness_arguments(
@@ -139,6 +139,7 @@ fn shape(
             .iter()
             .map(|ty| token(inputs + contract.results.len(), ty))
             .collect::<Result<_>>()?,
+        record_gives: vec![],
     })
 }
 

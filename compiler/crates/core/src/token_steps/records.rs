@@ -93,12 +93,17 @@ impl<'a> State<'a> {
     }
 
     pub(super) fn require_consumed(&self, region: usize) -> Result<()> {
+        self.require_consumed_except(region, &[])
+    }
+
+    pub(super) fn require_consumed_except(&self, region: usize, results: &[String]) -> Result<()> {
         self.require_released(region)?;
         if self.has_linear_records
-            && self
-                .records
-                .values()
-                .any(|record| record.region >= region && record.owns_linear_value())
+            && self.records.iter().any(|(name, record)| {
+                record.region >= region
+                    && record.owns_linear_value()
+                    && results.iter().all(|returned| returned != *name)
+            })
         {
             return Err(UNCONSUMED.into());
         }
@@ -618,6 +623,20 @@ impl<'a> State<'a> {
                 }),
             },
         );
+        if self.recording {
+            self.changes.push(Change::Record(name));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_record_outputs(
+        &self,
+        cx: &mut Context<'a, '_>,
+        permissions: &[Ty],
+    ) -> Result<()> {
+        for permission in permissions {
+            self.permission_application(cx, permission)?;
+        }
         Ok(())
     }
 
@@ -827,6 +846,7 @@ pub(super) fn check_layouts(env: &mut CheckedLogicEnv, program: &Program) -> Res
                 .collect(),
             results: vec![],
             gives: vec![],
+            record_gives: vec![],
         };
         let mut context = Context {
             program,

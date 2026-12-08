@@ -3785,6 +3785,73 @@ def generatedMutableRecordChecks (env : Lean.Environment) (count : Nat) : Bool :
       (checkProgram program (some env)).isOk == accept &&
         (!accept || runMain program == .returned (toString sample))
 
+private inductive RecordOutputCase where
+  | checked | borrowed | stale | repeated | wrongType
+  deriving BEq, Inhabited
+
+private def recordOutputProgram (which : RecordOutputCase)
+    (number := 42) : Except String Program := do
+  let base ← sharedPermissionPortProgram .checkedIndex number
+  let [entry,_] := base.fns | throw "expected the record caller"
+  let [carry] := base.genericFns | throw "expected the record callee"
+  let some contract := carry.definition.tokenContract | throw "expected a record contract"
+  let [(_,ty)] := contract.sharedRecords | throw "expected one permission port"
+  let borrowed := which == .borrowed
+  let repeated := which == .repeated
+  let falseType := Ty.apply "OtherRight" [] [.var "index"]
+  let record (s : TokenRecordStep) := Stmt.tokenStep (.record s)
+  let result := if which == .wrongType then falseType else ty
+  let carry := {carry with definition := {carry.definition with
+    tokenContract := some {contract with
+      sharedRecords := if borrowed then contract.sharedRecords else [],
+      ownedRecords := if borrowed then [] else contract.sharedRecords,
+      results := [], recordGives := if repeated then [result,result] else [result]},
+    body := some (.tokenStep (.return_ [] (if repeated then ["view","view"] else ["view"]))) }}
+  let recovered := if which == .stale then "right" else "restored"
+  let rec rewrite : Stmt → Stmt
+    | .seq a b => .seq (rewrite a) (rewrite b)
+    | .tokenStep (.callInstance target args _ _) =>
+      let argument := if borrowed then LArg.shr "right" else LArg.own "right"
+      let names := if repeated then ["restored","extra"] else ["restored"]
+      .tokenStep (.callInstance target args [argument] names)
+    | .tokenStep (.call ..) => .skip
+    | .tokenStep (.record (.unpack "right")) =>
+      let original := if borrowed then [record (.unpack "right"),
+        record (.take "right" "held" "original contribution")] else []
+      let extra := if repeated then [record (.unpack "extra"),
+        record (.take "extra" "held" "extra contribution")] else []
+      blk (original ++ extra ++ [record (.unpack recovered)])
+    | .tokenStep (.record (.take "right" field destination)) => record (.take recovered field destination)
+    | stmt => stmt
+  return {base with
+    fns := [{entry with body := entry.body.map rewrite}]
+    genericFns := [carry]
+    genericPermissions := base.genericPermissions.map fun p => {p with discard := false}}
+
+private def recordOutputCases : List Test :=
+  let test which name accept : Test := {
+    name,rule := "fn.contract",accept,
+    prog := match recordOutputProgram which with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .checked "a whole permission record can return to its caller under its original key" true,
+   test .borrowed "a shared permission record cannot be returned as owned" false,
+   test .stale "a caller cannot use the input binding after receiving the returned permission record" false,
+   test .repeated "a return cannot repeat the same owned permission record" false,
+   test .wrongType "a whole permission result retains its nominal identity" false]
+
+def generatedRecordOutputChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[RecordOutputCase.checked,.borrowed,.stale,.repeated,.wrongType][sample % 5]!
+    match recordOutputProgram which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .checked
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
+
 def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
@@ -4086,7 +4153,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

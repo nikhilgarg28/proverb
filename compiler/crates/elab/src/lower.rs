@@ -5277,6 +5277,14 @@ impl<'a> Lw<'a> {
             if clause.kind() == K::Needs && proverb_types::items::unit_need(item).is_some() {
                 continue;
             }
+            if clause.kind() == K::Gives
+                && self.checked.sigs.fns[self.current.0 as usize]
+                    .record_gives
+                    .iter()
+                    .any(|given| given.node == item.index())
+            {
+                continue;
+            }
             if crate::permissions::permission_contract_item(
                 self.resolved,
                 self.file,
