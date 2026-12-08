@@ -14,6 +14,10 @@ A charter is its carrier with a witness of `Charter`: `join`, `valid`,
 out. The deed type is indexed by the carrier, the witness, the asset and
 the stake, so deeds of two witnesses for one carrier are never confused.
 `Asset` is an opaque family, one type per carrier (`perm.asset`).
+
+`std/perm/perm.prvb` declares the same six as trusted `logic fn`s of
+`Deed<C>(prior, old)`; these are their signatures after elaboration, with
+the implementation of `Charter` for `C` passed as the witness.
 -/
 namespace Proverb.CoreSpec.Kernel.Deeds
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -95,11 +99,13 @@ def rules : List (String × StepSig KTy) :=
   [("create", create), ("split", split), ("join", joinRule), ("validate", validate),
    ("update", update), ("validate_two", validateTwo)]
 
-/-- A program with the deed rules and `Deed` as a linear permission. -/
+/-- A program with the deed rules. `Deed` is not declared `!Discard`, so a
+deed is move-only and may be dropped (`perm.value`); `valid_part` is the
+law that keeps `perm.invariant` when one is. -/
 def withDeeds (P : Program) : Program :=
   { P with
     definitions := assetDefinition :: P.definitions
-    perms := ("Deed", true) :: P.perms
+    perms := ("Deed", false) :: P.perms
     steps := rules ++ P.steps }
 
 end Proverb.CoreSpec.Kernel.Deeds

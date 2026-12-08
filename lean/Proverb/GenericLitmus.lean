@@ -941,7 +941,7 @@ private def charterTestWitness (model : LT) (fields : List LT) : Except String L
   let .lam _ body := LogicalWitness.charterInterface | throw "malformed Charter test family"
   pack (instantiateOne model body) fields
 
-private def unitCharterWitness : Except String LT := do
+def unitCharterWitness : Except String LT := do
   let equal value := proofApps "Eq" [1] [charterUnit, unitPiece, value]
   let reflexive := proofApps "Eq.refl" [1] [charterUnit, unitPiece]
   let unique value := proofApps "PUnit.rec" [0,1]
@@ -960,7 +960,7 @@ private def boolEqual (a b : LT) : LT := proofApps "Eq" [1] [deedBool,a,b]
 private def boolRefl (a : LT) : LT := proofApps "Eq.refl" [1] [deedBool,a]
 private def boolJoinOp : LT := .lam deedBool (.lam deedBool (
   proofApps "Bool.rec" [1] [.lam deedBool deedBool, .bound 0, deedTrue, .bound 1]))
-private def boolJoin (a b : LT) : LT := .app (.app boolJoinOp a) b
+def boolJoin (a b : LT) : LT := .app (.app boolJoinOp a) b
 
 private def boolForall (goal : List LT → LT) (values : List LT) (arity : Nat) : LT :=
   match arity with
@@ -978,7 +978,7 @@ private def boolLaw (sides : List LT → LT × LT) (values : List LT) (arity : N
     .lam deedBool (proofApps "Bool.rec" [0] [motive,branch deedFalse,branch deedTrue,.bound 0])
 termination_by arity
 
-private def boolCharterWitness : Except String LT :=
+def boolCharterWitness : Except String LT :=
   let comm (xs : List LT) := (boolJoin xs[0]! xs[1]!, boolJoin xs[1]! xs[0]!)
   let assoc (xs : List LT) := (boolJoin (boolJoin xs[0]! xs[1]!) xs[2]!, boolJoin xs[0]! (boolJoin xs[1]! xs[2]!))
   let unit (xs : List LT) := (boolJoin xs[0]! deedFalse, xs[0]!)
@@ -989,7 +989,7 @@ private def boolCharterWitness : Except String LT :=
 
 -- Transport True.intro along the proposed false = true equation, using a
 -- motive whose instance at true is False.
-private def falseNotTrue : LT := .lam (boolEqual deedFalse deedTrue) (
+def falseNotTrue : LT := .lam (boolEqual deedFalse deedTrue) (
   let discriminator := proofApps "Bool.rec" [1]
     [.lam deedBool (.sort 0), .constant "True" [], .constant "False" [], .bound 1]
   let motive := ProofKernel.Term.lam deedBool (.lam (boolEqual deedFalse (.bound 0)) discriminator)
