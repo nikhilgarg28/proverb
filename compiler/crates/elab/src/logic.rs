@@ -2806,6 +2806,7 @@ fn bind_logical_generic(cx: &mut Context<'_>, generic: Node<'_>, token: Node<'_>
         .filter(|_| bound.child(K::Question).is_none() && bound.child(K::Bang).is_none())
         .ok_or_else(|| unsupported(*bound, "this logical value parameter type"))?;
     let ty = cx.ty(annotation)?;
+    cx.remember_model(token.index(), Some(annotation), None);
     cx.parameters.push((token.index(), ty));
     Ok(())
 }
