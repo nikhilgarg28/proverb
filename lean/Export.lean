@@ -3,6 +3,8 @@ Writes core programs in the serialized form of
 `compiler/crates/core/SCHEMA.md`, with what the model says about each.
 
   export litmus <dir>        one file per litmus program
+  export chapter13 <dir>     the chapter 13 programs (`CoreSpec.Export`): a
+                             prelude and one file per program
   export fuzz <n> <file>     n random programs, one per line
   export search <n> <file>   n random questions for the proof search, one per line
 
@@ -560,6 +562,22 @@ def main (args : List String) : IO UInt32 := do
         let kind := if t.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")
       IO.println s!"wrote {tests.length} programs to {dir}"
+      pure 0
+  | ["chapter13", dir] =>
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      IO.FS.createDirAll dir
+      let base := CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env})
+      let prelude := base.exported
+      IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
+      let programs := CoreSpec.Kernel.DeedLitmus.programs base
+      for (name, P) in programs do
+        let f ← match CoreSpec.Kernel.fixture prelude name P with
+          | .ok f => pure f
+          | .error e => throw (IO.userError s!"{name}: {e}")
+        let kind := if f.accept then "accept" else "reject"
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
+      IO.println s!"wrote {programs.length} programs to {dir}"
       pure 0
   | ["fuzz", n, file] =>
       let some count := n.toNat? | do IO.eprintln "fuzz: the count is not a number"; pure 1

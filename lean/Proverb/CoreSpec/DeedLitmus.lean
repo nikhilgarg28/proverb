@@ -25,10 +25,18 @@ open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCa
 
 abbrev S := Stmt KTm KTy
 
-private def witness (w : Except String ProofKernel.Term) : KTm :=
-  match w with
-  | .ok t => embed t
-  | .error e => .unrepresented e
+/-- The model's implementations of `Charter` for `bool` and the unit, as
+kernel definitions. The programs here name them, so `withWitnesses` must
+have been applied to the base program. -/
+def withWitnesses (P : Program) : Program :=
+  let charterAt (carrier : String) : KTerm := .app (.constant "Charter" []) (.constant carrier [1])
+  { P with definitions := P.definitions ++
+      [Deeds.named P.env "Charter.bool" GenericLitmus.boolCharterWitness
+         (some (.app (.constant "Charter" []) (.constant "Bool" []))),
+       Deeds.named P.env "Charter.unit" GenericLitmus.unitCharterWitness (some (charterAt "PUnit"))] }
+
+private def boolCharter : KTm := Kernel.c "Charter.bool"
+private def unitCharter : KTm := Kernel.c "Charter.unit"
 
 private def v (x : String) : KTm := .var x
 private def own (name : String) : LArg KTm KTy := .perm name .val
@@ -61,7 +69,7 @@ private def At.validate (c : At) (asset : String) (a : KTm) (deed proof : String
 
 /-- `GenericLitmus.deedStepProgram`, over the one-point charter. -/
 def stepProgram (test : DeedStepCase) : S :=
-  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
   let first := c.create (if test == .wrongCarrier then Kernel.c "Bool.true" else star)
     (refl c.C star) "asset" "deed"
@@ -86,7 +94,7 @@ def stepProgram (test : DeedStepCase) : S :=
 
 /-- `GenericLitmus.deedPairProgram`, over the charter of `bool`. -/
 def pairProgram (test : DeedPairCase) : S :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let create (value : KTm) := c.create value (refl boolTy value)
@@ -124,7 +132,7 @@ def pairProgram (test : DeedPairCase) : S :=
 /-- `GenericLitmus.deedCallProgram`: `main` calls the permission step
 `worker`, whose `deedContract` is here the one signature of a step. -/
 def callProgram (base : Program) (which : DeedCallCase) : Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let proofArg := which == .dependent || which == .wrongProof
@@ -198,7 +206,7 @@ model's erased return form in a runtime function, and chapter 13 has one
 `return`. `entry` gives the program's entry a deed contract, which no rule
 of chapter 13 concerns. -/
 def runtimeProgram (base : Program) (test : RuntimeDeedCase) : Program :=
-  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
   let u32 : Ty := .int 32 false
   let deedTy : KTy := deed c.C c.W (v "x") star
@@ -244,7 +252,7 @@ give logical values with their deeds and proofs.
 `untypedReturn` is not here: it plants the model's erased return form in
 `main`, and chapter 13 has one `return`. -/
 def resultProgram (base : Program) (which : DeedResultCase) : Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let ret (gs : List (LArg KTm KTy)) : S := .ret (.const .unit) gs
@@ -301,7 +309,7 @@ with index equalities is `cast` on a deed (`perm.index-eq`). Where the
 model's form leaves an equality out and falls back on reflexivity, the
 proof written here is `refl`. -/
 def transferProgram (base : Program) (which : DeedTransferCase) : Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let loc := asset c.C
   let borrowed := which == .borrowed
@@ -350,7 +358,7 @@ One case is not statement for statement. `reusedAfterMove` has the model
 here takes the field of the moved record instead, which is the use the
 model's case stands for. -/
 def recordProgram (base : Program) (which : DeedRecordCase) : Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let holderTy : Ty := .named "Holder" [] [v "first"]
@@ -409,7 +417,7 @@ deed fields of a packed local record. The model's `borrow`, `borrowMut` and
 `release` deed steps are `hold x = & p`, `hold x = &mut p` and `release x`
 (`core.check.hold`). -/
 def fieldLoanPrograms (base : Program) : List Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let pairTy : Ty := .named "Record" [] [v "first", v "second"]
   let field (f : String) : Place KTm KTy := .field (.loc "record") f
@@ -444,7 +452,7 @@ def fieldLoanPrograms (base : Program) : List Program :=
 returns data, a logical value, its proof and a deed. The model's
 `runtimeReturn` deed step is `return`. -/
 def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let u32 : Ty := .int 32 false
@@ -496,7 +504,7 @@ With `genericPayload` the record is `Wrapped<T> { number: T }` and the
 function is `forward<T>`, called at `u32`. -/
 def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload := false) :
     Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let u32 : Ty := .int 32 false
@@ -562,7 +570,7 @@ def recordCallCases : List (String × RecordCallCase × Bool) :=
 `Charter`. -/
 private def unitCarrier : Ty := .logical (.ty (Kernel.c "PUnit" [1]))
 private def unitImpl : Impl :=
-  { ty := unitCarrier, trait := "Charter", witness := witness GenericLitmus.unitCharterWitness }
+  { ty := unitCarrier, trait := "Charter", witness := unitCharter }
 /-- The rules at the type parameter `R: Charter`. -/
 private def atR : At := { C := v "R", W := v (dictName "R" "Charter") }
 private def charterParam : List TyParam := [{ name := "R", bounds := ["Charter"] }]
@@ -573,7 +581,7 @@ called at the one-point charter. The model's `runtimeCallInstance` deed
 step is a call with a type argument. In `untyped` the call has no logical
 arguments, and in `erased` a `step` names the runtime function. -/
 def instanceProgram (base : Program) (test : RuntimeDeedInstanceCase) : Program :=
-  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
   let u32 : Ty := .int 32 false
   let owned := deed atR.C atR.W (v "x") (v "s")
@@ -617,7 +625,7 @@ def instanceCases : List (String × RuntimeDeedInstanceCase) :=
 with a proof of `True`. In `missingWitness` the record's type is written at
 `bool`, which does not implement `Charter`. -/
 def carrierProgram (base : Program) (test : RecordCarrierCase) : Program :=
-  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
   let u32 : Ty := .int 32 false
   let withProof := test == .withProof || test == .wrongProof
@@ -695,7 +703,7 @@ accepted by the model. In it and in `asymmetricRelease` the model writes
 `output` after the `case`; here it is written before the hold, so that the
 join lists a whole place. -/
 def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
-  let c : At := { C := Kernel.c "PUnit" [1], W := witness GenericLitmus.unitCharterWitness }
+  let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
   let u32 : Ty := .int 32 false
   let number : Operand KTm KTy := .const (.int 42 32 false)
@@ -806,7 +814,7 @@ def sharedCases : List (String × RecordBorrowCase) :=
 has a body, and in two cases a second step `relay` calls it, or itself, at
 its own type parameter. `main` calls one of them at `bool`. -/
 def genericCallProgram (base : Program) (which : GenericDeedCallCase) : Program :=
-  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let sig : StepSig KTy :=
     { typeParams := charterParam

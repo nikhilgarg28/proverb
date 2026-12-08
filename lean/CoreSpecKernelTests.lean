@@ -280,7 +280,7 @@ def cases : List Case := [
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Deeds.withDeeds (program env)
+  let base := DeedLitmus.withWitnesses (Deeds.withDeeds (program env))
   let P := { base with records := [box], perms := ("Token", true) :: base.perms }
   let mut bad := 0
   for t in cases do
@@ -379,10 +379,11 @@ def main : IO UInt32 := do
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let all := DeedLitmus.programs base
+  let shared := DeedLitmus.withWitnesses (Deeds.withDeeds { env })
+  let all := DeedLitmus.programs shared
   let mut lost := 0
   for (name, P) in all do
-    let same := match P.reread with
+    let same := match P.reread shared.exported with
       | .ok Q =>
         (Lean.toJson Q.exported).compress == (Lean.toJson P.exported).compress &&
           verdict Q.check == verdict P.check

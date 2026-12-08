@@ -1311,8 +1311,16 @@ are derived, except the term family's, where the deriving handler fails on
 the mutual family. `CoreSpecKernelTests.lean` writes each of the 122
 programs as text, reads it back, and asks for the same JSON and the same
 result with the same message; with the reader made to drop the
-implementations, 32 programs fail. No file is written to the repository
-until the compiler reads the form.
+implementations, 32 programs fail. `export chapter13 <dir>` writes the
+corpus to `litmus-chapter13/`: `prelude.json` holds what every program
+shares (the deed rules, the `Charter` vocabulary, the two witnesses) and
+each program's file holds its own declarations after the prelude's, with
+this checker's verdict and message. `Charter`, its `join` and `valid`, and
+the witnesses for `bool` and the unit are kernel definitions named once,
+so a term mentions them by name; inlined, the corpus was 64 MB, and named
+it is under 1 MB. `compiler/crates/core/src/chapter13.rs` reads the form
+into Rust types, and its test reads every file and writes it back to the
+same JSON. CI regenerates the directory and fails if it changed.
 
 This is stage A of `issues/core-conformance-stages.md`. Still to come:
 enums, sequences, pointers, a permission field whose type depends on a

@@ -6,6 +6,7 @@
 //! takes it. Names are numbers (`intern`) and terms and types are stored
 //! once (`store`). The checker is compared with the Lean model in `lean/`.
 
+pub mod chapter13;
 pub mod check;
 pub mod check_memo;
 pub mod decls;
