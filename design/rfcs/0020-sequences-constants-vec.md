@@ -1,6 +1,6 @@
 # RFC 0020: Sequences in `std`, named logical constants, and `Vec`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/sequences-constants-vec.md
 - **Supersedes:** none
 

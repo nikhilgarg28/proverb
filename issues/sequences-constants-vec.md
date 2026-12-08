@@ -40,7 +40,7 @@ work found that no rule defines a sequence's operations and that `SYS`
 cannot be declared. The owner had earlier decided that a container takes
 its allocator at each call and that there is no `VecIn` (RFC 0003, F16).
 
-The RFC is `draft`. No fresh-session adversarial review has been done.
+The RFC is `draft` until a fresh session has reviewed it.
 
 ### 2026-12-08, fresh-session review
 
@@ -71,3 +71,6 @@ Not answered here: how `linear` and the kernel represent a dependent
 conjunction is left to the build, and the memory permissions' contracts
 that index (`range_at`) need a length fact that chapter 9 does not yet
 state.
+
+The RFC is marked `proposed`. The review read the first draft; the
+answers above have not themselves been reviewed by a fresh session.
