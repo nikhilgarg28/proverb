@@ -1,0 +1,18 @@
+{
+  "question": "Is the payload of a trait value opened through a field of a shared parameter only readable, so that moving it out is rejected?",
+  "spec": [
+    "core.any.open"
+  ],
+  "rfc": "0021",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; fn bump(&mut self); }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nstruct Holder { d: AnyShow }\n\nfn steal(h: &Holder) -> u32 {\n    let Any(b) = h.d;\n    b.show()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0021's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot move out of `h.d`, which is behind a shared reference"
+  }
+}

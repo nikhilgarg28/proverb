@@ -3,7 +3,8 @@
   "spec": [
     "core.any.held",
     "gen.any.held",
-    "core.syntax.steps"
+    "core.syntax.steps",
+    "core.dyn.erasure"
   ],
   "rfc": "0021",
   "entry": "app",
