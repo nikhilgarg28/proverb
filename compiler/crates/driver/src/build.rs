@@ -158,7 +158,7 @@ fn build(
         .as_ref()
         .map_or(&loaded.program, |p| p.program());
     let check_result = match specialized.as_ref() {
-        Some(specialized) if specialized.retains_resource_proofs() => timings
+        Some(specialized) if specialized.retains_charter_proofs() => timings
             .measure("erase-prepare-specialized", || {
                 proverb_erase::Checked::from_specialized(specialized)
             }),

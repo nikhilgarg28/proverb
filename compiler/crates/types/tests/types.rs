@@ -287,7 +287,7 @@ fn reviewed_extern_type_examples_fail_for_one_reason() {
 
 #[test]
 fn permissions_remain_non_copyable() {
-    let source = "perm Token; #[derive(Copy)] struct Bad { token: Token }";
+    let source = "perm Deed; #[derive(Copy)] struct Bad { deed: Deed }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check(&resolved, 1);

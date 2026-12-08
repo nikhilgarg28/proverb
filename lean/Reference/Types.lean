@@ -347,7 +347,7 @@ structure TyScope where
   deriving Inhabited
 
 def logicalStd : List String :=
-  ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Loc", "Bool"]
+  ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"]
 
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/
@@ -528,6 +528,7 @@ private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := 
 def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
   let tf := w.files[fi]!
   let f := tf.src
+  (name == "Logical" && f.isPermRecord n) ||
   ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
     !(f.has b "Bang") && !(f.has b "Question") &&
     (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
@@ -549,12 +550,12 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   | "PathType" =>
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
-    if standardItem w declaration "perm" "PermItem" "Token" then
+    if standardItem w declaration "perm" "PermItem" "Deed" then
       match ((generics.map f.nodes).getD #[]).toList, f.child n "ValueArgs" with
       | [carrier], some indices =>
-        -- The source signature table represents the carrier. The resource
+        -- The source signature table represents the carrier. The charter
         -- ledger checks the two dependent indices when checking the body.
-        if (f.nodes indices).size == 2 then .adt "Token" [readTy w sc carrier busy] else .error
+        if (f.nodes indices).size == 2 then .adt "Deed" [readTy w sc carrier busy] else .error
       | _, _ => .error
     else match f.child n "ValueArgs" with
       | some args => match logicalStructIndices w declaration with
@@ -707,7 +708,7 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             if given != a.generics.size then acc := acc.push ("P0201", n)
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
-          if standardItem w (.item key) "perm" "PermItem" "Token" &&
+          if standardItem w (.item key) "perm" "PermItem" "Deed" &&
               (((gargs.map f.nodes).getD #[]).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
             acc := acc.push ("P0201", n)
@@ -925,7 +926,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
           match ty with
-          | .adt "Token" [_] => (mode, ty)
+          | .adt "Deed" [_] => (mode, ty)
           | _ => if logicalTy w fi t && !linearLogicalResult w fi t &&
                       !(f.has n "Logic" && opaqueLogicalResult w fi t) then (.val, .unknown)
                  else (mode, ty)

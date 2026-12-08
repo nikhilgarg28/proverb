@@ -124,14 +124,15 @@ ops-precedence/subtraction-groups-left.reject.prvb: core rejects
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
-ops-using/token-hidden-in-struct.reject.prvb: 3 left out
-ops-using/token-to-helper.reject.prvb: 1 left out
+ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
+ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out
 ops-using/using-enter-called.reject.prvb: 1 left out
 ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
+perm-record/declared.accept.prvb: 6 left out
 static-class/static-linear.reject.prvb: 1 left out
 static-mut/static-mut-acquire.accept.prvb: 2 left out
 static-mut/static-mut-initial-value.reject.prvb: 2 left out

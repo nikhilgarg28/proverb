@@ -372,7 +372,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
-    if (f.logic && !f.resource_step) || elided(body) {
+    if (f.logic && !f.permission_step) || elided(body) {
         return FnResult::default();
     }
     let mut fcx = Fcx {
@@ -923,7 +923,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .is_some_and(|def| {
                         matches!(def, Def::Item(id)
                         if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive")
-                            || self.cx.reader.resolved.world.is_std_item(id, "perm", "Token"))
+                            || self.cx.reader.resolved.world.is_std_item(id, "perm", "Deed"))
                     });
                 if !represented_permission {
                     continue;
@@ -2757,7 +2757,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .reader
                         .resolved
                         .world
-                        .is_std_item(id, "perm", "Token")
+                        .is_std_item(id, "perm", "Deed")
                 {
                     let qualifier = callee
                         .children()
@@ -2766,24 +2766,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .unwrap();
                     let owner_type = if let Some(written) = qualifier.child(K::GenericArgs) {
                         let types: Vec<_> = written.children().filter(|n| !n.is_token()).collect();
-                        let [resource] = types.as_slice() else {
+                        let [charter] = types.as_slice() else {
                             self.report(Diagnostic::new(
                                 codes::WRONG_COUNT,
-                                "`Token` takes one resource type",
+                                "`Deed` takes one charter type",
                                 written.span(),
-                                "write one resource type here",
+                                "write one charter type here",
                             ));
                             self.unchecked_args(&args);
                             return self.error_ty();
                         };
-                        let resource = self.lower(*resource);
-                        let arguments = self.tys.mk_list(&[resource]);
-                        Some(self.mk(Kind::Std(Std::Token, arguments)))
+                        let charter = self.lower(*charter);
+                        let arguments = self.tys.mk_list(&[charter]);
+                        Some(self.mk(Kind::Std(Std::Deed, arguments)))
                     } else {
                         None
                     };
-                    let head = Kind::Std(Std::Token, self.tys.mk_list(&[]));
-                    return match self.find_primitive_method(head, "Token", &name, last) {
+                    let head = Kind::Std(Std::Deed, self.tys.mk_list(&[]));
+                    return match self.find_primitive_method(head, "Deed", &name, last) {
                         Method::Fn(fid, owner) => {
                             self.call_selected_on(n, fid, owner, last, &args, None, owner_type)
                         }
@@ -3040,7 +3040,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .copied()
             .find(|id| {
                 let provided = &sigs.fns[id.0 as usize];
-                provided.name == member.name && provided.resource_step
+                provided.name == member.name && provided.permission_step
             })
     }
 
@@ -3816,8 +3816,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 codes::NO_MEMBER,
                 format!("`{}` has no method `{name}`", shown),
                 at.span(),
-                if matches!(kind, Kind::Std(Std::Token, _)) {
-                    "no such token operation"
+                if matches!(kind, Kind::Std(Std::Deed, _)) {
+                    "no such deed operation"
                 } else {
                     "no such integer method"
                 },
@@ -4522,7 +4522,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Std(Std::Alive | Std::Token, _) => false,
+            Kind::Std(Std::Alive | Std::Deed, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;

@@ -868,6 +868,13 @@ pub fn name_of(item: Node<'_>) -> Option<Node<'_>> {
     names.next()
 }
 
+/// Whether a declaration is a permission record, `perm Name(indices) { fields }`.
+/// It is a struct in the tree, declared with the word `perm`, and is
+/// always `Logical`.
+pub fn is_perm_record(item: Node<'_>) -> bool {
+    item.kind() == Kind::StructItem && item.child(Kind::PermWord).is_some()
+}
+
 /// The declarations of a file that have a name of the module: its items,
 /// and those of the C headers it imports.
 fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {

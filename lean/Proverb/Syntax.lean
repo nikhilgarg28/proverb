@@ -703,54 +703,54 @@ inductive RVal where
   | callPtr (o : Operand) (args : List Arg)
   deriving Repr, Inhabited
 
-structure TokenFamily where
+structure DeedFamily where
   predicate : ProofKernel.Term
   captures : List String := []
   deriving Repr, BEq, Inhabited
 
-abbrev TokenProof := TokenFamily
+abbrev DeedProof := DeedFamily
 
-inductive TokenInput where
+inductive DeedInput where
   | term (proof : ProofKernel.Term)
-  | required (site : String) (predicate : TokenProof)
+  | required (site : String) (predicate : DeedProof)
   deriving Repr, BEq, Inhabited
 
-instance : Coe ProofKernel.Term TokenInput := ⟨TokenInput.term⟩
+instance : Coe ProofKernel.Term DeedInput := ⟨DeedInput.term⟩
 
-structure TokenIndex where
+structure DeedIndex where
   value : ProofKernel.Term
   equality : Option ProofKernel.Term := none
   deriving Repr, BEq, Inhabited
 
-structure TokenType where
+structure DeedType where
   carrier : Ty
-  location : ProofKernel.Term
-  contribution : ProofKernel.Term
+  asset : ProofKernel.Term
+  stake : ProofKernel.Term
   deriving Repr, BEq, Inhabited
 
 /-- Layout of an erased nominal permission. The telescope starts with
 the declared indices and continues with the pure logical field types.
-Token fields are scoped over the whole telescope. -/
+Deed fields are scoped over the whole telescope. -/
 structure PermissionRecordLayout where
   indices : List ProofKernel.Term
   values : List (String × ProofKernel.Term)
-  fields : List (String × TokenType)
+  fields : List (String × DeedType)
   deriving Inhabited
 
-structure TokenEquality where
-  location : Option ProofKernel.Term := none
-  contribution : Option ProofKernel.Term := none
+structure DeedEquality where
+  asset : Option ProofKernel.Term := none
+  stake : Option ProofKernel.Term := none
   deriving Repr, BEq, Inhabited
 
-inductive TokenRecordStep where
-  | declare (record : String) (fields : List (String × TokenType))
-  | declareLinear (record : String) (fields : List (String × TokenType))
+inductive DeedRecordStep where
+  | declare (record : String) (fields : List (String × DeedType))
+  | declareLinear (record : String) (fields : List (String × DeedType))
   | end_ (record : String)
   | put (record field source : String)
   | take (record field destination : String)
-  | pack (record : String) (proofs : List (String × TokenEquality))
+  | pack (record : String) (proofs : List (String × DeedEquality))
   | packAs (record : String) (permission : Ty) (values : List ProofKernel.Term)
-      (proofs : List (String × TokenEquality))
+      (proofs : List (String × DeedEquality))
   | unpack (record : String)
   | move (source destination : String)
   | borrow (record field destination : String)
@@ -759,41 +759,41 @@ inductive TokenRecordStep where
   | release (loan : String)
   deriving Repr, BEq, Inhabited
 
-inductive TokenStep where
+inductive DeedStep where
   | snapshot (name : String) (ty : Ty)
   | captureSnapshot (name : String) (ty : Ty) (capture : String)
-  | create (carrier : Ty) (value : ProofKernel.Term) (validity : TokenInput) (location token : String)
-  | split (token : String) (left right : ProofKernel.Term) (first second : String)
-  | join (first second token : String)
-  | transfer (source : String) (indices : Option (TokenIndex × TokenIndex)) (destination : String)
-  | record (operation : TokenRecordStep)
-  | validate (token proof : String)
-  | validateProof (token proof : String) (predicate : TokenProof)
-  | exportProof (name : String) (evidence : ProofKernel.Term) (predicate : TokenProof)
-  | exportValue (name : String) (index : Nat) (domain : TokenFamily)
-  | importProof (site name : String) (predicate : TokenProof)
-  | update (token : String) (value : ProofKernel.Term) (frame : TokenInput) (result : String)
-  | validateTwo (first second : String) (distinct : TokenInput) (proof : String)
-  | validateTwoProof (first second : String) (distinct : TokenInput) (proof : String)
-    (predicate : TokenProof)
-  | call (name : String) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
-  | callInstance (target : CallTarget) (arguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
-  | return_ (values : List ProofKernel.Term) (tokens : List String)
+  | create (carrier : Ty) (value : ProofKernel.Term) (validity : DeedInput) (asset deed : String)
+  | split (deed : String) (left right : ProofKernel.Term) (first second : String)
+  | join (first second deed : String)
+  | transfer (source : String) (indices : Option (DeedIndex × DeedIndex)) (destination : String)
+  | record (operation : DeedRecordStep)
+  | validate (deed proof : String)
+  | validateProof (deed proof : String) (predicate : DeedProof)
+  | exportProof (name : String) (evidence : ProofKernel.Term) (predicate : DeedProof)
+  | exportValue (name : String) (index : Nat) (domain : DeedFamily)
+  | importProof (site name : String) (predicate : DeedProof)
+  | update (deed : String) (value : ProofKernel.Term) (frame : DeedInput) (result : String)
+  | validateTwo (first second : String) (distinct : DeedInput) (proof : String)
+  | validateTwoProof (first second : String) (distinct : DeedInput) (proof : String)
+    (predicate : DeedProof)
+  | call (name : String) (arguments : List ProofKernel.Term) (deeds : List LArg) (results : List String)
+  | callInstance (target : CallTarget) (arguments : List ProofKernel.Term) (deeds : List LArg) (results : List String)
+  | return_ (values : List ProofKernel.Term) (deeds : List String)
   | runtimeCall (destination : Place) (name : String) (arguments : List Arg)
-    (logicalArguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
+    (logicalArguments : List ProofKernel.Term) (deeds : List LArg) (results : List String)
   | runtimeCallInstance (destination : Place) (target : CallTarget) (arguments : List Arg)
-    (logicalArguments : List ProofKernel.Term) (tokens : List LArg) (results : List String)
-  | runtimeReturn (value : Operand) (logicalResults : List ProofKernel.Term) (tokens : List String)
+    (logicalArguments : List ProofKernel.Term) (deeds : List LArg) (results : List String)
+  | runtimeReturn (value : Operand) (logicalResults : List ProofKernel.Term) (deeds : List String)
   deriving Repr, BEq, Inhabited
 
-def TokenStep.requiredProof : TokenStep → Option (String × TokenProof)
+def DeedStep.requiredProof : DeedStep → Option (String × DeedProof)
   | .importProof site _ predicate => some (site,predicate)
   | .create _ _ (.required site proof) _ _ | .update _ _ (.required site proof) _
   | .validateTwo _ _ (.required site proof) _ | .validateTwoProof _ _ (.required site proof) _ _ =>
     some (site,proof)
   | _ => none
 
-def TokenStep.exportedProof : TokenStep → Option (String × TokenProof)
+def DeedStep.exportedProof : DeedStep → Option (String × DeedProof)
   | .validateProof _ proof predicate | .validateTwoProof _ _ _ proof predicate
   | .exportProof proof _ predicate => some (proof,predicate)
   | _ => none
@@ -806,8 +806,8 @@ inductive Stmt where
   | assign (p : Place) (r : RVal)
   | step (g : String) (largs : List LArg) (binds : List String)
   | stepInstance (target : CallTarget) (largs : List LArg) (binds : List String)
-  | tokenStep (operation : TokenStep)
-  /-- A terminal Boolean case split in a typed erased resource body. -/
+  | deedStep (operation : DeedStep)
+  /-- A terminal Boolean case split in a typed erased charter body. -/
   | logicalIf (condition : ProofKernel.Term) (yes no : Stmt)
   | take (k : String) (p : Place)
   | put (p : Place) (k : String)
@@ -850,12 +850,12 @@ inductive Arms where
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)
 end
 
-/-- The ordinary runtime effect of a token call. The token ledger checks its
-logical operands and resource transfer separately. -/
-def Stmt.runtimeTokenAssignment? : Stmt → Option Stmt
-  | .tokenStep (.runtimeCall destination name args ..) =>
+/-- The ordinary runtime effect of a deed call. The deed ledger checks its
+logical operands and charter transfer separately. -/
+def Stmt.runtimeDeedAssignment? : Stmt → Option Stmt
+  | .deedStep (.runtimeCall destination name args ..) =>
     some (.assign destination (.call name args [] []))
-  | .tokenStep (.runtimeCallInstance destination target args ..) =>
+  | .deedStep (.runtimeCallInstance destination target args ..) =>
     some (.assign destination (.instance target args [] []))
   | _ => none
 
@@ -912,20 +912,20 @@ structure Param where
   ty : Ty
   deriving Repr, Inhabited
 
-structure TokenParam where
+structure DeedParam where
   name : String
   mode : Mode
-  ty : TokenType
+  ty : DeedType
   deriving Repr, Inhabited
 
 /-- Need ports scope over the logical arguments. Give ports also scope over
 the logical results, whose types may mention earlier results. -/
-structure TokenContract where
+structure DeedContract where
   domains : List ProofKernel.Term
   /-- The prefix of domains supplied by a generic call's checked indices.
   Each name binds that exact value inside the body. -/
   indexInputs : List String := []
-  needs : List TokenParam
+  needs : List DeedParam
   /-- Whole shared permissions, after the primitive inputs in the call operands.
   Their checked logical fields extend the input telescope in declaration order. -/
   sharedRecords : List (String × Ty) := []
@@ -936,14 +936,14 @@ structure TokenContract where
   /-- Explicit inputs whose types may depend on logical record fields. -/
   postRecordDomains : List ProofKernel.Term := []
   results : List ProofKernel.Term := []
-  gives : List TokenType
+  gives : List DeedType
   /-- Packed permissions transferred to the caller after primitive results. -/
   recordGives : List Ty := []
   /-- Names of logical result binders used by the returned records. -/
   recordResultIndices : List (String × Nat) := []
   deriving Repr, Inhabited
 
-def TokenContract.hasRecordInputs (contract : TokenContract) : Bool :=
+def DeedContract.hasRecordInputs (contract : DeedContract) : Bool :=
   !contract.sharedRecords.isEmpty || !contract.ownedRecords.isEmpty || !contract.mutableRecords.isEmpty
 
 /-- Arguments for a checked implementation certificate. They are not part of
@@ -989,8 +989,8 @@ structure FnDecl where
   name : String
   trusted : Option String := none
   intrinsic : Option Intrinsic := none
-  resourceStep : Bool := false
-  tokenContract : Option TokenContract := none
+  permissionStep : Bool := false
+  deedContract : Option DeedContract := none
   linkage : Linkage := .internal
   params : List Param := []
   /-- logical parameters, found by matching the permission arguments -/
@@ -1035,7 +1035,7 @@ structure GenericEnumDecl where
   deriving Inhabited
 
 /-- Identity and classes of an erased nominal permission record. Its
-fields are checked by the resource ledger and have no runtime layout. -/
+fields are checked by the deed ledger and have no runtime layout. -/
 structure GenericPermissionDecl where
   name : String
   parameters : List TypeParameter := []
@@ -1055,9 +1055,9 @@ structure AssociatedDecl where
 
 structure TraitDecl where
   name : String
-  /-- This declaration supplies the checked laws used by resource primitives. -/
-  resource : Bool := false
-  resourceLocation : Option String := none
+  /-- This declaration supplies the checked laws used by charter primitives. -/
+  charter : Bool := false
+  charterAsset : Option String := none
   /-- Closed checked type of this trait's erased logical witness. -/
   logicalInterface : Option ProofKernel.Term := none
   /-- Model binders named by Self or an ordinary trait parameter. -/

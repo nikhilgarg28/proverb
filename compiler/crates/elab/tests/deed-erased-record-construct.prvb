@@ -1,0 +1,25 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+perm Right<R: ?Discard + Charter>(key: Asset<R>) {
+    owned: Deed<R>(key, R::empty()),
+}
+
+logic fn make<R: ?Discard + Charter>() -> (key: Asset<R>, right: Right<R>(key)) {
+    let (key, owned) = Deed<R>::create(R::empty(), R::valid_empty());
+    let right: Right<R>(key) = Right { owned };
+    (key, right)
+}
+
+logic fn consume<R: ?Discard + Charter, key: Asset<R>>(right: Right<R>(key))
+    -> @(R::valid(R::empty()))
+{
+    let Right { owned } = right;
+    Deed<R>::validate(&owned)
+}
+
+fn main() -> u32 {
+    let (key, right) = make<Piece>();
+    let checked = consume<Piece, key>(right);
+    42
+}

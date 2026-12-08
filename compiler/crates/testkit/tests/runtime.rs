@@ -2,32 +2,32 @@ use proverb_erase::{Checked, erase};
 use proverb_testkit::*;
 
 #[test]
-fn runtime_token_transfer_preserves_the_call_in_both_profiles() {
-    use proverb_core::{Fixture, RVal, Stmt, TokenStep, generics::specialize::Specialized};
+fn runtime_deed_transfer_preserves_the_call_in_both_profiles() {
+    use proverb_core::{DeedStep, Fixture, RVal, Stmt, generics::specialize::Specialized};
 
     let fixture = Fixture::from_json(include_str!(
-        "../../../../litmus-core/a-runtime-call-transfers-an-owned-token-with-a-data-argument.accept.json"
+        "../../../../litmus-core/a-runtime-call-transfers-an-owned-deed-with-a-data-argument.accept.json"
     ))
     .unwrap();
     fn remove_ghosts(statement: &mut Stmt) {
         match statement {
             Stmt::Block(code) => code.iter_mut().for_each(remove_ghosts),
-            Stmt::TokenStep(step) => {
+            Stmt::DeedStep(step) => {
                 *statement = match step.as_ref() {
-                    TokenStep::RuntimeCall(destination, name, arguments, ..) => Stmt::Assign(
+                    DeedStep::RuntimeCall(destination, name, arguments, ..) => Stmt::Assign(
                         destination.clone(),
                         RVal::Call(name.clone(), arguments.clone(), vec![], vec![]),
                     ),
                     _ => Stmt::Skip,
                 };
             }
-            Stmt::Ret(_, tokens) => tokens.clear(),
+            Stmt::Ret(_, deeds) => deeds.clear(),
             _ => {}
         }
     }
     let mut ordinary = fixture.program.clone();
     for function in &mut ordinary.fns {
-        function.token_contract = None;
+        function.deed_contract = None;
         if let Some(body) = &mut function.body {
             remove_ghosts(body);
         }

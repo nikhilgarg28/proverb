@@ -9,8 +9,10 @@
       },
       "value": {
         "constant": {
-          "name": "Nat",
-          "levels": []
+          "name": "PUnit",
+          "levels": [
+            1
+          ]
         }
       },
       "opaqueBody": true
@@ -58,15 +60,15 @@
           ],
           "needs": [
             {
-              "name": "$alive 227",
+              "name": "$alive 253",
               "mode": "Shr",
               "ty": {
                 "Perm": [
-                  "Token",
+                  "Deed",
                   {
                     "App": [
                       {
-                        "Const": "std::lifetime::exclusive contribution"
+                        "Const": "std::lifetime::exclusive stake"
                       },
                       {
                         "Var": "k"
@@ -152,15 +154,15 @@
           ],
           "needs": [
             {
-              "name": "$alive 334",
+              "name": "$alive 360",
               "mode": "Shr",
               "ty": {
                 "Perm": [
-                  "Token",
+                  "Deed",
                   {
                     "App": [
                       {
-                        "Const": "std::lifetime::exclusive contribution"
+                        "Const": "std::lifetime::exclusive stake"
                       },
                       {
                         "Var": "k"
@@ -245,7 +247,7 @@
                       ],
                       [
                         {
-                          "Shr": "$alive 334"
+                          "Shr": "$alive 360"
                         }
                       ],
                       []
@@ -316,7 +318,7 @@
   "enums": [],
   "perms": [
     [
-      "Token",
+      "Deed",
       true
     ]
   ],

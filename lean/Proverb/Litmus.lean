@@ -85,7 +85,7 @@ scope entered on it (elab.hold). The hold is named `e`. -/
 def usingShr (n e r x alive : String) : List Stmt := [
   .holdCall e s!"lend.{n}" [.shr (.loc x)] [] [],
   .enter r s!"Lending.enter.{n}" e [alive] ]
-/-- The end of that scope: `exit` with the token, then the release. -/
+/-- The end of that scope: `exit` with the deed, then the release. -/
 def endShr (n e alive : String) : List Stmt := [
   letv (e ++ "_exit") .unit (call s!"Lending.exit.{n}" [.shr (.loc e)] [.own alive]),
   .end_ (e ++ "_exit"), .release e ]
@@ -98,7 +98,7 @@ def usingMut (n e r x alive : String) : List Stmt := [
 def endMut (n e alive : String) : List Stmt := [
   letv (e ++ "_exit") .unit (call s!"LendingMut.exit.{n}" [.shr (.loc (e ++ "_s"))] [.own alive]),
   .end_ (e ++ "_exit"), .release (e ++ "_s"), .release e ]
-/-- A read through the reference `r` with the token `alive`, into `v`. -/
+/-- A read through the reference `r` with the deed `alive`, into `v`. -/
 def readRef (n v r alive : String) : List Stmt := [
   .holdCall (v ++ "_at") s!"Ref.deref.{n}" [.val (cp r)] [.shr alive] [],
   letv v u32 (.use (cp (v ++ "_at"))),
@@ -126,7 +126,7 @@ def base : Program := {
     { name := "take", trusted := some "take the value from an owned initialized cell", params := [⟨"p", .val, ptrT⟩],
       needs := [⟨"pt", .val, PointsTo (tv "p")⟩],
       ret := u32, gives := [("u", Uninit (tv "p"))], givesP := [eq (tv "result") ((tv "pt").proj "value")] },
-    -- reads through a reference of any lifetime, given that lifetime's token
+    -- reads through a reference of any lifetime, given that lifetime's deed
     { name := "get", params := [⟨"r", .val, refT "u32" (tv "k")⟩], lparams := ["k"],
       needs := [⟨"a", .shr, .perm "Alive" (tv "k")⟩], ret := u32,
       body := some (blk (readRef "u32" "v" "r" "a" ++ [.ret (mv "v") []])) },
@@ -993,7 +993,7 @@ def staticTests : List Test := [
     prog := withCore u32 (statics := [countMut]) [.ret (.copy (.stat "COUNT")) []] }
 ]
 
-/-- Takes a lifetime's token by value; a trusted declaration. -/
+/-- Takes a lifetime's deed by value; a trusted declaration. -/
 def consumeFn : FnDecl := { name := "consume", trusted := some "test primitive consumes its declared permission", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
 
 def scopeTests : List Test := [
@@ -1010,7 +1010,7 @@ def scopeTests : List Test := [
       letv "r" (.named "_") (call "Lending.enter.u32" [.shr (.loc "e")] [] ["a"]),
       .release "e",
       letv "u" .unit (call "consume" [] [.own "a"]), retU]] },
-  { name := "the token passed by value to another function", rule := "core.check.enter.token", accept := false,
+  { name := "the deed passed by value to another function", rule := "core.check.enter.deed", accept := false,
     prog := withFns [
       consumeFn,
       mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
@@ -1020,23 +1020,23 @@ def scopeTests : List Test := [
       consumeFn,
       mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
         [.release "e", letv "u" .unit (call "consume" [] [.own "a"]), retU])] },
-  { name := "an exit with the token of another scope", rule := "core.check.enter.token", accept := false,
+  { name := "an exit with the deed of another scope", rule := "core.check.enter.deed", accept := false,
     prog := prog .unit ([letv "x" u32 (.use (.nat 5)), letv "y" u32 (.use (.nat 6))] ++
       usingShr "u32" "e" "r" "x" "a" ++ usingShr "u32" "f" "s" "y" "b" ++ [
       letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "f")] [.own "a"]),
       letv "w" .unit (call "Lending.exit.u32" [.shr (.loc "e")] [.own "b"]),
       .release "f", .release "e", retU]) },
-  { name := "a scope's exit on a place never entered", rule := "core.check.enter.token", accept := false,
+  { name := "a scope's exit on a place never entered", rule := "core.check.enter.deed", accept := false,
     prog := prog .unit [letv "x" u32 (.use (.nat 5)),
       .holdCall "e" "lend.u32" [.shr (.loc "x")] [] [],
       letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "e")] []),
       .release "e", retU] }
 ]
 
-/-- A struct with a field that holds a lifetime's token. -/
+/-- A struct with a field that holds a lifetime's deed. -/
 def stashDecl : StructDecl := { name := "Stash", fields := [("a", .perm "Alive" (tv "k"))] }
 
-def consumeStep : FnDecl := { name := "spend", resourceStep := true, trusted := some "test primitive consumes its declared permission", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
+def consumeStep : FnDecl := { name := "spend", permissionStep := true, trusted := some "test primitive consumes its declared permission", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
 
 /-- `fn f(p: &mut Pair) needs(@(p.a === 1))`, with `body` after a bump of `p.a`. -/
 def staleFn (after : List Stmt) : FnDecl := {
@@ -1045,14 +1045,14 @@ def staleFn (after : List Stmt) : FnDecl := {
     letv "before" pairT (.use (cp "p")),
     letv "u" .unit (call "bump" [.mut (.field "p" "a")]), .end_ "u"] ++ after ++ [.end_ "before", retU])) }
 
-/-- Hidden escapes of the token, cleanup missing on one path, nested holds,
+/-- Hidden escapes of the deed, cleanup missing on one path, nested holds,
 and facts about a version a write has replaced. -/
 def reviewTests : List Test := [
-  { name := "the token put in a field of a struct", rule := "core.check.enter.token", accept := false,
+  { name := "the deed put in a field of a struct", rule := "core.check.enter.deed", accept := false,
     prog := { (prog .unit []) with structs := base.structs ++ [stashDecl], fns := base.fns ++ [
       mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [
         .var "s" (.named "Stash"), .put (.field "s" "a") "a", retU])] } },
-  { name := "the token passed to a resource step", rule := "core.check.enter.token", accept := false,
+  { name := "the deed passed to a permission step", rule := "core.check.enter.deed", accept := false,
     prog := withFns [consumeStep, mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
       [.step "spend" [.own "a"] [], .release "e", retU])] },
   { name := "the scope exited on one branch only", rule := "core.check.hold.exit", accept := false,
@@ -1337,7 +1337,7 @@ def previousTests : List Test := primitiveTests ++ loweringTests ++ foreignTests
   { name := "lent local goes out of scope", rule := "ops.using", accept := false,
     prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
       [.end_ "x"] ++ readRef "u32" "v" "r" "a" ++ endShr "u32" "e" "a" ++ [.ret (mv "v") []]) },
-  { name := "a lifetime that is never ended", rule := "ops.using.token", accept := false,
+  { name := "a lifetime that is never ended", rule := "ops.using.deed", accept := false,
     prog := prog .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [retU]) },
   { name := "lent local moved", rule := "ops.using", accept := false,
     prog := prog .unit ([letv "t" Ticket (call "mint" [])] ++ usingShr "Ticket" "e" "r" "t" "a" ++
@@ -1351,7 +1351,7 @@ def previousTests : List Test := primitiveTests ++ loweringTests ++ foreignTests
   { name := "exclusively lent local read", rule := "ops.using", accept := false,
     prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingMut "u32" "e" "r" "x" "a" ++
       [letv "v" u32 (.use (cp "x"))] ++ endMut "u32" "e" "a" ++ [.ret (mv "v") []]) },
-  { name := "the token of another lifetime", rule := "life.alive-explicit", accept := false,
+  { name := "the deed of another lifetime", rule := "life.alive-explicit", accept := false,
     prog := prog u32 ([letv "x" u32 (.use (.nat 5)), letv "y" u32 (.use (.nat 6))] ++
       usingShr "u32" "e" "r" "x" "a" ++ usingShr "u32" "f" "s" "y" "b" ++
       endShr "u32" "e" "a" ++ readRef "u32" "v" "r" "b" ++ endShr "u32" "f" "b" ++ [.ret (mv "v") []]) },
@@ -1382,7 +1382,7 @@ def previousTests : List Test := primitiveTests ++ loweringTests ++ foreignTests
   { name := "a reference passed after its lifetime", rule := "life.alive-explicit", accept := false,
     prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
       endShr "u32" "e" "a" ++ [letv "v" u32 (call "get" [.val (cp "r")] [.shr "a"]), .ret (mv "v") []]) },
-  { name := "a reference passed with another lifetime's token", rule := "life.alive-explicit", accept := false,
+  { name := "a reference passed with another lifetime's deed", rule := "life.alive-explicit", accept := false,
     prog := prog u32 ([letv "x" u32 (.use (.nat 5)), letv "y" u32 (.use (.nat 6))] ++
       usingShr "u32" "e" "r" "x" "a" ++ usingShr "u32" "f" "s" "y" "b" ++
       [letv "v" u32 (call "get" [.val (cp "r")] [.shr "b"])] ++
@@ -1470,7 +1470,7 @@ def stateTests : List Test :=
         letv "old" u32 (call "take" [.val (cp "p")] [.own "pt"] ["empty"]),
         letv "again" .unit (call "init" [.val (cp "p"),.val (.nat 9)] [.own "empty"] ["pt"]),
         prove (eq (value "pt") (.nat 7))] ++ cleanup ++ [retU])] },
-    { name := "an accessor keeps a borrowed scope token until release", rule := "core.check.accessor", accept := false,
+    { name := "an accessor keeps a borrowed scope deed until release", rule := "core.check.accessor", accept := false,
       prog := prog .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [
         .holdCall "read" "Ref.deref.u32" [.val (cp "r")] [.shr "a"] [],
         letv "done" .unit (call "Lending.exit.u32" [.shr (.loc "e")] [.own "a"]),

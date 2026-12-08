@@ -187,7 +187,7 @@ def run : IO Unit := do
     "S" (.item (keyOf interface (interface.src.nodes 0)[1]!))
   let childImpl : TFile := {childImpl with path := "child/implementation.prvb",src := {childImpl.src with path := "child/implementation.prvb"}}
   let (childImplResults,_) := checkAll #[interface,childImpl,inheritedCaller] false
-  assertThat "foreign-module implementation location remains explicit omitted coverage"
+  assertThat "foreign-module implementation asset remains explicit omitted coverage"
     (childImplResults[2]!.errors.isEmpty && !childImplResults[2]!.skipped.isEmpty)
   let wrapper := node "StructItem" [tok "Struct" "struct",tok "Ident" "Wrap",
     node "Generics" [node "GenericParam" [tok "Ident" "W"]],node "FieldList" []]

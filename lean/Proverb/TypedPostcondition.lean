@@ -81,19 +81,19 @@ private def shiftModels (n : Nat) (models : Models) : Models :=
 
 abbrev Snapshots := List (String × LTerm)
 
-def resourcePremise (context : Generics.Scope) (models : Models)
-    (evidence : LogicalWitness.Evidence) (snapshots : Snapshots) (proof : TokenProof) : Except String LTerm := do
+def charterPremise (context : Generics.Scope) (models : Models)
+    (evidence : LogicalWitness.Evidence) (snapshots : Snapshots) (proof : DeedProof) : Except String LTerm := do
   let arguments ← context.parameters.mapM fun param => do
-    let some model := models.lookup param.name | throw "resource proof is missing a generic model"
+    let some model := models.lookup param.name | throw "charter proof is missing a generic model"
     pure model
   let captures ← proof.captures.mapM fun name => do
-    let some value := snapshots.lookup name | throw "resource proof snapshot is unavailable"
+    let some value := snapshots.lookup name | throw "charter proof snapshot is unavailable"
     pure value
   return (arguments ++ evidence.map Prod.snd ++ captures).foldl ProofKernel.Term.app proof.predicate
 
 def recordSnapshot (snapshots : Snapshots) (name : String) (value : LTerm) :
     Except String Snapshots := do
-  if (snapshots.lookup name).isSome then throw "resource proof snapshot is already recorded"
+  if (snapshots.lookup name).isSome then throw "charter proof snapshot is already recorded"
   return (name,value) :: snapshots
 
 def observedSnapshot (ty : Ty) (value : LTerm) : Except String (Option LTerm × LTerm) := do
@@ -394,64 +394,64 @@ private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Mod
     RuntimeModel.substitute (closed ++ inputs ++ [.bound 0,.bound 0]) term
   return (⟨parent, shift 1 (entries.foldl .app predicate), .bound 0⟩, ← modelType p models f.ret, required, early)
 
--- The resource ledger checks the exact logical and token results. The
+-- The deed ledger checks the exact logical and deed results. The
 -- runtime certificate must account for the operand at the same return.
-def runtimeEffect (tokenReturns : Bool) (stmt : Stmt) : Stmt :=
-  if tokenReturns then
+def runtimeEffect (deedReturns : Bool) (stmt : Stmt) : Stmt :=
+  if deedReturns then
     match stmt with
-    | .ret o _ | .tokenStep (.runtimeReturn o ..) => .ret o []
-    | _ => stmt.runtimeTokenAssignment?.getD stmt
-  else stmt.runtimeTokenAssignment?.getD stmt
+    | .ret o _ | .deedStep (.runtimeReturn o ..) => .ret o []
+    | _ => stmt.runtimeDeedAssignment?.getD stmt
+  else stmt.runtimeDeedAssignment?.getD stmt
 
 private structure HoldModels where
-  tokenReturns : Bool := false
+  deedReturns : Bool := false
   pending : List (String × PendingRelease) := []
   payloads : List (String × (String × Ty × String)) := []
   shared : List String := []
   /-- Each exclusive whole-place alias restores its immediate parent. -/
   parents : List (String × String) := []
-  resourceSnapshots : Snapshots := []
+  charterSnapshots : Snapshots := []
 
 private def HoldModels.lift (h : HoldModels) (n : Nat) : HoldModels :=
   {h with
     pending := h.pending.map fun (x,r) => (x,r.lift n)
-    resourceSnapshots := h.resourceSnapshots.map fun (x,t) => (x,shift n t)}
+    charterSnapshots := h.charterSnapshots.map fun (x,t) => (x,shift n t)}
 
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (holds : HoldModels) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   let code := match code with
-    | statement :: rest => runtimeEffect holds.tokenReturns statement :: rest
+    | statement :: rest => runtimeEffect holds.deedReturns statement :: rest
     | [] => []
   let edit := code.head?.bind (RecordEdit.extractionState edit)
-  if let .tokenStep action :: rest := code then
+  if let .deedStep action :: rest := code then
     if let .captureSnapshot place ty name := action then
-      unless types.lookup place == some ty do throw "resource proof snapshot type differs from its place"
+      unless types.lookup place == some ty do throw "charter proof snapshot type differs from its place"
       let current ← value locals (.copy (.loc place)) p models types
       let (range,captured) ← observedSnapshot ty current
       if let some range := range then
         let lifted := holds.lift 1
-        let snapshots ← recordSnapshot lifted.resourceSnapshots name captured
-        let goal ← body {lifted with resourceSnapshots := snapshots} finalNames p context
+        let snapshots ← recordSnapshot lifted.charterSnapshots name captured
+        let goal ← body {lifted with charterSnapshots := snapshots} finalNames p context
           (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals)
           (inputs.map (shift 1)) (shift 1 post) rest (edit.map (RecordEdit.OpenRecord.underBinders 1))
         return .pi range goal
       else
-        let snapshots ← recordSnapshot holds.resourceSnapshots name captured
-        return ← body {holds with resourceSnapshots := snapshots} finalNames p context models evidence
+        let snapshots ← recordSnapshot holds.charterSnapshots name captured
+        return ← body {holds with charterSnapshots := snapshots} finalNames p context models evidence
           types locals inputs post rest edit
     if let .exportValue name _ family := action then
-      let domain ← resourcePremise context models evidence holds.resourceSnapshots family
+      let domain ← charterPremise context models evidence holds.charterSnapshots family
       let next := holds.lift 1
-      let captures ← recordSnapshot next.resourceSnapshots name (.bound 0)
-      let goal ← body {next with resourceSnapshots := captures} finalNames p context
+      let captures ← recordSnapshot next.charterSnapshots name (.bound 0)
+      let goal ← body {next with charterSnapshots := captures} finalNames p context
         (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals)
         (inputs.map (shift 1)) (shift 1 post) rest
         (edit.map (RecordEdit.OpenRecord.underBinders 1))
       return .pi domain goal
     if action.requiredProof.isSome || action.exportedProof.isSome then
-      let premise proof := resourcePremise context models evidence holds.resourceSnapshots proof
+      let premise proof := charterPremise context models evidence holds.charterSnapshots proof
       let goal ← match action.exportedProof with
         | some (_,proof) => do
           let next ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence)
@@ -497,8 +497,8 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
         ((name,ty)::types) ((name,none)::locals) inputs post (.assign (.loc name) call :: rest)
   match code with
   | [] => .error "typed postcondition: the body does not return a value"
-  -- Token actions have their own ledger check. They leave runtime models alone.
-  | .skip :: rest | .tokenStep _ :: rest =>
+  -- Deed actions have their own ledger check. They leave runtime models alone.
+  | .skip :: rest | .deedStep _ :: rest =>
     body holds finalNames p context models evidence types locals inputs post rest
   | .seq a b :: rest => body holds finalNames p context models evidence types locals inputs post (a::b::rest) edit
   | .var x t :: rest => do
@@ -632,7 +632,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
 private def contractScope (p : Program) (f : FnDecl) (parameters : List TypeParameter)
     (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
   unless representedContract f do
-    throw "typed postcondition: resources or mixed contracts are not represented"
+    throw "typed postcondition: charters or mixed contracts are not represented"
   unless (f.params.map (·.name)).eraseDups.length == f.params.length do
     throw "typed postcondition: duplicate parameter"
   let scope ← scope p parameters bounds
@@ -725,7 +725,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let values := f.params.zipIdx |>.map fun (p,i) => (p.name,some (ProofKernel.Term.bound (f.params.length - 1 - i)))
   let inputs := values.map (fun (_,v) => v.getD (c "False"))
   let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
-  let goal ← body {tokenReturns := f.tokenContract.isSome} ((finalParameters f).map (·.name)) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
+  let goal ← body {deedReturns := f.deedContract.isSome} ((finalParameters f).map (·.name)) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
   let goal := required.elim goal (implies · goal)
   let goal := (← entryRangePremise p boundModels f post).elim goal (implies · goal)
@@ -776,9 +776,9 @@ inductive BinderOrigin where
   | entryRequirement
   | entryRanges
   | callGuarantee (site : StatementPath)
-  | resourceProof (site : StatementPath) (name : String)
-  | resourceValue (site : StatementPath) (name : String)
-  | resourceSnapshotRange (site : StatementPath)
+  | charterProof (site : StatementPath) (name : String)
+  | charterValue (site : StatementPath) (name : String)
+  | charterSnapshotRange (site : StatementPath)
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
   | branchGuard (site : StatementPath) (value : Bool)
@@ -799,12 +799,12 @@ structure LocalModel where
   value : Option LTerm
   deriving BEq, Repr, Inhabited
 structure PointState where
-  tokenReturns : Bool := false
+  deedReturns : Bool := false
   pending : List (String × PendingRelease) := []
   exclusivePayloads : List (String × (String × Ty × String)) := []
   exclusiveParents : List (String × String) := []
   sharedHolds : List String := []
-  resourceSnapshots : Snapshots := []
+  charterSnapshots : Snapshots := []
   telescope : List PlanBinder
   models : Models
   evidence : Evidence
@@ -850,7 +850,7 @@ private def PointState.types (s : PointState) : Types := s.locals.map fun l => (
 def PointState.enter (s : PointState) (binder : PlanBinder) : PointState :=
   {s with
     pending := s.pending.map fun (x,r) => (x,r.lift 1)
-    resourceSnapshots := s.resourceSnapshots.map fun (x,t) => (x,shift 1 t)
+    charterSnapshots := s.charterSnapshots.map fun (x,t) => (x,shift 1 t)
     telescope := s.telescope ++ [binder]
     models := shiftModels 1 s.models
     evidence := shiftEvidence 1 s.evidence
@@ -897,36 +897,36 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       ((path ++ [.seqLeft],some a)::(path ++ [.seqRight],some b)::tail) edit
     return if control then .point {path,phase := .before} s next else next
   | (path,some code) :: rest => do
-    let code := runtimeEffect s.tokenReturns code
+    let code := runtimeEffect s.deedReturns code
     let edit := RecordEdit.extractionState edit code
     let before := Plan.point {path,phase := .before} s
     let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
       return .point {path,phase := .after} state (← planBody finalNames control p context state condition rest nextEdit)
-    if let .tokenStep action := code then
+    if let .deedStep action := code then
       if let .captureSnapshot place ty name := action then
-        unless s.types.lookup place == some ty do throw "resource proof snapshot type differs from its place"
+        unless s.types.lookup place == some ty do throw "charter proof snapshot type differs from its place"
         let (range,captured) ← observedSnapshot ty (← s.capture place)
         if let some range := range then
-          let binder : PlanBinder := ⟨.resourceSnapshotRange path, range⟩
+          let binder : PlanBinder := ⟨.charterSnapshotRange path, range⟩
           let next := s.enter binder
-          let snapshots ← recordSnapshot next.resourceSnapshots name captured
-          return before (.intro binder (← after {next with resourceSnapshots := snapshots} (shift 1 post)
+          let snapshots ← recordSnapshot next.charterSnapshots name captured
+          return before (.intro binder (← after {next with charterSnapshots := snapshots} (shift 1 post)
             (edit.map (RecordEdit.OpenRecord.underBinders 1))))
         else
-          let snapshots ← recordSnapshot s.resourceSnapshots name captured
-          return before (← after {s with resourceSnapshots := snapshots} post edit)
+          let snapshots ← recordSnapshot s.charterSnapshots name captured
+          return before (← after {s with charterSnapshots := snapshots} post edit)
       if let .exportValue name _ family := action then
-        let domain ← resourcePremise context s.models s.evidence s.resourceSnapshots family
-        let binder : PlanBinder := ⟨.resourceValue path name, domain⟩
+        let domain ← charterPremise context s.models s.evidence s.charterSnapshots family
+        let binder : PlanBinder := ⟨.charterValue path name, domain⟩
         let next := s.enter binder
-        let captures ← recordSnapshot next.resourceSnapshots name (.bound 0)
-        return before (.intro binder (← after {next with resourceSnapshots := captures}
+        let captures ← recordSnapshot next.charterSnapshots name (.bound 0)
+        return before (.intro binder (← after {next with charterSnapshots := captures}
           (shift 1 post) (edit.map (RecordEdit.OpenRecord.underBinders 1))))
       if action.requiredProof.isSome || action.exportedProof.isSome then
-        let premise proof := resourcePremise context s.models s.evidence s.resourceSnapshots proof
+        let premise proof := charterPremise context s.models s.evidence s.charterSnapshots proof
         let continuation ← match action.exportedProof with
           | some (name,proof) => do
-            let binder : PlanBinder := ⟨.resourceProof path name, ← premise proof⟩
+            let binder : PlanBinder := ⟨.charterProof path name, ← premise proof⟩
             pure (.intro binder (← after (s.enter binder) (shift 1 post)
               (edit.map (RecordEdit.OpenRecord.underBinders 1))))
           | none => after s post edit
@@ -976,7 +976,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         pure (.assign (.loc name) call,
           {s with sharedHolds := name::s.sharedHolds, locals := {name,ty,value := none}::s.locals})
     let next ← match code with
-      | .skip | .tokenStep _ => after s post
+      | .skip | .deedStep _ => after s post
       | .var x ty => do
         discard <| modelType p s.models ty
         if (s.locals.find? (·.name == x)).isSome then throw "proof-site plan: duplicate local"
@@ -1155,7 +1155,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let locals := f.params.zipIdx.map fun (p,i) =>
     ({name := p.name,ty := p.ty,value := some (.bound (f.params.length-1-i))} : LocalModel)
   let s : PointState := {
-    tokenReturns := f.tokenContract.isSome
+    deedReturns := f.deedContract.isSome
     telescope
     models := shiftModels f.params.length scope.models
     evidence := shiftEvidence f.params.length scope.evidence

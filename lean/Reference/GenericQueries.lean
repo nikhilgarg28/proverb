@@ -197,7 +197,7 @@ private def readData (w : World) (key : String) : Build Unit := do
       hasClass w a.file a.node "Logical" && (f.child a.node "Extern").isNone &&
       (f.child a.node "WhereClause").isNone && (f.child a.node "Params").isNone &&
       a.generics.all (·.kind == .type) && a.fields.all (·.logical) &&
-      a.fields.any (fun field => match field.ty with | .adt "Token" [_] => true | _ => false) then
+      a.fields.any (fun field => match field.ty with | .adt "Deed" [_] => true | _ => false) then
     let scope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
     let ps ← parameters w a.file a.generics
     let requirements ← genericBounds w scope false
@@ -264,7 +264,7 @@ private partial def finish (w : World) : Build Unit := do
     finish w
 
 /-- Source provenance for a closed associated-definition cycle. The repeated
-last location closes the path; none of these locations is merely a predecessor
+last asset closes the path; none of these assets is merely a predecessor
 of the cycle. Unsupported components are reported separately from rejections. -/
 structure DeclarationCycles where
   paths : Array (List (Nat × Nat)) := #[]

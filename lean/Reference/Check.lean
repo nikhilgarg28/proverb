@@ -1735,9 +1735,9 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
         if w.kinds[key]? == some "PermItem" then return true
   return false
 
-private def hasTypedTokenPort (s : FnSig) : Bool :=
+private def hasTypedDeedPort (s : FnSig) : Bool :=
   let isToken : Ty → Bool := fun t => match t with
-    | .adt "Token" [_] => true
+    | .adt "Deed" [_] => true
     | _ => false
   s.params.any (fun p => isToken p.ty) || match s.ret with
     | .tuple parts => parts.any isToken
@@ -1751,8 +1751,8 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     return .ok { errors := #[("P0221", f.line pos)] }
   if toCome f b then none
   if s.logic && !hasPermissionContract w s then
-    if hasTypedTokenPort s then
-      return .error "typed token bodies are checked by the Core reference"
+    if hasTypedDeedPort s then
+      return .error "typed deed bodies are checked by the Core reference"
     else none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
@@ -1767,7 +1767,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         let some name := f.child item "Ident" | continue
         let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
         let (mode, ty) := modeTy w sc written
-        if (match ty with | .adt "Alive" [_] | .adt "Token" [_] => true | _ => false) then
+        if (match ty with | .adt "Alive" [_] | .adt "Deed" [_] => true | _ => false) then
           let l : Local := { ty, mode, mutable := mode == .mut }
           modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then

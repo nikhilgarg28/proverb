@@ -194,7 +194,7 @@ impl<'a> Lw<'a> {
             });
         }
         self.deferred = meet(states).unwrap_or(before);
-        self.opened = self.agree(last_token(expr), openings)?.unwrap_or(opened);
+        self.opened = self.agree(last_deed(expr), openings)?.unwrap_or(opened);
         if let Some(permissions) = permissions {
             permissions.finish(self);
         }
@@ -428,7 +428,7 @@ impl<'a> Lw<'a> {
                 shown: self.source_name(parent.root()),
                 at: field.span(),
                 lifetime: None,
-                token_field: None,
+                deed_field: None,
                 borrowed_permission: None,
                 temporary: false,
                 guard_binding: true,

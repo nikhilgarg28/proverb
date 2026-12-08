@@ -10,7 +10,7 @@ import Proverb.Foreign
 import Proverb.GenericInstantiation
 import Proverb.TypedPostcondition
 import Proverb.ProofLoop
-import Proverb.TokenSteps
+import Proverb.DeedSteps
 
 namespace Proverb
 
@@ -66,9 +66,9 @@ structure Hold where
   finals : List Term := []
   entered : Bool := false
   mutableLoan : Bool := false
-  /-- the pinned token, and the `exit` function it is passed to
-  (core.check.enter.token) -/
-  token : Option (String × String) := none
+  /-- the pinned deed, and the `exit` function it is passed to
+  (core.check.enter.deed) -/
+  deed : Option (String × String) := none
   logical : List (Option String × Term) := []
   deriving Repr, BEq, Inhabited
 
@@ -408,9 +408,9 @@ def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String
     if let .loc name := index then checkHeldAccess s (.loc name) true
   checkHeldAccess s q reading exitAnchor
 
-/-- The pinned token named `k`, with the hold it belongs to. -/
+/-- The pinned deed named `k`, with the hold it belongs to. -/
 def pinnedOf (s : Sym) (k : String) : Option Hold :=
-  s.holds.find? fun h => match h.token with
+  s.holds.find? fun h => match h.deed with
     | some (t, _) => t == k
     | none => false
 
@@ -445,7 +445,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       let some d := env.prog.fn? f | err s!"unknown function {f}"
       if !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
           && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone
-          && !d.resourceStep && d.tokenContract.isNone) then
+          && !d.permissionStep && d.deedContract.isNone) then
         err s!"the address of {f}: a function pointer is taken only of a function with no contract and no logical parameter" else
       if env.prog.isEnter f || env.prog.isExit f then err s!"the address of {f}, a function of Scope" else
       let ty := if d.linkage == .internal
@@ -455,7 +455,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
   | .fnInstance target => do
       let call ← Generics.resolveCall env.prog env.genericScope target
       let d := call.signature
-      if call.logical || d.resourceStep || d.tokenContract.isSome || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
+      if call.logical || d.permissionStep || d.deedContract.isSome || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
           && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
         err "a generic function pointer requires an ordinary function with no contract"
       if env.prog.isEnter call.implementation || env.prog.isExit call.implementation then
@@ -495,15 +495,15 @@ def lookupPerm (s : Sym) (k : String) : Chk Ty :=
 
 def stateTerm (s : Sym) (k : String) : Term := (s.P.lookup k).getD (.var ("#" ++ k))
 def setStateTerm (s : Sym) (k : String) (v : Term) : Sym := { s with P := (k,v) :: s.P.filter (·.1 != k) }
-def permTerm (s : Sym) (k : String) : Term := stateTerm s ("token:" ++ k)
-def setPermTerm (s : Sym) (k : String) (v : Term) : Sym := setStateTerm s ("token:" ++ k) v
+def permTerm (s : Sym) (k : String) : Term := stateTerm s ("deed:" ++ k)
+def setPermTerm (s : Sym) (k : String) (v : Term) : Sym := setStateTerm s ("deed:" ++ k) v
 def placeKey (p : Place) : String := "place:" ++ reprStr p
-def removePerm (s : Sym) (k : String) : Sym := { s with L := s.L.filter (·.1 != k), P := s.P.filter (·.1 != "token:" ++ k) }
+def removePerm (s : Sym) (k : String) : Sym := { s with L := s.L.filter (·.1 != k), P := s.P.filter (·.1 != "deed:" ++ k) }
 
 /-- Pass the permission arguments of a call or step (core.check.call,
 core.check.step). The callee's logical parameters are found by matching the
-needed types against the types held. A pinned token is passed by value only
-where `allow` names it (core.check.enter.token). -/
+needed types against the types held. A pinned deed is passed by value only
+where `allow` names it (core.check.enter.deed). -/
 def passPerms (env : Env) (lps : List String) (m : List (String × Term)) (allow : Option String) :
     List Param → List LArg → Sym → List (String × Term) → Chk (Sym × List (String × Term))
   | [], [], s, b => pure (s, b)
@@ -523,7 +523,7 @@ def passPerms (env : Env) (lps : List String) (m : List (String × Term)) (allow
           if mode == .val && env.borrowed.contains k then
             err s!"permission {k} is borrowed and cannot be given away" else
           if mode == .val && (pinnedOf s k).isSome && allow != some k then
-            err s!"{k} is the token of the scope entered on {((pinnedOf s k).map (·.name)).getD ""}, and is passed by value only to its exit" else
+            err s!"{k} is the deed of the scope entered on {((pinnedOf s k).map (·.name)).getD ""}, and is passed by value only to its exit" else
           let s' := if mode == .val then removePerm s k else s
           passPerms env lps m allow ps ls s' ((pp.name, permTerm s k) :: b')
   | _, _, _, _ => err "wrong number of permission arguments"
@@ -588,7 +588,7 @@ def Term.hasFinal : Term → Bool
 /-- How a call is made: by a call statement, as the head of a hold, or by
 `enter`. -/
 inductive CallKind where
-  | plain | accessor | enter | resourceStep | typedRuntime
+  | plain | accessor | enter | permissionStep | typedRuntime
   deriving BEq
 
 /-- core.check.call. Returns the result's term and type, and for an
@@ -613,20 +613,20 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   if (d.typedPostcondition.bind (·.requirement)).isSome &&
       env.fn.typedPostcondition.isNone then
     err "call requires a checked typed requirement certificate"
-  if d.resourceStep != (kind == .resourceStep) then
-    err "an erased resource step must call a resource-step declaration"
-  unless d.tokenContract.isSome == (kind == .typedRuntime) do
-    err "a typed token signature needs typed call arguments"
+  if d.permissionStep != (kind == .permissionStep) then
+    err "an erased permission step must call a permission-step declaration"
+  unless d.deedContract.isSome == (kind == .typedRuntime) do
+    err "a typed deed signature needs typed call arguments"
   let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
   let d := Generics.substFn [] ((scopedLogical s).filter fun (name,_) => !bound.contains name) d
   if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
   if kind == .accessor && d.retMode == .val then err s!"{f} is not an accessor; a hold is of a place or an accessor call" else
   if kind != .accessor && d.retMode != .val then err s!"{f} is an accessor and is called only as the head of a hold" else
-  -- core.check.enter.token: `exit` takes the token pinned to the place it is called on
+  -- core.check.enter.deed: `exit` takes the deed pinned to the place it is called on
   let exit ← if env.prog.isExit f then
       match args with
       | [.shr (.loc x)] =>
-          match (holdOf s x).bind (·.token) with
+          match (holdOf s x).bind (·.deed) with
           | some (k, ex) =>
               if ex == f then pure (some (x, k)) else err s!"{f} is not the exit of the scope entered on {x}"
           | none => err s!"{f} implements Scope::exit and is called only on a place with an active scope"
@@ -634,7 +634,7 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     else pure none
   let allow := exit.map (·.2)
   if let some k := allow then
-    unless largs.any (· == .own k) do err s!"{f} must consume the pinned token {k}"
+    unless largs.any (· == .own k) do err s!"{f} must consume the pinned deed {k}"
   let exitAnchor := if d.intrinsic == some .endMutableLifetime then
     match allow, args with
     | some _, [.shr (.loc x)] => some x
@@ -649,8 +649,8 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   let s2 := match exit with
     | none => s2
     | some (x, _) => {s2 with holds := s2.holds.map fun h =>
-        if h.name == x then {h with token := none} else h}
-  -- The typed token checker has already verified the explicit live indices
+        if h.name == x then {h with deed := none} else h}
+  -- The typed deed checker has already verified the explicit live indices
   -- of the instance. Ordinary calls still determine their logical binders here.
   if kind != .typedRuntime && !(d.lparams.all fun x => ((lb ++ m).lookup x).isSome) then
     err s!"call of {f}: a logical parameter is not determined by the arguments passed" else
@@ -1108,7 +1108,7 @@ private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
     else err "enter: wrong number of result names"
   if !keys.Nodup || keys.any (fun k => ((scopedLogical s).lookup k).isSome) then
     err "enter: a logical result name is already bound"
-  let some token := binds.getLast? | err "enter: the token is not named"
+  let some deed := binds.getLast? | err "enter: the deed is not named"
   let (r,ty,s1,a1,_) ← checkCall env s a fn.name [.shr (.loc x)] [] binds .enter (some fn)
   let mutableLoan := fn.intrinsic == some .beginMutableLifetime
   let (s1, a1, keeps) ← if mutableLoan then do
@@ -1126,7 +1126,7 @@ private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
   else pure (s1, a1, h.keeps)
   let s2 ← declareLocal s1 v ty (.flat (.whole r))
   let hs := s2.holds.map fun g => if g.name == x then
-    { g with entered := true, keeps := keeps, mutableLoan := mutableLoan, token := some (token,finish)
+    { g with entered := true, keeps := keeps, mutableLoan := mutableLoan, deed := some (deed,finish)
              logical := a1.logicalResults.zipIdx |>.filterMap fun (key,i) =>
                let name := keys[i]?
                if name.isSome || mutableLoan || fn.intrinsic == some .beginSharedLifetime then
@@ -1188,52 +1188,52 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       pure (some { s1 with consumed := if linear then s1.consumed ++ [x] else s1.consumed }, a)
   | .assign p r, s, a => checkAssign env s p (fun _ => evalR env s a r)
   | .step g largs binds, s, a => do
-      let (_, _, s1, a1, _) ← checkCall env s a g [] largs binds .resourceStep
+      let (_, _, s1, a1, _) ← checkCall env s a g [] largs binds .permissionStep
       pure (some s1, a1)
   | .stepInstance target largs binds, s, a => do
-      let .function .. := target | err "a resource step requires a free declaration"
+      let .function .. := target | err "a permission step requires a free declaration"
       let call ← Generics.resolveCall env.prog env.genericScope target
-      if call.logical then err "a pure logical declaration is not a resource step"
+      if call.logical then err "a pure logical declaration is not a permission step"
       let signature := {call.signature with lparams := []}
-      let (_, _, s1, a1, _) ← checkCall env s a call.implementation [] largs binds .resourceStep (some signature)
+      let (_, _, s1, a1, _) ← checkCall env s a call.implementation [] largs binds .permissionStep (some signature)
       pure (some s1, a1)
-  | .tokenStep (.snapshot name ty), s, a | .tokenStep (.captureSnapshot name ty _), s, a => do
+  | .deedStep (.snapshot name ty), s, a | .deedStep (.captureSnapshot name ty _), s, a => do
       let (_, actual, _) ← evalOp env s (.copy (.loc name))
-      unless actual == ty do err "token snapshot type does not match its place"
+      unless actual == ty do err "deed snapshot type does not match its place"
       pure (some s, a)
-  | .tokenStep (.return_ ..), s, a => do
-      unless env.fn.resourceStep && env.fn.tokenContract.isSome do
-        err "a logical token return belongs to an erased resource step"
+  | .deedStep (.return_ ..), s, a => do
+      unless env.fn.permissionStep && env.fn.deedContract.isSome do
+        err "a logical deed return belongs to an erased permission step"
       checkReturn env s .unit []
       pure (none, a)
-  | .tokenStep (.runtimeReturn value ..), s, a => do
-      if env.fn.resourceStep || env.fn.tokenContract.isNone then
-        err "a runtime token return needs an ordinary typed token signature"
+  | .deedStep (.runtimeReturn value ..), s, a => do
+      if env.fn.permissionStep || env.fn.deedContract.isNone then
+        err "a runtime deed return needs an ordinary typed deed signature"
       checkReturn env s value []
       pure (none, a)
-  | .tokenStep (.runtimeCall p name args _ _ _), s, a => do
-      if env.fn.resourceStep then
-        err "this body needs an ordinary token-call context"
+  | .deedStep (.runtimeCall p name args _ _ _), s, a => do
+      if env.fn.permissionStep then
+        err "this body needs an ordinary deed-call context"
       checkAssign env s p fun _ => do
         let (value,ty,next,a,_) ← checkCall env s a name args [] [] .typedRuntime
         return (value,ty,next,a)
-  | .tokenStep (.runtimeCallInstance p target args _ _ _), s, a => do
-      if env.fn.resourceStep then
-        err "this body needs an ordinary token-call context"
+  | .deedStep (.runtimeCallInstance p target args _ _ _), s, a => do
+      if env.fn.permissionStep then
+        err "this body needs an ordinary deed-call context"
       checkAssign env s p fun _ => do
         let call ← Generics.resolveCall env.prog env.genericScope target
-        if call.logical then err "a runtime token call needs an ordinary declaration"
+        if call.logical then err "a runtime deed call needs an ordinary declaration"
         let (value,ty,next,a,_) ← checkCall env s a call.implementation args [] []
           .typedRuntime (some call.signature)
         return (value,ty,next,a)
-  | .tokenStep _, s, a => pure (some s, a)
+  | .deedStep _, s, a => pure (some s, a)
   | .logicalIf _ yes no, s, a => do
-      unless env.fn.resourceStep && env.fn.tokenContract.isSome do
-        err "a logical condition requires a typed erased resource body"
+      unless env.fn.permissionStep && env.fn.deedContract.isSome do
+        err "a logical condition requires a typed erased charter body"
       let (yesEnds, a) ← checkStmt env heads yes s a
       let (noEnds, a) ← checkStmt env heads no s a
       unless yesEnds.isNone && noEnds.isNone do
-        err "a terminal logical resource condition must return on both branches"
+        err "a terminal logical charter condition must return on both branches"
       pure (none, a)
   | .take k p, s, a => do
       holdCheck s p false
@@ -1249,7 +1249,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       permissionAccess s k .val
       let kty ← lookupPerm s k
       if env.borrowed.contains k then err s!"permission {k} is borrowed and cannot be stored" else
-      if (pinnedOf s k).isSome then err s!"{k} is the token of a scope and is never put in a place" else
+      if (pinnedOf s k).isSome then err s!"{k} is the deed of a scope and is never put in a place" else
       holdCheck s p false
       match ← ownFC env.prog s p with
       | .moved => do
@@ -1371,7 +1371,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       if (heads.lookup l).isNone then err s!"continue {l}: no such loop"
       else pure (none, { a with conts := (l, s) :: a.conts })
   | .ret o gives, s, a => do
-      checkReturn env s o (if env.fn.tokenContract.isSome then [] else gives)
+      checkReturn env s o (if env.fn.deedContract.isSome then [] else gives)
       pure (none, a)
   | .returnPlace p gives, s, a => do
       checkReturnedPlace env s p gives
@@ -1427,8 +1427,8 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let some h := holdOf s x | err s!"release {x}: no hold of that name is in force"
       if s.holds.any (fun g => g.name != x && g.keeps.any (fun (q, _) => q.root == x)) then
         err s!"release {x}: another hold still keeps it" else
-      if let some (k, _) := h.token then
-        err s!"release {x}: the scope entered on {x} has not been exited; its token {k} is still held"
+      if let some (k, _) := h.deed then
+        err s!"release {x}: the scope entered on {x} has not been exited; its deed {k} is still held"
       for (_, key) in h.logical do
         if let .var name := key then
           let live := s.G.any fun (y,ty,c) => y != x && (match c.norm with
@@ -1560,12 +1560,12 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
   match f.body with
   | none =>
       if f.trusted.isSome then
-        if let some signature := f.tokenContract then
-          TokenSteps.checkDeclaration kernelEnvironment prog genericScope signature
+        if let some signature := f.deedContract then
+          DeedSteps.checkDeclaration kernelEnvironment prog genericScope signature
   | some body => do
-      TokenSteps.check kernelEnvironment prog genericScope f.tokenContract
+      DeedSteps.check kernelEnvironment prog genericScope f.deedContract
         (f.typedPostcondition.isSome && f.trusted.isNone && f.intrinsic.isNone &&
-          !f.resourceStep && !prog.isEnter f.name && !prog.isExit f.name) body
+          !f.permissionStep && !prog.isEnter f.name && !prog.isExit f.name) body
       let direct := match f.retMode, f.params with
         | .mut, params => match params.filter (·.mode != .val) with
           | [param] => param.mode == .mut && exclusiveProjection param.name body &&
@@ -1586,7 +1586,7 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
         prog := prog, fn := f,
         borrowed := (f.needs.filter (·.mode != .val)).map (·.name),
         paramTerms := pt, genericScope }
-      match ← checkStmt env [] body { G := g, L := l, P := f.needs.map (fun p => ("token:" ++ p.name, Term.var ("#" ++ p.name))), facts := f.needsP.map (·.substMany pt) } {} with
+      match ← checkStmt env [] body { G := g, L := l, P := f.needs.map (fun p => ("deed:" ++ p.name, Term.var ("#" ++ p.name))), facts := f.needsP.map (·.substMany pt) } {} with
       | (some _, _) => err "control reaches the end of the function without a return"
       | (none, _) => pure ()
 
@@ -1618,8 +1618,8 @@ private def checkTrust (f : FnDecl) : Chk Unit := do
     if f.body.isNone && f.linkage == .internal then
       err s!"{f.name}: a function with no body must be marked trusted"
 
-private def aliveContribution (key : Term) : Ty :=
-  .perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
+private def aliveStake (key : Term) : Ty :=
+  .perm "Deed" (.app (.const "std::lifetime::exclusive stake") key)
 
 def deadLifetime (key : Term) : Term := .app (.const "std::lifetime::Dead") key
 
@@ -1666,16 +1666,16 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
   let provesExactly := fun expected => f.givesP.isEmpty || f.givesP == [expected]
   let valid ← match binding with
     | .readSharedRef => do
-      let [token] := f.needs | err invalid
+      let [deed] := f.needs | err invalid
       let some (key,pointee) := referencePointee prog param.ty | err invalid
       let classes ← Generics.classes prog scope [] pointee
-      pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
+      pure (param.mode == .val && deed.mode == .shr && deed.ty == aliveStake key &&
         f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty && classes.copy &&
         provesExactly (Term.mk2 "eq" result (sharedReferent argument)))
     | .borrowSharedRef => do
-      let [token] := f.needs | err invalid
+      let [deed] := f.needs | err invalid
       let some (key,pointee) := referencePointee prog param.ty | err invalid
-      pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
+      pure (param.mode == .val && deed.mode == .shr && deed.ty == aliveStake key &&
         f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty &&
         provesExactly (Term.mk2 "eq" result (sharedReferent argument)))
     | .freezeMutableRef => do
@@ -1684,43 +1684,43 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
       pure (param.mode == .val && key == outKey && pointee == outPointee &&
         f.needs.isEmpty && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
     | .borrowMutableRef => do
-      let [token] := f.needs | err invalid
+      let [deed] := f.needs | err invalid
       let some (key,pointee) := referencePointee prog param.ty true | err invalid
-      pure (param.mode == .mut && token.mode == .shr && token.ty == aliveContribution key &&
+      pure (param.mode == .mut && deed.mode == .shr && deed.ty == aliveStake key &&
         f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
     | .beginMutableLifetime => do
       let [key] := f.lresults | err invalid
-      let [(_,token)] := f.gives | err invalid
+      let [(_,deed)] := f.gives | err invalid
       let some (index,pointee) := referencePointee prog f.ret true | err invalid
       pure (pairedIntrinsic prog f.name true true &&
         param.mode == .shr && param.ty == pointee && index == .var key &&
-        token == aliveContribution index && f.lparams.isEmpty && f.needs.isEmpty &&
+        deed == aliveStake index && f.lparams.isEmpty && f.needs.isEmpty &&
         f.givesP.isEmpty)
     | .endMutableLifetime => do
-      let [token] := f.needs | err invalid
-      let .perm _ (.app _ key) := token.ty | err invalid
+      let [deed] := f.needs | err invalid
+      let .perm _ (.app _ key) := deed.ty | err invalid
       pure (pairedIntrinsic prog f.name false true &&
-        param.mode == .shr && token.mode == .val && token.ty == aliveContribution key &&
+        param.mode == .shr && deed.mode == .val && deed.ty == aliveStake key &&
         f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty &&
         (f.givesP.isEmpty || f.givesP == [deadLifetime key]))
     | .beginSharedLifetime => do
       let [key] := f.lresults | err invalid
-      let [(_,token)] := f.gives | err invalid
+      let [(_,deed)] := f.gives | err invalid
       let some (index,pointee) := referencePointee prog f.ret | err invalid
       pure (pairedIntrinsic prog f.name true &&
         param.mode == .shr && param.ty == pointee && index == .var key &&
-        token == aliveContribution index && f.lparams.isEmpty && f.needs.isEmpty &&
+        deed == aliveStake index && f.lparams.isEmpty && f.needs.isEmpty &&
         provesExactly (Term.mk2 "eq" (sharedReferent result) argument))
     | .endSharedLifetime => do
-      let [token] := f.needs | err invalid
-      let .perm _ (.app _ key) := token.ty | err invalid
+      let [deed] := f.needs | err invalid
+      let .perm _ (.app _ key) := deed.ty | err invalid
       pure (pairedIntrinsic prog f.name false &&
-        param.mode == .shr && token.mode == .val && token.ty == aliveContribution key &&
+        param.mode == .shr && deed.mode == .val && deed.ty == aliveStake key &&
         f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty &&
         (f.givesP.isEmpty || f.givesP == [deadLifetime key]))
   if !valid then err invalid
 
-namespace ResourceCallGraph
+namespace PermissionStepCallGraph
 
 
 inductive Body where
@@ -1746,13 +1746,13 @@ def targets (program : Program) (scope : Generics.Scope) :
   | .function name _ _ => pure [.function name]
   | target@(.member application name _ _) => do
     let resolved ← Generics.resolveCall program scope target
-    unless resolved.logical && resolved.signature.resourceStep do
-      throw "a resource step must call another resource step"
+    unless resolved.logical && resolved.signature.permissionStep do
+      throw "a permission step must call another permission step"
     match ← Generics.evidence program scope application with
     | .implementation selection =>
       let some body := (memberOverride name selection.implementation).orElse
           (fun _ => memberDefault program application.name name)
-        | throw "missing resource body"
+        | throw "missing charter body"
       pure [body]
     | .bound =>
       -- Check the declared default even if no current implementation inherits it.
@@ -1766,53 +1766,53 @@ abbrev Graph := List (Body × List Body)
 
 def visit (graph : Graph) (body : Body) (path checked : List Body) :
     Nat → Except String (List Body)
-  | 0 => throw "cyclic erased resource steps"
+  | 0 => throw "cyclic erased permission steps"
   | depth + 1 => do
     if checked.contains body then return checked
-    if path.contains body then throw "cyclic erased resource steps"
-    let some calls := graph.lookup body | throw "missing resource body"
+    if path.contains body then throw "cyclic erased permission steps"
+    let some calls := graph.lookup body | throw "missing charter body"
     let checked ← calls.foldlM (fun known callee => visit graph callee (body :: path) known depth) checked
     return body :: checked
 
 def check (graph : Graph) : Except String Unit := do
   discard <| graph.foldlM (fun checked (body, _) => visit graph body [] checked (graph.length + 1)) []
 
-end ResourceCallGraph
+end PermissionStepCallGraph
 
-private inductive ResourceRequest where
+private inductive CharterRequest where
   | named (name : String)
   | instance_ (target : CallTarget)
   deriving Inhabited
 
 /-- Runtime operations cannot be hidden in a body erased at its call. -/
-private def resourceCallees : Stmt → Option (List ResourceRequest)
-  | .tokenStep (.call name ..) => some [.named name]
-  | .tokenStep (.callInstance (.function name ..) ..) => some [.named name]
-  | .tokenStep (.callInstance target@(.member ..) ..) => some [.instance_ target]
-  | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..)
-  | .tokenStep (.runtimeCall ..) | .tokenStep (.runtimeCallInstance ..)
-  | .tokenStep (.runtimeReturn ..) => none
-  | .skip | .let_ .. | .ret .unit _ | .tokenStep _ => some []
+private def permissionStepCallees : Stmt → Option (List CharterRequest)
+  | .deedStep (.call name ..) => some [.named name]
+  | .deedStep (.callInstance (.function name ..) ..) => some [.named name]
+  | .deedStep (.callInstance target@(.member ..) ..) => some [.instance_ target]
+  | .deedStep (.snapshot ..) | .deedStep (.captureSnapshot ..)
+  | .deedStep (.runtimeCall ..) | .deedStep (.runtimeCallInstance ..)
+  | .deedStep (.runtimeReturn ..) => none
+  | .skip | .let_ .. | .ret .unit _ | .deedStep _ => some []
   | .step name _ _ => some [.named name]
   | .stepInstance (.function name _ _) _ _ => some [.named name]
-  | .logicalIf _ yes no => (· ++ ·) <$> resourceCallees yes <*> resourceCallees no
-  | .seq left right => (· ++ ·) <$> resourceCallees left <*> resourceCallees right
+  | .logicalIf _ yes no => (· ++ ·) <$> permissionStepCallees yes <*> permissionStepCallees no
+  | .seq left right => (· ++ ·) <$> permissionStepCallees left <*> permissionStepCallees right
   | _ => none
 
-private def resourceEdges (prog : Program) (scope : Generics.Scope)
-    (body : Option Stmt) (name : String) : Chk (List ResourceCallGraph.Body) := do
-  let some requests := body.elim (some []) resourceCallees
-    | err s!"{name}: unsupported operation in an erased resource step"
+private def charterEdges (prog : Program) (scope : Generics.Scope)
+    (body : Option Stmt) (name : String) : Chk (List PermissionStepCallGraph.Body) := do
+  let some requests := body.elim (some []) permissionStepCallees
+    | err s!"{name}: unsupported operation in an erased permission step"
   let edges ← requests.mapM fun request => match request with
-    | .named name => pure [ResourceCallGraph.Body.function name]
-    | .instance_ target => ResourceCallGraph.targets prog scope target
+    | .named name => pure [PermissionStepCallGraph.Body.function name]
+    | .instance_ target => PermissionStepCallGraph.targets prog scope target
   return edges.flatten
 
-private def checkResourceMember (prog : Program) (member : GenericFnDecl)
+private def checkCharterMember (prog : Program) (member : GenericFnDecl)
     (parentIndices : List String) (declared : Bool) : Chk Unit := do
   let f := member.definition
-  let some signature := f.tokenContract | return
-  let executionKind := if f.resourceStep then
+  let some signature := f.deedContract | return
+  let executionKind := if f.permissionStep then
       member.logical && f.params.isEmpty && f.ret == .unit && f.typedPostcondition.isNone
     else !member.logical
   unless executionKind && f.linkage == .internal &&
@@ -1820,75 +1820,75 @@ private def checkResourceMember (prog : Program) (member : GenericFnDecl)
       f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
       f.intrinsic.isNone && f.lparams.isEmpty && f.lresults.isEmpty &&
       signature.indexInputs == parentIndices &&
-      (parentIndices.isEmpty || f.resourceStep) &&
+      (parentIndices.isEmpty || f.permissionStep) &&
       !signature.hasRecordInputs && signature.recordGives.isEmpty &&
       !(signature.needs.isEmpty && signature.gives.isEmpty && signature.results.isEmpty) &&
-      prog.traits.any (·.resource) && (declared || f.body.isSome) do
-    err s!"{f.name}: invalid typed resource member"
+      prog.traits.any (·.charter) && (declared || f.body.isSome) do
+    err s!"{f.name}: invalid typed charter member"
 
-private def checkResourceSteps (prog : Program) : Chk Unit := do
+private def checkPermissionSteps (prog : Program) : Chk Unit := do
   let fns := prog.fns ++ prog.genericFns.map (·.definition)
   for f in fns do
-    if let some signature := f.tokenContract then
+    if let some signature := f.deedContract then
       unless (fns.filter (·.name == f.name)).length == 1 do
-        err "typed resource call needs a unique free function"
+        err "typed permission step call needs a unique free function"
       let admissible := (f.body.isSome && f.trusted.isNone) ||
-        (f.resourceStep && f.body.isNone && f.trusted.isSome)
+        (f.permissionStep && f.body.isNone && f.trusted.isSome)
       let indexedInputs := !signature.indexInputs.isEmpty &&
         signature.indexInputs.length < signature.domains.length
       unless admissible &&
           (signature.indexInputs.isEmpty ||
-            ((f.resourceStep || signature.hasRecordInputs || !signature.recordGives.isEmpty || indexedInputs) &&
+            ((f.permissionStep || signature.hasRecordInputs || !signature.recordGives.isEmpty || indexedInputs) &&
               prog.genericFns.any (·.definition.name == f.name))) &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams == signature.indexInputs && f.lresults.isEmpty &&
           !(signature.needs.isEmpty && !signature.hasRecordInputs &&
             signature.results.isEmpty && signature.gives.isEmpty && signature.recordGives.isEmpty &&
             !indexedInputs) do
-        err s!"{f.name}: invalid typed token signature"
-      unless f.resourceStep || (f.name != "main" &&
+        err s!"{f.name}: invalid typed deed signature"
+      unless f.permissionStep || (f.name != "main" &&
           f.linkage == .internal && f.retMode == .val &&
           f.intrinsic.isNone && !prog.isEnter f.name && !prog.isExit f.name) do
-        err s!"{f.name}: unsupported runtime token signature"
-  let steps := fns.filter (·.resourceStep)
+        err s!"{f.name}: unsupported runtime deed signature"
+  let steps := fns.filter (·.permissionStep)
   for interface in prog.traits do
     for member in interface.members do
-      checkResourceMember prog member interface.indices true
+      checkCharterMember prog member interface.indices true
   for implementation in prog.impls do
     for member in implementation.members do
-      checkResourceMember prog member implementation.indices false
+      checkCharterMember prog member implementation.indices false
   for f in steps do
     if !f.params.isEmpty || f.ret != .unit || f.retMode != .val || f.linkage != .internal ||
         f.intrinsic.isSome || f.typedPostcondition.isSome ||
-        (f.tokenContract.isNone && f.needs.isEmpty && f.gives.isEmpty) || prog.isEnter f.name || prog.isExit f.name then
-      err s!"{f.name}: invalid erased resource-step signature"
+        (f.deedContract.isNone && f.needs.isEmpty && f.gives.isEmpty) || prog.isEnter f.name || prog.isExit f.name then
+      err s!"{f.name}: invalid erased permission-step signature"
 
-private def checkResourceGraph (prog : Program) : Chk Unit := do
-  let mut graph : ResourceCallGraph.Graph := []
+private def checkCharterGraph (prog : Program) : Chk Unit := do
+  let mut graph : PermissionStepCallGraph.Graph := []
   for f in prog.fns do
-    if f.resourceStep then
-      graph := (.function f.name, ← resourceEdges prog {} f.body f.name) :: graph
+    if f.permissionStep then
+      graph := (.function f.name, ← charterEdges prog {} f.body f.name) :: graph
   for member in prog.genericFns do
     let f := member.definition
-    if f.resourceStep then
+    if f.permissionStep then
       let scope := Generics.memberScope {} member
-      graph := (.function f.name, ← resourceEdges prog scope f.body f.name) :: graph
+      graph := (.function f.name, ← charterEdges prog scope f.body f.name) :: graph
   for trait in prog.traits do
     for member in trait.members do
       let f := member.definition
-      if f.resourceStep && f.body.isSome then
+      if f.permissionStep && f.body.isSome then
         let scope := Generics.memberScope (Generics.traitScope trait) member
-        graph := (.defaultBody trait.name f.name, ← resourceEdges prog scope f.body f.name) :: graph
+        graph := (.defaultBody trait.name f.name, ← charterEdges prog scope f.body f.name) :: graph
   for implementation in prog.impls do
     for member in implementation.members do
       let f := member.definition
-      if f.resourceStep && f.body.isSome then
+      if f.permissionStep && f.body.isSome then
         let scope := Generics.memberScope (Generics.implScope implementation) member
-        graph := (.implementation implementation.name f.name, ← resourceEdges prog scope f.body f.name) :: graph
-  ResourceCallGraph.check graph
+        graph := (.implementation implementation.name f.name, ← charterEdges prog scope f.body f.name) :: graph
+  PermissionStepCallGraph.check graph
 
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
-  checkResourceSteps prog
+  checkPermissionSteps prog
   if !prog.logicalDefinitions.isEmpty then
     let some initial := kernelEnvironment | err "logical definitions require the proof kernel environment"
     ProofKernel.check initial {
@@ -1911,7 +1911,7 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
       supplied.map (fun m => (m.definition,false)) do
     if (f.typedPostcondition.bind (·.requirement)).isSome then
       unless f.linkage == .internal && (mayOmitBody || f.body.isSome) &&
-          f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
+          f.trusted.isNone && f.intrinsic.isNone && !f.permissionStep do
         err "typed requirements need a checked internal declaration"
   for f in free do
     if (f.typedPostcondition.bind (·.requirement)).isSome && (prog.isEnter f.name || prog.isExit f.name) then
@@ -1940,7 +1940,7 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
         let scope := Generics.memberScope (Generics.implScope d) member
         checkTypedBody env prog member.definition scope.parameters scope.bounds
 
-  if prog.traits.any (fun t => t.resource || t.resourceLocation.isSome || t.logicalInterface.isSome || !t.logicalModels.isEmpty || t.logicalSelfSnapshot) || prog.impls.any (·.logicalWitness.isSome) then
+  if prog.traits.any (fun t => t.charter || t.charterAsset.isSome || t.logicalInterface.isSome || !t.logicalModels.isEmpty || t.logicalSelfSnapshot) || prog.impls.any (·.logicalWitness.isSome) then
     let some env := kernelEnvironment | err "logical trait witnesses require the proof kernel environment"
     LogicalWitness.check env prog
 
@@ -1954,20 +1954,20 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
     for f in d.members do
       checkTrust f.definition
       if f.definition.intrinsic.isSome ||
-          (f.definition.resourceStep && f.definition.tokenContract.isNone) then
-        err "an intrinsic or erased resource-step binding requires a free declaration"
+          (f.definition.permissionStep && f.definition.deedContract.isNone) then
+        err "an intrinsic or erased permission-step binding requires a free declaration"
   for t in prog.traits do
     for f in t.members do
       if f.definition.trusted.isSome || f.definition.intrinsic.isSome ||
-          (f.definition.resourceStep && f.definition.tokenContract.isNone) then
+          (f.definition.permissionStep && f.definition.deedContract.isNone) then
         err s!"{f.definition.name}: a trait member cannot declare a trusted body"
 
   Generics.coherent prog.impls
   Generics.checkResolutionTermination prog
   Generics.Instantiation.check prog
   Generics.checkDeclarations prog
-  checkResourceGraph prog
-  TokenSteps.checkMembers kernelEnvironment prog
+  checkCharterGraph prog
+  DeedSteps.checkMembers kernelEnvironment prog
   checkStatics prog
   for f in prog.fns do
     match checkFn prog f {} kernelEnvironment with

@@ -16,7 +16,7 @@ names need no import is the table of `mod.prelude`.
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
 | `prim` | The methods of the integer types, one file per type |
-| `perm` | Checked `Resource` laws, opaque locations, and primitive tokens |
+| `perm` | Checked `Charter` laws, opaque assets, and primitive deeds |
 | `iter` | `Iterator::next` and the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
 | `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
 
@@ -85,36 +85,36 @@ Pure logical functions can carry a proof of `Dead(k)` they receive. Owned
 lending, reclaiming and returning a first-class death proof remain tracked
 in the lifetime task.
 
-The private lifetime carrier implements the checked `Resource` laws. A
-live contribution is exclusive, and ended contributions can coexist. The
-library creates a live token with `Token::create` and uses `Token::update`
+The private lifetime carrier implements the checked `Charter` laws. A
+live stake is exclusive, and ended stakes can coexist. The
+library creates a live deed with `Deed::create` and uses `Deed::update`
 with a proof that changing live to ended preserves validity in every frame.
-The transition keeps the exact location. The public `Lifetime`, `Alive`
+The transition keeps the exact asset. The public `Lifetime`, `Alive`
 and `Dead` interfaces still need to connect to this carrier.
 
-`std::perm::Resource` lets a source implementation prove the laws of its
+`std::perm::Charter` lets a source implementation prove the laws of its
 logical type, including `valid_empty`. Generic pure logical functions can
-call those laws through a `Resource` bound. `Loc<R>` retains its carrier
+call those laws through a `Charter` bound. `Asset<R>` retains its carrier
 type in logical signatures. An erased `logic fn` can take
-`Token<R>(loc, value)` by value or shared borrow, take it through `needs`,
-and return owned tokens and checked logical results. A named result tuple
-can give the location for a returned token and a proof about an earlier
-logical result. Calls between these helpers carry the selected `Resource`
-witness. Pass token requirements explicitly using `# (..)`.
+`Deed<R>(asset, value)` by value or shared borrow, take it through `needs`,
+and return owned deeds and checked logical results. A named result tuple
+can give the asset for a returned deed and a proof about an earlier
+logical result. Calls between these helpers carry the selected `Charter`
+witness. Pass deed requirements explicitly using `# (..)`.
 
-A resource helper can call `Token::create(value, valid)` to obtain a fresh
-location and its owned token. The validity proof uses the checked
-`Resource` implementation for the value's type. `Token::split(a, b, token)` consumes a combined token and returns its two
-contributions. `Token::join(first, second)` combines owned tokens from one
-location. `Token::update(token, value, frame)` consumes a token and
-returns the new contribution when the frame proof checks.
-`Token::validate(&token)` gives a validity proof for the contribution.
-`Token::validate_two(&first, &second, distinct)` gives a validity proof
-for the join of distinct borrowed contributions at one location. A free
-runtime function can call these operations and resource helpers in
+A deed helper can call `Deed::create(value, valid)` to obtain a fresh
+asset and its owned deed. The validity proof uses the checked
+`Charter` implementation for the value's type. `Deed::split(a, b, deed)` consumes a combined deed and returns its two
+stakes. `Deed::join(first, second)` combines owned deeds from one
+asset. `Deed::update(deed, value, frame)` consumes a deed and
+returns the new stake when the frame proof checks.
+`Deed::validate(&deed)` gives a validity proof for the stake.
+`Deed::validate_two(&first, &second, distinct)` gives a validity proof
+for the join of distinct borrowed stakes at one asset. A free
+runtime function can call these operations and deed helpers in
 statements and bindings, including in branches and loops. The lifetime
 task tracks runtime snapshots and general permission wrappers. A
-source resource step with only borrowed `Alive` requirements
+source permission step with only borrowed `Alive` requirements
 erases at its call site. Its caller fixes each lifetime key
 before looking for a permission of the exact type.
 

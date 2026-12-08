@@ -296,8 +296,8 @@ fn associated_runtime_outputs_keep_their_checked_logical_witness() {
 }
 
 #[test]
-fn source_resource_laws_are_checked_and_available_to_generic_code() {
-    let source = include_str!("resource-laws.prvb");
+fn source_charter_laws_are_checked_and_available_to_generic_code() {
+    let source = include_str!("charter-laws.prvb");
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -330,13 +330,13 @@ fn source_resource_laws_are_checked_and_available_to_generic_code() {
 }
 
 #[test]
-fn standard_lifetime_resource_creates_and_ends_the_same_location() {
-    let app = "use std::lifetime::exercise_resource; fn main() -> u32 { exercise_resource(42) }";
+fn standard_lifetime_charter_creates_and_ends_the_same_asset() {
+    let app = "use std::lifetime::exercise_charter; fn main() -> u32 { exercise_charter(42) }";
     let body = r#"
-pub fn exercise_resource(value: u32) -> u32 {
+pub fn exercise_charter(value: u32) -> u32 {
     let (key, live) = new_live();
     let ended = end_live(key, live);
-    let _valid = Token<State>::validate(&ended);
+    let _valid = Deed<State>::validate(&ended);
     value
 }
 "#;
@@ -355,7 +355,7 @@ pub fn exercise_resource(value: u32) -> u32 {
 
     let (_, diagnostics) = run(&body.replace("validate(&ended)", "validate(&live)"));
     assert!(
-        diagnostics.contains("this function uses a token after transferring it"),
+        diagnostics.contains("this function uses a deed after transferring it"),
         "{diagnostics}"
     );
 }
@@ -379,12 +379,12 @@ fn elaborate_lifetime_extension(app: &str, body: &str) -> (proverb_core::Program
 }
 
 #[test]
-fn standard_lifetime_contract_moves_a_checked_live_contribution() {
+fn standard_lifetime_contract_moves_a_checked_live_stake() {
     let app = "
         use std::lifetime::exercise_checked_lifetime;
         fn main() -> u32 { exercise_checked_lifetime(42) }
     ";
-    let body = include_str!("std-lifetime-resource-contract.prvb");
+    let body = include_str!("std-lifetime-charter-contract.prvb");
     let (mut program, diagnostics) = elaborate_lifetime_extension(app, body);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&program).unwrap();
@@ -402,12 +402,12 @@ fn standard_lifetime_contract_moves_a_checked_live_contribution() {
     let missing_trust = proverb_core::check_program(&program).unwrap_err();
     assert!(
         missing_trust.contains("must be marked trusted")
-            || missing_trust.contains("invalid typed token signature"),
+            || missing_trust.contains("invalid typed deed signature"),
         "{missing_trust}"
     );
     let finish_end = &mut program.fns[end];
     finish_end.trusted = Some(reason);
-    finish_end.token_contract.as_mut().unwrap().results[0] =
+    finish_end.deed_contract.as_mut().unwrap().results[0] =
         proverb_core::proof_kernel::Term::Nat { value: "1".into() };
     let wrong_result = proverb_core::check_program(&program).unwrap_err();
     assert!(wrong_result.contains("certify_death"), "{wrong_result}");
@@ -575,7 +575,7 @@ fn a_runtime_contract_checks_a_proof_for_its_lifetime_index() {
 
         fn main() -> u32 { exercise_checked_lifetime(42) }
     ";
-    let source = include_str!("std-lifetime-resource-contract.prvb").replace(
+    let source = include_str!("std-lifetime-charter-contract.prvb").replace(
         "    value\n}",
         "    recover<key>(value) # {death: death}\n}",
     ) + "
@@ -595,7 +595,7 @@ fn a_runtime_contract_checks_a_proof_for_its_lifetime_index() {
             .find(|f| f.definition.name == name)
             .unwrap()
             .definition;
-        assert_eq!(f.token_contract.as_ref().unwrap().index_inputs, ["key"]);
+        assert_eq!(f.deed_contract.as_ref().unwrap().index_inputs, ["key"]);
     }
     let wrong = source.replace(
         "    recover<key>(value) # {death: death}",
@@ -618,7 +618,7 @@ fn a_runtime_contract_checks_a_proof_for_its_lifetime_index() {
 fn a_runtime_backing_uses_a_returned_logical_index() {
     let app = "use std::lifetime::exercise_checked_lifetime;
         fn main() -> u32 { exercise_checked_lifetime(42) }";
-    let source = include_str!("std-lifetime-resource-contract.prvb").replace(
+    let source = include_str!("std-lifetime-charter-contract.prvb").replace(
         "    value\n}",
         "    recover<key, u32>(ProofBacking { stored: value }) # {death: death}\n}",
     ) + "
@@ -636,10 +636,10 @@ fn a_runtime_backing_uses_a_returned_logical_index() {
 }
 
 #[test]
-fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn exclusive_deed_record_arguments_give_temporary_access_to_their_fields() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-exclusive.prvb"),
+        include_str!("deed-erased-record-exclusive.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -647,13 +647,13 @@ fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
 
     let overlap = source
         .replace(
-            "fn relay<R: ?Discard + Resource, key: Loc<R>>(right: &mut Right<R>(key))",
-            "fn relay<R: ?Discard + Resource, key: Loc<R>>(right: &mut Right<R>(key), shared: &Right<R>(key))",
+            "fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R>(key))",
+            "fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R>(key), shared: &Right<R>(key))",
         )
-        .replace("relay<Piece, location>(&mut right)", "relay<Piece, location>(&mut right, &right)");
+        .replace("relay<Piece, asset>(&mut right)", "relay<Piece, asset>(&mut right, &right)");
     let (_, diagnostics) = elaborate(&overlap);
     assert!(
-        diagnostics.contains("same token to overlapping arguments"),
+        diagnostics.contains("same deed to overlapping arguments"),
         "{diagnostics}"
     );
 
@@ -666,16 +666,16 @@ fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
 }
 
 #[test]
-fn exclusive_token_arguments_reborrow_and_restore_the_original_contribution() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn exclusive_deed_arguments_reborrow_and_restore_the_original_stake() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-exclusive-reborrow.prvb"),
+        include_str!("deed-exclusive-reborrow.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let immutable = source.replace("let (key, mut token)", "let (key, token)");
+    let immutable = source.replace("let (key, mut deed)", "let (key, deed)");
     let resolved = resolve(PackageSource::from_example(&immutable));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -684,44 +684,44 @@ fn exclusive_token_arguments_reborrow_and_restore_the_original_contribution() {
 
     let overlap = source
         .replace(
-            "token: &mut Token<R>(key, R::empty())",
-            "token: &mut Token<R>(key, R::empty()), other: &Token<R>(key, R::empty())",
+            "deed: &mut Deed<R>(key, R::empty())",
+            "deed: &mut Deed<R>(key, R::empty()), other: &Deed<R>(key, R::empty())",
         )
         .replace(
-            "relay<Piece, key>(&mut token)",
-            "relay<Piece, key>(&mut token, &token)",
+            "relay<Piece, key>(&mut deed)",
+            "relay<Piece, key>(&mut deed, &deed)",
         )
         .replace(
-            "validate_loan<R, key>(&mut token)",
-            "validate_loan<R, key>(&mut token, &token)",
+            "validate_loan<R, key>(&mut deed)",
+            "validate_loan<R, key>(&mut deed, &deed)",
         );
     let (_, diagnostics) = elaborate(&overlap);
     assert!(
-        diagnostics.contains("same token to overlapping arguments"),
+        diagnostics.contains("same deed to overlapping arguments"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn typed_source_token_helpers_borrow_and_forward() {
+fn typed_source_deed_helpers_borrow_and_forward() {
     let source = r#"
-        use std::perm::{Loc, Resource, Token as Permission};
+        use std::perm::{Asset, Charter, Deed as Permission};
 
-        logic fn observe<R: ?Discard + Resource>(loc: Loc<R>, value: R)
-            needs(token: &Permission<R>(loc, value)) {}
+        logic fn observe<R: ?Discard + Charter>(asset: Asset<R>, value: R)
+            needs(deed: &Permission<R>(asset, value)) {}
 
-        logic fn reflexive<R: ?Discard + Resource>(
-            loc: Loc<R>, value: R, token: &Permission<R>(loc, value)
+        logic fn reflexive<R: ?Discard + Charter>(
+            asset: Asset<R>, value: R, deed: &Permission<R>(asset, value)
         ) -> @(value === value) { _ }
 
-        logic fn echo<R: ?Discard + Resource>(loc: Loc<R>, value: R, token: Permission<R>(loc, value))
-            -> Permission<R>(loc, value) { token }
+        logic fn echo<R: ?Discard + Charter>(asset: Asset<R>, value: R, deed: Permission<R>(asset, value))
+            -> Permission<R>(asset, value) { deed }
 
-        logic fn forward<R: ?Discard + Resource>(
-            loc: Loc<R>, other: Loc<R>, value: R, token: Permission<R>(loc, value)
-        ) -> Permission<R>(loc, value) {
-            observe<R>(loc, value) # (&token);
-            echo<R>(loc, value, token)
+        logic fn forward<R: ?Discard + Charter>(
+            asset: Asset<R>, other: Asset<R>, value: R, deed: Permission<R>(asset, value)
+        ) -> Permission<R>(asset, value) {
+            observe<R>(asset, value) # (&deed);
+            echo<R>(asset, value, deed)
         }
 
         fn main() -> u32 { 42 }
@@ -735,7 +735,7 @@ fn typed_source_token_helpers_borrow_and_forward() {
         .iter()
         .find(|f| f.definition.name == "forward")
         .unwrap();
-    let signature = forward.definition.token_contract.as_ref().unwrap();
+    let signature = forward.definition.deed_contract.as_ref().unwrap();
     assert_eq!(signature.needs.len(), 1);
     assert_eq!(signature.gives.len(), 1);
     assert_eq!(signature.needs[0].ty, signature.gives[0]);
@@ -749,7 +749,7 @@ fn typed_source_token_helpers_borrow_and_forward() {
     assert_eq!(
         reflexive
             .definition
-            .token_contract
+            .deed_contract
             .as_ref()
             .unwrap()
             .results
@@ -759,73 +759,73 @@ fn typed_source_token_helpers_borrow_and_forward() {
     proverb_core::check_program(&core.program).unwrap();
 
     let binding = source.replace(
-        "echo<R>(loc, value, token)",
-        "let give_back = echo<R>(loc, value, token); return give_back;",
+        "echo<R>(asset, value, deed)",
+        "let give_back = echo<R>(asset, value, deed); return give_back;",
     );
     let (core, diagnostics) = elaborate(&binding);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let concrete = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", "")
-        + &source.replace("Loc, Resource, Token", "Loc, Token")
+    let concrete = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", "")
+        + &source.replace("Asset, Charter, Deed", "Asset, Deed")
         + r#"
-        logic fn concrete_forward(loc: Loc<Piece>, value: Piece, token: Permission<Piece>(loc, value))
-            -> Permission<Piece>(loc, value) {
-            forward<Piece>(loc, loc, value, token)
+        logic fn concrete_forward(asset: Asset<Piece>, value: Piece, deed: Permission<Piece>(asset, value))
+            -> Permission<Piece>(asset, value) {
+            forward<Piece>(asset, asset, value, deed)
         }
         "#;
     let (core, diagnostics) = elaborate(&concrete);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let changed = source.replace("observe<R>(loc, value)", "observe<R>(other, value)");
+    let changed = source.replace("observe<R>(asset, value)", "observe<R>(other, value)");
     let (_, diagnostics) = elaborate(&changed);
     assert!(
-        diagnostics.contains("cannot satisfy its token contract"),
+        diagnostics.contains("cannot satisfy its deed contract"),
         "{diagnostics}"
     );
 
     let moved = source.replace(
-        "echo<R>(loc, value, token)",
-        "echo<R>(loc, value, token); token",
+        "echo<R>(asset, value, deed)",
+        "echo<R>(asset, value, deed); deed",
     );
     let (_, diagnostics) = elaborate(&moved);
     assert!(
-        diagnostics.contains("uses a token after transferring it"),
+        diagnostics.contains("uses a deed after transferring it"),
         "{diagnostics}"
     );
 
     let legacy = source.replace("logic fn observe<R:", "fn observe<R:");
     let (_, diagnostics) = elaborate(&legacy);
     assert!(
-        diagnostics.contains("a runtime call inside an erased resource step"),
+        diagnostics.contains("a runtime call inside an erased permission step"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn source_token_calls_bind_checked_logical_results() {
+fn source_deed_calls_bind_checked_logical_results() {
     let source =
-        include_str!("resource-laws.prvb").to_string() + include_str!("token-call-results.prvb");
+        include_str!("charter-laws.prvb").to_string() + include_str!("deed-call-results.prvb");
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     for (invalid, reason) in [
         (
-            source.replace("read_proof<R>(loc, value, &token, same_proof)", "n"),
+            source.replace("read_proof<R>(asset, value, &deed, same_proof)", "n"),
             "type does not match",
         ),
         (
             source.replace(
-                "let proof = read_proof<R>(loc, value, &token, valid);",
-                "read_proof<R>(loc, value, &token, valid); let proof = read_proof<R>(loc, value, &token, valid);",
+                "let proof = read_proof<R>(asset, value, &deed, valid);",
+                "read_proof<R>(asset, value, &deed, valid); let proof = read_proof<R>(asset, value, &deed, valid);",
             ),
-            "discarded logical resource result",
+            "discarded logical charter result",
         ),
         (
-            source.replace("&token, 7, seven()", "&token, n, seven()"),
-            "cannot satisfy its token contract",
+            source.replace("&deed, 7, seven()", "&deed, n, seven()"),
+            "cannot satisfy its deed contract",
         ),
     ] {
         let (_, diagnostics) = elaborate(&invalid);
@@ -834,44 +834,44 @@ fn source_token_calls_bind_checked_logical_results() {
 }
 
 #[test]
-fn source_resource_result_tuples_preserve_logical_dependencies() {
-    let source = include_str!("token-call-tuples.prvb");
+fn source_charter_result_tuples_preserve_logical_dependencies() {
+    let source = include_str!("deed-call-tuples.prvb");
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     let stale = source.replace(
-        "(saved_loc, n, saved_token, proof)\n}",
-        "(loc, n, saved_token, proof)\n}",
+        "(saved_asset, n, saved_deed, proof)\n}",
+        "(asset, n, saved_deed, proof)\n}",
     );
     let (_, diagnostics) = elaborate(&stale);
     assert!(
-        diagnostics.contains("cannot satisfy its token contract"),
+        diagnostics.contains("cannot satisfy its deed contract"),
         "{diagnostics}"
     );
 
     let stale = source.replace(
-        "(saved_loc, n, saved_token, proof)\n}",
-        "(saved_loc, 8, saved_token, proof)\n}",
+        "(saved_asset, n, saved_deed, proof)\n}",
+        "(saved_asset, 8, saved_deed, proof)\n}",
     );
     let (_, diagnostics) = elaborate(&stale);
     assert!(diagnostics.contains("type does not match"), "{diagnostics}");
 
     let fabricated = source.to_owned()
         + r#"
-        logic fn fabricate<R: ?Discard + Resource>(loc: Loc<R>, value: R)
-            -> (at: Loc<R>, share: Permission<R>(at, value)) { (loc, _) }
+        logic fn fabricate<R: ?Discard + Charter>(asset: Asset<R>, value: R)
+            -> (at: Asset<R>, share: Permission<R>(at, value)) { (asset, _) }
         "#;
     let (_, diagnostics) = elaborate(&fabricated);
     assert!(
-        diagnostics.contains("token argument other than a named binding"),
+        diagnostics.contains("deed argument other than a named binding"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn source_token_create_checks_the_witness_and_binds_a_fresh_location() {
-    let source = include_str!("token-create.prvb");
+fn source_deed_create_checks_the_witness_and_binds_a_fresh_asset() {
+    let source = include_str!("deed-create.prvb");
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -884,8 +884,8 @@ fn source_token_create_checks_the_witness_and_binds_a_fresh_location() {
         .unwrap();
     assert!(
         matches!(&direct.definition.body, Some(proverb_core::Stmt::Block(body))
-        if matches!(&body[0], proverb_core::Stmt::TokenStep(step)
-            if matches!(step.as_ref(), proverb_core::TokenStep::Create(..))))
+        if matches!(&body[0], proverb_core::Stmt::DeedStep(step)
+            if matches!(step.as_ref(), proverb_core::DeedStep::Create(..))))
     );
 
     let wrong_carrier = source.replace("Permission<R>::create", "Permission<u32>::create");
@@ -895,13 +895,13 @@ fn source_token_create_checks_the_witness_and_binds_a_fresh_location() {
     let diagnostic = checked.render(&resolved);
     assert!(diagnostic.contains("expected `u32`"), "{diagnostic}");
 
-    let wrong_location = source.replace(
-        "\n    (second, second_token)\n",
-        "\n    (first, second_token)\n",
+    let wrong_asset = source.replace(
+        "\n    (second, second_deed)\n",
+        "\n    (first, second_deed)\n",
     );
-    let (_, diagnostics) = elaborate(&wrong_location);
+    let (_, diagnostics) = elaborate(&wrong_asset);
     assert!(
-        diagnostics.contains("cannot satisfy its token contract"),
+        diagnostics.contains("cannot satisfy its deed contract"),
         "{diagnostics}"
     );
 
@@ -915,10 +915,10 @@ fn source_token_create_checks_the_witness_and_binds_a_fresh_location() {
         "{diagnostics}"
     );
 
-    let concrete = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", "")
-        + &source.replace("Loc, Resource, Token", "Loc, Token")
+    let concrete = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", "")
+        + &source.replace("Asset, Charter, Deed", "Asset, Deed")
         + r#"
-        logic fn create_concrete() -> (at: Loc<Piece>, token: Permission<Piece>(at, Piece::empty())) {
+        logic fn create_concrete() -> (at: Asset<Piece>, deed: Permission<Piece>(at, Piece::empty())) {
             Permission::create(Piece::empty(), concrete())
         }
         "#;
@@ -928,8 +928,8 @@ fn source_token_create_checks_the_witness_and_binds_a_fresh_location() {
 }
 
 #[test]
-fn source_token_primitives_track_the_selected_contribution() {
-    let source = include_str!("token-primitives.prvb");
+fn source_deed_primitives_track_the_selected_stake() {
+    let source = include_str!("deed-primitives.prvb");
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -944,14 +944,14 @@ fn source_token_primitives_track_the_selected_contribution() {
                 "Permission::join(left, right)",
                 "Permission::join(left, left)",
             ),
-            "duplicate owned token",
+            "duplicate owned deed",
         ),
         (
             source.replace(
                 "Permission::validate(&revised)",
                 "Permission::validate(&joined)",
             ),
-            "moved token",
+            "moved deed",
         ),
         (
             source.replace(
@@ -970,49 +970,49 @@ fn source_token_primitives_track_the_selected_contribution() {
     }
     for extra in [
         r#"
-        logic fn unrelated<R: ?Discard + Resource>(
-            at: Loc<R>, other: Loc<R>, a: R, b: R,
+        logic fn unrelated<R: ?Discard + Charter>(
+            at: Asset<R>, other: Asset<R>, a: R, b: R,
             left: Permission<R>(at, a), right: Permission<R>(other, b)
         ) -> Permission<R>(at, R::join(a,b)) { Permission::join(left, right) }
         "#,
         r#"
-        logic fn wrong_split<R: ?Discard + Resource>(
-            at: Loc<R>, a: R, b: R, whole: Permission<R>(at, R::join(a,b))
+        logic fn wrong_split<R: ?Discard + Charter>(
+            at: Asset<R>, a: R, b: R, whole: Permission<R>(at, R::join(a,b))
         ) -> (left: Permission<R>(at, b), right: Permission<R>(at, b)) {
             Permission::split(b, b, whole)
         }
         "#,
         r#"
-        logic fn unrelated<R: ?Discard + Resource>(
-            at: Loc<R>, other: Loc<R>, a: R, b: R,
+        logic fn unrelated<R: ?Discard + Charter>(
+            at: Asset<R>, other: Asset<R>, a: R, b: R,
             left: &Permission<R>(at, a), right: &Permission<R>(other, b), distinct: @(a !== b)
         ) -> @(R::valid(R::join(a,b))) { Permission::validate_two(&left, &right, distinct) }
         "#,
     ] {
         let (_, diagnostics) = elaborate(&(source.to_owned() + extra));
         assert!(
-            diagnostics.contains("cannot satisfy its token contract"),
+            diagnostics.contains("cannot satisfy its deed contract"),
             "{diagnostics}"
         );
     }
 }
 
 #[test]
-fn runtime_source_passes_a_token_alongside_data() {
-    use proverb_core::{Stmt, TokenStep, Ty};
+fn runtime_source_passes_a_deed_alongside_data() {
+    use proverb_core::{DeedStep, Stmt, Ty};
 
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-runtime-transfer.prvb"),
+        include_str!("deed-runtime-transfer.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let relay = core.program.fn_("relay_token").unwrap();
+    let relay = core.program.fn_("relay_deed").unwrap();
     assert_eq!(relay.params.len(), 1);
     assert_eq!(relay.params[0].ty, Ty::Int(32));
     assert_eq!(relay.ret, Ty::Int(32));
-    let contract = relay.token_contract.as_ref().unwrap();
+    let contract = relay.deed_contract.as_ref().unwrap();
     assert_eq!(contract.domains.len(), 2);
     assert_eq!(contract.needs[0].ty, contract.gives[0]);
 
@@ -1021,7 +1021,7 @@ fn runtime_source_passes_a_token_alongside_data() {
     };
     assert!(body.iter().any(|statement| matches!(
         statement,
-        Stmt::TokenStep(step) if matches!(step.as_ref(), TokenStep::RuntimeCall(..))
+        Stmt::DeedStep(step) if matches!(step.as_ref(), DeedStep::RuntimeCall(..))
     )));
 
     let generic_caller = source.replace("fn main() -> u32 {", "fn worker<T>() -> u32 {")
@@ -1033,14 +1033,14 @@ fn runtime_source_passes_a_token_alongside_data() {
     for (invalid, message) in [
         (
             source.replace("validate(&carried)", "validate(&original)"),
-            "uses a token after transferring it",
+            "uses a deed after transferring it",
         ),
         (
             source.replace(
-                "    let (carried, answer) = relay_token(42, place,",
-                "    let (other, second) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (carried, answer) = relay_token(42, other,",
+                "    let (carried, answer) = relay_deed(42, place,",
+                "    let (other, second) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (carried, answer) = relay_deed(42, other,",
             ),
-            "cannot satisfy a token call",
+            "cannot satisfy a deed call",
         ),
     ] {
         let (_, diagnostics) = elaborate(&invalid);
@@ -1049,12 +1049,12 @@ fn runtime_source_passes_a_token_alongside_data() {
 }
 
 #[test]
-fn runtime_source_instantiates_a_token_call_with_data() {
-    use proverb_core::{CallTarget, Stmt, TokenStep};
+fn runtime_source_instantiates_a_deed_call_with_data() {
+    use proverb_core::{CallTarget, DeedStep, Stmt};
 
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-runtime-generic-transfer.prvb"),
+        include_str!("deed-runtime-generic-transfer.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1071,10 +1071,10 @@ fn runtime_source_instantiates_a_token_call_with_data() {
     };
     assert!(body.iter().any(|statement| matches!(
         statement,
-        Stmt::TokenStep(step) if matches!(
+        Stmt::DeedStep(step) if matches!(
             step.as_ref(),
-            TokenStep::RuntimeCallInstance(_, CallTarget::Function(name, types, _), ..)
-                if name == "relay_token" && types.len() == 2
+            DeedStep::RuntimeCallInstance(_, CallTarget::Function(name, types, _), ..)
+                if name == "relay_deed" && types.len() == 2
         )
     )));
     proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
@@ -1082,16 +1082,16 @@ fn runtime_source_instantiates_a_token_call_with_data() {
     let old = source.replace("validate(&carried)", "validate(&original)");
     let (_, diagnostics) = elaborate(&old);
     assert!(
-        diagnostics.contains("uses a token after transferring it"),
+        diagnostics.contains("uses a deed after transferring it"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn runtime_token_helpers_check_data_requirements_and_guarantees() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn runtime_deed_helpers_check_data_requirements_and_guarantees() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-runtime-contracts.prvb"),
+        include_str!("deed-runtime-contracts.prvb"),
     );
     let (checked, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1100,8 +1100,8 @@ fn runtime_token_helpers_check_data_requirements_and_guarantees() {
 
     for invalid in [
         source.replace(
-            "forward<Piece>(location, owned, 42)",
-            "forward<Piece>(location, owned, 7)",
+            "forward<Piece>(asset, owned, 42)",
+            "forward<Piece>(asset, owned, 7)",
         ),
         source.replace("(n, zero_is_zero(), owned)", "(7, zero_is_zero(), owned)"),
     ] {
@@ -1112,11 +1112,11 @@ fn runtime_token_helpers_check_data_requirements_and_guarantees() {
 }
 
 #[test]
-fn a_runtime_token_call_returns_named_evidence_for_an_ordinary_proof() {
-    let source = include_str!("resource-laws.prvb")
+fn a_runtime_deed_call_returns_named_evidence_for_an_ordinary_proof() {
+    let source = include_str!("charter-laws.prvb")
         .replace(
             "fn main() -> u32 { 42 }",
-            include_str!("token-runtime-contracts.prvb"),
+            include_str!("deed-runtime-contracts.prvb"),
         )
         .replace(
             "    let wrapped = Wrapped",
@@ -1137,11 +1137,11 @@ fn a_runtime_token_call_returns_named_evidence_for_an_ordinary_proof() {
 }
 
 #[test]
-fn a_runtime_token_call_shares_the_logical_value_in_its_result_proof() {
-    let source = include_str!("resource-laws.prvb")
+fn a_runtime_deed_call_shares_the_logical_value_in_its_result_proof() {
+    let source = include_str!("charter-laws.prvb")
         .replace(
             "fn main() -> u32 { 42 }",
-            include_str!("token-runtime-contracts.prvb"),
+            include_str!("deed-runtime-contracts.prvb"),
         )
         .replace(
             "r: u32, witness: @(0 === 0), back:",
@@ -1177,20 +1177,20 @@ fn a_runtime_token_call_shares_the_logical_value_in_its_result_proof() {
 }
 
 #[test]
-fn a_runtime_token_call_accepts_an_ordinary_named_proof_argument() {
-    let source = include_str!("resource-laws.prvb")
+fn a_runtime_deed_call_accepts_an_ordinary_named_proof_argument() {
+    let source = include_str!("charter-laws.prvb")
         .replace(
             "fn main() -> u32 { 42 }",
-            include_str!("token-runtime-contracts.prvb"),
+            include_str!("deed-runtime-contracts.prvb"),
         )
         .replace(
-            "owned: Token<R>(location, R::empty()), n: u32",
-            "owned: Token<R>(location, R::empty()), n: u32, proof: @(0 === 0)",
+            "owned: Deed<R>(asset, R::empty()), n: u32",
+            "owned: Deed<R>(asset, R::empty()), n: u32, proof: @(0 === 0)",
         )
         .replace(
-            "let (result, witness, back) = forward<Piece>(location, owned, 42);",
+            "let (result, witness, back) = forward<Piece>(asset, owned, 42);",
             "let provided = prove(0 === 0);\n    \
-             let (result, witness, back) = forward<Piece>(location, owned, 42, provided);",
+             let (result, witness, back) = forward<Piece>(asset, owned, 42, provided);",
         );
     let (checked, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1210,34 +1210,34 @@ fn a_runtime_token_call_accepts_an_ordinary_named_proof_argument() {
 }
 
 #[test]
-fn a_runtime_function_with_tokens_imports_its_own_checked_proof() {
+fn a_runtime_function_with_deeds_imports_its_own_checked_proof() {
     let relay = r#"
-fn relay<R: ?Discard + Resource>(
-    location: Loc<R>, owned: Token<R>(location, R::empty()), n: u32
-) -> (r: u32, h: @(0 === 0), back: Token<R>(location, R::empty()))
+fn relay<R: ?Discard + Charter>(
+    asset: Asset<R>, owned: Deed<R>(asset, R::empty()), n: u32
+) -> (r: u32, h: @(0 === 0), back: Deed<R>(asset, R::empty()))
     needs(@(model!(n) === 42))
     gives(@(r === 42))
 {
     let provided = prove(0 === 0);
-    let (data, proof, token) = forward<R>(location, owned, n, provided);
-    (data, proof, token)
+    let (data, proof, deed) = forward<R>(asset, owned, n, provided);
+    (data, proof, deed)
 }
 
 fn main() -> u32 {
 "#;
-    let source = include_str!("resource-laws.prvb")
+    let source = include_str!("charter-laws.prvb")
         .replace(
             "fn main() -> u32 { 42 }",
-            include_str!("token-runtime-contracts.prvb"),
+            include_str!("deed-runtime-contracts.prvb"),
         )
         .replace(
-            "owned: Token<R>(location, R::empty()), n: u32",
-            "owned: Token<R>(location, R::empty()), n: u32, proof: @(0 === 0)",
+            "owned: Deed<R>(asset, R::empty()), n: u32",
+            "owned: Deed<R>(asset, R::empty()), n: u32, proof: @(0 === 0)",
         )
         .replace("fn main() -> u32 {", relay)
         .replace(
-            "forward<Piece>(location, owned, 42)",
-            "relay<Piece>(location, owned, 42)",
+            "forward<Piece>(asset, owned, 42)",
+            "relay<Piece>(asset, owned, 42)",
         );
     let (checked, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1257,10 +1257,10 @@ fn main() -> u32 {
 }
 
 #[test]
-fn a_token_helper_passes_its_logical_generic_index_through_the_ledger() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn a_deed_helper_passes_its_logical_generic_index_through_the_ledger() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-logical-index.prvb"),
+        include_str!("deed-logical-index.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1272,27 +1272,27 @@ fn a_token_helper_passes_its_logical_generic_index_through_the_ledger() {
         .unwrap();
     assert!(observe.params.is_empty());
     assert!(observe.lparams.is_empty());
-    assert_eq!(observe.token_contract.as_ref().unwrap().domains.len(), 1);
+    assert_eq!(observe.deed_contract.as_ref().unwrap().domains.len(), 1);
     proverb_core::check_program(&core.program).unwrap();
     proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
 
     let wrong = source.replace(
         "    let (answer, carried) = relay<Piece, place>(42, original);",
-        "    let (other, spare) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (answer, carried) = relay<Piece, other>(42, original);",
+        "    let (other, spare) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (answer, carried) = relay<Piece, other>(42, original);",
     );
     assert_ne!(wrong, source);
     let (_, diagnostics) = elaborate(&wrong);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("cannot satisfy a token call"),
+        diagnostics.contains("P0200") && diagnostics.contains("cannot satisfy a deed call"),
         "{diagnostics}"
     );
 }
 
 #[test]
 fn a_logical_wrapper_retains_the_index_in_its_declared_type() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-indexed-wrapper.prvb"),
+        include_str!("deed-indexed-wrapper.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1300,45 +1300,45 @@ fn a_logical_wrapper_retains_the_index_in_its_declared_type() {
     for name in ["forward", "observe"] {
         let function = core.program.fns.iter().find(|f| f.name == name).unwrap();
         assert!(function.params.is_empty());
-        assert_eq!(function.token_contract.as_ref().unwrap().domains.len(), 1);
+        assert_eq!(function.deed_contract.as_ref().unwrap().domains.len(), 1);
     }
     proverb_core::check_program(&core.program).unwrap();
     proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
 
     let other_index = source.replace(
         "    let right: Right(k)",
-        "    let (other, spare) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right: Right(k)",
+        "    let (other, spare) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right: Right(k)",
     );
     let wrong_result = other_index
         .replace(
-            "forward<k: Loc<Piece>>",
-            "forward<k: Loc<Piece>, j: Loc<Piece>>",
+            "forward<k: Asset<Piece>>",
+            "forward<k: Asset<Piece>, j: Asset<Piece>>",
         )
         .replace("out: Right(k)", "out: Right(j)")
         .replace("forward<k>(right)", "forward<k, other>(right)");
     for (wrong, reason) in [
         (
             other_index.replace("let right: Right(k)", "let right: Right(other)"),
-            "cannot prove the token location required here",
+            "cannot prove the deed asset required here",
         ),
         (
             other_index.replace("forward<k>(right)", "forward<other>(right)"),
-            "cannot satisfy a token call",
+            "cannot satisfy a deed call",
         ),
-        (wrong_result, "cannot satisfy a token call"),
+        (wrong_result, "cannot satisfy a deed call"),
         (
             other_index.replace(
                 "let right = forward<k>(right);",
                 "let right: Right(other) = forward<k>(right);",
             ),
-            "an explicit type annotation on an existing indexed token record",
+            "an explicit type annotation on an existing indexed deed record",
         ),
         (
             other_index.replace(
                 "let right = forward<k>(right);",
                 "let moved: Right(other) = right; let right = forward<other>(moved);",
             ),
-            "cannot prove the token location required here",
+            "cannot prove the deed asset required here",
         ),
     ] {
         assert_ne!(wrong, other_index);
@@ -1361,9 +1361,9 @@ fn a_logical_wrapper_retains_the_index_in_its_declared_type() {
     );
     through_equality.push_str(
         r#"
-logic fn same_key(k: Loc<Piece>) -> @(k === k) { _ }
+logic fn same_key(k: Asset<Piece>) -> @(k === k) { _ }
 
-fn reindex<k: Loc<Piece>, j: Loc<Piece>>(right: Right(k), same: @(k === j)) -> Right(j) {
+fn reindex<k: Asset<Piece>, j: Asset<Piece>>(right: Right(k), same: @(k === j)) -> Right(j) {
     let moved: Right(j) = right;
     moved
 }
@@ -1376,24 +1376,24 @@ fn reindex<k: Loc<Piece>, j: Loc<Piece>>(right: Right(k), same: @(k === j)) -> R
     assert_ne!(unrelated, through_equality);
     let (_, diagnostics) = elaborate(&unrelated);
     assert!(
-        diagnostics.contains("cannot prove the token location required here"),
+        diagnostics.contains("cannot prove the deed asset required here"),
         "{diagnostics}"
     );
 
     let generic = source
         .replace(
-            "struct Right(k: Loc<Piece>)",
-            "struct Right<R: ?Discard + Resource>(k: Loc<R>)",
+            "perm Right(k: Asset<Piece>)",
+            "perm Right<R: ?Discard + Charter>(k: Asset<R>)",
         )
         .replace(
-            "owned: Token<Piece>(k, Piece::empty())",
-            "owned: Token<R>(k, R::empty())",
+            "owned: Deed<Piece>(k, Piece::empty())",
+            "owned: Deed<R>(k, R::empty())",
         )
-        .replace("<k: Loc<Piece>>", "<R: ?Discard + Resource, k: Loc<R>>")
+        .replace("<k: Asset<Piece>>", "<R: ?Discard + Charter, k: Asset<R>>")
         .replace("right: Right(k))", "right: Right<R>(k))")
         .replace("out: Right(k)", "out: Right<R>(k)")
         .replace("let right: Right(k)", "let right: Right<Piece>(k)")
-        .replace("Token<Piece>::validate", "Token<R>::validate")
+        .replace("Deed<Piece>::validate", "Deed<R>::validate")
         .replace("<k>(right)", "<Piece, k>(right)");
     let (core, diagnostics) = elaborate(&generic);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1402,10 +1402,10 @@ fn reindex<k: Loc<Piece>, j: Loc<Piece>>(right: Right(k), same: @(k === j)) -> R
 }
 
 #[test]
-fn a_runtime_token_contract_returns_a_live_owned_permission() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn a_runtime_deed_contract_returns_a_live_owned_permission() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-contract-gives.prvb"),
+        include_str!("deed-contract-gives.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1413,39 +1413,39 @@ fn a_runtime_token_contract_returns_a_live_owned_permission() {
     proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
 
     let borrowed = source
-        .replace("needs(held: Token<R>", "needs(held: &Token<R>")
+        .replace("needs(held: Deed<R>", "needs(held: &Deed<R>")
         .replace("        let carried = held;\n", "")
         .replace("validate(&carried)", "validate(&held)")
         .replace("# (original)", "# (&original)");
     let (_, diagnostics) = elaborate(&borrowed);
     assert!(
-        diagnostics.contains("this return needs a live owned token"),
+        diagnostics.contains("this return needs a live owned deed"),
         "{diagnostics}"
     );
     let inconsistent = source.replace("        return data;\n", "");
     assert_ne!(inconsistent, source);
     let (_, diagnostics) = elaborate(&inconsistent);
     assert!(
-        diagnostics.contains("paths that merge must agree on which resource tokens are still held"),
+        diagnostics.contains("paths that merge must agree on which deeds are still held"),
         "{diagnostics}"
     );
     let wrong = source.replace(
         "    let data # returned = relay<Piece, key>(42) # (original);",
-        "    let (other, unused) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let data # returned = relay<Piece, other>(42) # (original);",
+        "    let (other, unused) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let data # returned = relay<Piece, other>(42) # (original);",
     );
     assert_ne!(wrong, source);
     let (_, diagnostics) = elaborate(&wrong);
     assert!(
-        diagnostics.contains("cannot satisfy a token call"),
+        diagnostics.contains("cannot satisfy a deed call"),
         "{diagnostics}"
     );
 
     let mut several = source.clone();
     several.push_str(
         r#"
-fn choose<k: Loc<Piece>>(data: u32) -> u32
-    needs(first: Token<Piece>(k, Piece::empty()), second: Token<Piece>(k, Piece::empty()))
-    gives(Token<Piece>(k, Piece::empty()))
+fn choose<k: Asset<Piece>>(data: u32) -> u32
+    needs(first: Deed<Piece>(k, Piece::empty()), second: Deed<Piece>(k, Piece::empty()))
+    gives(Deed<Piece>(k, Piece::empty()))
 {
     data
 }
@@ -1473,10 +1473,10 @@ fn choose<k: Loc<Piece>>(data: u32) -> u32
 }
 
 #[test]
-fn runtime_token_contracts_preserve_owned_permissions_across_loops() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn runtime_deed_contracts_preserve_owned_permissions_across_loops() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-contract-loops.prvb"),
+        include_str!("deed-contract-loops.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1489,11 +1489,11 @@ fn runtime_token_contracts_preserve_owned_permissions_across_loops() {
                 "        continue;",
                 "        let carried = held;\n        continue;",
             ),
-            "a loop iteration must preserve the resource tokens held at its start",
+            "a loop iteration must preserve the deeds held at its start",
         ),
         (
             source.replace("        return data;", "        break;"),
-            "exits from a loop must agree on which resource tokens are still held",
+            "exits from a loop must agree on which deeds are still held",
         ),
     ] {
         assert_ne!(changed, source);
@@ -1503,10 +1503,10 @@ fn runtime_token_contracts_preserve_owned_permissions_across_loops() {
 }
 
 #[test]
-fn an_unnamed_token_contract_output_can_satisfy_the_callers_gives() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn an_unnamed_deed_contract_output_can_satisfy_the_callers_gives() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-contract-unnamed.prvb"),
+        include_str!("deed-contract-unnamed.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1528,16 +1528,16 @@ fn an_unnamed_token_contract_output_can_satisfy_the_callers_gives() {
     assert_ne!(escaped, source);
     let (_, diagnostics) = elaborate(&escaped);
     assert!(
-        diagnostics.contains("this return needs a live owned token"),
+        diagnostics.contains("this return needs a live owned deed"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn a_token_contract_can_find_implicit_inputs_by_exact_type() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn a_deed_contract_can_find_implicit_inputs_by_exact_type() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-contract-implicit.prvb"),
+        include_str!("deed-contract-implicit.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1549,13 +1549,13 @@ fn a_token_contract_can_find_implicit_inputs_by_exact_type() {
         "    let discarded = spend<key>(0);\n    let data = forward<Piece, key>(42);",
     );
     assert_ne!(consumed, source);
-    consumed.push_str("\nfn spend<k: Loc<Piece>>(value: u32) -> u32 needs(Token<Piece>(k, Piece::empty())) { value }\n");
-    let borrowed = source.replace("needs(Token<R>", "needs(&Token<R>");
+    consumed.push_str("\nfn spend<k: Asset<Piece>>(value: u32) -> u32 needs(Deed<Piece>(k, Piece::empty())) { value }\n");
+    let borrowed = source.replace("needs(Deed<R>", "needs(&Deed<R>");
     for changed in [consumed, borrowed] {
         assert_ne!(changed, source);
         let (_, diagnostics) = elaborate(&changed);
         assert!(
-            diagnostics.contains("no live token matches this call's required permission"),
+            diagnostics.contains("no live deed matches this call's required permission"),
             "{diagnostics}"
         );
     }
@@ -1563,8 +1563,8 @@ fn a_token_contract_can_find_implicit_inputs_by_exact_type() {
 
 #[test]
 fn primitive_contract_lookup_prefers_unnamed_then_newest_without_retry() {
-    let fixture = include_str!("token-contract-selection.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+    let fixture = include_str!("deed-contract-selection.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -1572,12 +1572,12 @@ fn primitive_contract_lookup_prefers_unnamed_then_newest_without_retry() {
     let mut no_retry = source.clone();
     no_retry.push_str(
         r#"
-fn require_two<k: Loc<Piece>>(data: u32) -> u32
-    needs(read: &Token<Piece>(k, Piece::empty()), take: Token<Piece>(k, Piece::empty()))
+fn require_two<k: Asset<Piece>>(data: u32) -> u32
+    needs(read: &Deed<Piece>(k, Piece::empty()), take: Deed<Piece>(k, Piece::empty()))
 { data }
 
-fn competing<k: Loc<Piece>>(data: u32) -> u32
-    needs(older: &Token<Piece>(k, Piece::empty()), newer: Token<Piece>(k, Piece::empty()))
+fn competing<k: Asset<Piece>>(data: u32) -> u32
+    needs(older: &Deed<Piece>(k, Piece::empty()), newer: Deed<Piece>(k, Piece::empty()))
 {
     let value = require_two<k>(data);
     value
@@ -1586,7 +1586,7 @@ fn competing<k: Loc<Piece>>(data: u32) -> u32
     );
     let (_, diagnostics) = elaborate(&no_retry);
     assert!(
-        diagnostics.contains("no live token matches this call's required permission"),
+        diagnostics.contains("no live deed matches this call's required permission"),
         "{diagnostics}"
     );
 
@@ -1601,18 +1601,18 @@ fn competing<k: Loc<Piece>>(data: u32) -> u32
 
 #[test]
 fn mutable_primitive_requirements_respect_mutability_and_reserve_explicit_places() {
-    let base = include_str!("resource-laws.prvb");
+    let base = include_str!("charter-laws.prvb");
     let relay = base.replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-mutable-contract-reborrow.prvb"),
+        include_str!("deed-mutable-contract-reborrow.prvb"),
     );
     let reserved = base.replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-mutable-contract-reserved.prvb"),
+        include_str!("deed-mutable-contract-reserved.prvb"),
     );
     let runtime = base.replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-mutable-runtime-contract.prvb"),
+        include_str!("deed-mutable-runtime-contract.prvb"),
     );
     for source in [&relay, &reserved, &runtime] {
         let (core, diagnostics) = elaborate(source);
@@ -1621,13 +1621,13 @@ fn mutable_primitive_requirements_respect_mutability_and_reserve_explicit_places
     }
 
     for unavailable in [
-        relay.replace("let (key, mut token)", "let (key, token)"),
-        runtime.replace("let (key, mut token)", "let (key, token)"),
+        relay.replace("let (key, mut deed)", "let (key, deed)"),
+        runtime.replace("let (key, mut deed)", "let (key, deed)"),
         reserved.replace(" # { write: &mut later }", ""),
     ] {
         let (_, diagnostics) = elaborate(&unavailable);
         assert!(
-            diagnostics.contains("no live token matches this call's required permission"),
+            diagnostics.contains("no live deed matches this call's required permission"),
             "{diagnostics}"
         );
     }
@@ -1642,9 +1642,9 @@ fn mutable_primitive_requirements_respect_mutability_and_reserve_explicit_places
 
 #[test]
 fn primitive_contracts_use_sparse_named_inputs_and_outputs() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-contract-named.prvb"),
+        include_str!("deed-contract-named.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1675,10 +1675,10 @@ fn primitive_contracts_use_sparse_named_inputs_and_outputs() {
 }
 
 #[test]
-fn primitive_contract_indices_come_from_written_tokens() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn primitive_contract_indices_come_from_written_deeds() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-contract-named.prvb"),
+        include_str!("deed-contract-named.prvb"),
     );
     let inferred = source
         .replace("retain<k>(data)", "retain(data)")
@@ -1686,12 +1686,12 @@ fn primitive_contract_indices_come_from_written_tokens() {
         .replace(
             "fn main() -> u32 {",
             r#"
-logic fn inspect<k: Loc<Piece>, v: Piece>(t: &Token<Piece>(k, v))
-    -> @(Piece::valid(v)) { Token<Piece>::validate(&t) }
+logic fn inspect<k: Asset<Piece>, v: Piece>(t: &Deed<Piece>(k, v))
+    -> @(Piece::valid(v)) { Deed<Piece>::validate(&t) }
 
 fn main() -> u32 {"#,
         )
-        .replace("Token<Piece>::validate(&kept)", "inspect(&kept)");
+        .replace("Deed<Piece>::validate(&kept)", "inspect(&kept)");
     assert_ne!(source, inferred);
     let (core, diagnostics) = elaborate(&inferred);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1706,22 +1706,22 @@ fn main() -> u32 {"#,
 
     let disagreement = inferred.replace(
         "    let result # {second: kept} = pair(value) # {right: older, left: returned};",
-        r#"    let (other_key, other) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+        r#"    let (other_key, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let result # {second: kept} = pair(value) # {right: other, left: returned};"#,
     );
     assert_ne!(disagreement, inferred);
     let (_, diagnostics) = elaborate(&disagreement);
     assert!(
-        diagnostics.contains("written token arguments disagree on a logical parameter"),
+        diagnostics.contains("written deed arguments disagree on a logical parameter"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn erased_token_helpers_select_and_return_primitive_permissions() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn erased_deed_helpers_select_and_return_primitive_permissions() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-contract-erased.prvb"),
+        include_str!("deed-contract-erased.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1730,40 +1730,40 @@ fn erased_token_helpers_select_and_return_primitive_permissions() {
 
     let named = source.replace(
         "    forward<Piece, key>();",
-        "    let _ # returned = forward<Piece, key>();\n    let proof = Token<Piece>::validate(&returned);",
+        "    let _ # returned = forward<Piece, key>();\n    let proof = Deed<Piece>::validate(&returned);",
     );
     assert_ne!(named, source);
     let (_, diagnostics) = elaborate(&named);
     assert!(diagnostics.is_empty(), "{diagnostics}");
 
-    let borrowed = source.replace("needs(held: Token<R>", "needs(held: &Token<R>");
+    let borrowed = source.replace("needs(held: Deed<R>", "needs(held: &Deed<R>");
     assert_ne!(borrowed, source);
     let (_, diagnostics) = elaborate(&borrowed);
     assert!(
-        diagnostics.contains("this return needs a live owned token"),
+        diagnostics.contains("this return needs a live owned deed"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn an_erased_helper_can_compare_shared_primitive_token_snapshots() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn an_erased_helper_can_compare_shared_primitive_deed_snapshots() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-unit-snapshot.prvb"),
+        include_str!("deed-unit-snapshot.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     let mut moved = source.replace(
-        "    let equality = snapshots_agree<Piece, key>(&token, &token);",
-        "    let spent = spend<key>(0) # (token);\n    let equality = snapshots_agree<Piece, key>(&token, &token);",
+        "    let equality = snapshots_agree<Piece, key>(&deed, &deed);",
+        "    let spent = spend<key>(0) # (deed);\n    let equality = snapshots_agree<Piece, key>(&deed, &deed);",
     );
     assert_ne!(moved, source);
-    moved.push_str("\nfn spend<k: Loc<Piece>>(value: u32) -> u32 needs(Token<Piece>(k, Piece::empty())) { value }\n");
+    moved.push_str("\nfn spend<k: Asset<Piece>>(value: u32) -> u32 needs(Deed<Piece>(k, Piece::empty())) { value }\n");
     let (_, diagnostics) = elaborate(&moved);
     assert!(
-        diagnostics.contains("uses a token after transferring it"),
+        diagnostics.contains("uses a deed after transferring it"),
         "{diagnostics}"
     );
 
@@ -1774,18 +1774,18 @@ fn an_erased_helper_can_compare_shared_primitive_token_snapshots() {
 }
 
 #[test]
-fn primitive_token_snapshot_types_check_their_indices_and_erase() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn primitive_deed_snapshot_types_check_their_indices_and_erase() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-snapshot-type.prvb"),
+        include_str!("deed-snapshot-type.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     let wrong_key = source.replacen(
-        "Snap<Token<R>(k, R::empty())>",
-        "Snap<Token<R>(0, R::empty())>",
+        "Snap<Deed<R>(k, R::empty())>",
+        "Snap<Deed<R>(0, R::empty())>",
         1,
     );
     let (_, diagnostics) = elaborate(&wrong_key);
@@ -1821,10 +1821,10 @@ fn pure_logic_can_read_shared_copy_logical_inputs() {
 }
 
 #[test]
-fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn a_logical_wrapper_checks_an_index_separate_from_its_deed_asset() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-separate-index.prvb"),
+        include_str!("deed-separate-index.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1847,18 +1847,18 @@ fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
 
     let generic = source
         .replace(
-            "struct Right(key: Nat)",
-            "struct Right<R: ?Discard + Resource>(key: Nat)",
+            "perm Right(key: Nat)",
+            "perm Right<R: ?Discard + Charter>(key: Nat)",
         )
-        .replace("location: Loc<Piece>", "location: Loc<R>")
+        .replace("asset: Asset<Piece>", "asset: Asset<R>")
         .replace(
-            "owned: Token<Piece>(location, Piece::empty())",
-            "owned: Token<R>(location, R::empty())",
+            "owned: Deed<Piece>(asset, Piece::empty())",
+            "owned: Deed<R>(asset, R::empty())",
         )
-        .replace("<k: Nat>", "<R: ?Discard + Resource, k: Nat>")
+        .replace("<k: Nat>", "<R: ?Discard + Charter, k: Nat>")
         .replace("Right(k)", "Right<R>(k)")
         .replace("let right: Right(7)", "let right: Right<Piece>(7)")
-        .replace("Token<Piece>::validate", "Token<R>::validate")
+        .replace("Deed<Piece>::validate", "Deed<R>::validate")
         .replace("<7>(", "<Piece, 7>(");
     let (core, diagnostics) = elaborate(&generic);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1868,9 +1868,9 @@ fn a_logical_wrapper_checks_an_index_separate_from_its_token_location() {
 
 #[test]
 fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-logical-wrapper.prvb"),
+        include_str!("deed-logical-wrapper.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1879,7 +1879,7 @@ fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
         let function = core.program.fns.iter().find(|f| f.name == name).unwrap();
         assert!(function.params.is_empty());
         assert_eq!(function.ret, proverb_core::Ty::Int(32));
-        assert!(function.token_contract.is_some());
+        assert!(function.deed_contract.is_some());
     }
     proverb_core::check_program(&core.program).unwrap();
     proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
@@ -1915,10 +1915,7 @@ fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
             "fn observe(right: Right)",
             &format!("#[derive(Logical, !Discard)]{duplicate}fn observe(right: Other)"),
         )
-        .replace(
-            "let Right { location, owned }",
-            "let Other { location, owned }",
-        );
+        .replace("let Right { asset, owned }", "let Other { asset, owned }");
     let resolved = resolve(PackageSource::from_example(&other));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let diagnostics = proverb_types::check_with_locals(&resolved, 1).render(&resolved);
@@ -1929,10 +1926,10 @@ fn an_owned_logical_permission_wrapper_erases_and_retains_its_identity() {
 }
 
 #[test]
-fn a_generic_logical_permission_wrapper_uses_the_declared_resource_witness() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn a_generic_logical_permission_wrapper_uses_the_declared_charter_witness() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-generic-logical-wrapper.prvb"),
+        include_str!("deed-generic-logical-wrapper.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -1941,15 +1938,15 @@ fn a_generic_logical_permission_wrapper_uses_the_declared_resource_witness() {
 }
 
 #[test]
-fn owned_token_record_storage_preserves_source_proof_boundaries() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn owned_deed_record_storage_preserves_source_proof_boundaries() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-runtime-contracts.prvb"),
+        include_str!("deed-runtime-contracts.prvb"),
     );
     let owned = source
         .replace("record: &Wrapped<R>", "record: Wrapped<R>")
         .replace(
-            "    let held = &record.owned;\n    let valid = Token<R>::validate(&held);",
+            "    let held = &record.owned;\n    let valid = Deed<R>::validate(&held);",
             "    let mut stored = false;\n    stored = true;\n    \
              let actual = prove(model!(stored) === true);\n    let data = unpack<R>(record);",
         )
@@ -1971,13 +1968,11 @@ fn owned_token_record_storage_preserves_source_proof_boundaries() {
 }
 
 #[test]
-fn runtime_source_checks_resource_calls_before_erasure() {
-    use proverb_core::{Stmt, TokenStep};
+fn runtime_source_checks_charter_calls_before_erasure() {
+    use proverb_core::{DeedStep, Stmt};
 
-    let source = include_str!("resource-laws.prvb").replace(
-        "fn main() -> u32 { 42 }",
-        include_str!("token-runtime.prvb"),
-    );
+    let source = include_str!("charter-laws.prvb")
+        .replace("fn main() -> u32 { 42 }", include_str!("deed-runtime.prvb"));
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -1993,19 +1988,19 @@ fn runtime_source_checks_resource_calls_before_erasure() {
     };
     assert!(matches!(
         body.as_slice(),
-        [Stmt::TokenStep(create), Stmt::Var(..), Stmt::Assign(..), Stmt::TokenStep(validate), ..]
-            if matches!(create.as_ref(), TokenStep::Create(..))
-                && matches!(validate.as_ref(), TokenStep::Validate(..))
+        [Stmt::DeedStep(create), Stmt::Var(..), Stmt::Assign(..), Stmt::DeedStep(validate), ..]
+            if matches!(create.as_ref(), DeedStep::Create(..))
+                && matches!(validate.as_ref(), DeedStep::Validate(..))
     ));
 
     for (wrong, message) in [
         (
             source.replace("validate(&carried)", "validate(&original)"),
-            "uses a token after transferring it",
+            "uses a deed after transferring it",
         ),
         (
             source.replace("observe<R>(carried_at,", "observe<R>(place,"),
-            "cannot satisfy a token call",
+            "cannot satisfy a deed call",
         ),
         (
             source.replace(
@@ -2021,12 +2016,12 @@ fn runtime_source_checks_resource_calls_before_erasure() {
 }
 
 #[test]
-fn runtime_snapshots_coexist_with_checked_resource_actions() {
+fn runtime_snapshots_coexist_with_checked_charter_actions() {
     use proverb_core::Stmt;
 
     let source = format!(
-        "use std::perm::Resource;\n{}",
-        include_str!("token-runtime.prvb")
+        "use std::perm::Charter;\n{}",
+        include_str!("deed-runtime.prvb")
             .replace("invoke<Piece>(42)", "42")
             .replace(
                 "    let saved = value;",
@@ -2051,7 +2046,7 @@ fn runtime_snapshots_coexist_with_checked_resource_actions() {
     let Some(Stmt::Block(body)) = &invoke.definition.body else {
         panic!("missing runtime function body");
     };
-    assert!(body.iter().any(|s| matches!(s, Stmt::TokenStep(_))));
+    assert!(body.iter().any(|s| matches!(s, Stmt::DeedStep(_))));
 
     let stale = source.replace("frozen === snap!(value)", "frozen === snap!(saved)");
     let (_, diagnostics) = elaborate(&stale);
@@ -2063,23 +2058,23 @@ fn runtime_snapshots_coexist_with_checked_resource_actions() {
     let moved = source.replace("validate(&carried)", "validate(&original)");
     let (_, diagnostics) = elaborate(&moved);
     assert!(
-        diagnostics.contains("uses a token after transferring it"),
+        diagnostics.contains("uses a deed after transferring it"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn token_operands_can_read_scalar_snapshots_at_the_call() {
-    use proverb_core::{Stmt, TokenStep};
+fn deed_operands_can_read_scalar_snapshots_at_the_call() {
+    use proverb_core::{DeedStep, Stmt};
 
     let source = format!(
-        "use std::perm::Resource;\n{}",
-        include_str!("token-runtime.prvb")
+        "use std::perm::Charter;\n{}",
+        include_str!("deed-runtime.prvb")
             .replace("invoke<Piece>(42)", "42")
             .replace(
-                "fn invoke<R: ?Discard + Resource>(value: u32) -> u32 {",
-                "logic fn valid_at<R: ?Discard + Resource>(a: Snap<u32>, b: Snap<u32>, same: @(a === b)) -> @(R::valid(R::empty())) { R::valid_empty() }\n\
-                fn invoke<R: ?Discard + Resource>(value: u32, other: u32) -> u32 {",
+                "fn invoke<R: ?Discard + Charter>(value: u32) -> u32 {",
+                "logic fn valid_at<R: ?Discard + Charter>(a: Snap<u32>, b: Snap<u32>, same: @(a === b)) -> @(R::valid(R::empty())) { R::valid_empty() }\n\
+                fn invoke<R: ?Discard + Charter>(value: u32, other: u32) -> u32 {",
             )
             .replace(
                 "Permission<R>::create(R::empty(), R::valid_empty())",
@@ -2099,13 +2094,13 @@ fn token_operands_can_read_scalar_snapshots_at_the_call() {
     let Some(Stmt::Block(body)) = &invoke.definition.body else {
         panic!("missing runtime function body");
     };
-    let [Stmt::TokenStep(snapshot), Stmt::TokenStep(create), ..] = body.as_slice() else {
-        panic!("missing resource call with its snapshot: {body:?}");
+    let [Stmt::DeedStep(snapshot), Stmt::DeedStep(create), ..] = body.as_slice() else {
+        panic!("missing permission step call with its snapshot: {body:?}");
     };
     assert!(
-        matches!(snapshot.as_ref(), TokenStep::Snapshot(name, proverb_core::Ty::Int(32)) if name == "value")
+        matches!(snapshot.as_ref(), DeedStep::Snapshot(name, proverb_core::Ty::Int(32)) if name == "value")
     );
-    assert!(matches!(create.as_ref(), TokenStep::Create(..)));
+    assert!(matches!(create.as_ref(), DeedStep::Create(..)));
 
     let different = source.replace("snap!((value))", "snap!(other)");
     let (_, diagnostics) = elaborate(&different);
@@ -2113,20 +2108,20 @@ fn token_operands_can_read_scalar_snapshots_at_the_call() {
 }
 
 #[test]
-fn resource_calls_can_use_a_locally_bound_snapshot_after_assignment() {
-    use proverb_core::{Place, Stmt, TokenStep};
+fn permission_step_calls_can_use_a_locally_bound_snapshot_after_assignment() {
+    use proverb_core::{DeedStep, Place, Stmt};
 
     let source = r#"
-        use std::perm::{Loc, Resource, Token};
-        logic fn valid_at<R: ?Discard + Resource>(
+        use std::perm::{Asset, Charter, Deed};
+        logic fn valid_at<R: ?Discard + Charter>(
             a: Snap<u32>, b: Snap<u32>, same: @(a === b)
         ) -> @(R::valid(R::empty())) { R::valid_empty() }
 
-        fn worker<R: ?Discard + Resource>(entry: u32, replacement: u32) -> u32 {
+        fn worker<R: ?Discard + Charter>(entry: u32, replacement: u32) -> u32 {
             let mut current = entry;
             let frozen = snap!(current);
             current = replacement;
-            let (at, token) = Token<R>::create(R::empty(), valid_at<R>(frozen, frozen, _));
+            let (at, deed) = Deed<R>::create(R::empty(), valid_at<R>(frozen, frozen, _));
             prove(frozen === snap!(entry));
             current
         }
@@ -2148,8 +2143,8 @@ fn resource_calls_can_use_a_locally_bound_snapshot_after_assignment() {
     let read = body
         .iter()
         .position(|stmt| {
-            matches!(stmt, Stmt::TokenStep(step)
-        if matches!(step.as_ref(), TokenStep::Snapshot(name, _) if name == "current"))
+            matches!(stmt, Stmt::DeedStep(step)
+        if matches!(step.as_ref(), DeedStep::Snapshot(name, _) if name == "current"))
         })
         .unwrap();
     let replace = body
@@ -2167,12 +2162,12 @@ fn resource_calls_can_use_a_locally_bound_snapshot_after_assignment() {
 }
 
 #[test]
-fn a_token_validation_result_is_an_ordinary_proof() {
-    use proverb_core::{Stmt, TokenStep};
+fn a_deed_validation_result_is_an_ordinary_proof() {
+    use proverb_core::{DeedStep, Stmt};
 
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-proof-runtime.prvb"),
+        include_str!("deed-proof-runtime.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2189,13 +2184,13 @@ fn a_token_validation_result_is_an_ordinary_proof() {
     let Some(Stmt::Block(body)) = &worker.body else {
         panic!("missing worker body");
     };
-    assert!(body.iter().any(|stmt| matches!(stmt, Stmt::TokenStep(step)
-        if matches!(step.as_ref(), TokenStep::ValidateProof(..)))));
+    assert!(body.iter().any(|stmt| matches!(stmt, Stmt::DeedStep(step)
+        if matches!(step.as_ref(), DeedStep::ValidateProof(..)))));
     let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
-    assert!(specialized.retains_resource_proofs());
+    assert!(specialized.retains_charter_proofs());
     let error = proverb_core::check_program(specialized.program()).unwrap_err();
     assert!(
-        error.contains("requires a checked Resource interface"),
+        error.contains("requires a checked Charter interface"),
         "{error}"
     );
 
@@ -2209,9 +2204,9 @@ fn a_token_validation_result_is_an_ordinary_proof() {
 
 #[test]
 fn a_combined_validation_result_is_an_ordinary_proof() {
-    use proverb_core::{Stmt, TokenStep};
+    use proverb_core::{DeedStep, Stmt};
 
-    let source = include_str!("token-pair-proof-runtime.prvb");
+    let source = include_str!("deed-pair-proof-runtime.prvb");
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -2219,10 +2214,10 @@ fn a_combined_validation_result_is_an_ordinary_proof() {
     let Some(Stmt::Block(body)) = &main.body else {
         panic!("missing main body");
     };
-    assert!(body.iter().any(|stmt| matches!(stmt, Stmt::TokenStep(step)
-        if matches!(step.as_ref(), TokenStep::ValidateTwoProof(..)))));
+    assert!(body.iter().any(|stmt| matches!(stmt, Stmt::DeedStep(step)
+        if matches!(step.as_ref(), DeedStep::ValidateTwoProof(..)))));
     let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
-    assert!(specialized.retains_resource_proofs());
+    assert!(specialized.retains_charter_proofs());
 
     let forged = source.replace(
         "prove(Flag::valid(Flag::join(Flag::Off, Flag::On)))",
@@ -2236,12 +2231,12 @@ fn a_combined_validation_result_is_an_ordinary_proof() {
 }
 
 #[test]
-fn resource_validation_proofs_keep_the_snapshot_at_the_read() {
-    use proverb_core::{Stmt, TokenProof, TokenStep};
+fn charter_validation_proofs_keep_the_snapshot_at_the_read() {
+    use proverb_core::{DeedProof, DeedStep, Stmt};
 
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-captured-proof-runtime.prvb"),
+        include_str!("deed-captured-proof-runtime.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2261,22 +2256,20 @@ fn resource_validation_proofs_keep_the_snapshot_at_the_read() {
     let captured = body
         .iter()
         .find_map(|statement| match statement {
-            Stmt::TokenStep(step) => match step.as_ref() {
-                TokenStep::CaptureSnapshot(place, _, capture) if place == "current" => {
-                    Some(capture)
-                }
+            Stmt::DeedStep(step) => match step.as_ref() {
+                DeedStep::CaptureSnapshot(place, _, capture) if place == "current" => Some(capture),
                 _ => None,
             },
             _ => None,
         })
         .expect("the snapshot is tied to its source read");
-    assert!(body.iter().any(|statement| matches!(statement, Stmt::TokenStep(step)
-        if matches!(step.as_ref(), TokenStep::ValidateProof(_, _, TokenProof::Captured{ captures, .. })
+    assert!(body.iter().any(|statement| matches!(statement, Stmt::DeedStep(step)
+        if matches!(step.as_ref(), DeedStep::ValidateProof(_, _, DeedProof::Captured{ captures, .. })
             if captures.as_slice() == [captured.clone()]))));
 
     let stale = source.replace(
-        "contribution<R>(frozen))) by valid",
-        "contribution<R>(snap!(current)))) by valid",
+        "stake<R>(frozen))) by valid",
+        "stake<R>(snap!(current)))) by valid",
     );
     let (_, diagnostics) = elaborate(&stale);
     assert!(
@@ -2286,20 +2279,20 @@ fn resource_validation_proofs_keep_the_snapshot_at_the_read() {
 }
 
 #[test]
-fn resource_creation_uses_an_ordinary_checked_proof() {
-    use proverb_core::{Stmt, TokenProof, TokenStep};
+fn charter_creation_uses_an_ordinary_checked_proof() {
+    use proverb_core::{DeedProof, DeedStep, Stmt};
 
-    let fixture = include_str!("token-captured-proof-runtime.prvb").replace(
-        "    let (at, token) = Token<R>::create(contribution<R>(frozen), valid_at<R>(frozen));\n    current = replacement;",
-        "    let established = prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen);\n    current = replacement;\n    let (at, token) = Token<R>::create(contribution<R>(frozen), established);",
+    let fixture = include_str!("deed-captured-proof-runtime.prvb").replace(
+        "    let (at, deed) = Deed<R>::create(stake<R>(frozen), valid_at<R>(frozen));\n    current = replacement;",
+        "    let established = prove(R::valid(stake<R>(frozen))) by valid_at<R>(frozen);\n    current = replacement;\n    let (at, deed) = Deed<R>::create(stake<R>(frozen), established);",
     );
     assert!(fixture.contains("let established"));
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &fixture);
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &fixture);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
-    assert!(specialized.retains_resource_proofs());
+    assert!(specialized.retains_charter_proofs());
     let worker = &core
         .program
         .generics
@@ -2314,8 +2307,8 @@ fn resource_creation_uses_an_ordinary_checked_proof() {
     let expected = body
         .iter()
         .find_map(|stmt| match stmt {
-            Stmt::TokenStep(step) => match step.as_ref() {
-                TokenStep::CaptureSnapshot(place, _, name) if place == "current" => Some(name),
+            Stmt::DeedStep(step) => match step.as_ref() {
+                DeedStep::CaptureSnapshot(place, _, name) if place == "current" => Some(name),
                 _ => None,
             },
             _ => None,
@@ -2323,14 +2316,14 @@ fn resource_creation_uses_an_ordinary_checked_proof() {
         .expect("the original snapshot was retained");
     assert!(
         body.iter()
-            .any(|statement| matches!(statement, Stmt::TokenStep(step)
-        if matches!(step.required_proof(), Some((_, TokenProof::Captured { captures, .. }))
+            .any(|statement| matches!(statement, Stmt::DeedStep(step)
+        if matches!(step.required_proof(), Some((_, DeedProof::Captured { captures, .. }))
             if captures.as_slice() == [expected.clone()])))
     );
 
     let stale = source.replace(
-        "contribution<R>(frozen), established",
-        "contribution<R>(snap!(current)), established",
+        "stake<R>(frozen), established",
+        "stake<R>(snap!(current)), established",
     );
     let (_, diagnostics) = elaborate(&stale);
     assert!(
@@ -2339,7 +2332,7 @@ fn resource_creation_uses_an_ordinary_checked_proof() {
     );
 
     let unrelated = source.replace(
-        "prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen)",
+        "prove(R::valid(stake<R>(frozen))) by valid_at<R>(frozen)",
         "prove(0 === 0)",
     );
     let (_, diagnostics) = elaborate(&unrelated);
@@ -2350,28 +2343,28 @@ fn resource_creation_uses_an_ordinary_checked_proof() {
 }
 
 #[test]
-fn resource_proofs_follow_branch_local_bindings_and_joined_captures() {
-    let fixture = include_str!("token-branch-proof-runtime.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+fn charter_proofs_follow_branch_local_bindings_and_joined_captures() {
+    let fixture = include_str!("deed-branch-proof-runtime.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
-    assert!(specialized.retains_resource_proofs());
+    assert!(specialized.retains_charter_proofs());
 
     // The pure proof and its capture can also cross an explicit proof-value
-    // join before the ledger derives the requirement at the token operation.
-    let joined = include_str!("resource-laws.prvb").replace(
+    // join before the ledger derives the requirement at the deed operation.
+    let joined = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-joined-proof-runtime.prvb"),
+        include_str!("deed-joined-proof-runtime.prvb"),
     );
     let (core, diagnostics) = elaborate(&joined);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     let stale = source.replace(
-        "contribution<R>(frozen), established",
-        "contribution<R>(snap!(current)), established",
+        "stake<R>(frozen), established",
+        "stake<R>(snap!(current)), established",
     );
     let (_, diagnostics) = elaborate(&stale);
     assert!(
@@ -2381,30 +2374,33 @@ fn resource_proofs_follow_branch_local_bindings_and_joined_captures() {
 
     let sibling = source.replace(
         "    } else {\n        current",
-        "    } else {\n        prove(R::valid(contribution<R>(frozen)));\n        current",
+        "    } else {\n        prove(R::valid(stake<R>(frozen)));\n        current",
     );
     let (_, diagnostics) = elaborate(&sibling);
     assert!(
-        diagnostics.contains("P0312") && diagnostics.contains("R::valid(contribution<R>(frozen))"),
+        diagnostics.contains("P0312") && diagnostics.contains("R::valid(stake<R>(frozen))"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn typed_token_bindings_require_equal_indices_and_consume_the_source() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn typed_deed_bindings_require_equal_indices_and_consume_the_source() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-transfer.prvb"),
+        include_str!("deed-transfer.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
 
-    let missing = source.replace("same_loc: @(loc === other)", "same_loc: @(loc === loc)");
+    let missing = source.replace(
+        "same_asset: @(asset === other)",
+        "same_asset: @(asset === asset)",
+    );
     let (_, diagnostics) = elaborate(&missing);
     assert!(
-        diagnostics.contains("P0312") && diagnostics.contains("token location"),
+        diagnostics.contains("P0312") && diagnostics.contains("deed asset"),
         "{diagnostics}"
     );
 
@@ -2417,9 +2413,9 @@ fn typed_token_bindings_require_equal_indices_and_consume_the_source() {
 }
 
 #[test]
-fn runtime_token_calls_return_checked_dependent_logical_results() {
-    let fixture = include_str!("token-call-logical-results.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+fn runtime_deed_calls_return_checked_dependent_logical_results() {
+    let fixture = include_str!("deed-call-logical-results.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -2437,14 +2433,14 @@ fn runtime_token_calls_return_checked_dependent_logical_results() {
 }
 
 #[test]
-fn runtime_token_calls_replay_their_data_effects_in_certified_bodies() {
-    let fixture = include_str!("token-call-proof-replay.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+fn runtime_deed_calls_replay_their_data_effects_in_certified_bodies() {
+    let fixture = include_str!("deed-call-proof-replay.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
-    assert!(specialized.retains_resource_proofs());
+    assert!(specialized.retains_charter_proofs());
 
     let stale = source.replace(
         "snap!(current) === snap!(current)",
@@ -2469,18 +2465,18 @@ fn runtime_token_calls_replay_their_data_effects_in_certified_bodies() {
 }
 
 #[test]
-fn a_certified_loop_uses_the_proof_for_each_token_operation() {
-    let fixture = include_str!("token-loop-proof-runtime.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
+fn a_certified_loop_uses_the_proof_for_each_deed_operation() {
+    let fixture = include_str!("deed-loop-proof-runtime.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", fixture);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
-    assert!(specialized.retains_resource_proofs());
+    assert!(specialized.retains_charter_proofs());
 
     let stale = source.replace(
-        "contribution<R>(frozen), established",
-        "contribution<R>(snap!(current)), established",
+        "stake<R>(frozen), established",
+        "stake<R>(snap!(current)), established",
     );
     let (_, diagnostics) = elaborate(&stale);
     assert!(
@@ -2495,29 +2491,32 @@ fn a_certified_loop_uses_the_proof_for_each_token_operation() {
         )
         .replace(
             "    current\n}",
-            "    prove(R::valid(contribution<R>(frozen)));\n    current\n}",
+            "    prove(R::valid(stake<R>(frozen)));\n    current\n}",
         );
     let (_, diagnostics) = elaborate(&escaped);
     assert!(
-        diagnostics.contains("P0312") && diagnostics.contains("R::valid(contribution<R>(frozen))"),
+        diagnostics.contains("P0312") && diagnostics.contains("R::valid(stake<R>(frozen))"),
         "{diagnostics}"
     );
 
     let ledger_proof = source
-        .replace("        let established = prove(R::valid(contribution<R>(frozen))) by valid_at<R>(frozen);\n", "")
+        .replace(
+            "        let established = prove(R::valid(stake<R>(frozen))) by valid_at<R>(frozen);\n",
+            "",
+        )
         .replace("frozen), established", "frozen), valid_at<R>(frozen)")
-        .replace("        prove(R::valid(contribution<R>(frozen))) by valid;\n", "");
+        .replace("        prove(R::valid(stake<R>(frozen))) by valid;\n", "");
     let (core, diagnostics) = elaborate(&ledger_proof);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 }
 
 #[test]
-fn local_token_records_pack_proved_indices_and_return_their_fields() {
+fn local_deed_records_pack_proved_indices_and_return_their_fields() {
     use proverb_core::Ty;
 
-    let source = include_str!("resource-laws.prvb")
-        .replace("fn main() -> u32 { 42 }", include_str!("token-record.prvb"));
+    let source = include_str!("charter-laws.prvb")
+        .replace("fn main() -> u32 { 42 }", include_str!("deed-record.prvb"));
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -2530,19 +2529,16 @@ fn local_token_records_pack_proved_indices_and_return_their_fields() {
     assert_eq!(record.fields, [("number".to_owned(), Ty::Int(32))]);
     assert!(record.linear);
 
-    let wrong_index = source.replace(
-        "same: @(location === requested)",
-        "same: @(location === location)",
-    );
+    let wrong_index = source.replace("same: @(asset === requested)", "same: @(asset === asset)");
     let (_, diagnostics) = elaborate(&wrong_index);
     assert!(
-        diagnostics.contains("P0312") && diagnostics.contains("location of `owned`"),
+        diagnostics.contains("P0312") && diagnostics.contains("asset of `owned`"),
         "{diagnostics}"
     );
 
     let moved = source.replace(
-        "    let Wrapped { location: saved_location",
-        "    let stale = Token<Piece>::validate(&owned);\n    let Wrapped { location: saved_location",
+        "    let Wrapped { asset: saved_asset",
+        "    let stale = Deed<Piece>::validate(&owned);\n    let Wrapped { asset: saved_asset",
     );
     let (_, diagnostics) = elaborate(&moved);
     assert!(
@@ -2552,12 +2548,12 @@ fn local_token_records_pack_proved_indices_and_return_their_fields() {
 }
 
 #[test]
-fn owned_token_records_move_with_their_fields() {
-    let source = include_str!("resource-laws.prvb")
-        .replace("fn main() -> u32 { 42 }", include_str!("token-record.prvb"))
+fn owned_deed_records_move_with_their_fields() {
+    let source = include_str!("charter-laws.prvb")
+        .replace("fn main() -> u32 { 42 }", include_str!("deed-record.prvb"))
         .replace(
-            "    let Wrapped { location: saved_location, owned: saved, number } = wrapped;",
-            "    let forwarded = wrapped;\n    let Wrapped { location: saved_location, owned: saved, number } = forwarded;",
+            "    let Wrapped { asset: saved_asset, owned: saved, number } = wrapped;",
+            "    let forwarded = wrapped;\n    let Wrapped { asset: saved_asset, owned: saved, number } = forwarded;",
         );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2569,16 +2565,16 @@ fn owned_token_records_move_with_their_fields() {
     );
     let (_, diagnostics) = elaborate(&reused);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("unavailable token record"),
+        diagnostics.contains("P0200") && diagnostics.contains("unavailable deed record"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn ordinary_calls_pass_and_return_owned_token_records() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn ordinary_calls_pass_and_return_owned_deed_records() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-record-call.prvb"),
+        include_str!("deed-record-call.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2590,26 +2586,26 @@ fn ordinary_calls_pass_and_return_owned_token_records() {
     );
     let (_, diagnostics) = elaborate(&reused);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("unavailable token record"),
+        diagnostics.contains("P0200") && diagnostics.contains("unavailable deed record"),
         "{diagnostics}"
     );
 
-    let wrong_location = source.replace(
-        "location: fresh, owned: new_token",
-        "location: fresh, owned: old_token",
+    let wrong_asset = source.replace(
+        "asset: fresh, owned: new_deed",
+        "asset: fresh, owned: old_deed",
     );
-    let (_, diagnostics) = elaborate(&wrong_location);
+    let (_, diagnostics) = elaborate(&wrong_asset);
     assert!(
-        diagnostics.contains("P0312") && diagnostics.contains("location of `old_token`"),
+        diagnostics.contains("P0312") && diagnostics.contains("asset of `old_deed`"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn generic_payload_token_records_move_and_check_their_fields() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn generic_payload_deed_records_move_and_check_their_fields() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-record-generic.prvb"),
+        include_str!("deed-record-generic.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2621,47 +2617,47 @@ fn generic_payload_token_records_move_and_check_their_fields() {
     );
     let (_, diagnostics) = elaborate(&reused);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("unavailable token record"),
+        diagnostics.contains("P0200") && diagnostics.contains("unavailable deed record"),
         "{diagnostics}"
     );
 
-    let wrong_location = source.replace(
-        "    let wrapped = Wrapped { contribution: Piece::empty(), location, owned, value };",
-        "    let (other, unused) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let wrapped = Wrapped { contribution: Piece::empty(), location: other, owned, value };",
+    let wrong_asset = source.replace(
+        "    let wrapped = Wrapped { stake: Piece::empty(), asset, owned, value };",
+        "    let (other, unused) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let wrapped = Wrapped { stake: Piece::empty(), asset: other, owned, value };",
     );
-    let (_, diagnostics) = elaborate(&wrong_location);
+    let (_, diagnostics) = elaborate(&wrong_asset);
     assert!(
-        diagnostics.contains("P0312") && diagnostics.contains("location of `owned`"),
+        diagnostics.contains("P0312") && diagnostics.contains("asset of `owned`"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn generic_resource_token_records_keep_the_selected_witness_and_location() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn generic_charter_deed_records_keep_the_selected_witness_and_asset() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-record-generic-carrier.prvb"),
+        include_str!("deed-record-generic-carrier.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let wrong_location = source.replace(
-        "    let wrapped = Wrapped { location, owned, value };",
-        "    let (other, unused) = Token<R>::create(R::empty(), R::valid_empty());\n    let wrapped = Wrapped { location: other, owned, value };",
+    let wrong_asset = source.replace(
+        "    let wrapped = Wrapped { asset, owned, value };",
+        "    let (other, unused) = Deed<R>::create(R::empty(), R::valid_empty());\n    let wrapped = Wrapped { asset: other, owned, value };",
     );
-    let (_, diagnostics) = elaborate(&wrong_location);
+    let (_, diagnostics) = elaborate(&wrong_asset);
     assert!(
-        diagnostics.contains("P0312") && diagnostics.contains("location of `owned`"),
+        diagnostics.contains("P0312") && diagnostics.contains("asset of `owned`"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn mixed_results_transfer_the_record_and_independent_proof_and_token() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn mixed_results_transfer_the_record_and_independent_proof_and_deed() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-record-mixed-result.prvb"),
+        include_str!("deed-record-mixed-result.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2684,10 +2680,10 @@ fn mixed_results_transfer_the_record_and_independent_proof_and_token() {
 }
 
 #[test]
-fn erased_resource_steps_can_borrow_logical_records() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn erased_charter_steps_can_borrow_logical_records() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-borrow.prvb"),
+        include_str!("deed-erased-record-borrow.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2705,17 +2701,20 @@ fn erased_resource_steps_can_borrow_logical_records() {
     );
     assert_ne!(used_as_term, source);
     let (_, diagnostics) = elaborate(&used_as_term);
-    assert!(diagnostics.contains("is a resource step"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("is a permission step"),
+        "{diagnostics}"
+    );
 
-    let indexed = include_str!("resource-laws.prvb").replace(
+    let indexed = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-indexed-wrapper.prvb"),
+        include_str!("deed-indexed-wrapper.prvb"),
     );
     let indexed = indexed
         .replace(
             "fn main() -> u32 {",
-            r#"logic fn certify<k: Loc<Piece>>(right: &Right(k)) -> @(Piece::valid(Piece::empty())) {
-    Token<Piece>::validate(&right.owned)
+            r#"logic fn certify<k: Asset<Piece>>(right: &Right(k)) -> @(Piece::valid(Piece::empty())) {
+    Deed<Piece>::validate(&right.owned)
 }
 
 fn main() -> u32 {"#,
@@ -2727,17 +2726,17 @@ fn main() -> u32 {"#,
 
     let wrong_index = indexed.replace(
         "    let valid = certify<k>(&right);",
-        "    let (other, unused) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let valid = certify<other>(&right);",
+        "    let (other, unused) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let valid = certify<other>(&right);",
     );
     let (_, diagnostics) = elaborate(&wrong_index);
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]
-fn erased_resource_steps_transfer_owned_logical_records() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn erased_charter_steps_transfer_owned_logical_records() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-owned.prvb"),
+        include_str!("deed-erased-record-owned.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2750,13 +2749,13 @@ fn erased_resource_steps_transfer_owned_logical_records() {
     assert_ne!(reused, source);
     let (_, diagnostics) = elaborate(&reused);
     assert!(
-        diagnostics.contains("uses an unavailable token record"),
+        diagnostics.contains("uses an unavailable deed record"),
         "{diagnostics}"
     );
 
-    let indexed = include_str!("resource-laws.prvb").replace(
+    let indexed = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-indexed-wrapper.prvb"),
+        include_str!("deed-indexed-wrapper.prvb"),
     );
     let indexed = indexed.replace("fn forward<k:", "logic fn forward<k:");
     let (core, diagnostics) = elaborate(&indexed);
@@ -2764,49 +2763,49 @@ fn erased_resource_steps_transfer_owned_logical_records() {
     proverb_core::check_program(&core.program).unwrap();
 
     let different_result = indexed
-        .replace("logic fn forward<k: Loc<Piece>>(right: Right(k)) -> (out: Right(k))",
-            "logic fn forward<k: Loc<Piece>, other: Loc<Piece>>(right: Right(k)) -> (out: Right(other))")
+        .replace("logic fn forward<k: Asset<Piece>>(right: Right(k)) -> (out: Right(k))",
+            "logic fn forward<k: Asset<Piece>, other: Asset<Piece>>(right: Right(k)) -> (out: Right(other))")
         .replace("let right = forward<k>(right);", "let right = forward<k, k>(right);");
     assert_ne!(different_result, indexed);
     let (_, diagnostics) = elaborate(&different_result);
     assert!(
-        diagnostics.contains("this helper cannot satisfy its token contract"),
+        diagnostics.contains("this helper cannot satisfy its deed contract"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn erased_resource_steps_construct_indexed_permission_records() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn erased_charter_steps_construct_indexed_permission_records() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-construct.prvb"),
+        include_str!("deed-erased-record-construct.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let different_location = source.replace(
+    let different_asset = source.replace(
         "    let right: Right<R>(key) = Right { owned };",
-        "    let (other, borrowed) = Token<R>::create(R::empty(), R::valid_empty());\n    let right: Right<R>(key) = Right { owned: borrowed };",
+        "    let (other, borrowed) = Deed<R>::create(R::empty(), R::valid_empty());\n    let right: Right<R>(key) = Right { owned: borrowed };",
     );
-    assert_ne!(different_location, source);
-    let (_, diagnostics) = elaborate(&different_location);
+    assert_ne!(different_asset, source);
+    let (_, diagnostics) = elaborate(&different_asset);
     assert!(
-        diagnostics.contains("cannot prove the token location"),
+        diagnostics.contains("cannot prove the deed asset"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn erased_resource_steps_check_proof_requirements() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn erased_charter_steps_check_proof_requirements() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-proof-needs.prvb"),
+        include_str!("deed-erased-proof-needs.prvb"),
     );
-    let call = "confirm<key, 42>() # {held: &token, evidence: answer()}";
+    let call = "confirm<key, 42>() # {held: &deed, evidence: answer()}";
     for source in [
         source.clone(),
-        source.replace(call, "confirm<key, 42>() # (answer(), &token)"),
+        source.replace(call, "confirm<key, 42>() # (answer(), &deed)"),
     ] {
         let (core, diagnostics) = elaborate(&source);
         assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2817,20 +2816,20 @@ fn erased_resource_steps_check_proof_requirements() {
     let (_, diagnostics) = elaborate(&wrong_explicit);
     assert!(diagnostics.contains("type does not match"), "{diagnostics}");
 
-    let missing = source.replace(call, "confirm<key, 41>() # {held: &token}");
+    let missing = source.replace(call, "confirm<key, 41>() # {held: &deed}");
     assert_ne!(missing, source);
     let (_, diagnostics) = elaborate(&missing);
     assert!(
-        diagnostics.contains("cannot prove this resource call's requirement"),
+        diagnostics.contains("cannot prove this permission step call's requirement"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn erased_resource_steps_supply_checked_proof_contract_results() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn erased_charter_steps_supply_checked_proof_contract_results() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-proof-gives.prvb"),
+        include_str!("deed-erased-proof-gives.prvb"),
     );
     let named = source
         .replace(
@@ -2855,52 +2854,52 @@ fn erased_resource_steps_supply_checked_proof_contract_results() {
     assert_ne!(false_result, source);
     let (_, diagnostics) = elaborate(&false_result);
     assert!(
-        diagnostics.contains("cannot prove this resource step's result contract"),
+        diagnostics.contains("cannot prove this permission step's result contract"),
         "{diagnostics}"
     );
 
     let visible = source
         .replace(
             "fn main() -> u32 {",
-            r#"logic fn inspect<k: Loc<Piece>>(held: &Token<Piece>(k, Piece::empty()))
+            r#"logic fn inspect<k: Asset<Piece>>(held: &Deed<Piece>(k, Piece::empty()))
     gives(valid: @(Piece::valid(Piece::empty())))
 {
-    let checked = Token<Piece>::validate(&held);
+    let checked = Deed<Piece>::validate(&held);
 }
 
 fn main() -> u32 {"#,
         )
         .replace(
-            "    let checked = relay<key>() # {held: token};",
-            "    inspect<key>(&token);\n    let checked = replay<key>() # {held: &token};",
+            "    let checked = relay<key>() # {held: deed};",
+            "    inspect<key>(&deed);\n    let checked = replay<key>() # {held: &deed};",
         );
     let (core, diagnostics) = elaborate(&visible);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     let runtime_proof = source.replace(
-        "    let checked = relay<key>() # {held: token};",
-        "    let _ # {valid: certified, returned: back} = carry<key>() # {held: token};\n    prove(Piece::valid(Piece::empty())) by certified;\n    let checked = relay<key>() # {held: back};",
+        "    let checked = relay<key>() # {held: deed};",
+        "    let _ # {valid: certified, returned: back} = carry<key>() # {held: deed};\n    prove(Piece::valid(Piece::empty())) by certified;\n    let checked = relay<key>() # {held: back};",
     );
     assert_ne!(runtime_proof, source);
     let (core, diagnostics) = elaborate(&runtime_proof);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let hidden = visible.replace("    inspect<key>(&token);", "    { inspect<key>(&token); }");
+    let hidden = visible.replace("    inspect<key>(&deed);", "    { inspect<key>(&deed); }");
     assert_ne!(hidden, visible);
     let (_, diagnostics) = elaborate(&hidden);
     assert!(
-        diagnostics.contains("cannot prove this resource call's requirement"),
+        diagnostics.contains("cannot prove this permission step call's requirement"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn erased_resource_steps_read_shared_permission_state() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn erased_charter_steps_read_shared_permission_state() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-state.prvb"),
+        include_str!("deed-erased-record-state.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2910,7 +2909,7 @@ fn erased_resource_steps_read_shared_permission_state() {
     assert_ne!(wrong_state, source);
     let (_, diagnostics) = elaborate(&wrong_state);
     assert!(
-        diagnostics.contains("cannot prove this resource step's result contract"),
+        diagnostics.contains("cannot prove this permission step's result contract"),
         "{diagnostics}"
     );
 
@@ -2922,7 +2921,7 @@ fn erased_resource_steps_read_shared_permission_state() {
         )
         .replace(
             "    let (key, right) = make<Piece>(42);",
-            "    let (key, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right: Right<Piece>(key) = Right { count: 42, owned };",
+            "    let (key, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right: Right<Piece>(key) = Right { count: 42, owned };",
         )
         .replace("read<Piece, key>(&right)", "read<Piece, key>(&right, 42)");
     let (core, diagnostics) = elaborate(&needs_state);
@@ -2935,7 +2934,7 @@ fn erased_resource_steps_read_shared_permission_state() {
     );
     let (_, diagnostics) = elaborate(&wrong_needs);
     assert!(
-        diagnostics.contains("cannot prove this resource call's requirement"),
+        diagnostics.contains("cannot prove this permission step call's requirement"),
         "{diagnostics}"
     );
 
@@ -2947,7 +2946,7 @@ fn erased_resource_steps_read_shared_permission_state() {
             "fn main() -> u32 {",
             r#"logic fn answer() -> @(42 === 42) { _ }
 
-logic fn certify<R: ?Discard + Resource, key: Loc<R>>(right: &Right<R>(key))
+logic fn certify<R: ?Discard + Charter, key: Asset<R>>(right: &Right<R>(key))
     -> @(right.count === 42) { right.evidence }
 
 fn main() -> u32 {"#,
@@ -2961,9 +2960,9 @@ fn main() -> u32 {"#,
 
 #[test]
 fn an_erased_record_snapshot_keeps_checked_logical_fields() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-snapshot.prvb"),
+        include_str!("deed-erased-record-snapshot.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -2979,7 +2978,7 @@ fn an_erased_record_snapshot_keeps_checked_logical_fields() {
     assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
 
     let other_index = source
-        .replace("key: Loc<R>>(", "key: Loc<R>, other_key: Loc<R>>(")
+        .replace("key: Asset<R>>(", "key: Asset<R>, other_key: Asset<R>>(")
         .replace(
             "other: &CapturedRight<R>(key)",
             "other: &CapturedRight<R>(other_key)",
@@ -3001,9 +3000,9 @@ fn an_erased_record_snapshot_keeps_checked_logical_fields() {
 
 #[test]
 fn a_snapshot_rewrite_keeps_dependent_proof_fields_well_typed() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-snapshot.prvb"),
+        include_str!("deed-erased-record-snapshot.prvb"),
     );
     let source = source
         .replace("snap!(value) === snap!(value)", "snap!(value) === snap!(other)")
@@ -3021,14 +3020,14 @@ fn a_snapshot_rewrite_keeps_dependent_proof_fields_well_typed() {
 }
 
 #[test]
-fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn an_erased_charter_body_can_bind_snapshots_and_proofs() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-record-snapshot.prvb"),
+        include_str!("deed-erased-record-snapshot.prvb"),
     );
     let with_bindings = source.replace(
         "    _\n}\n\nfn main()",
-        "    let saved = snap!(value);\n    let valid = Token<R>::validate(&value.owned);\n    let unused = count_is_42();\n    let checked = prove(saved === snap!(value));\n    checked\n}\n\nfn main()",
+        "    let saved = snap!(value);\n    let valid = Deed<R>::validate(&value.owned);\n    let unused = count_is_42();\n    let checked = prove(saved === snap!(value));\n    checked\n}\n\nfn main()",
     );
     assert_ne!(source, with_bindings);
     let (core, diagnostics) = elaborate(&with_bindings);
@@ -3040,16 +3039,16 @@ fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
         .functions
         .iter()
         .find(|f| f.definition.name == "inspect")
-        .expect("checked resource helper");
+        .expect("checked deed helper");
     let Some(proverb_core::Stmt::Block(steps)) = &inspect.definition.body else {
-        panic!("expected the checked resource body");
+        panic!("expected the checked charter body");
     };
     assert_eq!(
         steps
             .iter()
             .filter(|step| matches!(step,
-                proverb_core::Stmt::TokenStep(operation)
-                    if matches!(operation.as_ref(), proverb_core::TokenStep::ExportProof(..))
+                proverb_core::Stmt::DeedStep(operation)
+                    if matches!(operation.as_ref(), proverb_core::DeedStep::ExportProof(..))
             ))
             .count(),
         3
@@ -3062,10 +3061,10 @@ fn an_erased_resource_body_can_bind_snapshots_and_proofs() {
 }
 
 #[test]
-fn a_terminal_erased_conditional_checks_both_resource_arms() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn a_terminal_erased_conditional_checks_both_charter_arms() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-conditional.prvb"),
+        include_str!("deed-erased-conditional.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3081,17 +3080,17 @@ fn a_terminal_erased_conditional_checks_both_resource_arms() {
 }
 
 #[test]
-fn an_inherent_resource_function_checks_its_selected_contract() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn an_inherent_charter_function_checks_its_selected_contract() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-erased-associated.prvb"),
+        include_str!("deed-erased-associated.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     assert!(core.program.generics.functions.iter().any(|function| {
         function.definition.name.starts_with("Reader::inspect#")
-            && function.definition.resource_step
-            && function.definition.token_contract.is_some()
+            && function.definition.permission_step
+            && function.definition.deed_contract.is_some()
     }));
     proverb_core::check_program(&core.program).unwrap();
 
@@ -3102,19 +3101,18 @@ fn an_inherent_resource_function_checks_its_selected_contract() {
     let diagnostics = checked.render(&resolved);
     assert_eq!(checked.errors(), 2, "{diagnostics}");
     assert!(
-        diagnostics.contains("expected `Token<bool>`, found `Token<Piece>`")
+        diagnostics.contains("expected `Deed<bool>`, found `Deed<Piece>`")
             && diagnostics.contains("Reader<bool>::inspect"),
         "{diagnostics}"
     );
 
     let wrong_key = source.replace(
         "let written = Reader<Piece>::inspect<{key}>",
-        "let (different, spare) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let written = Reader<Piece>::inspect<{different}>",
+        "let (different, spare) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let written = Reader<Piece>::inspect<{different}>",
     );
     let (_, diagnostics) = elaborate(&wrong_key);
     assert!(
-        diagnostics.contains("cannot satisfy a token call")
-            && diagnostics.contains("token locations"),
+        diagnostics.contains("cannot satisfy a deed call") && diagnostics.contains("deed assets"),
         "{diagnostics}"
     );
 
@@ -3122,11 +3120,11 @@ fn an_inherent_resource_function_checks_its_selected_contract() {
         .replace(
             "fn main() -> u32 {",
             r#"struct OtherReader<R: ?Discard> { marker: bool }
-impl<R: ?Discard + Resource> OtherReader<R> {
-    pub logic fn inspect<key: Loc<R>>(held: &Token<R>(key, R::empty()))
+impl<R: ?Discard + Charter> OtherReader<R> {
+    pub logic fn inspect<key: Asset<R>>(held: &Deed<R>(key, R::empty()))
         -> @(R::valid(R::empty())) needs(@(0 === 1))
     {
-        Token<R>::validate(&held)
+        Deed<R>::validate(&held)
     }
 }
 
@@ -3138,7 +3136,7 @@ fn main() -> u32 {"#,
         );
     let (_, diagnostics) = elaborate(&other);
     assert!(
-        diagnostics.contains("cannot prove this resource call's requirement"),
+        diagnostics.contains("cannot prove this permission step call's requirement"),
         "{diagnostics}"
     );
 }
@@ -3202,22 +3200,22 @@ fn a_pure_fungible_implementation_proves_snapshot_equality() {
 }
 
 #[test]
-fn shared_token_record_arguments_keep_their_owned_fields() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn shared_deed_record_arguments_keep_their_owned_fields() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-record-shared.prvb"),
+        include_str!("deed-record-shared.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     let moved = source.replace(
-        "    let held = &record.owned;\n    let good = Token<R>::validate(&held);\n    record.value",
+        "    let held = &record.owned;\n    let good = Deed<R>::validate(&held);\n    record.value",
         "    unpack<R>(record)",
     );
     let (_, diagnostics) = elaborate(&moved);
     assert!(
-        diagnostics.contains("P0202") && diagnostics.contains("cannot move a shared token record"),
+        diagnostics.contains("P0202") && diagnostics.contains("cannot move a shared deed record"),
         "{diagnostics}"
     );
     let held = source.replace(
@@ -3230,7 +3228,7 @@ fn shared_token_record_arguments_keep_their_owned_fields() {
         "{diagnostics}"
     );
     let held_field = source.replace(
-        "        let valid = Token<R>::validate(&held);",
+        "        let valid = Deed<R>::validate(&held);",
         "        let taken = unpack<R>(record);",
     );
     let (_, diagnostics) = elaborate(&held_field);
@@ -3241,34 +3239,34 @@ fn shared_token_record_arguments_keep_their_owned_fields() {
 }
 
 #[test]
-fn resource_update_and_combined_validation_use_checked_proofs() {
-    use proverb_core::{Stmt, TokenStep};
+fn charter_update_and_combined_validation_use_checked_proofs() {
+    use proverb_core::{DeedStep, Stmt};
 
     let frame_goal = "forall |f: Flag| Flag::valid(Flag::join(Flag::On, f)) ==> Flag::valid(Flag::join(Flag::On, f))";
     let frame_proof = format!("prove({frame_goal}) by unchanged()");
-    let source = include_str!("token-pair-proof-runtime.prvb")
+    let source = include_str!("deed-pair-proof-runtime.prvb")
         .replace(
             "fn main()",
             &format!("logic fn unchanged() -> @({frame_goal}) {{ |f, proof| proof }}\nfn main()"),
         )
         .replace(
-            "    let valid = Token<Flag>::validate_two(&left, &right, distinct);",
+            "    let valid = Deed<Flag>::validate_two(&left, &right, distinct);",
             "    let different = prove(Flag::Off !== Flag::On) by distinct;\n    \
-             let valid = Token<Flag>::validate_two(&left, &right, different);",
+             let valid = Deed<Flag>::validate_two(&left, &right, different);",
         )
         .replace(
             "    42\n}",
             &format!(
                 "    let frame = {frame_proof};\n    \
-                 let updated = Token<Flag>::update(right, Flag::On, frame);\n    \
-                 let joined = Token<Flag>::join(left, updated);\n    42\n}}"
+                 let updated = Deed<Flag>::update(right, Flag::On, frame);\n    \
+                 let joined = Deed<Flag>::join(left, updated);\n    42\n}}"
             ),
         );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
-    assert!(specialized.retains_resource_proofs());
+    assert!(specialized.retains_charter_proofs());
     let main = core.program.fns.iter().find(|f| f.name == "main").unwrap();
     let Some(Stmt::Block(body)) = &main.body else {
         panic!("missing main body");
@@ -3276,13 +3274,13 @@ fn resource_update_and_combined_validation_use_checked_proofs() {
     let required: Vec<_> = body
         .iter()
         .filter_map(|statement| match statement {
-            Stmt::TokenStep(step) if step.required_proof().is_some() => Some(step.as_ref()),
+            Stmt::DeedStep(step) if step.required_proof().is_some() => Some(step.as_ref()),
             _ => None,
         })
         .collect();
     assert!(matches!(
         required.as_slice(),
-        [TokenStep::ValidateTwoProof(..), TokenStep::Update(..)]
+        [DeedStep::ValidateTwoProof(..), DeedStep::Update(..)]
     ));
 
     let wrong_distinctness = source.replace(
@@ -3304,16 +3302,16 @@ fn resource_update_and_combined_validation_use_checked_proofs() {
 }
 
 #[test]
-fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
-    let free = include_str!("token-runtime.prvb");
+fn runtime_methods_can_use_a_charter_from_their_impl_bound() {
+    let free = include_str!("deed-runtime.prvb");
     let (helpers, rest) = free
-        .split_once("fn invoke<R: ?Discard + Resource>(value: u32) -> u32 {")
+        .split_once("fn invoke<R: ?Discard + Charter>(value: u32) -> u32 {")
         .unwrap();
     let (body, _) = rest.split_once("\nfn main()").unwrap();
     let source = format!(
-        "use std::perm::Resource;\n{helpers}\n\
+        "use std::perm::Charter;\n{helpers}\n\
         struct Worker<R: ?Discard> {{ value: u32 }}\n\
-        impl<R: ?Discard + Resource> Worker<R> {{\n\
+        impl<R: ?Discard + Charter> Worker<R> {{\n\
             fn invoke(&self) -> u32 {{\n\
                 let value = self.value;\n{body}\n}}\n\
         fn main() -> u32 {{ 42 }}\n",
@@ -3332,18 +3330,18 @@ fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
         method
             .bounds
             .iter()
-            .any(|bound| bound.name == "std::perm::Resource")
+            .any(|bound| bound.name == "std::perm::Charter")
     );
     let moved = source.replace("validate(&carried)", "validate(&original)");
     let (_, diagnostics) = elaborate(&moved);
     assert!(
-        diagnostics.contains("uses a token after transferring it"),
+        diagnostics.contains("uses a deed after transferring it"),
         "{diagnostics}"
     );
 
     let declared = source.replace(
-        "impl<R: ?Discard + Resource> Worker<R>",
-        "trait Run { fn invoke(&self) -> u32; }\nimpl<R: ?Discard + Resource> Run for Worker<R>",
+        "impl<R: ?Discard + Charter> Worker<R>",
+        "trait Run { fn invoke(&self) -> u32; }\nimpl<R: ?Discard + Charter> Run for Worker<R>",
     );
     let (core, diagnostics) = elaborate(&declared);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3351,17 +3349,17 @@ fn runtime_methods_can_use_a_resource_from_their_impl_bound() {
     let moved = declared.replace("validate(&carried)", "validate(&original)");
     let (_, diagnostics) = elaborate(&moved);
     assert!(
-        diagnostics.contains("uses a token after transferring it")
+        diagnostics.contains("uses a deed after transferring it")
             && diagnostics.contains("in this runtime function"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn runtime_resource_results_stay_in_their_source_scope() {
+fn runtime_charter_results_stay_in_their_source_scope() {
     let source = format!(
-        "use std::perm::Resource;\n{}",
-        include_str!("token-runtime-nested.prvb")
+        "use std::perm::Charter;\n{}",
+        include_str!("deed-runtime-nested.prvb")
             .replace("invoke<Piece>(42, true, Choice::Right)", "42"),
     );
     let (core, diagnostics) = elaborate(&source);
@@ -3380,18 +3378,18 @@ fn runtime_resource_results_stay_in_their_source_scope() {
 
     for (from, to, message) in [
         (
-            "        let (local_at, local_token) = Permission<R>::create(hidden, _);\n        observe<R>(local_at, hidden, &local_token, local_proof);\n    }",
-            "    }\n    let (escaped_at, escaped_token) = Permission<R>::create(hidden, _);",
+            "        let (local_at, local_deed) = Permission<R>::create(hidden, _);\n        observe<R>(local_at, hidden, &local_deed, local_proof);\n    }",
+            "    }\n    let (escaped_at, escaped_deed) = Permission<R>::create(hidden, _);",
             "this hole needs a proof",
         ),
         (
             "        let right = Permission<R>::validate(&original);\n        observe<R>(place, hidden, &original, right);",
-            "        let (escaped_at, escaped_token) = Permission<R>::create(hidden, _);",
+            "        let (escaped_at, escaped_deed) = Permission<R>::create(hidden, _);",
             "this hole needs a proof",
         ),
         (
             "    let after = Permission<R>::validate(&original);",
-            "    let (escaped_at, escaped_token) = Permission<R>::create(hidden, _);\n    let after = Permission<R>::validate(&original);",
+            "    let (escaped_at, escaped_deed) = Permission<R>::create(hidden, _);\n    let after = Permission<R>::validate(&original);",
             "this hole needs a proof",
         ),
         (
@@ -3402,7 +3400,7 @@ fn runtime_resource_results_stay_in_their_source_scope() {
         (
             "        if repeat { repeat = false; continue; }",
             "        if repeat { let (moved_at, moved) = relay<R>(place, hidden, original); repeat = false; continue; }",
-            "path to the next loop iteration transfers an incoming resource token",
+            "path to the next loop iteration transfers an incoming deed",
         ),
     ] {
         assert_eq!(source.matches(from).count(), 1, "{from}");
@@ -3412,32 +3410,32 @@ fn runtime_resource_results_stay_in_their_source_scope() {
 }
 
 #[test]
-fn qualified_resource_members_return_checked_proofs() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn qualified_charter_members_return_checked_proofs() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-resource-member.prvb"),
+        include_str!("deed-charter-member.prvb"),
     );
     let generic = source
         .replace(
             "fn main() -> u32 {",
-            "fn certify<S: CertifyToken>() -> u32 {",
+            "fn certify<S: CertifyDeed>() -> u32 {",
         )
-        .replace("<bool as CertifyToken>", "<S as CertifyToken>")
+        .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
         + "\nfn main() -> u32 { certify<bool>() }";
     let default = source
         .replace(
             ") -> @(R::valid(R::empty()));",
-            ") -> @(R::valid(R::empty())) { Token<R>::validate(&token) }",
+            ") -> @(R::valid(R::empty())) { Deed<R>::validate(&deed) }",
         )
         .replace(
-            r#"impl CertifyToken for bool {
-    logic fn observe<R: ?Discard + Resource, key: Loc<R>>(
-        token: &Token<R>(key, R::empty())
+            r#"impl CertifyDeed for bool {
+    logic fn observe<R: ?Discard + Charter, key: Asset<R>>(
+        token: &Deed<R>(key, R::empty())
     ) -> @(R::valid(R::empty())) {
-        Token<R>::validate(&token)
+        Deed<R>::validate(&deed)
     }
 }"#,
-            "impl CertifyToken for bool {}",
+            "impl CertifyDeed for bool {}",
         );
     for text in [&source, &default, &generic] {
         let (core, diagnostics) = elaborate(text);
@@ -3445,11 +3443,11 @@ fn qualified_resource_members_return_checked_proofs() {
         proverb_core::check_program(&core.program).unwrap();
     }
 
-    let other_location = source.replace(
+    let other_asset = source.replace(
         "    let proof =",
-        "    let (unrelated, another) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
+        "    let (unrelated, another) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
     ).replace("::observe<Piece, key>", "::observe<Piece, unrelated>");
-    let resolved = resolve(PackageSource::from_example(&other_location));
+    let resolved = resolve(PackageSource::from_example(&other_asset));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
     let diagnostics = if checked.errors() == 0 {
@@ -3458,39 +3456,36 @@ fn qualified_resource_members_return_checked_proofs() {
         checked.render(&resolved)
     };
     assert!(
-        diagnostics.contains("this function cannot satisfy a token call")
-            && diagnostics.contains("token locations"),
+        diagnostics.contains("this function cannot satisfy a deed call")
+            && diagnostics.contains("deed assets"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn erased_resource_calls_compose_through_checked_members() {
-    let composed = include_str!("token-resource-member.prvb").replace(
-        "<bool as CertifyToken>::observe<Piece, key>(&token)",
-        "certify<bool, Piece, key>(&token)",
-    ) + include_str!("token-resource-relay.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &composed);
+fn erased_charter_calls_compose_through_checked_members() {
+    let composed = include_str!("deed-charter-member.prvb").replace(
+        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
+        "certify<bool, Piece, key>(&deed)",
+    ) + include_str!("deed-charter-relay.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &composed);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let cycle = source.replace(
-        "Token<R>::validate(&token)",
-        "certify<bool, R, key>(&token)",
-    );
+    let cycle = source.replace("Deed<R>::validate(&deed)", "certify<bool, R, key>(&deed)");
     let (_, diagnostics) = elaborate(&cycle);
     assert!(
-        diagnostics.contains("these erased resource calls form a cycle"),
+        diagnostics.contains("these erased permission step calls form a cycle"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn runtime_trait_members_transfer_checked_token_proofs() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn runtime_trait_members_transfer_checked_deed_proofs() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-runtime-member.prvb"),
+        include_str!("deed-runtime-member.prvb"),
     );
     let generic = source
         .replace(
@@ -3510,11 +3505,11 @@ fn runtime_trait_members_transfer_checked_token_proofs() {
     let wrong = source
         .replace(
             "    let (answer, proof)",
-            "    let (unrelated, another) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (answer, proof)",
+            "    let (unrelated, another) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let (answer, proof)",
         )
         .replace("read<Piece, key>", "read<Piece, unrelated>");
     let (_, diagnostics) = elaborate(&wrong);
-    assert!(diagnostics.contains("token locations"), "{diagnostics}");
+    assert!(diagnostics.contains("deed assets"), "{diagnostics}");
 
     let requirement = source.replace(
         ") -> (output: u32, proof: @(R::valid(R::empty()))) {",
@@ -3523,16 +3518,16 @@ fn runtime_trait_members_transfer_checked_token_proofs() {
     let (core, diagnostics) = elaborate(&requirement);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let wrong_data = requirement.replace("key>(42, &token)", "key>(41, &token)");
+    let wrong_data = requirement.replace("key>(42, &deed)", "key>(41, &deed)");
     let (_, diagnostics) = elaborate(&wrong_data);
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
 }
 
 #[test]
-fn runtime_token_methods_preserve_ordinary_receiver_modes() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn runtime_deed_methods_preserve_ordinary_receiver_modes() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-runtime-receiver.prvb"),
+        include_str!("deed-runtime-receiver.prvb"),
     );
     let dot = source.replace(
         "<bool as ObserveRuntime>::read<Piece, key>(&receiver, ",
@@ -3545,9 +3540,9 @@ fn runtime_token_methods_preserve_ordinary_receiver_modes() {
         )
         .replace("    let receiver = true;\n", "")
         + "\nfn main() -> u32 { observe<bool>(true) }";
-    let exclusive = include_str!("resource-laws.prvb").replace(
+    let exclusive = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-runtime-mutable-receiver.prvb"),
+        include_str!("deed-runtime-mutable-receiver.prvb"),
     );
     for source in [&source, &dot, &generic, &exclusive] {
         let (core, diagnostics) = elaborate(source);
@@ -3579,10 +3574,10 @@ fn runtime_token_methods_preserve_ordinary_receiver_modes() {
 }
 
 #[test]
-fn inherent_resource_member_retains_its_owner_index() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn inherent_charter_member_retains_its_owner_index() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-indexed-owner.prvb"),
+        include_str!("deed-indexed-owner.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3591,17 +3586,17 @@ fn inherent_resource_member_retains_its_owner_index() {
 
     let tagged = source
         .replace(
-            "struct Packet(key: Loc<Piece>)",
-            "struct Packet(key: Loc<Piece>, tag: Loc<Piece>)",
+            "perm Packet(key: Asset<Piece>)",
+            "perm Packet(key: Asset<Piece>, tag: Asset<Piece>)",
         )
         .replace(
-            "impl<key: Loc<Piece>> Packet(key)",
-            "impl<key: Loc<Piece>, tag: Loc<Piece>> Packet(key, tag)",
+            "impl<key: Asset<Piece>> Packet(key)",
+            "impl<key: Asset<Piece>, tag: Asset<Piece>> Packet(key, tag)",
         )
         .replace("&Packet(key)", "&Packet(key, tag)")
         .replace(
             "let record: Packet(key) =",
-            "let (tag, tag_token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let record: Packet(key, tag) =",
+            "let (tag, tag_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let record: Packet(key, tag) =",
         )
         .replace(": Packet(different) =", ": Packet(different, tag) =");
     let (core, diagnostics) = elaborate(&tagged);
@@ -3619,16 +3614,16 @@ fn inherent_resource_member_retains_its_owner_index() {
     );
     let (_, diagnostics) = elaborate(&different);
     assert!(
-        diagnostics.contains("written token arguments disagree on a logical parameter"),
+        diagnostics.contains("written deed arguments disagree on a logical parameter"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn resource_member_checks_the_explicit_trait_index() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn charter_member_checks_the_explicit_trait_index() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-indexed-trait.prvb"),
+        include_str!("deed-indexed-trait.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3636,21 +3631,21 @@ fn resource_member_checks_the_explicit_trait_index() {
     proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
 
     let wrong = source.replace(
-        "<bool as InspectAt<key>>::observe(&token)",
-        "<bool as InspectAt<other>>::observe(&token)",
+        "<bool as InspectAt<key>>::observe(&deed)",
+        "<bool as InspectAt<other>>::observe(&deed)",
     );
     let (_, diagnostics) = elaborate(&wrong);
     assert!(
-        diagnostics.contains("written token arguments disagree on a logical parameter"),
+        diagnostics.contains("written deed arguments disagree on a logical parameter"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn resource_helper_checks_the_bound_at_its_typed_input_index() {
-    let source = include_str!("resource-laws.prvb").replace(
+fn deed_helper_checks_the_bound_at_its_typed_input_index() {
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-indexed-trait.prvb"),
+        include_str!("deed-indexed-trait.prvb"),
     );
     let wrong = source.replace(
         "inspect_through<{last_key}, bool>(&last)",
@@ -3658,15 +3653,14 @@ fn resource_helper_checks_the_bound_at_its_typed_input_index() {
     );
     let (_, diagnostics) = elaborate(&wrong);
     assert!(
-        diagnostics.contains("cannot satisfy a token call")
-            && diagnostics.contains("token locations"),
+        diagnostics.contains("cannot satisfy a deed call") && diagnostics.contains("deed assets"),
         "{diagnostics}"
     );
 
     let contract = source
         .replace(
-            "InspectAt<key>>(\n    token: &Token<Piece>(key, Piece::empty())\n) -> @(Piece::valid(Piece::empty())) {",
-            "InspectAt<key>>() -> @(Piece::valid(Piece::empty())) needs(token: &Token<Piece>(key, Piece::empty())) {",
+            "InspectAt<key>>(\n    deed: &Deed<Piece>(key, Piece::empty())\n) -> @(Piece::valid(Piece::empty())) {",
+            "InspectAt<key>>() -> @(Piece::valid(Piece::empty())) needs(deed: &Deed<Piece>(key, Piece::empty())) {",
         )
         .replace(
             "inspect_through<{last_key}, bool>(&last)",
@@ -3679,9 +3673,9 @@ fn resource_helper_checks_the_bound_at_its_typed_input_index() {
 
 #[test]
 fn an_erased_permission_head_selects_the_associated_type_by_ordinary_arguments() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-nominal-permission.prvb"),
+        include_str!("deed-nominal-permission.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3705,9 +3699,9 @@ fn an_erased_permission_head_selects_the_associated_type_by_ordinary_arguments()
 
 #[test]
 fn nominal_permission_evidence_requires_the_declared_carrier_bound() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-bounded-permission.prvb"),
+        include_str!("deed-bounded-permission.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3731,9 +3725,9 @@ fn nominal_permission_evidence_requires_the_declared_carrier_bound() {
 
 #[test]
 fn a_concrete_fungible_law_proves_equality_of_borrowed_records() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-fungible-record.prvb"),
+        include_str!("deed-fungible-record.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3749,21 +3743,20 @@ fn a_concrete_fungible_law_proves_equality_of_borrowed_records() {
 
     let wrong_index = source.replace(
         "    let captured = <CapturedRight<Piece>(key)",
-        "    let (different, fresh) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let captured = <CapturedRight<Piece>(different)",
+        "    let (different, fresh) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let captured = <CapturedRight<Piece>(different)",
     );
     let (_, diagnostics) = elaborate(&wrong_index);
     assert!(
-        diagnostics.contains("cannot satisfy a token call")
-            && diagnostics.contains("token locations"),
+        diagnostics.contains("cannot satisfy a deed call") && diagnostics.contains("deed assets"),
         "{diagnostics}"
     );
 }
 
 #[test]
 fn a_constructed_nominal_permission_is_packed_and_borrowed_at_its_checked_layout() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-packed-permission.prvb"),
+        include_str!("deed-packed-permission.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3780,20 +3773,20 @@ fn a_constructed_nominal_permission_is_packed_and_borrowed_at_its_checked_layout
 
     let wrong = source.replace(
         "    let right = PackedRight",
-        "    let (other, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right = PackedRight",
+        "    let (other, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right = PackedRight",
     );
     let (_, diagnostics) = elaborate(&wrong);
     assert!(
-        diagnostics.contains("cannot prove the token location required here"),
+        diagnostics.contains("cannot prove the deed asset required here"),
         "{diagnostics}"
     );
 }
 
 #[test]
 fn a_shared_permission_argument_relays_its_actual_record_and_proof() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-shared-permission-port.prvb"),
+        include_str!("deed-shared-permission-port.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3802,7 +3795,7 @@ fn a_shared_permission_argument_relays_its_actual_record_and_proof() {
         .fns
         .iter()
         .filter_map(|function| {
-            let contract = function.token_contract.as_ref()?;
+            let contract = function.deed_contract.as_ref()?;
             (!contract.shared_records.is_empty()).then_some(contract)
         })
         .collect::<Vec<_>>();
@@ -3850,9 +3843,9 @@ fn a_shared_permission_argument_relays_its_actual_record_and_proof() {
 
 #[test]
 fn shared_generic_permission_arguments_retain_the_carrier_type() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-generic-permission-port.prvb"),
+        include_str!("deed-generic-permission-port.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3862,7 +3855,7 @@ fn shared_generic_permission_arguments_retain_the_carrier_type() {
         .functions
         .iter()
         .filter_map(|function| {
-            let contract = function.definition.token_contract.as_ref()?;
+            let contract = function.definition.deed_contract.as_ref()?;
             (!contract.shared_records.is_empty()).then_some(contract)
         })
         .collect::<Vec<_>>();
@@ -3883,9 +3876,9 @@ fn shared_generic_permission_arguments_retain_the_carrier_type() {
 
 #[test]
 fn indexed_permission_construction_uses_the_exact_live_key() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-fungible-record.prvb"),
+        include_str!("deed-fungible-record.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -3901,28 +3894,28 @@ fn indexed_permission_construction_uses_the_exact_live_key() {
     let emitted = serde_json::to_string(&core.program).unwrap();
     assert_eq!(emitted.matches("\"PackAs\"").count(), 2);
     assert!(
-        emitted.contains("\"CapturedRight\",[{\"Named\":\"Piece\"}],[{\"Var\":\"$resource result")
+        emitted.contains("\"CapturedRight\",[{\"Named\":\"Piece\"}],[{\"Var\":\"$charter result")
     );
     proverb_core::check_program(&core.program).unwrap();
 
     let wrong = source.replace(
         "    let value: CapturedRight<Piece>(key)",
-        "    let (different, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let value: CapturedRight<Piece>(key)",
+        "    let (different, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let value: CapturedRight<Piece>(key)",
     );
     let (_, diagnostics) = elaborate(&wrong);
     assert!(
-        diagnostics.contains("cannot prove the token location required here"),
+        diagnostics.contains("cannot prove the deed asset required here"),
         "{diagnostics}"
     );
 }
 
 #[test]
 fn a_record_requirement_borrows_the_selected_fungible_permission() {
-    let client = include_str!("token-fungible-record.prvb").replace(
+    let client = include_str!("deed-fungible-record.prvb").replace(
         "    let repeated = CapturedRight::same(&value, &value);",
-        "    let checked = checked_count<Piece, key>() #(&value);\n    let (witnessed, recovered) = Token<Piece>::create(Piece::empty(), checked);",
-    ) + include_str!("token-record-need.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+        "    let checked = checked_count<Piece, key>() #(&value);\n    let (witnessed, recovered) = Deed<Piece>::create(Piece::empty(), checked);",
+    ) + include_str!("deed-record-need.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let signature = core
@@ -3931,7 +3924,7 @@ fn a_record_requirement_borrows_the_selected_fungible_permission() {
         .functions
         .iter()
         .find(|function| function.definition.name == "checked_count")
-        .and_then(|function| function.definition.token_contract.as_ref())
+        .and_then(|function| function.definition.deed_contract.as_ref())
         .unwrap();
     assert_eq!(signature.index_inputs, ["key"]);
     assert_eq!(signature.shared_records.len(), 1);
@@ -3948,8 +3941,8 @@ fn a_record_requirement_borrows_the_selected_fungible_permission() {
 
     let undetermined = source
         .replace(
-            "logic fn checked_count<R: ?Discard + Resource, key: Loc<R>>()",
-            "logic fn checked_count<R: ?Discard + Resource, key: Loc<R>>(model: R)",
+            "logic fn checked_count<R: ?Discard + Charter, key: Asset<R>>()",
+            "logic fn checked_count<R: ?Discard + Charter, key: Asset<R>>(model: R)",
         )
         .replace(
             "checked_count<Piece, key>() #(&value)",
@@ -3963,17 +3956,17 @@ fn a_record_requirement_borrows_the_selected_fungible_permission() {
 
     let wrong_key = source.replace(
         "    let checked = checked_count<Piece, key>() #(&value);",
-        "    let (different, fresh) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let checked = checked_count<Piece, different>() #(&value);",
+        "    let (different, fresh) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let checked = checked_count<Piece, different>() #(&value);",
     );
     let (_, diagnostics) = elaborate(&wrong_key);
     assert!(
-        diagnostics.contains("cannot satisfy a token call"),
+        diagnostics.contains("cannot satisfy a deed call"),
         "{diagnostics}"
     );
 
     let mut no_law = source.clone();
     let start = no_law
-        .find("impl<R: ?Discard + Resource, key: Loc<R>> Agreement")
+        .find("impl<R: ?Discard + Charter, key: Asset<R>> Agreement")
         .unwrap();
     let end = start + no_law[start..].find("impl Piece {").unwrap();
     no_law.replace_range(start..end, "");
@@ -3991,7 +3984,7 @@ fn a_record_requirement_borrows_the_selected_fungible_permission() {
 
 #[test]
 fn omitted_record_requirements_select_live_shareable_places() {
-    use proverb_core::{CallTarget, LArg, Stmt, TokenRecordStep, TokenStep};
+    use proverb_core::{CallTarget, DeedRecordStep, DeedStep, LArg, Stmt};
 
     fn selections(
         stmt: &Stmt,
@@ -4005,13 +3998,13 @@ fn omitted_record_requirements_select_live_shareable_places() {
                     selections(stmt, packs, moves, borrows);
                 }
             }
-            Stmt::TokenStep(step) => match step.as_ref() {
-                TokenStep::Record(TokenRecordStep::PackAs(name, ..)) => packs.push(name.clone()),
-                TokenStep::Record(TokenRecordStep::Move(source, destination)) => {
+            Stmt::DeedStep(step) => match step.as_ref() {
+                DeedStep::Record(DeedRecordStep::PackAs(name, ..)) => packs.push(name.clone()),
+                DeedStep::Record(DeedRecordStep::Move(source, destination)) => {
                     moves.push((source.clone(), destination.clone()));
                 }
-                TokenStep::CallInstance(CallTarget::Function(name, ..), _, args, _)
-                    if matches!(name.as_str(), "checked_count" | "checked_with_token") =>
+                DeedStep::CallInstance(CallTarget::Function(name, ..), _, args, _)
+                    if matches!(name.as_str(), "checked_count" | "checked_with_deed") =>
                 {
                     let Some(LArg::Shr(name)) = args.last() else {
                         panic!("missing shared record input to {name}");
@@ -4024,32 +4017,32 @@ fn omitted_record_requirements_select_live_shareable_places() {
         }
     }
 
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace("let other: CapturedRight", "let mut other: CapturedRight")
         .replace(
             "    let CapturedRight { count, owned: returned, evidence } = other;",
-            r#"    let reserved = checked_with_token<Piece, key>() #{token: &mut other.owned};
+            r#"    let reserved = checked_with_deed<Piece, key>() #{deed: &mut other.owned};
     let moved = other;
     let newest = checked_count<Piece, key>();
     let CapturedRight { count, owned: returned, evidence } = moved;
     let surviving = checked_count<Piece, key>();
     let relayed = relay_count<Piece, key>();"#,
         )
-        + include_str!("token-record-need.prvb")
+        + include_str!("deed-record-need.prvb")
         + r#"
-logic fn checked_with_token<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
-    needs(value: &CapturedRight<R>(key), token: &mut Token<R>(key, R::empty()))
+logic fn checked_with_deed<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
+    needs(value: &CapturedRight<R>(key), deed: &mut Deed<R>(key, R::empty()))
 {
-    Token<R>::validate(&value.owned)
+    Deed<R>::validate(&value.owned)
 }
 
-logic fn relay_count<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
+logic fn relay_count<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
     needs(value: &CapturedRight<R>(key))
 {
     checked_count<R, key>()
 }
 "#;
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -4074,7 +4067,7 @@ logic fn relay_count<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::emp
     assert_eq!(borrows, [older.clone(), moved.clone(), older.clone()]);
 
     let unavailable = source.replace(
-        "    let valid = Token<Piece>::validate(&owned);",
+        "    let valid = Deed<Piece>::validate(&owned);",
         "    let unavailable = checked_count<Piece, key>();",
     );
     let (_, diagnostics) = elaborate(&unavailable);
@@ -4085,7 +4078,7 @@ logic fn relay_count<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::emp
 
     let wrong_key = source.replace(
         "    let newest = checked_count<Piece, key>();",
-        "    let (another, unrelated) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let newest = checked_count<Piece, another>();",
+        "    let (another, unrelated) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let newest = checked_count<Piece, another>();",
     );
     let (_, diagnostics) = elaborate(&wrong_key);
     assert!(
@@ -4096,13 +4089,13 @@ logic fn relay_count<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::emp
 
 #[test]
 fn a_proof_requirement_uses_the_logical_value_of_a_shared_record() {
-    let client = include_str!("token-fungible-record.prvb").replace(
+    let client = include_str!("deed-fungible-record.prvb").replace(
         "    let repeated = CapturedRight::same(&value, &value);",
         r#"    let supplied = count_at<Piece, key>(42) #{exact: count_is_42()};
     let found = count_at<Piece, key>(42);
     let replayed = count_at<Piece, key>(42) #{exact: found};"#,
-    ) + include_str!("token-record-proof-need.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    ) + include_str!("deed-record-proof-need.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let signature = core
@@ -4111,7 +4104,7 @@ fn a_proof_requirement_uses_the_logical_value_of_a_shared_record() {
         .functions
         .iter()
         .find(|function| function.definition.name == "count_at")
-        .and_then(|function| function.definition.token_contract.as_ref())
+        .and_then(|function| function.definition.deed_contract.as_ref())
         .unwrap();
     assert_eq!(signature.domains.len(), 2);
     assert_eq!(signature.shared_records.len(), 1);
@@ -4134,22 +4127,22 @@ fn a_proof_requirement_uses_the_logical_value_of_a_shared_record() {
     );
     let (_, diagnostics) = elaborate(&missing);
     assert!(
-        diagnostics.contains("cannot prove this resource call's requirement"),
+        diagnostics.contains("cannot prove this permission step call's requirement"),
         "{diagnostics}"
     );
 }
 
 #[test]
 fn runtime_calls_preserve_shared_permission_requirements() {
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace(
             "    let repeated = CapturedRight::same(&value, &value);",
             r#"    let observed = observe_right<key>(42);
     let forwarded = relay_right(observed) #{value: &value};"#,
         )
         .replace("    42\n}", "    forwarded\n}")
-        + include_str!("token-runtime-record-need.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+        + include_str!("deed-runtime-record-need.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     for name in ["observe_right", "relay_right"] {
@@ -4160,12 +4153,12 @@ fn runtime_calls_preserve_shared_permission_requirements() {
             .iter()
             .find(|function| function.definition.name == name)
             .unwrap();
-        assert!(!function.definition.resource_step);
+        assert!(!function.definition.permission_step);
         assert_eq!(function.definition.lparams, ["key"]);
         assert_eq!(
             function
                 .definition
-                .token_contract
+                .deed_contract
                 .as_ref()
                 .unwrap()
                 .shared_records
@@ -4177,7 +4170,7 @@ fn runtime_calls_preserve_shared_permission_requirements() {
 
     let wrong_key = source.replace(
         "    let observed = observe_right<key>(42);",
-        "    let (other_key, fresh) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let observed = observe_right<other_key>(42);",
+        "    let (other_key, fresh) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let observed = observe_right<other_key>(42);",
     );
     let (_, diagnostics) = elaborate(&wrong_key);
     assert!(
@@ -4186,29 +4179,29 @@ fn runtime_calls_preserve_shared_permission_requirements() {
     );
 
     let moved = source.replace(
-        "    let valid = Token<Piece>::validate(&value.owned);",
+        "    let valid = Deed<Piece>::validate(&value.owned);",
         "    let taken = value;",
     );
     let (_, diagnostics) = elaborate(&moved);
     assert!(
-        diagnostics.contains("cannot move a shared token record"),
+        diagnostics.contains("cannot move a shared deed record"),
         "{diagnostics}"
     );
 }
 
 #[test]
 fn shared_permissions_are_available_in_certified_runtime_bodies() {
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace(
             "    let repeated = CapturedRight::same(&value, &value);",
             "    let observed = observe_right<key>(42);\n    prove(observed === 42);",
         )
         .replace("    42\n}", "    observed\n}")
-        + &include_str!("token-runtime-record-need.prvb").replace(
-            "fn observe_right<key: Loc<Piece>>(number: u32) -> u32\n    needs(value: &CapturedRight<Piece>(key))",
-            "fn observe_right<key: Loc<Piece>>(number: u32) -> (r: u32)\n    needs(value: &CapturedRight<Piece>(key))\n    gives(@(r === number))",
+        + &include_str!("deed-runtime-record-need.prvb").replace(
+            "fn observe_right<key: Asset<Piece>>(number: u32) -> u32\n    needs(value: &CapturedRight<Piece>(key))",
+            "fn observe_right<key: Asset<Piece>>(number: u32) -> (r: u32)\n    needs(value: &CapturedRight<Piece>(key))\n    gives(@(r === number))",
         );
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let observer = core
@@ -4219,7 +4212,7 @@ fn shared_permissions_are_available_in_certified_runtime_bodies() {
         .find(|function| function.definition.name == "observe_right")
         .unwrap();
     assert!(observer.definition.typed_postcondition.is_some());
-    assert!(observer.definition.token_contract.is_some());
+    assert!(observer.definition.deed_contract.is_some());
     proverb_core::check_program(&core.program).unwrap();
 
     let wrong_guarantee = source.replace("gives(@(r === number))", "gives(@(r === 43))");
@@ -4229,7 +4222,7 @@ fn shared_permissions_are_available_in_certified_runtime_bodies() {
 
 #[test]
 fn runtime_requirements_can_depend_on_shared_permission_values() {
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace(
             "    let repeated = CapturedRight::same(&value, &value);",
             r#"    let supplied = proof_checked<key>(42, 42) #{exact: count_is_42()};
@@ -4238,9 +4231,9 @@ fn runtime_requirements_can_depend_on_shared_permission_values() {
     prove(observed === supplied);"#,
         )
         .replace("    42\n}", "    observed\n}")
-        + include_str!("token-record-proof-need.prvb")
+        + include_str!("deed-record-proof-need.prvb")
         + r#"
-fn proof_checked<key: Loc<Piece>>(number: u32, wanted: Nat) -> (r: u32)
+fn proof_checked<key: Asset<Piece>>(number: u32, wanted: Nat) -> (r: u32)
     needs(value: &CapturedRight<Piece>(key), exact: @(value.count === wanted))
     gives(@(r === number))
 {
@@ -4248,7 +4241,7 @@ fn proof_checked<key: Loc<Piece>>(number: u32, wanted: Nat) -> (r: u32)
     number
 }
 "#;
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let function = &core
@@ -4261,7 +4254,7 @@ fn proof_checked<key: Loc<Piece>>(number: u32, wanted: Nat) -> (r: u32)
         .definition;
     assert_eq!(
         function
-            .token_contract
+            .deed_contract
             .as_ref()
             .unwrap()
             .post_record_domains
@@ -4294,7 +4287,7 @@ fn proof_checked<key: Loc<Piece>>(number: u32, wanted: Nat) -> (r: u32)
     );
     let (_, diagnostics) = elaborate(&missing_proof);
     assert!(
-        diagnostics.contains("cannot prove this resource call's requirement"),
+        diagnostics.contains("cannot prove this permission step call's requirement"),
         "{diagnostics}"
     );
 
@@ -4315,34 +4308,34 @@ fn proof_checked<key: Loc<Piece>>(number: u32, wanted: Nat) -> (r: u32)
 
 #[test]
 fn a_record_requirement_checks_the_fungible_laws_class_bounds() {
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace(
-            "impl<R: ?Discard + Resource, key: Loc<R>> Agreement",
-            "impl<R: Copy + Resource, key: Loc<R>> Agreement",
+            "impl<R: ?Discard + Charter, key: Asset<R>> Agreement",
+            "impl<R: Copy + Charter, key: Asset<R>> Agreement",
         )
         .replace(
             "    let repeated = CapturedRight::same(&value, &value);",
             "    let checked = checked_count<Piece, key>();\n    let concrete = concrete_count<key>();",
         )
-        + &include_str!("token-record-need.prvb").replace(
-            "logic fn checked_count<R: ?Discard + Resource",
-            "logic fn checked_count<R: Copy + Resource",
+        + &include_str!("deed-record-need.prvb").replace(
+            "logic fn checked_count<R: ?Discard + Charter",
+            "logic fn checked_count<R: Copy + Charter",
         )
         + r#"
-logic fn concrete_count<key: Loc<Piece>>() -> @(Piece::valid(Piece::empty()))
+logic fn concrete_count<key: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
     needs(value: &CapturedRight<Piece>(key))
 {
-    Token<Piece>::validate(&value.owned)
+    Deed<Piece>::validate(&value.owned)
 }
 "#;
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
     let missing_bound = source.replace(
-        "logic fn checked_count<R: Copy + Resource",
-        "logic fn checked_count<R: ?Discard + Resource",
+        "logic fn checked_count<R: Copy + Charter",
+        "logic fn checked_count<R: ?Discard + Charter",
     );
     let (_, diagnostics) = elaborate(&missing_bound);
     assert!(
@@ -4353,11 +4346,11 @@ logic fn concrete_count<key: Loc<Piece>>() -> @(Piece::valid(Piece::empty()))
 
 #[test]
 fn an_owned_record_requirement_transfers_the_whole_permission() {
-    let client = include_str!("token-fungible-record.prvb").replace(
+    let client = include_str!("deed-fungible-record.prvb").replace(
         "    let CapturedRight { count, owned: returned, evidence } = other;\n    let CapturedRight { count, owned, evidence } = value;",
         "    let returned = release_right() #{owned: other};\n    let owned = release_right<Piece, key>();",
-    ) + include_str!("token-owned-record-need.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    ) + include_str!("deed-owned-record-need.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let signature = core
@@ -4366,7 +4359,7 @@ fn an_owned_record_requirement_transfers_the_whole_permission() {
         .functions
         .iter()
         .find(|function| function.definition.name == "release_right")
-        .and_then(|function| function.definition.token_contract.as_ref())
+        .and_then(|function| function.definition.deed_contract.as_ref())
         .unwrap();
     assert_eq!(signature.owned_records.len(), 1);
     assert!(signature.shared_records.is_empty());
@@ -4392,12 +4385,12 @@ fn an_owned_record_requirement_transfers_the_whole_permission() {
 
     let borrowed = reserved
         .replace(
-            "    let owned = borrow_and_release<Piece, key>() #{view: &other};\n    let returned = release_right() #{owned: other};\n    let valid = Token<Piece>::validate(&owned);",
+            "    let owned = borrow_and_release<Piece, key>() #{view: &other};\n    let returned = release_right() #{owned: other};\n    let valid = Deed<Piece>::validate(&owned);",
             r#"    let answer: u32 = {
         let held = &other.owned;
         let selected = release_right<Piece, key>();
-        let held_valid = Token<Piece>::validate(&held);
-        let selected_valid = Token<Piece>::validate(&selected);
+        let held_valid = Deed<Piece>::validate(&held);
+        let selected_valid = Deed<Piece>::validate(&selected);
         42
     };
     let returned = release_right() #{owned: other};"#,
@@ -4408,7 +4401,7 @@ fn an_owned_record_requirement_transfers_the_whole_permission() {
     proverb_core::check_program(&core.program).unwrap();
 
     let absent = source.replace(
-        "    let valid = Token<Piece>::validate(&owned);",
+        "    let valid = Deed<Piece>::validate(&owned);",
         "    let unavailable = release_right<Piece, key>();",
     );
     let (_, diagnostics) = elaborate(&absent);
@@ -4420,15 +4413,15 @@ fn an_owned_record_requirement_transfers_the_whole_permission() {
 
 #[test]
 fn an_exclusive_record_requirement_reborrows_and_preserves_the_record() {
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace("let value: CapturedRight", "let mut value: CapturedRight")
         .replace(
             "    let CapturedRight { count, owned: returned, evidence } = other;",
             "    let implicit = borrow_right<Piece, key>();\n    let answer = borrow_right_with_data(42) #{view: &mut value};\n    let CapturedRight { count, owned: returned, evidence } = other;",
         )
         .replace("    42\n}", "    answer\n}")
-        + include_str!("token-mutable-record-need.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+        + include_str!("deed-mutable-record-need.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let contract = core
@@ -4437,7 +4430,7 @@ fn an_exclusive_record_requirement_reborrows_and_preserves_the_record() {
         .functions
         .iter()
         .find(|function| function.definition.name == "borrow_right")
-        .and_then(|function| function.definition.token_contract.as_ref())
+        .and_then(|function| function.definition.deed_contract.as_ref())
         .unwrap();
     assert_eq!(contract.mutable_records.len(), 1);
     assert!(contract.shared_records.is_empty());
@@ -4459,7 +4452,7 @@ fn an_exclusive_record_requirement_reborrows_and_preserves_the_record() {
 
 #[test]
 fn a_contract_output_rebinds_the_whole_permission_record() {
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace(
             "    let CapturedRight { count, owned: returned, evidence } = other;",
             r#"    let _ # {returned: back} = relay_right<Piece, key>() #{held: other};
@@ -4467,8 +4460,8 @@ fn a_contract_output_rebinds_the_whole_permission_record() {
     let CapturedRight { count, owned: returned, evidence } = again;"#,
         )
         .replace("    42\n}", "    answer\n}")
-        + include_str!("token-record-output.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+        + include_str!("deed-record-output.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let contract = core
@@ -4477,7 +4470,7 @@ fn a_contract_output_rebinds_the_whole_permission_record() {
         .functions
         .iter()
         .find(|function| function.definition.name == "relay_right")
-        .and_then(|function| function.definition.token_contract.as_ref())
+        .and_then(|function| function.definition.deed_contract.as_ref())
         .unwrap();
     assert_eq!(contract.record_gives.len(), 1);
     assert!(contract.gives.is_empty());
@@ -4493,7 +4486,7 @@ fn a_contract_output_rebinds_the_whole_permission_record() {
 
     let missing = source.clone()
         + r#"
-logic fn missing_right<R: ?Discard + Resource, key: Loc<R>>()
+logic fn missing_right<R: ?Discard + Charter, key: Asset<R>>()
     gives(CapturedRight<R>(key))
 {}
 "#;
@@ -4517,7 +4510,7 @@ logic fn missing_right<R: ?Discard + Resource, key: Loc<R>>()
             "let CapturedRight { count, owned, evidence } = back;",
         )
         + r#"
-logic fn relay_pair<R: ?Discard + Resource, key: Loc<R>>()
+logic fn relay_pair<R: ?Discard + Charter, key: Asset<R>>()
     needs(left: CapturedRight<R>(key), right: CapturedRight<R>(key))
     gives(first: CapturedRight<R>(key), second: CapturedRight<R>(key))
 {}
@@ -4529,12 +4522,12 @@ logic fn relay_pair<R: ?Discard + Resource, key: Loc<R>>()
 
 #[test]
 fn a_contract_record_output_uses_the_actual_returned_key() {
-    let base = include_str!("token-fungible-record.prvb");
+    let base = include_str!("deed-fungible-record.prvb");
     let declarations = base.split_once("fn main()").unwrap().0;
     let client = format!(
         "{declarations}{}{}{}",
-        include_str!("token-record-result-index.prvb"),
-        include_str!("token-record-need.prvb"),
+        include_str!("deed-record-result-index.prvb"),
+        include_str!("deed-record-need.prvb"),
         r#"
 fn main() -> u32 {
     let key # {returned: right} = make_right<Piece>();
@@ -4544,7 +4537,7 @@ fn main() -> u32 {
 }
 "#,
     );
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let contract = core
@@ -4553,7 +4546,7 @@ fn main() -> u32 {
         .functions
         .iter()
         .find(|function| function.definition.name == "make_right")
-        .and_then(|function| function.definition.token_contract.as_ref())
+        .and_then(|function| function.definition.deed_contract.as_ref())
         .unwrap();
     assert_eq!(contract.record_result_indices.len(), 1);
     assert_eq!(contract.record_result_indices[0].1, 0);
@@ -4561,10 +4554,10 @@ fn main() -> u32 {
 
     let runtime = source
         .replace(
-            "logic fn make_right<R: ?Discard + Resource>() -> (key: Loc<R>)",
-            "fn make_right<R: ?Discard + Resource>(number: u32) -> (key: Loc<R>, answer: u32)",
+            "logic fn make_right<R: ?Discard + Charter>() -> (key: Asset<R>)",
+            "fn make_right<R: ?Discard + Charter>(number: u32) -> (key: Asset<R>, answer: u32)",
         )
-        .replace("    location\n}", "    (location, number)\n}")
+        .replace("    asset\n}", "    (asset, number)\n}")
         .replace(
             "let key # {returned: right} = make_right<Piece>();",
             "let (key, answer) # {returned: right} = make_right<Piece>(42);",
@@ -4575,8 +4568,8 @@ fn main() -> u32 {
     proverb_core::check_program(&core.program).unwrap();
 
     let wrong_key = source.replace(
-        "    location\n}",
-        "    let (unrelated, extra) = Token<R>::create(R::empty(), R::valid_empty());\n    unrelated\n}",
+        "    asset\n}",
+        "    let (unrelated, extra) = Deed<R>::create(R::empty(), R::valid_empty());\n    unrelated\n}",
     );
     let (_, diagnostics) = elaborate(&wrong_key);
     assert!(
@@ -4587,12 +4580,12 @@ fn main() -> u32 {
 
 #[test]
 fn whole_record_transfers_follow_runtime_control_flow() {
-    let client = include_str!("token-fungible-record.prvb")
+    let client = include_str!("deed-fungible-record.prvb")
         .replace(
-            "    let CapturedRight { count, owned: returned, evidence } = other;\n    let CapturedRight { count, owned, evidence } = value;\n    let valid = Token<Piece>::validate(&owned);\n    42",
+            "    let CapturedRight { count, owned: returned, evidence } = other;\n    let CapturedRight { count, owned, evidence } = value;\n    let valid = Deed<Piece>::validate(&owned);\n    42",
             "    let carried # {returned: carried_right} = return_from_branch<Piece, key>(42, true) #{owned: other};\n    let answer = drain_in_branches<Piece, key>(carried, true) #{owned: carried_right};\n    drain_on_exit<Piece, key>() #{owned: value};\n    answer",
-        ) + include_str!("token-record-edges.prvb");
-    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+        ) + include_str!("deed-record-edges.prvb");
+    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -4603,37 +4596,36 @@ fn whole_record_transfers_follow_runtime_control_flow() {
     );
     let (_, diagnostics) = elaborate(&one_branch);
     assert!(
-        diagnostics.contains("paths that merge must agree on which resource tokens are still held"),
+        diagnostics.contains("paths that merge must agree on which deeds are still held"),
         "{diagnostics}"
     );
 
     let backedge = source.replace("        break;\n", "        continue;\n");
     let (_, diagnostics) = elaborate(&backedge);
     assert!(
-        diagnostics
-            .contains("a loop iteration must preserve the resource tokens held at its start"),
+        diagnostics.contains("a loop iteration must preserve the deeds held at its start"),
         "{diagnostics}"
     );
 }
 
 #[test]
-fn create_checks_inputs_against_the_selected_source_resource() {
+fn create_checks_inputs_against_the_selected_source_charter() {
     use proverb_core::{
-        Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
+        DeedStep, Stmt, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
     };
 
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
         r#"
-        use std::perm::Loc;
-        logic fn keep_location(slot: Loc<Piece>) -> Loc<Piece> { slot }
-        logic fn contribution() -> Piece { Piece::empty() }
-        logic fn contribution_is_valid() -> @(Piece::valid(contribution())) {
-            rewrite contribution() => Piece::empty() using unfold!(contribution());
+        use std::perm::Asset;
+        logic fn keep_asset(slot: Asset<Piece>) -> Asset<Piece> { slot }
+        logic fn stake() -> Piece { Piece::empty() }
+        logic fn stake_is_valid() -> @(Piece::valid(stake())) {
+            rewrite stake() => Piece::empty() using unfold!(stake());
             concrete()
         }
-        fn through_resource<R: ?Discard + Resource>() -> u32 { 42 }
-        fn main() -> u32 { through_resource<Piece>() }
+        fn through_charter<R: ?Discard + Charter>() -> u32 { 42 }
+        fn main() -> u32 { through_charter<Piece>() }
         "#,
     );
     let (core, diagnostics) = elaborate(&source);
@@ -4645,7 +4637,7 @@ fn create_checks_inputs_against_the_selected_source_resource() {
         .generics
         .impls
         .iter()
-        .find(|implementation| implementation.application.name == "std::perm::Resource")
+        .find(|implementation| implementation.application.name == "std::perm::Charter")
         .unwrap()
         .application
         .receiver
@@ -4654,118 +4646,118 @@ fn create_checks_inputs_against_the_selected_source_resource() {
         name: name.into(),
         levels: vec![],
     };
-    let contribution = constant("$source logical contribution");
-    let proof = constant("$source logical contribution_is_valid");
-    let check = |env: &mut CheckedLogicEnv, carrier: &Ty, contribution: &Term, proof: &Term| {
+    let stake = constant("$source logical stake");
+    let proof = constant("$source logical stake_is_valid");
+    let check = |env: &mut CheckedLogicEnv, carrier: &Ty, stake: &Term, proof: &Term| {
         check_create_inputs(
             env,
             &core.program,
             &Scope::default(),
             &[],
             carrier,
-            contribution,
+            stake,
             proof,
         )
     };
-    check(&mut env, &carrier, &contribution, &proof).unwrap();
+    check(&mut env, &carrier, &stake, &proof).unwrap();
     assert!(check(&mut env, &carrier, &constant("Bool.true"), &proof).is_err());
-    assert!(check(&mut env, &carrier, &contribution, &constant("True.intro")).is_err());
-    assert!(check(&mut env, &Ty::Bool, &contribution, &proof).is_err());
+    assert!(check(&mut env, &carrier, &stake, &constant("True.intro")).is_err());
+    assert!(check(&mut env, &Ty::Bool, &stake, &proof).is_err());
 
-    let location = core
+    let asset = core
         .program
         .logical_definitions
         .iter()
-        .find(|definition| definition.name == "$source logical keep_location")
-        .expect("the logical location signature is emitted");
-    let Term::Pi { domain, .. } = &location.r#type else {
-        panic!("keep_location must accept its location argument");
+        .find(|definition| definition.name == "$source logical keep_asset")
+        .expect("the logical asset signature is emitted");
+    let Term::Pi { domain, .. } = &asset.r#type else {
+        panic!("keep_asset must accept its asset argument");
     };
-    let use_location = Term::LetE {
+    let use_asset = Term::LetE {
         r#type: domain.clone(),
         value: Box::new(Term::Bound { index: 0 }),
         body: Box::new(proof.clone()),
     };
-    let create = |location: &str, token: &str, proof| {
-        Stmt::TokenStep(Box::new(TokenStep::Create(
+    let create = |asset: &str, deed: &str, proof| {
+        Stmt::DeedStep(Box::new(DeedStep::Create(
             carrier.clone(),
-            contribution.clone(),
-            proverb_core::TokenInput::Term(proof),
-            location.into(),
-            token.into(),
+            stake.clone(),
+            proverb_core::DeedInput::Term(proof),
+            asset.into(),
+            deed.into(),
         )))
     };
     let mut program = core.program;
     let main = program.fns.iter_mut().find(|f| f.name == "main").unwrap();
     main.body = Some(Stmt::Block(vec![
-        create("first", "first token", proof),
-        create("second", "second token", use_location),
+        create("first", "first deed", proof),
+        create("second", "second deed", use_asset),
         main.body.take().unwrap(),
     ]));
     proverb_core::check_program(&program).unwrap();
 }
 
 #[test]
-fn resource_locations_retain_their_carrier() {
+fn charter_assets_retain_their_carrier() {
     let source = r#"
-        use std::perm::{Loc, Resource};
-        logic fn preserve<R: ?Discard + Resource, S: ?Discard + Resource>(slot: Loc<R>)
-            -> Loc<R> { slot }
-        fn with_resource_bound<R: ?Discard + Resource>() -> u32 { 42 }
+        use std::perm::{Asset, Charter};
+        logic fn preserve<R: ?Discard + Charter, S: ?Discard + Charter>(slot: Asset<R>)
+            -> Asset<R> { slot }
+        fn with_charter_bound<R: ?Discard + Charter>() -> u32 { 42 }
     "#;
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let location = core
+    let asset = core
         .program
         .generics
         .traits
         .iter()
-        .find(|interface| interface.resource)
-        .and_then(|interface| interface.resource_location.as_ref())
-        .expect("the selected Resource interface designates its Loc family");
+        .find(|interface| interface.charter)
+        .and_then(|interface| interface.charter_asset.as_ref())
+        .expect("the selected Charter interface designates its Asset family");
     assert!(
         core.program
             .logical_definitions
             .iter()
-            .any(|definition| { &definition.name == location && definition.opaque_body })
+            .any(|definition| { &definition.name == asset && definition.opaque_body })
     );
 
-    let (_, diagnostics) = elaborate(&source.replace("-> Loc<R>", "-> Loc<S>"));
+    let (_, diagnostics) = elaborate(&source.replace("-> Asset<R>", "-> Asset<S>"));
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]
-fn opaque_keys_preserve_their_resource_location_and_carrier() {
-    let laws = include_str!("resource-laws.prvb");
+fn opaque_keys_preserve_their_charter_asset_and_carrier() {
+    let laws = include_str!("charter-laws.prvb");
     let other = laws
         .split("logic fn empty_is_valid")
         .next()
         .unwrap()
-        .replace("use std::perm::Resource;", "")
+        .replace("use std::perm::Charter;", "")
         .replace("Piece", "Other")
         .replace("unique", "other_unique");
     let wrapper = "
-use std::perm::Loc as Location;
+use std::perm::Asset as Asset;
 #[derive(Logical, Copy)]
-struct Key { at: Location<Piece> }
+struct Key { at: Asset<Piece> }
 
-logic fn wrap(at: Location<Piece>) -> Key { Key { at } }
-logic fn unwrap(key: Key) -> Location<Piece> { key.at }
-logic fn location_preserved(at: Location<Piece>) -> @((Key { at }).at === at) { _ }
+logic fn wrap(at: Asset<Piece>) -> Key { Key { at } }
+logic fn unwrap(key: Key) -> Asset<Piece> { key.at }
+logic fn asset_preserved(at: Asset<Piece>) -> @((Key { at }).at === at) { _ }
 
-use std::perm::Token;
+use std::perm::Deed;
 logic fn issue() ->
-    (at: Location<Piece>, key: Key, exact: @(key.at === at),
-    owned: Token<Piece>(at, Piece::empty())) {
-    let (at, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    (at: Asset<Piece>, key: Key, exact: @(key.at === at),
+    owned: Deed<Piece>(at, Piece::empty())) {
+    let (at, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let key = Key { at };
     let exact = prove(key.at === at);
     (at, key, exact, owned)
 }
 fn main() -> u32 {
     let (at, key, exact, owned) = issue();
-    let valid = Token<Piece>::validate(&owned);
+    let valid = Deed<Piece>::validate(&owned);
     42
 }
 ";
@@ -4778,16 +4770,16 @@ fn main() -> u32 {
     proverb_core::check_program(&core.program).unwrap();
     assert!(core.program.structs.is_empty());
 
-    let wrong = "logic fn wrong(at: Location<Other>) -> Key { Key { at } }";
+    let wrong = "logic fn wrong(at: Asset<Other>) -> Key { Key { at } }";
     let (_, diagnostics) = elaborate(&format!("{source}{wrong}"));
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
 
-    let wrong_location = source.replace(
+    let wrong_asset = source.replace(
         "    let key = Key { at };",
-        "    let (other, other_owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+        "    let (other, other_owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let key = Key { at: other };",
     );
-    let (_, diagnostics) = elaborate(&wrong_location);
+    let (_, diagnostics) = elaborate(&wrong_asset);
     assert!(
         diagnostics.contains("P0312") && diagnostics.contains("key.at === at"),
         "{diagnostics}"
@@ -4797,7 +4789,7 @@ fn main() -> u32 {
 #[derive(Logical, Copy)]
 enum Missing { Empty }
 #[derive(Logical, Copy)]
-struct Invalid { at: Location<Missing> }
+struct Invalid { at: Asset<Missing> }
 ";
     let (_, diagnostics) = elaborate(&format!("{source}{missing}"));
     assert!(
@@ -4809,9 +4801,9 @@ struct Invalid { at: Location<Missing> }
 
 #[test]
 fn packed_permissions_can_project_an_opaque_index() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-opaque-indexed-wrapper.prvb"),
+        include_str!("deed-opaque-indexed-wrapper.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -4819,7 +4811,7 @@ fn packed_permissions_can_project_an_opaque_index() {
 
     let changed = source.replace(
         "    let key = Key { at };",
-        "    let (other, other_owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+        "    let (other, other_owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let key = Key { at: other };",
     );
     let (_, diagnostics) = elaborate(&changed);
@@ -4843,9 +4835,9 @@ fn packed_permissions_can_project_an_opaque_index() {
 
 #[test]
 fn opaque_permission_contract_checks_its_index_and_fungible_law() {
-    let source = include_str!("resource-laws.prvb").replace(
+    let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("token-opaque-record-contract.prvb"),
+        include_str!("deed-opaque-record-contract.prvb"),
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -5198,8 +5190,8 @@ fn alive_moves_through_struct_fields_and_aggregate_calls() {
             data
         }
         fn refill<k: Lifetime>(envelope: &mut Envelope<k>) {
-            let token = envelope.permission;
-            envelope.permission = token;
+            let deed = envelope.permission;
+            envelope.permission = deed;
         }
         fn relay<k: Lifetime>(data: u32) -> u32 needs(Alive(k)) gives(Alive(k)) {
             let mut envelope = wrap<k>(data);
@@ -5220,7 +5212,7 @@ fn alive_moves_through_struct_fields_and_aggregate_calls() {
     );
 
     let (_, diagnostics) = elaborate(&source.replace(
-        "envelope.permission = token;",
+        "envelope.permission = deed;",
         "let again = envelope.permission;",
     ));
     assert!(
@@ -5461,11 +5453,11 @@ fn match_arms_track_ownership_of_outer_permissions() {
 
 #[test]
 fn erased_steps_retain_generic_arguments_through_elaboration() {
-    let source = String::from(include_str!("resource-laws.prvb"))
+    let source = String::from(include_str!("charter-laws.prvb"))
         + r#"
         use std::lifetime::{Alive, Lifetime};
-        logic fn transfer<R: ?Discard + Resource, k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
-        logic fn forward<R: ?Discard + Resource, k: Lifetime>(own: Alive(k)) -> Alive(k) {
+        logic fn transfer<R: ?Discard + Charter, k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        logic fn forward<R: ?Discard + Charter, k: Lifetime>(own: Alive(k)) -> Alive(k) {
             transfer<R, k>(own)
         }
         fn run<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
@@ -5475,11 +5467,8 @@ fn erased_steps_retain_generic_arguments_through_elaboration() {
     "#;
     let (lowered, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
-    let resource = lowered.program.generics.traits.iter().find(|t| t.resource);
-    assert_eq!(
-        resource.map(|t| t.name.as_str()),
-        Some("std::perm::Resource")
-    );
+    let charter = lowered.program.generics.traits.iter().find(|t| t.charter);
+    assert_eq!(charter.map(|t| t.name.as_str()), Some("std::perm::Charter"));
     assert!(
         lowered
             .program
@@ -5487,7 +5476,7 @@ fn erased_steps_retain_generic_arguments_through_elaboration() {
             .functions
             .iter()
             .any(|declaration| {
-                declaration.definition.resource_step
+                declaration.definition.permission_step
                     && declaration.definition.name.ends_with("forward")
             })
     );
@@ -5497,8 +5486,8 @@ fn erased_steps_retain_generic_arguments_through_elaboration() {
         .generics
         .impls
         .iter_mut()
-        .find(|implementation| implementation.application.name.ends_with("::Resource"))
-        .expect("Resource implementation in Core");
+        .find(|implementation| implementation.application.name.ends_with("::Charter"))
+        .expect("Charter implementation in Core");
     assert!(implementation.logical_witness.take().is_some());
     let error = proverb_core::check_program(&missing_evidence).unwrap_err();
     assert!(
@@ -5596,7 +5585,7 @@ fn source_steps_borrow_the_same_alive_capability_without_a_runtime_call() {
         core.program
             .fns
             .iter()
-            .any(|f| f.name == "observe" && f.resource_step)
+            .any(|f| f.name == "observe" && f.permission_step)
     );
     proverb_core::check_program(&core.program).unwrap();
 
@@ -5701,17 +5690,14 @@ fn standard_lifetime_is_an_opaque_logical_value_type() {
                 .decl_name()
                 .is_none_or(|name| !name.ends_with("::lifetime::State"))
         }),
-        "using the opaque Lifetime API does not require the private resource witness"
+        "using the opaque Lifetime API does not require the private charter witness"
     );
 
     for (bad, expected) in [
         ("logic fn forge(n: Nat) -> Lifetime { n }", "P0200"),
+        ("logic fn inspect(k: Lifetime) -> () { k.asset }", "P0204"),
         (
-            "logic fn inspect(k: Lifetime) -> () { k.location }",
-            "P0204",
-        ),
-        (
-            "logic fn construct() -> Lifetime { Lifetime { location: 0 } }",
+            "logic fn construct() -> Lifetime { Lifetime { asset: 0 } }",
             "P0204",
         ),
         (

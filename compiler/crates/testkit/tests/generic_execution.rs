@@ -28,15 +28,15 @@ impl<'a> ExecutionProfiles<'a> {
 }
 
 #[test]
-fn typed_resource_members_erase_in_both_profiles() {
+fn typed_charter_members_erase_in_both_profiles() {
     let all = fixtures();
     let programs = [
-        "a typed resource member supplies checked evidence at a selected call",
-        "a typed resource member can use its checked default",
-        "a typed resource member supplies evidence through an abstract bound",
-        "an erased helper dispatches to a typed resource override",
-        "an erased helper dispatches to a typed resource default",
-        "a typed resource member uses the selected trait index as its logical input",
+        "a typed charter member supplies checked evidence at a selected call",
+        "a typed charter member can use its checked default",
+        "a typed charter member supplies evidence through an abstract bound",
+        "an erased helper dispatches to a typed charter override",
+        "an erased helper dispatches to a typed charter default",
+        "a typed charter member uses the selected trait index as its logical input",
         "an erased generic helper forwards checked evidence indexed by a logical input",
         "an erased permission head determines its associated output",
         "a permission law proves equality of two independently borrowed states",
@@ -44,7 +44,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         "a packed nominal permission lends its checked field at the declared key",
         "a shared permission port carries one record and its dependent proof",
         "a grouped permission input keeps its checked logical index",
-        "a shared generic permission port retains its checked Resource witness",
+        "a shared generic permission port retains its checked Charter witness",
         "a shared indexed generic permission port carries its carrier and key",
     ]
     .into_iter()
@@ -56,60 +56,60 @@ fn typed_resource_members_erase_in_both_profiles() {
             .program
     });
 
-    let text = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let text = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-resource-member.prvb"),
+        include_str!("../../elab/tests/deed-charter-member.prvb"),
     );
     let relay = text.replace(
-        "<bool as CertifyToken>::observe<Piece, key>(&token)",
-        "certify<bool, Piece, key>(&token)",
-    ) + include_str!("../../elab/tests/token-resource-relay.prvb");
-    let indexed_owner = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
+        "certify<bool, Piece, key>(&deed)",
+    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+    let indexed_owner = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-indexed-owner.prvb"),
+        include_str!("../../elab/tests/deed-indexed-owner.prvb"),
     );
-    let indexed_trait = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let indexed_trait = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-indexed-trait.prvb"),
+        include_str!("../../elab/tests/deed-indexed-trait.prvb"),
     );
-    let nominal_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let nominal_permission = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-nominal-permission.prvb"),
+        include_str!("../../elab/tests/deed-nominal-permission.prvb"),
     );
-    let fungible = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let fungible = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-fungible-record.prvb"),
+        include_str!("../../elab/tests/deed-fungible-record.prvb"),
     );
     let record_needs = fungible.replace(
         "    let repeated = CapturedRight::same(&value, &value);",
-        "    let checked = checked_count() #{value: &value};\n    let omitted = checked_count<Piece, key>();\n    let (witnessed, recovered) = Token<Piece>::create(Piece::empty(), omitted);",
-    ) + include_str!("../../elab/tests/token-record-need.prvb");
+        "    let checked = checked_count() #{value: &value};\n    let omitted = checked_count<Piece, key>();\n    let (witnessed, recovered) = Deed<Piece>::create(Piece::empty(), omitted);",
+    ) + include_str!("../../elab/tests/deed-record-need.prvb");
     let record_proof_needs = fungible.replace(
         "    let repeated = CapturedRight::same(&value, &value);",
         "    let supplied = count_at<Piece, key>(42) #{exact: count_is_42()};\n    let found = count_at<Piece, key>(42);\n    let replayed = count_at<Piece, key>(42) #{exact: found};",
-    ) + include_str!("../../elab/tests/token-record-proof-need.prvb");
+    ) + include_str!("../../elab/tests/deed-record-proof-need.prvb");
     let runtime_record_needs = fungible
         .replace(
             "    let repeated = CapturedRight::same(&value, &value);",
             "    let observed = observe_right<key>(42);\n    let forwarded = relay_right(observed) #{value: &value};",
         )
         .replace("    42\n}", "    forwarded\n}")
-        + include_str!("../../elab/tests/token-runtime-record-need.prvb");
-    let bounded_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        + include_str!("../../elab/tests/deed-runtime-record-need.prvb");
+    let bounded_permission = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-bounded-permission.prvb"),
+        include_str!("../../elab/tests/deed-bounded-permission.prvb"),
     );
-    let packed_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let packed_permission = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-packed-permission.prvb"),
+        include_str!("../../elab/tests/deed-packed-permission.prvb"),
     );
-    let shared_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let shared_permission = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-shared-permission-port.prvb"),
+        include_str!("../../elab/tests/deed-shared-permission-port.prvb"),
     );
-    let generic_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let generic_permission = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-generic-permission-port.prvb"),
+        include_str!("../../elab/tests/deed-generic-permission-port.prvb"),
     );
     let sources = [
         text,
@@ -168,9 +168,9 @@ fn typed_runtime_members_execute_with_erased_permissions() {
             fixture.name == "a typed runtime member returns data and a checked proof"
         })
         .unwrap();
-    let direct = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let direct = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-runtime-member.prvb"),
+        include_str!("../../elab/tests/deed-runtime-member.prvb"),
     );
     let generic = direct
         .replace(
@@ -180,10 +180,10 @@ fn typed_runtime_members_execute_with_erased_permissions() {
         .replace("<bool as ObserveRuntime>", "<S as ObserveRuntime>")
         + "\nfn main() -> u32 { observe<bool>() }";
     let fallback = direct.replace("<bool as ObserveRuntime>", "<u32 as ObserveRuntime>");
-    let receiver = include_str!("../../elab/tests/resource-laws.prvb")
+    let receiver = include_str!("../../elab/tests/charter-laws.prvb")
         .replace(
             "fn main() -> u32 { 42 }",
-            include_str!("../../elab/tests/token-runtime-receiver.prvb"),
+            include_str!("../../elab/tests/deed-runtime-receiver.prvb"),
         )
         .replace(
             "<bool as ObserveRuntime>::read<Piece, key>(&receiver, ",
@@ -196,13 +196,13 @@ fn typed_runtime_members_execute_with_erased_permissions() {
         )
         .replace("    let receiver = true;\n", "")
         + "\nfn main() -> u32 { observe<bool>(true) }";
-    let exclusive = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let exclusive = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-runtime-mutable-receiver.prvb"),
+        include_str!("../../elab/tests/deed-runtime-mutable-receiver.prvb"),
     );
-    let returned_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let returned_permission = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/token-generic-logical-wrapper.prvb"),
+        include_str!("../../elab/tests/deed-generic-logical-wrapper.prvb"),
     );
     let sources = [
         direct,
@@ -306,16 +306,18 @@ fn owned_permission_transfers_execute_in_all_profiles() {
 }
 
 #[test]
-fn token_helpers_with_logical_results_have_no_runtime_entries() {
+fn deed_helpers_with_logical_results_have_no_runtime_entries() {
     let (_, fixture) = fixtures()
         .into_iter()
-        .find(|(_, f)| f.name == "typed resource call returns a value and its validity proof")
+        .find(|(_, f)| {
+            f.name == "typed permission step call returns a value and its validity proof"
+        })
         .unwrap();
     for (program, release) in ExecutionProfiles::new(&fixture.program).cases() {
         let checked = proverb_erase::Checked::new(program).unwrap();
         let runtime = proverb_erase::erase(&checked, 1).unwrap();
         let [main] = runtime.functions.as_slice() else {
-            panic!("erased resource helpers emitted runtime functions");
+            panic!("erased deed helpers emitted runtime functions");
         };
         assert_eq!(main.name, "main");
         assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
@@ -326,16 +328,16 @@ fn token_helpers_with_logical_results_have_no_runtime_entries() {
 #[test]
 fn source_permission_transfer_survives_erasure() {
     use proverb_core::{Arg, CallTarget, LArg, Operand, Place, RVal, Stmt, Term, Ty};
-    let source = String::from(include_str!("../../elab/tests/resource-laws.prvb"))
+    let source = String::from(include_str!("../../elab/tests/charter-laws.prvb"))
         + r#"
         use std::lifetime::{Alive, Lifetime};
         #[derive(!Discard)]
         struct Envelope<k: Lifetime> { data: u32, permission: Alive(k) }
 
-        logic fn pass<R: ?Discard + Resource, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
+        logic fn pass<R: ?Discard + Charter, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
             permission
         }
-        logic fn forward<R: ?Discard + Resource, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
+        logic fn forward<R: ?Discard + Charter, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
             pass<R, k>(permission)
         }
         fn pack<k: Lifetime>(data: u32, permission: Alive(k)) -> Envelope<k> {
@@ -382,7 +384,7 @@ fn source_permission_transfer_survives_erasure() {
         })
         .name
         .clone();
-    // Source currently introduces Alive via using, where the token is pinned.
+    // Source currently introduces Alive via using, where the deed is pinned.
     // Supply an owned input with the existing model fixture's test adapters.
     let (_, fixture) = fixtures()
         .into_iter()

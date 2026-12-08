@@ -86,9 +86,9 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
     }
 }
 
-type ResourceField = (&'static str, u32, u32, T);
+type CharterField = (&'static str, u32, u32, T);
 
-fn resource_fields() -> [ResourceField; 8] {
+fn charter_fields() -> [CharterField; 8] {
     let carrier = || v("R");
     let over_a = |body| pi("a", carrier(), body);
     let over_ab = |body| over_a(pi("b", carrier(), body));
@@ -129,7 +129,7 @@ fn resource_fields() -> [ResourceField; 8] {
     ]
 }
 
-fn resource_witness_type(fields: &[ResourceField]) -> T {
+fn charter_witness_type(fields: &[CharterField]) -> T {
     fields
         .iter()
         .rev()
@@ -141,37 +141,37 @@ fn resource_witness_type(fields: &[ResourceField]) -> T {
         })
 }
 
-/// The dependent witness family used when checking primitive resource rules.
+/// The dependent witness family used when checking primitive charter rules.
 /// The field order is part of the checked Core representation.
-pub(crate) fn resource_interface() -> Term {
-    let witness = resource_witness_type(&resource_fields());
+pub(crate) fn charter_interface() -> Term {
+    let witness = charter_witness_type(&charter_fields());
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 
-pub(crate) fn resource_join() -> Term {
-    let fields = resource_fields();
+pub(crate) fn charter_join() -> Term {
+    let fields = charter_fields();
     let join_type = &fields[0].3;
     let join_tail = lam(
         "join",
         join_type.clone(),
-        resource_witness_type(&fields[1..]),
+        charter_witness_type(&fields[1..]),
     );
     let join = apps(
         T::C("PSigma.fst", vec![1, 1]),
         [join_type.clone(), join_tail, v("witness")],
     );
-    let witness = lam("witness", resource_witness_type(&fields), join);
+    let witness = lam("witness", charter_witness_type(&fields), join);
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 
-pub(crate) fn resource_validity() -> Term {
-    let fields = resource_fields();
+pub(crate) fn charter_validity() -> Term {
+    let fields = charter_fields();
     let join_type = &fields[0].3;
     let valid_type = &fields[1].3;
     let join_tail = lam(
         "join",
         join_type.clone(),
-        resource_witness_type(&fields[1..]),
+        charter_witness_type(&fields[1..]),
     );
     let join = apps(
         T::C("PSigma.fst", vec![1, 1]),
@@ -184,7 +184,7 @@ pub(crate) fn resource_validity() -> Term {
     let valid_tail = lam(
         "valid",
         valid_type.clone(),
-        resource_witness_type(&fields[2..]),
+        charter_witness_type(&fields[2..]),
     );
     // The types of the law fields mention the witness's join operation.
     let valid_tail = app(lam("join", join_type.clone(), valid_tail), join);
@@ -193,7 +193,7 @@ pub(crate) fn resource_validity() -> Term {
         [valid_type.clone(), valid_tail, rest],
     );
     let result = lam("value", v("R"), app(valid, v("value")));
-    let witness = lam("witness", resource_witness_type(&fields), result);
+    let witness = lam("witness", charter_witness_type(&fields), result);
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {

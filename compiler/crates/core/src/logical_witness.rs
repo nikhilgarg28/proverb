@@ -330,18 +330,18 @@ pub(crate) fn selected(
         }))
 }
 
-fn resource_scope(
+fn charter_scope(
     program: &Program,
     context: &GenericScope,
     locals: &[Term],
     carrier: &Ty,
 ) -> Result<(Vec<Term>, Term, Term)> {
-    let mut resources = program.generics.traits.iter().filter(|t| t.resource);
-    let resource = resources
+    let mut charters = program.generics.traits.iter().filter(|t| t.charter);
+    let charter = charters
         .next()
-        .ok_or("token steps require one Resource interface")?;
-    if resources.next().is_some() {
-        return Err("token steps require one Resource interface".into());
+        .ok_or("deed steps require one Charter interface")?;
+    if charters.next().is_some() {
+        return Err("deed steps require one Charter interface".into());
     }
     let mut binders = Scope::new_in(
         &program.generics.traits,
@@ -357,7 +357,7 @@ fn resource_scope(
     }
     let model = crate::runtime_model::model_type(Some(program), &binders.models, carrier)?;
     let application = TraitApplication {
-        name: resource.name.clone(),
+        name: charter.name.clone(),
         receiver: carrier.clone(),
         types: Vec::new(),
         indices: Vec::new(),
@@ -374,7 +374,7 @@ fn resource_scope(
 }
 
 /// The exact proposition for Create's typed input. Its predicate comes from
-/// the selected Resource witness for `carrier`. The resulting telescope and
+/// the selected Charter witness for `carrier`. The resulting telescope and
 /// proposition must be checked with the supplied proof before a step is admitted.
 pub fn create_requirement(
     program: &Program,
@@ -383,14 +383,14 @@ pub fn create_requirement(
     carrier: &Ty,
     value: &Term,
 ) -> Result<(Vec<Term>, Term)> {
-    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
+    let (domains, model, witness) = charter_scope(program, context, locals, carrier)?;
     let required = [model, witness, value.clone()]
         .into_iter()
-        .fold(crate::proof_kernel::resource_validity(), app);
+        .fold(crate::proof_kernel::charter_validity(), app);
     Ok((domains, required))
 }
 
-pub fn joined_contribution(
+pub fn joined_stake(
     program: &Program,
     scope: &GenericScope,
     locals: &[Term],
@@ -398,16 +398,16 @@ pub fn joined_contribution(
     left: Term,
     right: Term,
 ) -> Result<(Vec<Term>, Term, Term)> {
-    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    let (domains, model, witness) = charter_scope(program, scope, locals, carrier)?;
     let joined = [model.clone(), witness, left, right]
         .into_iter()
-        .fold(crate::proof_kernel::resource_join(), app);
+        .fold(crate::proof_kernel::charter_join(), app);
     Ok((domains, model, joined))
 }
 
-fn with_resource_witness(model: Term, witness: Term, body: Term) -> Term {
+fn with_charter_witness(model: Term, witness: Term, body: Term) -> Term {
     Term::LetE {
-        r#type: Box::new(app(crate::proof_kernel::resource_interface(), model)),
+        r#type: Box::new(app(crate::proof_kernel::charter_interface(), model)),
         value: Box::new(witness),
         body: Box::new(body),
     }
@@ -421,17 +421,17 @@ pub fn update_requirement(
     old: &Term,
     new: &Term,
 ) -> Result<(Vec<Term>, Term)> {
-    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    let (domains, model, witness) = charter_scope(program, scope, locals, carrier)?;
     // In the frame body, index 1 is the let-bound witness and index 0
     // is the arbitrary frame. Both sides use this same witness binding.
     let framed_model = shifted_by(&model, 2)?;
     let framed_witness = Term::Bound { index: 1 };
     let join = app(
-        app(crate::proof_kernel::resource_join(), framed_model.clone()),
+        app(crate::proof_kernel::charter_join(), framed_model.clone()),
         framed_witness.clone(),
     );
     let valid = app(
-        app(crate::proof_kernel::resource_validity(), framed_model),
+        app(crate::proof_kernel::charter_validity(), framed_model),
         framed_witness,
     );
     let framed = |value: &Term| -> Result<Term> {
@@ -445,7 +445,7 @@ pub fn update_requirement(
         shifted_by(&model, 1)?,
         pi(framed(old)?, shifted_by(&framed(new)?, 1)?),
     );
-    Ok((domains, with_resource_witness(model, witness, required)))
+    Ok((domains, with_charter_witness(model, witness, required)))
 }
 
 pub fn borrowed_validation(
@@ -456,7 +456,7 @@ pub fn borrowed_validation(
     left: Term,
     right: Term,
 ) -> Result<(Vec<Term>, Term, Term)> {
-    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    let (domains, model, witness) = charter_scope(program, scope, locals, carrier)?;
     let equality = [model.clone(), left.clone(), right.clone()]
         .into_iter()
         .fold(
@@ -482,14 +482,14 @@ pub fn borrowed_validation(
         shifted_by(&right, 1)?,
     ]
     .into_iter()
-    .fold(crate::proof_kernel::resource_join(), app);
+    .fold(crate::proof_kernel::charter_join(), app);
     let conclusion = [bound_model, bound_witness, joined]
         .into_iter()
-        .fold(crate::proof_kernel::resource_validity(), app);
+        .fold(crate::proof_kernel::charter_validity(), app);
     Ok((
         domains,
         distinct,
-        with_resource_witness(model, witness, conclusion),
+        with_charter_witness(model, witness, conclusion),
     ))
 }
 
@@ -508,7 +508,7 @@ pub fn check_create_inputs(
     env.check_in_context(&domains, validity, &required)
 }
 
-/// Create's input telescope, required proof type and fresh location's type.
+/// Create's input telescope, required proof type and fresh asset's type.
 /// Elaboration uses these types to check the supplied source terms before
 /// emitting a step. Core independently checks the step and handles freshness.
 pub fn create_result_types(
@@ -518,23 +518,22 @@ pub fn create_result_types(
     carrier: &Ty,
     value: &Term,
 ) -> Result<(Vec<Term>, Term, Term)> {
-    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
-    let location =
-        location_type(program, &model).map_err(|_| "Create needs a checked Loc family")?;
+    let (domains, model, witness) = charter_scope(program, context, locals, carrier)?;
+    let asset = asset_type(program, &model).map_err(|_| "Create needs a checked Loc family")?;
     let required = [model, witness, value.clone()]
         .into_iter()
-        .fold(crate::proof_kernel::resource_validity(), app);
-    Ok((domains, required, location))
+        .fold(crate::proof_kernel::charter_validity(), app);
+    Ok((domains, required, asset))
 }
 
-fn location_type(program: &Program, model: &Term) -> Result<Term> {
+fn asset_type(program: &Program, model: &Term) -> Result<Term> {
     let name = program
         .generics
         .traits
         .iter()
-        .find(|t| t.resource)
-        .and_then(|t| t.resource_location.as_ref())
-        .ok_or("a token needs a checked Loc family")?;
+        .find(|t| t.charter)
+        .and_then(|t| t.charter_asset.as_ref())
+        .ok_or("a deed needs a checked Loc family")?;
     Ok(app(
         Term::Constant {
             name: name.clone(),
@@ -544,15 +543,15 @@ fn location_type(program: &Program, model: &Term) -> Result<Term> {
     ))
 }
 
-pub(crate) fn token_domains(
+pub(crate) fn deed_domains(
     program: &Program,
     scope: &GenericScope,
     locals: &[Term],
     carrier: &Ty,
 ) -> Result<(Vec<Term>, Term, Term)> {
-    let (domains, model, _) = resource_scope(program, scope, locals, carrier)?;
-    let location = location_type(program, &model)?;
-    Ok((domains, model, location))
+    let (domains, model, _) = charter_scope(program, scope, locals, carrier)?;
+    let asset = asset_type(program, &model)?;
+    Ok((domains, model, asset))
 }
 
 /// The complete unchecked candidate type of an implementation's witness.
@@ -605,7 +604,7 @@ pub fn checked_interface_type(
     }
 }
 
-fn check_resource_interface(env: &mut CheckedLogicEnv, p: &Program, t: &TraitDecl) -> Result<()> {
+fn check_charter_interface(env: &mut CheckedLogicEnv, p: &Program, t: &TraitDecl) -> Result<()> {
     if t.logical_models != ["Self"]
         || t.logical_self_snapshot
         || !t.parameters.is_empty()
@@ -614,15 +613,15 @@ fn check_resource_interface(env: &mut CheckedLogicEnv, p: &Program, t: &TraitDec
         || !t.associated.is_empty()
         || !t.members.is_empty()
     {
-        return Err("invalid Resource interface declaration".into());
+        return Err("invalid Charter interface declaration".into());
     }
     let actual = t
         .logical_interface
         .as_ref()
-        .ok_or("Resource declaration has no logical interface")?;
-    let expected = crate::proof_kernel::resource_interface();
+        .ok_or("Charter declaration has no logical interface")?;
+    let expected = crate::proof_kernel::charter_interface();
     let family = pi(Term::Sort { level: 1 }, Term::Sort { level: 1 });
-    if let Some(name) = &t.resource_location {
+    if let Some(name) = &t.charter_asset {
         let definition = p
             .logical_definitions
             .iter()
@@ -643,23 +642,23 @@ fn check_resource_interface(env: &mut CheckedLogicEnv, p: &Program, t: &TraitDec
     let term = app(app(constant("Eq.refl"), family.clone()), expected.clone());
     let ty = app(app(app(constant("Eq"), family), expected), actual.clone());
     env.check(term, ty)
-        .map_err(|_| "Resource interface must declare join, valid, empty and their checked laws")?;
+        .map_err(|_| "Charter interface must declare join, valid, empty and their checked laws")?;
     Ok(())
 }
 
 pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
-    let mut resource_seen = false;
+    let mut charter_seen = false;
     for t in &p.generics.traits {
-        if t.resource {
-            if resource_seen {
-                return Err("more than one Resource interface declaration".into());
+        if t.charter {
+            if charter_seen {
+                return Err("more than one Charter interface declaration".into());
             }
-            resource_seen = true;
-            check_resource_interface(env, p, t)?;
+            charter_seen = true;
+            check_charter_interface(env, p, t)?;
             continue;
         }
-        if t.resource_location.is_some() {
-            return Err("only the Resource interface can designate its location family".into());
+        if t.charter_asset.is_some() {
+            return Err("only the Charter interface can designate its asset family".into());
         }
         if (!t.logical_models.is_empty() || t.logical_self_snapshot)
             && t.logical_interface.is_none()
@@ -711,19 +710,19 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
 }
 
 #[cfg(test)]
-mod resource_tests {
+mod charter_tests {
     use super::*;
 
     #[test]
-    fn create_checks_the_contribution_in_its_dependent_context() {
+    fn create_checks_the_stake_in_its_dependent_context() {
         let mut program: Program = serde_json::from_str(
             r#"{"structs":[],"enums":[],"perms":[],"fns":[],"generics":{"traits":[
-                  {"name":"Resource","resource":true,"logical_models":["Self"]}
+                  {"name":"Charter","charter":true,"logical_models":["Self"]}
                 ]}}"#,
         )
         .unwrap();
         program.generics.traits[0].logical_interface =
-            Some(crate::proof_kernel::resource_interface());
+            Some(crate::proof_kernel::charter_interface());
         let carrier = Ty::Param("R".into());
         let mut scope = GenericScope {
             parameters: vec![TypeParameter {
@@ -732,7 +731,7 @@ mod resource_tests {
                 copy: false,
             }],
             bounds: vec![TraitApplication {
-                name: "Resource".into(),
+                name: "Charter".into(),
                 receiver: carrier.clone(),
                 types: vec![],
                 indices: vec![],
