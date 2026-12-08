@@ -1,0 +1,12 @@
+{
+  "question": "Can a value that has allocated nothing hold a dangling pointer with empty ranges at its address?",
+  "spec": [
+    "mem.ptr.dangling"
+  ],
+  "rfc": "0021",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{Range, UninitRange};\n\n#[derive(!Discard)]\nstruct Buffer<T: ?Discard> {\n    at: Ptr<T>,\n    init: Range<T>(at.addr, 0, 0, 1),\n    spare: UninitRange<T>(at.addr, 0, 0),\n}\n\n// Empty ranges are made from nothing at any address (mem.empty).\nfn empty<T: ?Discard>() -> Buffer<T> {\n    let at: Ptr<T> = Ptr::dangling();\n    Buffer { at, init: Range::empty(), spare: UninitRange::empty() }\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}
