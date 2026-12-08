@@ -402,6 +402,41 @@ def recordCases : List (String × DeedRecordCase) :=
    ("escaped", .escaped), ("moved", .moved), ("reusedAfterMove", .reusedAfterMove),
    ("movedWhileOpen", .movedWhileOpen), ("moveIntoUsedBinding", .moveIntoUsedBinding)]
 
+/-- `GenericLitmus.exclusiveRecordFieldCases`, in its order: loans of the
+deed fields of a packed local record. The model's `borrow`, `borrowMut` and
+`release` deed steps are `hold x = & p`, `hold x = &mut p` and `release x`
+(`core.check.hold`). -/
+def fieldLoanPrograms (base : Program) : List Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let pairTy : Ty := .named "Record" [] [v "first", v "second"]
+  let field (f : String) : Place KTm KTy := .field (.loc "record") f
+  let create (asset deed : String) := c.create yes (refl boolTy yes) asset deed
+  let setup : List (S → S) :=
+    [create "first" "left", create "second" "right",
+     fun rest => .var "record" pairTy (.unpack (.loc "record") rest),
+     .put (field "left") "left", .put (field "right") "right", .pack (.loc "record") []]
+  let left : S → S := .hold "exclusive left" true (field "left") []
+  let right : S → S := .hold "exclusive right" true (field "right") []
+  let shared : S → S := .hold "shared left" false (field "left") []
+  let closeLeft : S → S := .release "exclusive left" []
+  let closeShared : S → S := .release "shared left" []
+  let program (rest : List (S → S)) : Program :=
+    { base with
+      structs := [{ name := "Record", indices := ["x", "y"], plain := true
+                    fields := [("left", .logical (deed c.C c.W (v "x") yes)),
+                               ("right", .logical (deed c.C c.W (v "y") yes))] }]
+      fns := [("main", mainSig)]
+      bodies := [("main", seq (setup ++ rest))] }
+  [program [left, right, closeLeft, shared, closeShared, .release "exclusive right" [],
+      .unpack (.loc "record"), .take "returned" (field "left"),
+      c.validate "first" yes "returned" "valid"],
+   program [shared, left, closeLeft, closeShared],
+   program [left, shared, closeShared, closeLeft],
+   program [left, .hold "overlapping" true (field "left") [], .release "overlapping" [], closeLeft],
+   program [left, .unpack (.loc "record"), closeLeft],
+   program [left]]
+
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),
    ("wrongAsset", .wrongAsset), ("wrongStake", .wrongStake), ("wrongArgument", .wrongArgument),
