@@ -4008,6 +4008,44 @@ fn proof_checked<key: Loc<Piece>>(number: u32, wanted: Nat) -> (r: u32)
 }
 
 #[test]
+fn a_record_requirement_checks_the_fungible_laws_class_bounds() {
+    let client = include_str!("token-fungible-record.prvb")
+        .replace(
+            "impl<R: ?Discard + Resource, key: Loc<R>> Agreement",
+            "impl<R: Copy + Resource, key: Loc<R>> Agreement",
+        )
+        .replace(
+            "    let repeated = CapturedRight::same(&value, &value);",
+            "    let checked = checked_count<Piece, key>();\n    let concrete = concrete_count<key>();",
+        )
+        + &include_str!("token-record-need.prvb").replace(
+            "logic fn checked_count<R: ?Discard + Resource",
+            "logic fn checked_count<R: Copy + Resource",
+        )
+        + r#"
+logic fn concrete_count<key: Loc<Piece>>() -> @(Piece::valid(Piece::empty()))
+    needs(value: &CapturedRight<Piece>(key))
+{
+    Token<Piece>::validate(&value.owned)
+}
+"#;
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let missing_bound = source.replace(
+        "logic fn checked_count<R: Copy + Resource",
+        "logic fn checked_count<R: ?Discard + Resource",
+    );
+    let (_, diagnostics) = elaborate(&missing_bound);
+    assert!(
+        diagnostics.contains("this permission needs a checked Fungible implementation"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,
