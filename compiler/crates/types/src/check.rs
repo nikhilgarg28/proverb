@@ -901,6 +901,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
                 (mode, self.common.unit)
+            } else if let Some(need) = f
+                .record_needs
+                .iter()
+                .find(|need| need.node == entry.index())
+            {
+                (need.mode, need.ty)
             } else {
                 let Some(path) = entry
                     .child(K::PathType)
@@ -2148,10 +2154,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if let Some(e) = first_expr(n) {
                     let t = self.check(e, None);
                     if n.kind() == K::WithPerms
-                        && let Some((_, target, _)) = self.calls.last().filter(|c| c.0 == e.index())
-                        && !self.cx.sigs.fns[target.0 as usize].unit_needs.is_empty()
+                        && let Some((_, target, types)) =
+                            self.calls.last().filter(|c| c.0 == e.index())
                     {
-                        self.check_unit_arguments(n, *target);
+                        let signature = &self.cx.sigs.fns[target.0 as usize];
+                        if !signature.unit_needs.is_empty() || !signature.record_needs.is_empty() {
+                            let types = types.clone();
+                            self.check_contract_arguments(n, *target, &types);
+                        }
                     }
                     if n.kind() != K::TryExpr {
                         return t;
@@ -3267,13 +3277,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || !f.generics.is_empty()
             || self.f.ret_mode != Mode::Val
             || !f.unit_needs.is_empty()
+            || !f.record_needs.is_empty()
         {
             self.calls.push((n.index(), fid, targs.clone()));
         }
         self.tys.subst(f.ret, &targs)
     }
 
-    fn check_unit_arguments(&mut self, call: Node<'r>, target: FnId) {
+    fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
         let f = &self.cx.sigs.fns[target.0 as usize];
         let tree = self.cx.reader.tree(f.file);
         let entries = crate::items::contract_entries(tree.node(f.node), K::Needs);
@@ -3334,6 +3345,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 arg,
                 &f.name,
                 (label, need.mode, self.common.unit, entry.span(), f.file),
+            );
+        }
+        for need in &f.record_needs {
+            let Some(arg) = arguments[need.position] else {
+                continue;
+            };
+            let entry = tree.node(need.node);
+            let label = entry
+                .child(K::Ident)
+                .map(|name| name.text(declaration_text))
+                .unwrap_or("permission");
+            let ty = self.tys.subst(need.ty, types);
+            self.check_parameter_argument(
+                arg,
+                &f.name,
+                (label, need.mode, ty, entry.span(), f.file),
             );
         }
     }

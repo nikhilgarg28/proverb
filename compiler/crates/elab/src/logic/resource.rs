@@ -4,6 +4,7 @@ use super::*;
 use crate::lower::{ResourceSite, RuntimeTokenSite};
 mod primitives;
 mod record;
+mod record_contract;
 mod runtime_body;
 use primitives::Primitive;
 use proverb_core::generics::{calls::member_scope, environment::Scope};
@@ -393,6 +394,9 @@ pub(crate) fn has_token_signature(
 ) -> bool {
     if f.logic && !f.resource_step {
         return false;
+    }
+    if !f.record_needs.is_empty() {
+        return true;
     }
     if token(checked, f.ret) || f.params.iter().any(|p| token(checked, p.ty)) {
         return true;
@@ -1536,7 +1540,9 @@ fn call(
         call_indices(calls, cx, call, callee, signature)?
             .into_iter()
             .unzip();
-    let generic = !declaration.parameters.is_empty() || !declaration.bounds.is_empty();
+    let generic = !declaration.parameters.is_empty()
+        || !declaration.bounds.is_empty()
+        || !signature.index_inputs.is_empty();
     let (ordinary, member) = if generic {
         let types = crate::lower::Types {
             sigs: &cx.checked.sigs,
@@ -1670,7 +1676,14 @@ fn call(
                 ));
                 infer_direct_token_indices(cx, signature, fixed_by_tokens, bound, &mut values)?;
                 if let Some((records, _)) = &record_ports {
-                    record::infer_record_indices(cx, header, arguments, records, &mut values)?;
+                    record::infer_record_indices(
+                        cx,
+                        header,
+                        arguments,
+                        &explicit,
+                        records,
+                        &mut values,
+                    )?;
                 }
             }
             logical = parameters
@@ -1823,6 +1836,19 @@ fn call(
                 .map_err(|_| cx.mismatch(value))?;
                 logical.push(prove_index_equality(cx, value, &equality)?);
             }
+        }
+        for parameter in &header.record_needs {
+            let value = explicit[parameter.position].ok_or_else(|| {
+                unsupported(call, "implicit lookup of a nominal record requirement")
+            })?;
+            if value.kind() != K::RefExpr || value.child(K::Mut).is_some() {
+                return Err(cx.mismatch(value));
+            }
+            let binding = record::local_binding(cx, one(value)?)?;
+            let (root, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
+            let (argument, fields) = local.shared_arguments(root, cx.parameters.len());
+            record_arguments.push(argument);
+            record_fields.extend(fields);
         }
     }
     for (value, param) in explicit.iter().copied().zip(declared_needs) {
@@ -2147,6 +2173,7 @@ struct Header {
     shared_record_values: BTreeMap<u32, SharedRecordValues>,
     witness_depth: usize,
     record_parameters: Vec<record::Parameter>,
+    record_needs: Vec<record::Parameter>,
     record_result: Option<RecordResult>,
 }
 
@@ -2173,12 +2200,13 @@ struct ContractNeed {
 enum ContractInput {
     Proof,
     Token(Mode),
+    Record,
 }
 
 impl ContractNeed {
     fn token_mode(&self) -> Option<Mode> {
         match self.kind {
-            ContractInput::Proof => None,
+            ContractInput::Proof | ContractInput::Record => None,
             ContractInput::Token(mode) => Some(mode),
         }
     }
@@ -2438,6 +2466,12 @@ fn header(
             .filter(|p| ledger_generic(p))
             .map(|p| p.name.clone())
             .collect()
+    } else if f.resource_step && !f.record_needs.is_empty() {
+        f.generics
+            .iter()
+            .filter(|p| ledger_generic(p))
+            .map(|p| p.name.clone())
+            .collect()
     } else if f.resource_step && bounds.iter().any(|bound| !bound.indices.is_empty()) {
         let logical: Vec<_> = f.generics.iter().filter(|p| ledger_generic(p)).collect();
         let last = logical.iter().rposition(|p| {
@@ -2536,8 +2570,33 @@ fn header(
     }
     let mut explicit_needs = Vec::new();
     let mut proof_needs = Vec::new();
+    let mut pending_record_needs = Vec::new();
     for item in needs(decl) {
         let binding = item.child(K::Ident);
+        if let Some(need) = f.record_needs.iter().find(|need| need.node == item.index()) {
+            if runtime.is_some()
+                || owner.is_some()
+                || mode(need.mode) != Mode::Shr
+                || item.child(K::If).is_some()
+            {
+                return Err(unsupported(
+                    item,
+                    "this mode or execution kind of a record requirement",
+                ));
+            }
+            let annotation = path(item).ok_or_else(|| cx.mismatch(item))?;
+            pending_record_needs.push((
+                need.position,
+                binding.map_or(item.index(), |name| name.index()),
+                need.ty,
+                annotation,
+            ));
+            explicit_needs.push(ContractNeed {
+                label: binding.map(|name| name.text(cx.text).to_owned()),
+                kind: ContractInput::Record,
+            });
+            continue;
+        }
         if let Some(proof) = item.child(K::ProofType) {
             if runtime.is_some() {
                 continue;
@@ -2603,6 +2662,7 @@ fn header(
             p.ty,
             mode(p.mode),
             shared_records || mode(p.mode) == Mode::Val,
+            &[],
         )?;
         if runtime.is_none()
             && layout.mode != Mode::Val
@@ -2614,6 +2674,33 @@ fn header(
         record_parameters.push(record::Parameter {
             position,
             binding: p.decl,
+            layout: std::rc::Rc::new(layout),
+        });
+    }
+    let before_record_needs = cx.parameters.len();
+    let mut record_needs = Vec::new();
+    for (position, binding, ty, annotation) in pending_record_needs {
+        if !proof_needs.is_empty() {
+            return Err(unsupported(
+                annotation,
+                "a record requirement alongside a proof requirement",
+            ));
+        }
+        let (layout, schema) =
+            schemas.signature(cx, annotation, ty, Mode::Shr, true, &index_inputs)?;
+        let permission = layout.shared_permission().ok_or_else(|| {
+            unsupported(
+                annotation,
+                "a record requirement without a checked nominal type and live indices",
+            )
+        })?;
+        let item = record_item(cx.checked, cx.names, ty).ok_or_else(|| cx.mismatch(annotation))?;
+        record_contract::require_fungible(cx, item, permission, annotation)?;
+        cx.shared_record_values
+            .insert(binding, layout.shared_values(item, schema));
+        record_needs.push(record::Parameter {
+            position,
+            binding,
             layout: std::rc::Rc::new(layout),
         });
     }
@@ -2650,6 +2737,8 @@ fn header(
     );
     let explicit_depth = if shared_records {
         before_records
+    } else if !record_needs.is_empty() {
+        before_record_needs
     } else {
         input_depth
     };
@@ -2731,7 +2820,7 @@ fn header(
             let logical_prefix = results.len();
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
-            let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val, true)?;
+            let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val, true, &[])?;
             let added = cx.parameters.len() - prefix_depth;
             results.extend(
                 cx.parameters[prefix_depth..]
@@ -2811,6 +2900,7 @@ fn header(
                 needs,
                 shared_records: record_parameters
                     .iter()
+                    .chain(&record_needs)
                     .filter_map(|parameter| {
                         Some((
                             record::name(parameter.binding),
@@ -2837,6 +2927,7 @@ fn header(
         shared_record_values: std::mem::take(&mut cx.shared_record_values),
         witness_depth: entry,
         record_parameters,
+        record_needs,
         record_result,
     })
 }
@@ -3181,7 +3272,7 @@ fn body(
     }
     let mut steps = vec![];
     let mut records = record::Records::default();
-    for parameter in &header.record_parameters {
+    for parameter in header.record_parameters.iter().chain(&header.record_needs) {
         if parameter.layout.mode == Mode::Val {
             steps.extend(
                 parameter
@@ -3670,15 +3761,16 @@ pub(super) fn elaborate(
         }
         let mut f = headers.remove(&id).unwrap().declaration;
         f.definition.body = Some(body);
-        let target = if f.parameters.is_empty() && f.bounds.is_empty() {
-            let index = program.fns.len();
-            program.fns.push(f.definition);
-            runtime::Target::Function(index)
-        } else {
-            let index = program.generics.functions.len();
-            program.generics.functions.push(f);
-            runtime::Target::Generic(index)
-        };
+        let target =
+            if f.parameters.is_empty() && f.bounds.is_empty() && f.definition.lparams.is_empty() {
+                let index = program.fns.len();
+                program.fns.push(f.definition);
+                runtime::Target::Function(index)
+            } else {
+                let index = program.generics.functions.len();
+                program.generics.functions.push(f);
+                runtime::Target::Generic(index)
+            };
         owners.insert(target.source_declaration(), FnId(id));
     }
     schemas.attach_layouts(program, names);

@@ -3611,6 +3611,79 @@ fn indexed_permission_construction_uses_the_exact_live_key() {
 }
 
 #[test]
+fn a_record_requirement_borrows_the_selected_fungible_permission() {
+    let client = include_str!("token-fungible-record.prvb").replace(
+        "    let repeated = CapturedRight::same(&value, &value);",
+        "    let checked = checked_count<Piece, key>() #(&value);\n    let (witnessed, recovered) = Token<Piece>::create(Piece::empty(), checked);",
+    ) + include_str!("token-record-need.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let signature = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "checked_count")
+        .and_then(|function| function.definition.token_contract.as_ref())
+        .unwrap();
+    assert_eq!(signature.index_inputs, ["key"]);
+    assert_eq!(signature.shared_records.len(), 1);
+    assert_eq!(signature.results.len(), 1);
+    proverb_core::check_program(&core.program).unwrap();
+
+    let named = source.replace(
+        "checked_count<Piece, key>() #(&value)",
+        "checked_count() #{value: &value}",
+    );
+    let (core, diagnostics) = elaborate(&named);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let undetermined = source
+        .replace(
+            "logic fn checked_count<R: ?Discard + Resource, key: Loc<R>>()",
+            "logic fn checked_count<R: ?Discard + Resource, key: Loc<R>>(model: R)",
+        )
+        .replace(
+            "checked_count<Piece, key>() #(&value)",
+            "checked_count(Piece::empty())",
+        );
+    let (_, diagnostics) = elaborate(&undetermined);
+    assert!(
+        diagnostics.contains("does not determine logical parameter `key`"),
+        "{diagnostics}"
+    );
+
+    let wrong_key = source.replace(
+        "    let checked = checked_count<Piece, key>() #(&value);",
+        "    let (different, fresh) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let checked = checked_count<Piece, different>() #(&value);",
+    );
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(
+        diagnostics.contains("cannot satisfy a token call"),
+        "{diagnostics}"
+    );
+
+    let mut no_law = source.clone();
+    let start = no_law
+        .find("impl<R: ?Discard + Resource, key: Loc<R>> Agreement")
+        .unwrap();
+    let end = start + no_law[start..].find("impl Piece {").unwrap();
+    no_law.replace_range(start..end, "");
+    let no_law = no_law
+        .lines()
+        .filter(|line| !line.contains("let captured ="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (_, diagnostics) = elaborate(&no_law);
+    assert!(
+        diagnostics.contains("this permission needs a checked Fungible implementation"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

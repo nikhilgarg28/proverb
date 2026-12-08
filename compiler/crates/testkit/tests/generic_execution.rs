@@ -80,6 +80,10 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-fungible-record.prvb"),
     );
+    let record_needs = fungible.replace(
+        "    let repeated = CapturedRight::same(&value, &value);",
+        "    let checked = checked_count() #{value: &value};\n    let (witnessed, recovered) = Token<Piece>::create(Piece::empty(), checked);",
+    ) + include_str!("../../elab/tests/token-record-need.prvb");
     let bounded_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-bounded-permission.prvb"),
@@ -103,6 +107,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         indexed_trait,
         nominal_permission,
         fungible,
+        record_needs,
         bounded_permission,
         packed_permission,
         shared_permission,

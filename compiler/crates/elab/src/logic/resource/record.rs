@@ -685,6 +685,7 @@ impl Schemas {
         view: proverb_types::View<'_>,
         ty: proverb_types::Ty,
         schema: &Schema,
+        input_indices: &[String],
     ) -> Option<Ty> {
         let Kind::Adt(item, arguments) = view.kind(ty) else {
             return None;
@@ -699,7 +700,15 @@ impl Schemas {
                 };
                 let position = cx.parameters.len().checked_sub(index as usize + 1)?;
                 let (binding, _) = &cx.parameters[position];
-                let name = cx.resource_index_sources.get(binding)?;
+                let name = cx.resource_index_sources.get(binding).or_else(|| {
+                    cx.scope()?
+                        .generics
+                        .iter()
+                        .find(|parameter| {
+                            parameter.decl == *binding && input_indices.contains(&parameter.name)
+                        })
+                        .map(|parameter| &parameter.name)
+                })?;
                 Some(proverb_core::Term::Var(name.clone()))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -805,10 +814,11 @@ impl Schemas {
         ty: proverb_types::Ty,
         mode: Mode,
         nominal: bool,
+        input_indices: &[String],
     ) -> Result<(LocalRecord, Rc<Schema>)> {
         let indices = at.child(K::ValueArgs).or_else(|| self_indices(cx, at, ty));
         let schema = self.for_type(cx, at, ty, false, indices)?;
-        let permission = if nominal && schema.snapshot_indices.is_empty() {
+        let permission = if nominal && schema.indices.is_empty() {
             let global = &cx.checked.sigs.interner;
             self.permission(
                 cx,
@@ -818,6 +828,7 @@ impl Schemas {
                 },
                 ty,
                 &schema,
+                input_indices,
             )
         } else {
             None
@@ -1222,11 +1233,19 @@ pub(super) fn infer_record_indices(
     cx: &mut Context<'_>,
     header: &super::Header,
     arguments: &[Node<'_>],
+    explicit: &[Option<Node<'_>>],
     records: &Records,
     values: &mut [Option<Term>],
 ) -> Result<()> {
-    for parameter in &header.record_parameters {
-        let argument = arguments[parameter.position];
+    let ordinary = header
+        .record_parameters
+        .iter()
+        .map(|parameter| (parameter, arguments[parameter.position]));
+    let provided = header
+        .record_needs
+        .iter()
+        .filter_map(|parameter| explicit[parameter.position].map(|argument| (parameter, argument)));
+    for (parameter, argument) in ordinary.chain(provided) {
         let place = if argument.kind() == K::RefExpr {
             one(argument)?
         } else {
@@ -1420,7 +1439,7 @@ pub(super) fn construct(
         global: &cx.checked.sigs.interner,
         local: &body.local,
     };
-    let permission = schemas.permission(cx, view, ty, &schema);
+    let permission = schemas.permission(cx, view, ty, &schema, &[]);
     let mut fields = Vec::with_capacity(schema.fields.len());
     // Preserve the caller's models and evidence while replacing the sibling binders.
     let mut arguments = schema.field_arguments();
