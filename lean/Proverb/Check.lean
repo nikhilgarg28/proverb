@@ -1834,14 +1834,17 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
         err "typed resource call needs a unique free function"
       let admissible := (f.body.isSome && f.trusted.isNone) ||
         (f.resourceStep && f.body.isNone && f.trusted.isSome)
+      let indexedInputs := !signature.indexInputs.isEmpty &&
+        signature.indexInputs.length < signature.domains.length
       unless admissible &&
           (signature.indexInputs.isEmpty ||
-            ((f.resourceStep || signature.hasRecordInputs || !signature.recordGives.isEmpty) &&
+            ((f.resourceStep || signature.hasRecordInputs || !signature.recordGives.isEmpty || indexedInputs) &&
               prog.genericFns.any (·.definition.name == f.name))) &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams == signature.indexInputs && f.lresults.isEmpty &&
           !(signature.needs.isEmpty && !signature.hasRecordInputs &&
-            signature.results.isEmpty && signature.gives.isEmpty && signature.recordGives.isEmpty) do
+            signature.results.isEmpty && signature.gives.isEmpty && signature.recordGives.isEmpty &&
+            !indexedInputs) do
         err s!"{f.name}: invalid typed token signature"
       unless f.resourceStep || (f.name != "main" &&
           f.linkage == .internal && f.retMode == .val &&

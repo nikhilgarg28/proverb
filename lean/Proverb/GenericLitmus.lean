@@ -4343,7 +4343,46 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := scopeExitCases ++ resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ trustedTokenDeclarationCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ recordResultIndexCases ++ recordEdgeCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+private def indexedRuntimeRequirementCases : List Test := Id.run do
+  let nat : LT := .constant "Nat" []
+  let equal key := proofApps "Eq" [1] [nat,key,.nat "42"]
+  let reflexive := proofApps "Eq.refl" [1] [nat,.nat "42"]
+  let parcel key := Ty.apply "Parcel" [] [.var key]
+  let wrap : GenericStructDecl := {
+    indices := ["key"]
+    definition := {name := "Parcel",fields := [("backing",u32)],plain := true}}
+  let issue : FnDecl := {
+    name := "issue", resourceStep := true
+    tokenContract := some {domains := [], needs := [], results := [nat,equal (.bound 0)], gives := []}
+    body := some (.tokenStep (.return_ [.nat "42",reflexive] []))}
+  let take : GenericFnDecl := {definition := {
+    name := "take", lparams := ["key"], ret := u32
+    params := [{name := "parcel",ty := parcel "key",mode := .val}]
+    tokenContract := some {
+      domains := [nat,equal (.bound 0)]
+      indexInputs := ["key"], needs := [], gives := []}
+    body := some (.tokenStep (.runtimeReturn (.copy (.field "parcel" "backing")) [] []))}}
+  let test name accept target proof bypass : Test := Id.run do
+    let call := CallTarget.function "take" [] [.var target]
+    let args := [Arg.val (mv "parcel")]
+    let call := if bypass then .assign (.loc "answer") (.instance call args [] [])
+      else Stmt.tokenStep (.runtimeCallInstance (.loc "answer") call args [proof] [] [])
+    let main : FnDecl := {name := "main",ret := u32,body := some (blk [
+      .tokenStep (.call "issue" [] [] ["key","evidence"]),
+      .tokenStep (.call "issue" [] [] ["other","other_evidence"]),
+      letv "parcel" (parcel "key") (.construct (parcel "key") [("backing",.nat 42)]),
+      .var "answer" u32, call, .ret (mv "answer") []])}
+    return {
+      name,rule := "core.check.call",accept
+      prog := {traits := [resourceDecl],genericStructs := [wrap],genericFns := [take],fns := [issue,main]},
+      run := if accept then some (.returned "42") else none}
+  return [
+    test "a runtime call takes evidence for its exact logical index" true "key" (.bound 2) false,
+    test "a runtime call cannot take evidence for a different logical index" false "key" (.bound 0) false,
+    test "a runtime call cannot pass backing from a different logical index" false "other" (.bound 0) false,
+    test "an ordinary runtime call cannot omit an indexed proof requirement" false "key" (.bound 2) true]
+
+def tests : List Test := scopeExitCases ++ indexedRuntimeRequirementCases ++ resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ trustedTokenDeclarationCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ recordResultIndexCases ++ recordEdgeCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

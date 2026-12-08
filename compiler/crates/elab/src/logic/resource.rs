@@ -388,30 +388,51 @@ pub(crate) fn ledger_generic(parameter: &proverb_types::Generic) -> bool {
     parameter.kind == GenericKind::Logical && parameter.opaque_index.is_none()
 }
 
-pub(crate) fn contract_ledger_generic(f: &FnSig, parameter: &proverb_types::Generic) -> bool {
+pub(crate) fn contract_ledger_generic(
+    f: &FnSig,
+    parameter: &proverb_types::Generic,
+    has_index_requirement: bool,
+) -> bool {
     parameter.kind == GenericKind::Logical
         && (parameter.opaque_index.is_none()
             || !f.record_needs.is_empty()
-            || !f.record_gives.is_empty())
+            || !f.record_gives.is_empty()
+            || has_index_requirement)
 }
 
-/// A runtime proof that reads a permission record belongs to the checked
-/// resource signature, where the record's logical fields are available.
-pub(super) fn record_proof_requirements(
+pub(crate) fn has_index_requirement(resolved: &Resolved, f: &FnSig, declaration: Node<'_>) -> bool {
+    f.generics
+        .iter()
+        .any(|parameter| parameter.opaque_index.is_some())
+        && !ledger_proof_requirements(resolved, f, declaration).is_empty()
+}
+
+/// Keep proofs that mention an erased index or permission field in the
+/// telescope that carries the actual checked logical value.
+pub(super) fn ledger_proof_requirements(
     resolved: &Resolved,
     signature: &FnSig,
     declaration: Node<'_>,
 ) -> BTreeSet<u32> {
     let mut proofs = BTreeSet::new();
-    if signature.record_needs.is_empty() || signature.resource_step {
+    if signature.resource_step {
         return proofs;
     }
     let tree = &resolved.world.file(signature.file).parsed.tree;
-    let mut record_bindings: BTreeSet<_> = signature
+    let mut logical_bindings: BTreeSet<_> = signature
         .record_needs
         .iter()
         .filter_map(|need| Some(tree.node(need.node).child(K::Ident)?.index()))
+        .chain(
+            signature
+                .generics
+                .iter()
+                .filter_map(|parameter| parameter.opaque_index.map(|_| parameter.decl)),
+        )
         .collect();
+    if logical_bindings.is_empty() {
+        return proofs;
+    }
     let uses = &resolved.files[signature.file.0 as usize].uses;
     for entry in needs(declaration) {
         let Some(proof) = entry.child(K::ProofType) else {
@@ -421,11 +442,11 @@ pub(super) fn record_proof_requirements(
         if uses[start..]
             .iter()
             .take_while(|site| site.at < proof.end_index())
-            .any(|site| matches!(site.def, Def::Local(local) if record_bindings.contains(&local.decl)))
+            .any(|site| matches!(site.def, Def::Local(local) if logical_bindings.contains(&local.decl)))
         {
             proofs.insert(entry.index());
             if let Some(binding) = entry.child(K::Ident) {
-                record_bindings.insert(binding.index());
+                logical_bindings.insert(binding.index());
             }
         }
     }
@@ -465,6 +486,9 @@ pub(crate) fn has_token_signature(
         return true;
     }
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    if has_index_requirement(resolved, f, decl) {
+        return true;
+    }
     let named_ret = decl.child(K::Ret).and_then(|ret| ret.child(K::NamedRet));
     if !names.token_records.is_empty()
         && named_ret.is_some()
@@ -2787,6 +2811,9 @@ fn header(
                 .or(f.self_ty)
                 .is_some_and(|ty| runtime_parameter(cx.resolved, cx.checked, f, ty)));
     let has_record_contract = !f.record_needs.is_empty() || !f.record_gives.is_empty();
+    let ledger_proofs = ledger_proof_requirements(cx.resolved, f, decl);
+    let has_index_requirement =
+        f.generics.iter().any(|p| p.opaque_index.is_some()) && !ledger_proofs.is_empty();
     if !supported_owner
         || !supported_receiver
         || mode(f.ret_mode) != Mode::Val
@@ -2806,7 +2833,7 @@ fn header(
             p.kind == GenericKind::Const
                 || p.kind == GenericKind::Logical
                     && !f.resource_step
-                    && !contract_ledger_generic(f, p)
+                    && !contract_ledger_generic(f, p, has_index_requirement)
         })
     {
         return Err(unsupported(decl, "this signature of a token helper"));
@@ -2825,7 +2852,7 @@ fn header(
             .filter(|p| ledger_generic(p))
             .map(|p| p.name.clone())
             .collect()
-    } else if has_record_contract {
+    } else if has_record_contract || has_index_requirement {
         f.generics
             .iter()
             .filter(|p| p.kind == GenericKind::Logical)
@@ -2930,7 +2957,6 @@ fn header(
     let mut explicit_needs = Vec::new();
     let mut proof_needs = Vec::new();
     let mut pending_record_needs = Vec::new();
-    let record_proofs = record_proof_requirements(cx.resolved, f, decl);
     for item in needs(decl) {
         let binding = item.child(K::Ident);
         if let Some(need) = f.record_needs.iter().find(|need| need.node == item.index()) {
@@ -2956,7 +2982,7 @@ fn header(
             continue;
         }
         if let Some(proof) = item.child(K::ProofType) {
-            if runtime.is_some() && !record_proofs.contains(&item.index()) {
+            if runtime.is_some() && !ledger_proofs.contains(&item.index()) {
                 continue;
             }
             if item.child(K::If).is_some() {

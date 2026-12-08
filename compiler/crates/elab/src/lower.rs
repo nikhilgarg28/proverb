@@ -967,11 +967,14 @@ pub(crate) fn function(
         }
     }
     let has_record_contract = !f.record_needs.is_empty() || !f.record_gives.is_empty();
+    let has_index_requirement =
+        runtime_token_fn && resource::has_index_requirement(resolved, f, decl);
     let runtime_token_result = if runtime_token_fn {
         if (f.owner.is_some() && !member)
-            || f.generics
-                .iter()
-                .any(|p| p.kind != GenericKind::Type && !resource::contract_ledger_generic(f, p))
+            || f.generics.iter().any(|p| {
+                p.kind != GenericKind::Type
+                    && !resource::contract_ledger_generic(f, p, has_index_requirement)
+            })
             || decl.child(K::Extern).is_some()
             || f.ret_mode != Mode::Val
         {
@@ -985,7 +988,7 @@ pub(crate) fn function(
     } else {
         None
     };
-    let logical_parameters = if runtime_token_fn && has_record_contract {
+    let logical_parameters = if runtime_token_fn && (has_record_contract || has_index_requirement) {
         f.generics
             .iter()
             .filter(|parameter| parameter.kind == GenericKind::Logical)
@@ -4679,11 +4682,22 @@ impl<'a> Lw<'a> {
         let callee = &self.checked.sigs.fns[selected.function.0 as usize];
         let signature = &self.checked.sigs.fns[self.current.0 as usize];
         let caller_uses_token_contract = self.tys.names.token_steps.contains(&self.current.0);
+        let declaration = self
+            .resolved
+            .world
+            .file(signature.file)
+            .parsed
+            .tree
+            .node(signature.node);
         if (signature.trait_owner.is_some() && !caller_uses_token_contract)
             || signature.generics.iter().any(|p| {
                 p.kind != GenericKind::Type
                     && !(caller_uses_token_contract
-                        && resource::contract_ledger_generic(signature, p))
+                        && resource::contract_ledger_generic(
+                            signature,
+                            p,
+                            resource::has_index_requirement(self.resolved, signature, declaration),
+                        ))
             })
         {
             return Err(ny(
