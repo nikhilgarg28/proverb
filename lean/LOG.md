@@ -1153,17 +1153,91 @@ possession of a permission, or preservation by source elaboration.
 Step 1 of `issues/core-conformance.md`. `CoreSpec.Syntax` is the core of
 chapter 13 as the spec writes it (one contract per function, one `step`
 form, no lifetimes or holes), not the syntax `Check.lean` runs on.
-`CoreSpec.Rules` states `D; J; G; L |- s : R` as an inductive relation,
-parametric in the logic: the kernel enters only through `Logic.hasType`,
-`snap`, `subst` and `isPerm`. `CoreSpec.Examples` instantiates a toy logic
-and proves one accepted program and two rejected ones (a permission used
-twice, a borrowed permission left in `L` at `return`).
+`CoreSpec.Context` gives what the rules stand on: the logic the core is
+parametric in (`Logic`), the declarations (`Decls`), the contexts
+(`State`), how a place is read and written, and when two places are apart.
+`CoreSpec.Rules` states `D; J; G; L |- s : R` as the inductive relation
+`Checks`, one constructor per rule. `CoreSpec.Lemmas` inverts the place
+rules. `CoreSpec.Examples` instantiates a toy logic and proves, for each
+group of rules below, one accepted program and the planted mistake beside
+it:
 
-What stating the rules forced:
+| Rules | Accepted | Rejected |
+|---|---|---|
+| `core.check.call`, `core.check.return` | a permission passed by value once | passed twice; only borrowed, so left in `L` at `return` |
+| `core.check.unpack`, `.take`, `.put`, `.pack` | a permission taken from a field and put back before `pack` | `pack` with the field moved-out |
+| `core.check.move`, `.destruct`, `.end` | a struct taken apart, each field moved | a field moved out of a whole struct |
+| `core.check.element`, `.apart`, `.call.part` | two elements by `&mut` with a proof the indices differ | the same call without the proof |
 
-- A pinned token leaves through `exit` alone, so `exit`'s call is its own
+The relation covers every statement form of `core.syntax.statements`
+except the closure value, and every rule of "Checking statements" except
+`core.check.closure`.
+
+### How the contexts are represented
+
+- `G` maps a name to a type, an `Access` and a content. `Access` is how the
+  name is held: owned, `lent(M)` for a parameter or hold name, or the modes
+  of the components of a tuple an accessor yields.
+- An open content records each field's type and whether the enclosing
+  obligation is outstanding. `unpack` of a whole place leaves it
+  outstanding, `destruct` consumes it, and `unpack` of a moved-out place
+  opens a destination that has none (`core.check.unpack`,
+  `core.check.construct`).
+- `L` is two lists: pure variables, and permission variables with a type, a
+  snapshot term and, for a permission the `needs` block lends, its mode. A
+  permission passed by `&mut` keeps its name and gets a fresh snapshot,
+  which is what `final k` names.
+- A place is resolved before it is used: each index operand is evaluated to
+  a term. Holds and the overlap rule work on resolved places, so a path is
+  fixed at the hold (`core.check.hold`).
+- A `&mut` argument's final content is a fresh variable chosen when the
+  argument is checked. The write of that variable to the place is done when
+  the call returns, or at `release` for the hold of an accessor call. So a
+  call and the hold of an accessor call share one rule for arguments
+  (`Passes`).
+- Writing inside a whole value replaces a whole part and composes
+  `Logic.withPart` along the path (`core.check.call.part`). Moving out of,
+  opening, or taking from a part of a whole value has no derivation, which
+  is how "requires `unpack` first" and the limits on element places are
+  stated.
+- The places whose variant a `case` arm or a `select` fixed are a list of
+  resolved places in the state. A write to a place forgets what was known
+  of it and of its parts.
+
+### Readings taken where the chapter leaves a choice
+
+Each is a question in `issues/core-relations-readings.md`. The relation
+takes the least committal reading:
+
+1. No closure value, and no tuple-of-places form.
+2. `case M p` is given for `&` and `&mut` only.
+3. In a `case` by value, an arm that binds nothing leaves the operand
+   unmoved, also when the operand is `move p`.
+4. A local that merges as unavailable is chosen at the join point and is
+   moved-out in its body; a jump may arrive with it in any state.
+5. A permission the `needs` block lends must have the same snapshot at
+   every jump to one join point.
+6. A permission by `&mut` to a step may come back at another type; to a
+   call it keeps its type.
+7. `[o; n]` needs a `Copy` operand unless `n` is 1.
+8. In an accessor, the proofs of `return places` are checked after the
+   holds that pass to the caller are released, with a fresh variable for
+   each `&mut` component.
+9. "Storage reached through a permission held by `&` or `&mut`" is storage
+   an accessor yields while borrowing a permission the `needs` block lends.
+10. `return` accepts a local that `end` would accept.
+
+### What stating the rules forced
+
+- A pinned deed leaves through `exit` alone, so `exit`'s call is its own
   case of `RValOk` rather than an ordinary call with a side condition.
-- The first cut covers locals only. Fields and elements, pack and unpack,
-  closures, pointers, statics, `&mut` snapshot versions, and the agreement
-  check of `Check.lean` against these relations on the litmus corpus are
-  step 1b.
+- The chapter's `G[p@Vi -> ti.payload]` cannot be a new entry of `G`: `G`
+  maps locals. The payload is read through the whole place at
+  `t.payload`, and the arm records that the variant is known.
+- `core.check.put` and `core.check.pack` need type equality "given
+  proofs". The relation takes it from the logic as `conv` and `convTy`; the
+  chapter does not say which judgement of the kernel this is.
+
+Still open in step 1: the agreement check of `Check.lean` against these
+relations on the litmus corpus, and the proof that an executable checker
+implies `Checks`.

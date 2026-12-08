@@ -32,5 +32,7 @@ import Proverb.EnumLoopLitmus
 import Proverb.OrderedMatch
 
 import Proverb.CoreSpec.Syntax
+import Proverb.CoreSpec.Context
 import Proverb.CoreSpec.Rules
+import Proverb.CoreSpec.Lemmas
 import Proverb.CoreSpec.Examples

@@ -1,0 +1,93 @@
+# Readings the chapter 13 relations had to take
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** nothing yet; each reading is the least committal one, and the executable checker of `core-conformance` step 2 will follow whatever is decided
+- **Rules:** `core.check.closure`, `core.syntax.places`, `core.check.case`, `core.check.join`, `core.check.step`, `core.check.call`, `core.syntax.statements`, `core.check.accessor.pass`, `core.check.accessor-def`, `core.check.return`, `core.check.end`, `core.check.pack`, `core.check.put`
+
+## Question
+
+Writing "Checking statements" of chapter 13 as Lean relations
+(`lean/Proverb/CoreSpec`, [core-conformance](core-conformance.md) step 1)
+met ten places where the text allows more than one rule. The relation takes
+one reading of each, listed in `lean/LOG.md`. Each needs the owner's answer
+before the reading is relied on.
+
+1. **Closures and the tuple of places.** `core.check.closure` gives a
+   closure no type and does not say how the places it mentions are checked
+   at the call it is passed to. `(p, ..)` is in `core.syntax.places` with no
+   rule that uses it. The relation has neither form.
+   [undesigned-areas](undesigned-areas.md) already lists closures in the
+   core. Options: leave both out of the core until designed; or specify
+   them.
+
+2. **`case M p` with `M = val`.** The grammar allows it and
+   `core.check.case` does not say what the place holds after an arm moves
+   part of the payload out. The relation gives `case` on a place for `&` and
+   `&mut` only; by value there is `case o`. Options: remove `val` from
+   `case M p`; or say that a by-value arm leaves the place moved-out.
+
+3. **A by-value arm that binds nothing.** "The scrutinee operand is moved
+   only in arms that bind a payload field by value." Read literally, in
+   `case move p of { None => s | Some(x) => s' }` the place `p` is still
+   whole in the `None` arm. The relation does exactly that. Options: keep
+   it; or move the operand in every arm of a `case move p`.
+
+4. **Which locals merge as unavailable.** `core.check.join` lets an owned,
+   unborrowed plain local differ across jumps and merge as unavailable, and
+   the join's syntax does not list such locals. The relation chooses the set
+   at the join point: those locals are moved-out in the join's body, and a
+   jump may arrive with one in any state. Options: keep the set implicit; or
+   write it in the `join` and `loop` forms so a checker reads it.
+
+5. **A lent permission across a join.** A permission the `needs` block
+   lends by `&mut` gets a fresh snapshot at each call that borrows it. If
+   two branches leave different snapshots, the join has nothing that names
+   the merged one. The relation requires the same snapshot at every jump.
+   Options: keep that (elaboration must not borrow it mutably in one branch
+   only); or let a join list permission variables as it lists places.
+
+6. **The type a `&mut` permission comes back at.** `core.check.step` says a
+   variable passed by `&mut` is "replaced by a fresh variable of the type
+   the step gives back"; `core.check.call` says it "is given a fresh
+   snapshot afterwards". The relation lets a step's signature name another
+   type and keeps the type across a call. Options: keep; or make both the
+   same.
+
+7. **`[o; n]` of a value that is not `Copy`.** `core.syntax.statements`
+   has the form and no rule limits it. The relation requires `Copy` unless
+   `n` is 1, because `n > 1` would duplicate the value and `n = 0` would
+   lose it. Options: keep; or require `Copy` always.
+
+8. **Where an accessor's `gives` proofs are checked.**
+   `core.check.accessor.pass` says the `gives` and the restoration "are
+   checked symbolically with those final contents". The relation gives each
+   `&mut` component a fresh variable, releases the holds that pass to the
+   caller as the caller will, and checks every proof of `return places` in
+   that state. Options: keep; or check the entries that do not mention
+   `final` in the state at the `return`.
+
+9. **"Storage reached through a permission held by `&` or `&mut`."**
+   `core.check.accessor-def` lists it as a root. The relation reads it as:
+   a place yielded by an accessor call whose permission arguments are
+   borrowed from the `needs` block. A permission the body owns is not a
+   root. Options: keep; or name the trusted accessors this is for.
+
+10. **Open locals at `return`.** `core.check.return` asks each local to be
+    "moved-out or plain"; `core.check.end` also accepts an open place whose
+    obligation was consumed and whose fields are plain or moved-out. The
+    relation accepts the same at `return`. Options: keep; or require `end`'s
+    stricter form of words in both.
+
+Two smaller points need wording, not a choice: `core.check.case` writes
+`G[p@Vi -> ti.payload]` though `G` maps locals, and `core.check.put` and
+`core.check.pack` use type equality "given proofs" without naming the
+kernel judgement.
+
+## Log
+
+### 2026-12-08, core conformance step 1b
+
+Raised while stating the rules for fields, elements, `pack` and `unpack`,
+accessors, function pointers, statics and generics as relations. The
+relation takes the reading named in each item.
