@@ -88,6 +88,13 @@ fn typed_resource_members_erase_in_both_profiles() {
         "    let repeated = CapturedRight::same(&value, &value);",
         "    let supplied = count_at<Piece, key>(42) #{exact: count_is_42()};\n    let found = count_at<Piece, key>(42);\n    let replayed = count_at<Piece, key>(42) #{exact: found};",
     ) + include_str!("../../elab/tests/token-record-proof-need.prvb");
+    let runtime_record_needs = fungible
+        .replace(
+            "    let repeated = CapturedRight::same(&value, &value);",
+            "    let observed = observe_right<key>(42);\n    let forwarded = relay_right(observed) #{value: &value};",
+        )
+        .replace("    42\n}", "    forwarded\n}")
+        + include_str!("../../elab/tests/token-runtime-record-need.prvb");
     let bounded_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-bounded-permission.prvb"),
@@ -113,6 +120,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         fungible,
         record_needs,
         record_proof_needs,
+        runtime_record_needs,
         bounded_permission,
         packed_permission,
         shared_permission,

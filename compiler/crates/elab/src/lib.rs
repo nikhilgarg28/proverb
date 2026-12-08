@@ -1185,6 +1185,8 @@ fn run(
                     definition: decl,
                     logical: f.logic && !f.resource_step,
                 };
+                let indexed_record_needs = !f.record_needs.is_empty()
+                    && f.generics.iter().any(logic::resource::ledger_generic);
                 if let Some((outer, is_trait, id)) =
                     logic::resource::member_owner(resolved, checked, f)
                 {
@@ -1200,7 +1202,9 @@ fn run(
                             .push(generic);
                     }
                 } else if (f.generics.is_empty()
-                    || names.token_steps.contains(&(i as u32)) && generic.parameters.is_empty()
+                    || names.token_steps.contains(&(i as u32))
+                        && generic.parameters.is_empty()
+                        && !indexed_record_needs
                     || (f.resource_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
                     && generic.bounds.is_empty()
                 {

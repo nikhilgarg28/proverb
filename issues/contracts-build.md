@@ -1408,3 +1408,35 @@ instructions. Ordinary elaboration uses 0.037% fewer and indexed packing
 uses 0.004% fewer. The preceding shared-record example with an omitted
 entry uses 0.007% more. The new dependent contract example first becomes
 measurable in this revision.
+
+### Shared requirements on runtime functions
+
+An ordinary runtime function can borrow a named nominal permission
+through `needs`. The caller can pass the borrow explicitly or let a
+fully determined type and key select a live record. The runtime
+function can inspect its borrowed fields with checked resource steps.
+Generic runtime calls preserve the declared ledger key across ordinary
+argument checking and return their runtime data through the normal
+assignment path. The token checker validates the key before the data
+checker handles the instantiated signature.
+
+The source test covers a function parameterized by a key alone and a
+function that infers its carrier and key from a written record. A
+wrong live key and an attempt to move the borrowed record reject. The
+Lean model adds six cases covering these runtime calls, exclusive field
+loans and dependent proofs. Removing the record identity check admits
+a record with the wrong key. Rust agrees with all 1,404 exported cases.
+The exact source also checks in Lean at 32 and 64 bits. Runtime source
+contracts that use a shared record alongside a typed certificate are
+being implemented separately. The frontend reference still omits
+resource bodies and logical index metadata.
+
+All six native backend and profile combinations return 42. Five emit
+the control's instructions. LLVM dev emits a dictionary stack adapter
+for the function whose only generic parameter is the erased key. That
+adapter is unnecessary and has a separate follow-up in this build.
+
+Against `9b86e960`, the 5,000-call Core trait control uses 0.402% more
+instructions. The matched ordinary, indexed, omitted-entry and
+dependent-proof elaboration controls change by +0.012%, +0.010%,
++0.014% and +0.017%, respectively.

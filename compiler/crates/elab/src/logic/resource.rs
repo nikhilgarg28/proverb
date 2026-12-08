@@ -2522,7 +2522,7 @@ fn header(
             .filter(|p| ledger_generic(p))
             .map(|p| p.name.clone())
             .collect()
-    } else if f.resource_step && !f.record_needs.is_empty() {
+    } else if !f.record_needs.is_empty() {
         f.generics
             .iter()
             .filter(|p| ledger_generic(p))
@@ -2630,11 +2630,7 @@ fn header(
     for item in needs(decl) {
         let binding = item.child(K::Ident);
         if let Some(need) = f.record_needs.iter().find(|need| need.node == item.index()) {
-            if runtime.is_some()
-                || owner.is_some()
-                || mode(need.mode) != Mode::Shr
-                || item.child(K::If).is_some()
-            {
+            if owner.is_some() || mode(need.mode) != Mode::Shr || item.child(K::If).is_some() {
                 return Err(unsupported(
                     item,
                     "this mode or execution kind of a record requirement",
@@ -3769,8 +3765,13 @@ pub(super) fn elaborate(
         owners.insert(target.source_declaration(), *id);
         let entry = headers.get(&id.0);
         if let Some(entry) = entry {
-            target.definition_mut(program).token_contract =
-                entry.declaration.definition.token_contract.clone();
+            let target = target.definition_mut(program);
+            target.token_contract = entry.declaration.definition.token_contract.clone();
+            if !entry.declaration.definition.lparams.is_empty() {
+                target
+                    .lparams
+                    .clone_from(&entry.declaration.definition.lparams);
+            }
         }
         if prepared_exports.contains(&id.0)
             || (f.trait_owner.is_some() && decl.child(K::Block).is_none())

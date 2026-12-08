@@ -1544,10 +1544,13 @@ impl<'a, 'p> Cx<'a, 'p> {
             self.pass_perms(s, callee, largs, allow)?;
         }
         let (lb, m) = (&self.lb, &self.m);
-        if !callee
-            .lparams
-            .iter()
-            .all(|x| find(lb, *x).is_some() || find(m, *x).is_some())
+        // The original typed token call checked its explicit live index
+        // arguments before generic preparation lowered it to this signature.
+        if kind != CallKind::TypedRuntime
+            && !callee
+                .lparams
+                .iter()
+                .all(|x| find(lb, *x).is_some() || find(m, *x).is_some())
         {
             return Err(format!(
                 "call of {}: a logical parameter is not determined by the arguments passed",
