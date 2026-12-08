@@ -62,8 +62,7 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
         if let Some(signature) = &f.token_contract
             && (f.body.is_none()
                 || !signature.index_inputs.is_empty()
-                    && (generic.is_none()
-                        || (!f.resource_step && signature.shared_records.is_empty()))
+                    && (generic.is_none() || (!f.resource_step && !signature.has_record_inputs()))
                 || f.trusted.is_some()
                 || !has_resource
                 || !f.needs.is_empty()
@@ -73,7 +72,7 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
                 || f.lparams != signature.index_inputs
                 || !f.lresults.is_empty()
                 || (signature.needs.is_empty()
-                    && signature.shared_records.is_empty()
+                    && !signature.has_record_inputs()
                     && signature.results.is_empty()
                     && signature.gives.is_empty()))
         {
@@ -278,7 +277,7 @@ fn check_member<'a>(
         && f.lparams.is_empty()
         && f.lresults.is_empty()
         && signature.index_inputs == parent_indices
-        && signature.shared_records.is_empty()
+        && !signature.has_record_inputs()
         && (parent_indices.is_empty() || f.resource_step)
         && has_resource
         && (declared || f.body.is_some()))

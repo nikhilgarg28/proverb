@@ -456,7 +456,10 @@ pub struct TokenContract {
     /// Their logical fields extend the input telescope in declaration order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_records: Vec<(String, Ty)>,
-    /// Explicit inputs whose types can refer to fields of a shared record.
+    /// Packed nominal records transferred to the callee after any shared inputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owned_records: Vec<(String, Ty)>,
+    /// Explicit inputs whose types can refer to logical record fields.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_record_domains: Vec<crate::proof_kernel::Term>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -467,6 +470,10 @@ pub struct TokenContract {
 impl TokenContract {
     pub(crate) fn logical_arity(&self) -> usize {
         self.domains.len() + self.post_record_domains.len()
+    }
+
+    pub(crate) fn has_record_inputs(&self) -> bool {
+        !self.shared_records.is_empty() || !self.owned_records.is_empty()
     }
 }
 

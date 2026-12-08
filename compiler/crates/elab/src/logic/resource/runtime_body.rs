@@ -115,10 +115,13 @@ pub(super) fn lower(
     let mut parameter_storage = Vec::new();
     let mut records = record::Records::default();
     if let Some(entry) = entry {
-        for p in entry.record_parameters.iter().chain(&entry.record_needs) {
+        for p in &entry.record_parameters {
             if p.layout.mode == Mode::Val {
                 parameter_storage.extend(p.layout.store(p.binding, cx.parameters.len()));
             }
+            records.insert(p.binding, p.layout.clone());
+        }
+        for p in &entry.record_needs {
             records.insert(p.binding, p.layout.clone());
         }
     }
@@ -805,7 +808,7 @@ impl Body<'_, '_> {
             } else {
                 frame.exits = Some(
                     surviving
-                        .map(|(name, scope)| (name.clone(), *scope))
+                        .map(|(name, scope)| (name.clone(), scope.clone()))
                         .collect(),
                 );
             }

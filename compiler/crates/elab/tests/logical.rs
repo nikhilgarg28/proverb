@@ -4046,6 +4046,73 @@ logic fn concrete_count<key: Loc<Piece>>() -> @(Piece::valid(Piece::empty()))
 }
 
 #[test]
+fn an_owned_record_requirement_transfers_the_whole_permission() {
+    let client = include_str!("token-fungible-record.prvb").replace(
+        "    let CapturedRight { count, owned: returned, evidence } = other;\n    let CapturedRight { count, owned, evidence } = value;",
+        "    let returned = release_right() #{owned: other};\n    let owned = release_right<Piece, key>();",
+    ) + include_str!("token-owned-record-need.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let signature = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "release_right")
+        .and_then(|function| function.definition.token_contract.as_ref())
+        .unwrap();
+    assert_eq!(signature.owned_records.len(), 1);
+    assert!(signature.shared_records.is_empty());
+    proverb_core::check_program(&core.program).unwrap();
+
+    let reserved = source.replace(
+        "    let returned = release_right() #{owned: other};\n    let owned = release_right<Piece, key>();",
+        "    let owned = borrow_and_release<Piece, key>() #{view: &other};\n    let returned = release_right() #{owned: other};",
+    );
+    let (core, diagnostics) = elaborate(&reserved);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let runtime = reserved
+        .replace(
+            "let returned = release_right() #{owned: other};",
+            "let (returned, answer) = release_right_with_data(42) #{owned: other};",
+        )
+        .replace("    42\n}", "    answer\n}");
+    let (core, diagnostics) = elaborate(&runtime);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let borrowed = reserved
+        .replace(
+            "    let owned = borrow_and_release<Piece, key>() #{view: &other};\n    let returned = release_right() #{owned: other};\n    let valid = Token<Piece>::validate(&owned);",
+            r#"    let answer: u32 = {
+        let held = &other.owned;
+        let selected = release_right<Piece, key>();
+        let held_valid = Token<Piece>::validate(&held);
+        let selected_valid = Token<Piece>::validate(&selected);
+        42
+    };
+    let returned = release_right() #{owned: other};"#,
+        )
+        .replace("    42\n}", "    answer\n}");
+    let (core, diagnostics) = elaborate(&borrowed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let absent = source.replace(
+        "    let valid = Token<Piece>::validate(&owned);",
+        "    let unavailable = release_right<Piece, key>();",
+    );
+    let (_, diagnostics) = elaborate(&absent);
+    assert!(
+        diagnostics.contains("no live record matches this call's required permission"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

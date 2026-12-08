@@ -54,29 +54,44 @@ impl Records {
         self.locals.get(&root).map(|record| (root, record))
     }
 
-    pub fn select_shared(
+    pub fn select(
         &self,
         bound: &Bindings,
         expected: &Ty,
+        mode: Mode,
         loans: &Loans,
-        moving: &BTreeSet<u32>,
-    ) -> Option<(u32, &Rc<LocalRecord>)> {
+        reserved: &BTreeMap<u32, Mode>,
+    ) -> Option<u32> {
         let live = bound.live.as_ref()?;
+        let borrowed: BTreeSet<&str> = live
+            .values()
+            .filter(|binding| mode != Mode::Shr || binding.mode == Mode::Mut)
+            .filter_map(|binding| binding.record_owner.as_deref())
+            .collect();
         // Nominal layouts name the original ledger binders for their keys.
         // A source alias of a logical key retains that binder.
         self.locals
             .iter()
             .filter(|&(root, record)| {
                 record.permission.as_ref() == Some(expected)
-                    && !moving.contains(root)
-                    && !loans
-                        .bindings
-                        .keys()
-                        .any(|(binding, _, exclusive)| binding == root && *exclusive)
+                    && (mode != Mode::Val || record.mode == Mode::Val)
+                    && reserved
+                        .get(root)
+                        .is_none_or(|held| mode == Mode::Shr && *held == Mode::Shr)
+                    && !loans.bindings.keys().any(|(binding, _, exclusive)| {
+                        binding == root && (mode == Mode::Val || *exclusive)
+                    })
             })
-            .filter_map(|(&root, record)| Some((live.get(&name(root))?.order, root, record)))
-            .max_by_key(|(order, _, _)| *order)
-            .map(|(_, root, record)| (root, record))
+            .filter_map(|(&root, _)| {
+                let owner = name(root);
+                if borrowed.contains(owner.as_str()) {
+                    return None;
+                }
+                let binding = live.get(&owner)?;
+                Some(((binding.unnamed, binding.order), root))
+            })
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, root)| root)
     }
 
     pub fn owned(&self, binding: u32, at: Node<'_>) -> Result<&Rc<LocalRecord>> {
@@ -276,7 +291,7 @@ pub(super) fn field_alias(
                 "a named field alias of an exclusively borrowed permission record",
             ));
         }
-        let (token, start) = if record.mode == Mode::Shr {
+        let (token, start) = if record.mode == Mode::Shr && record.permission.is_none() {
             (token_name(root, label), None)
         } else {
             let token = format!("$token field alias {destination}");
@@ -988,6 +1003,10 @@ fn token_name(binding: u32, field: &str) -> String {
 }
 
 impl LocalRecord {
+    pub fn permission(&self) -> Option<&Ty> {
+        self.permission.as_ref()
+    }
+
     pub fn shared_permission(&self) -> Option<&Ty> {
         self.permission.as_ref().filter(|_| self.mode == Mode::Shr)
     }
@@ -997,7 +1016,21 @@ impl LocalRecord {
         root: u32,
         depth: usize,
     ) -> (LArg, impl Iterator<Item = Term> + '_) {
-        (LArg::Shr(name(root)), self.values(depth))
+        self.arguments(root, depth, Mode::Shr)
+    }
+
+    pub fn arguments(
+        &self,
+        root: u32,
+        depth: usize,
+        mode: Mode,
+    ) -> (LArg, impl Iterator<Item = Term> + '_) {
+        let argument = match mode {
+            Mode::Val => LArg::Own(name(root)),
+            Mode::Shr => LArg::Shr(name(root)),
+            Mode::Mut => LArg::Mut(name(root)),
+        };
+        (argument, self.values(depth))
     }
 
     fn values(&self, depth: usize) -> impl Iterator<Item = Term> + '_ {

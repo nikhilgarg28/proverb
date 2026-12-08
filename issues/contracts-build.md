@@ -1511,3 +1511,36 @@ remains open in this build.
 
 Against `91fb4a80`, ordinary elaboration uses 0.104% more instructions
 and the mixed runtime record-proof control uses 0.013% fewer.
+
+### Owned record requirements
+
+An erased helper or runtime function can take a whole named permission
+record by value through `needs`. Its body receives the checked record
+and can recover its fields. The caller loses the record. The ledger
+checks its nominal type, live index and ownership before transferring
+the fields. If a field is on loan, the record cannot be selected for
+transfer. Omitted arguments use the newest eligible record after
+reserving explicit arguments.
+
+Source tests cover explicit inference, implicit selection after a move,
+a shared argument reserved before an omitted owned argument, and
+temporary ineligibility during a field loan. Removing the loan filter
+fails the last case. An independently written Lean test catches a caller
+trying to reuse a transferred record if consumption is disabled. Lean
+and Rust agree on all 1,412 fixed cases. The Lean suite also checks 64
+generated whole-record custody cases. The emitted runtime program checks
+and returns 42 in Lean at 32 and 64 bits. C, Cranelift and LLVM all
+return 42 in dev and release, with the same object instructions as the
+control containing the same runtime statements. Workspace Clippy passes.
+The full Rust workspace test command exhausted disk space while linking.
+
+Against `94c683a2`, Core checking uses 0.551% more instructions on the
+5,000-call trait control. Elaborating the ordinary and mixed-contract
+controls uses 0.150% and 0.006% more instructions respectively. The
+owned-record example first becomes measurable here.
+
+Moves currently stay within the record's Core control-flow region.
+Exclusive whole-record requirements, whole-record contract outputs,
+owned fields in dependent source requirements and trait member record
+ports remain open. The Lean source reference still omits resource
+bodies and logical index metadata.

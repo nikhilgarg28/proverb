@@ -1855,10 +1855,14 @@ impl<'a> Lw<'a> {
                 .iter()
                 .any(|field| field.name == label && resource::token(self.checked, field.ty))
         {
-            return Ok(Some(Place::Field(
-                self.name_of(local, base.span())?,
-                label.to_owned(),
-            )));
+            // Logical records have no runtime local. Use their source
+            // binding identity for the alias overlap check and loan cleanup.
+            let owner = if self.checked.sigs.adts[&item].logical {
+                format!("$logical record {local}")
+            } else {
+                self.name_of(local, base.span())?
+            };
+            return Ok(Some(Place::Field(owner, label.to_owned())));
         }
         Ok(None)
     }

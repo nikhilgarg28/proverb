@@ -6,10 +6,16 @@ const UNCONSUMED: &str =
     "a linear token record must be consumed before leaving its control-flow region";
 
 struct Field<'a> {
-    declared: Option<&'a TokenType>,
+    declared: FieldType<'a>,
     held: Option<Owned<'a>>,
     loans: usize,
     exclusively_borrowed: bool,
+}
+
+enum FieldType<'a> {
+    Declared(&'a TokenType),
+    Instantiated(Box<Token<'a>>),
+    Shared,
 }
 
 struct PermissionInstance {
@@ -222,13 +228,19 @@ impl<'a> State<'a> {
     }
 
     fn declared_type(&self, field: &Field<'a>, shift: usize) -> Result<Token<'a>> {
-        let declared = field
-            .declared
-            .ok_or("cannot open a shared permission field")?;
+        let (carrier, location, contribution) = match &field.declared {
+            FieldType::Declared(ty) => (
+                Carrier::Declared(&ty.carrier),
+                &ty.location,
+                &ty.contribution,
+            ),
+            FieldType::Instantiated(ty) => (ty.carrier.clone(), &ty.location, &ty.contribution),
+            FieldType::Shared => return Err("cannot open a shared permission field".into()),
+        };
         Ok(Token {
-            carrier: Carrier::Declared(&declared.carrier),
-            location: shifted_by(&declared.location, shift)?,
-            contribution: shifted_by(&declared.contribution, shift)?,
+            carrier,
+            location: shifted_by(location, shift)?,
+            contribution: shifted_by(contribution, shift)?,
         })
     }
 
@@ -468,22 +480,28 @@ impl<'a> State<'a> {
         Ok(())
     }
 
-    pub(super) fn shared_permission_values(
+    pub(super) fn permission_values(
         &self,
         cx: &mut Context<'a, '_>,
         name: &str,
         expected: &Ty,
+        mode: Mode,
     ) -> Result<Vec<Term>> {
         let record = self
             .records
             .get(name)
-            .ok_or("unknown shared permission argument")?;
+            .ok_or("unknown permission record argument")?;
         let actual = record
             .permission
             .as_ref()
-            .ok_or("a shared permission port needs a packed nominal permission")?;
+            .ok_or("a record port needs a packed nominal permission")?;
         self.match_permission(cx, actual, expected)?;
-        if record
+        if mode == Mode::Val {
+            if record.shared {
+                return Err("cannot transfer a shared permission".into());
+            }
+            self.record(name)?.require_unborrowed()?;
+        } else if record
             .fields
             .iter()
             .any(|(_, field)| field.exclusively_borrowed)
@@ -498,14 +516,16 @@ impl<'a> State<'a> {
             .collect()
     }
 
-    pub(super) fn seed_shared_permission(
+    pub(super) fn seed_permission(
         &mut self,
         cx: &mut Context<'a, '_>,
         name: &'a str,
         ty: &Ty,
+        mode: Mode,
     ) -> Result<()> {
         let AppliedPermission {
             head,
+            discard,
             layout,
             substitution,
             arguments,
@@ -550,10 +570,14 @@ impl<'a> State<'a> {
                 Ok((
                     field.as_str(),
                     Field {
-                        declared: None,
+                        declared: if mode == Mode::Val {
+                            FieldType::Instantiated(Box::new(ty.clone()))
+                        } else {
+                            FieldType::Shared
+                        },
                         held: Some(Owned {
                             ty,
-                            mode: Mode::Shr,
+                            mode,
                             binder_depth: depth,
                             introduced_at: 0,
                         }),
@@ -563,6 +587,8 @@ impl<'a> State<'a> {
                 ))
             })
             .collect::<Result<_>>()?;
+        let linear = mode == Mode::Val && !discard;
+        self.has_linear_records |= linear;
         self.records.insert(
             name,
             Record {
@@ -570,8 +596,8 @@ impl<'a> State<'a> {
                 depth,
                 region: self.region,
                 packed: true,
-                linear: false,
-                shared: true,
+                linear,
+                shared: mode == Mode::Shr,
                 loans: 0,
                 permission: Some(PermissionInstance {
                     head,
@@ -609,7 +635,7 @@ impl<'a> State<'a> {
                             (
                                 field.as_str(),
                                 Field {
-                                    declared: Some(ty),
+                                    declared: FieldType::Declared(ty),
                                     held: None,
                                     loans: 0,
                                     exclusively_borrowed: false,
@@ -770,6 +796,7 @@ pub(super) fn check_layouts(env: &mut CheckedLogicEnv, program: &Program) -> Res
         let signature = TokenContract {
             index_inputs: declaration.indices.clone(),
             shared_records: vec![],
+            owned_records: vec![],
             post_record_domains: vec![],
             domains: layout
                 .indices
