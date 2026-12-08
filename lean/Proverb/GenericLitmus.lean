@@ -1065,11 +1065,11 @@ def deedStepProgram (test : DeedStepCase) : Program := Id.run do
       logicalWitness := some witness }]
     fns := [{name := "main", ret := u32, body := some body}] }
 
-private inductive RuntimeDeedCase where
+inductive RuntimeDeedCase where
   | correct | wrongAsset | useAfterMove | untyped | erased | address | erasedReturn | entry | wrongRuntimeArgument
   deriving BEq
 
-private def runtimeDeedProgram (test : RuntimeDeedCase) (number := 42) : Program := Id.run do
+def runtimeDeedProgram (test : RuntimeDeedCase) (number := 42) : Program := Id.run do
   let base := deedStepProgram .accept
   let [main] := base.fns | panic! "expected a single entry"
   let some (.seq (.deedStep (.create carrier value validity asset deed)) _) := main.body

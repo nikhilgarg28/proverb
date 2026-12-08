@@ -317,7 +317,12 @@ def main : IO UInt32 := do
         (Proverb.checkProgram (Proverb.GenericLitmus.deedCallProgram t) (some env))
         (DeedLitmus.callProgram base t).check do
       differ := differ + 1
+  for (name, t) in DeedLitmus.runtimeCases do
+    unless ← agree s!"runtime deed calls, {name}"
+        (Proverb.checkProgram (Proverb.GenericLitmus.runtimeDeedProgram t) (some env))
+        (DeedLitmus.runtimeProgram base t).check do
+      differ := differ + 1
   let total := DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
-    DeedLitmus.callCases.length
+    DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   pure (if bad == 0 && differ == 0 then 0 else 1)
