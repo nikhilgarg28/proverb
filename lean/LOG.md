@@ -1201,6 +1201,26 @@ translating programs: for nine programs in ten the translation would have
 to do the work of steps 2 to 4. The count is the measure of those steps,
 and it reaches 1450 when they are done.
 
+### The checker over the proof kernel
+
+`CoreSpec.Kernel` instantiates the logic with `Proverb.ProofKernel`:
+`L |- t : A` closes `t` and `A` over `L` as a telescope and asks Lean's
+kernel. A term is a kernel term with named variables of `L` and the struct
+forms `t.f`, a struct value and `t{f := v}`, lowered to the projections and
+constructor of the product `RuntimeModel` gives a struct. An integer
+constant is its bounded snapshot, with the range proof by the recursor at
+one size for every gap. Represented so far: `bool`, integers, structs
+without type parameters or indices. A permission's snapshot is the unit.
+Everything else has a logical type nothing inhabits, so a proof about it is
+rejected.
+
+`CoreSpecKernelTests.lean` checks four programs whose `gives` and `needs`
+proofs are kernel terms at `return` and at a call, each beside a planted
+mistake. Seen to fail: with `hasType` always true, the four rejections of a
+wrong proof are accepted. This is stage A of
+`issues/core-conformance-stages.md`; enums, sequences, pointers, the deed
+rules as step signatures and permission snapshots are still to come.
+
 ### How the contexts are represented
 
 - `G` maps a name to a type, an `Access` and a content. `Access` is how the

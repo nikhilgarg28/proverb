@@ -1,0 +1,465 @@
+import Proverb.CoreSpec.Exec
+import Proverb.RuntimeModel
+
+/-!
+# Chapter 13 core over the proof kernel
+
+`CoreSpec.Rules` takes the logic as a parameter. This file gives the logic
+the compiler uses: `L |- t : A` is the check of `Proverb.ProofKernel`, which
+is Lean's own kernel over a fixed vocabulary (`core.sound.kernel`).
+
+Terms here are kernel terms with two additions. A logical variable is
+written by name, and the context `L` binds it when a term is checked. A
+part of a struct value is written `t.f`, a struct value by its fields, and
+`t{f := v}` for a value with one field replaced (chapter 5); the snapshot
+type of a struct is a product with a nominal marker, as `RuntimeModel`
+builds it, and these three forms are lowered to its projections and
+constructor where a term is checked.
+
+What is represented: `bool`, the integer types, structs without type
+parameters or indices, and their logical fields of a closed type in
+`Type`. A permission's snapshot is the unit. Every other type has the
+logical type `KTy.none`, which nothing has, so a program that needs a
+proof about such a value is rejected, not accepted unchecked.
+
+`lower` and `shapeOf` are `partial`, as the kernel adapter's own
+translation is. Nothing is proved about them.
+-/
+namespace Proverb.CoreSpec.Kernel
+open Proverb.CoreSpec
+
+abbrev KTerm := ProofKernel.Term
+
+mutual
+/-- A term of the logic: a kernel term, a variable of `L`, or a struct
+form. -/
+inductive KTm where
+  | var (x : String)
+  | bound (i : Nat)
+  | sort (u : Nat)
+  | const (name : String) (levels : List Nat)
+  | app (f a : KTm)
+  | lam (domain body : KTm)
+  | pi (domain body : KTm)
+  | letE (ty value body : KTm)
+  | nat (n : Nat)
+  /-- `t.f` -/
+  | field (t : KTm) (f : String)
+  /-- `t{f := v}` -/
+  | setField (t : KTm) (f : String) (v : KTm)
+  /-- A struct value, its fields in declaration order. -/
+  | record (s : Shape) (values : KTms)
+  /-- `@(t === V)` for a `bool`. -/
+  | isBool (t : KTm) (value : Bool)
+  /-- A term of a type that is not represented. -/
+  | unrepresented (what : String)
+inductive KTms where
+  | nil
+  | cons (t : KTm) (rest : KTms)
+/-- The snapshot type of a runtime type. -/
+inductive Shape where
+  | scalar (type : KTm)
+  | record (name : String) (fields : Fields)
+inductive Fields where
+  | nil
+  | cons (f : String) (s : Shape) (rest : Fields)
+end
+
+deriving instance DecidableEq for KTm, KTms, Shape, Fields
+deriving instance Inhabited for KTm, KTms, Shape, Fields
+
+/-- A logical type: a kernel type, the snapshot type of a runtime type, or
+a permission type. -/
+inductive KTy where
+  | ty (type : KTm)
+  | snap (s : Shape)
+  | perm (name : String) (indices : KTms)
+  | none
+  deriving DecidableEq, Inhabited
+
+def KTms.toList : KTms → List KTm
+  | .nil => []
+  | .cons t rest => t :: rest.toList
+
+def KTms.ofList : List KTm → KTms
+  | [] => .nil
+  | t :: ts => .cons t (ofList ts)
+
+def Fields.toList : Fields → List (String × Shape)
+  | .nil => []
+  | .cons f s rest => (f, s) :: rest.toList
+
+def Fields.ofList : List (String × Shape) → Fields
+  | [] => .nil
+  | (f, s) :: fs => .cons f s (ofList fs)
+
+mutual
+/-- Replace variables of `L` by terms. Binders are indices, so nothing is
+captured. -/
+def KTm.subst (σ : List (String × KTm)) : KTm → KTm
+  | .var x => (σ.lookup x).getD (.var x)
+  | .app f a => .app (f.subst σ) (a.subst σ)
+  | .lam d b => .lam (d.subst σ) (b.subst σ)
+  | .pi d b => .pi (d.subst σ) (b.subst σ)
+  | .letE A v b => .letE (A.subst σ) (v.subst σ) (b.subst σ)
+  | .field t f => .field (t.subst σ) f
+  | .setField t f v => .setField (t.subst σ) f (v.subst σ)
+  | .record s vs => .record (s.subst σ) (vs.subst σ)
+  | .isBool t b => .isBool (t.subst σ) b
+  | t => t
+def KTms.subst (σ : List (String × KTm)) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.subst σ) (rest.subst σ)
+def Shape.subst (σ : List (String × KTm)) : Shape → Shape
+  | .scalar A => .scalar (A.subst σ)
+  | .record n fs => .record n (fs.subst σ)
+def Fields.subst (σ : List (String × KTm)) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.subst σ) (rest.subst σ)
+end
+
+mutual
+/-- Some variable of the term satisfies `p`. -/
+def KTm.anyVar (p : String → Bool) : KTm → Bool
+  | .var x => p x
+  | .app f a => f.anyVar p || a.anyVar p
+  | .lam d b | .pi d b => d.anyVar p || b.anyVar p
+  | .letE A v b => A.anyVar p || v.anyVar p || b.anyVar p
+  | .field t _ | .isBool t _ => t.anyVar p
+  | .setField t _ v => t.anyVar p || v.anyVar p
+  | .record s vs => s.anyVar p || vs.anyVar p
+  | _ => false
+def KTms.anyVar (p : String → Bool) : KTms → Bool
+  | .nil => false
+  | .cons t rest => t.anyVar p || rest.anyVar p
+def Shape.anyVar (p : String → Bool) : Shape → Bool
+  | .scalar A => A.anyVar p
+  | .record _ fs => fs.anyVar p
+def Fields.anyVar (p : String → Bool) : Fields → Bool
+  | .nil => false
+  | .cons _ s rest => s.anyVar p || rest.anyVar p
+end
+
+def KTy.subst (σ : List (String × KTm)) : KTy → KTy
+  | .ty A => .ty (A.subst σ)
+  | .snap s => .snap (s.subst σ)
+  | .perm n is => .perm n (is.subst σ)
+  | .none => .none
+
+def KTy.anyVar (p : String → Bool) : KTy → Bool
+  | .ty A => A.anyVar p
+  | .snap s => s.anyVar p
+  | .perm _ is => is.anyVar p
+  | .none => false
+
+/-! ## Kernel vocabulary -/
+
+def c (name : String) (levels : List Nat := []) : KTm := .const name levels
+def apps (f : KTm) (xs : List KTm) : KTm := xs.foldl .app f
+def unitTy : KTm := c "PUnit" [1]
+def boolTy : KTm := c "Bool"
+/-- `a = b` at a type in `Type`. -/
+def eq (A a b : KTm) : KTm := apps (c "Eq" [1]) [A, a, b]
+def refl (A a : KTm) : KTm := apps (c "Eq.refl" [1]) [A, a]
+
+private def kc (name : String) (levels : List Nat := []) : KTerm := .constant name levels
+private def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
+
+/-- The snapshot type of an integer type: its value with the proof that it
+is in range (`RuntimeModel.integerSnapshot`). -/
+private def intParts (width : Nat) (signed : Bool) : KTerm × KTerm :=
+  RuntimeModel.integerSnapshot width signed
+
+private def embed : KTerm → KTm
+  | .sort u => .sort u
+  | .bound i => .bound i
+  | .constant n us => .const n us
+  | .app f a => .app (embed f) (embed a)
+  | .lam d b => .lam (embed d) (embed b)
+  | .pi d b => .pi (embed d) (embed b)
+  | .letE A v b => .letE (embed A) (embed v) (embed b)
+  | .nat n => .nat n.toNat!
+
+def intTy (width : Nat) (signed : Bool) : KTm :=
+  let (domain, range) := intParts width signed
+  embed (kapps (kc "PSigma" [1, 0]) [domain, range])
+
+/-- `value <= max` for two numerals, by the recursor: `value <= value + d`
+for every `d`, at `d := max - value`. The kernel checks the sum by
+computation, so the proof has one size for every gap. -/
+private def numeralLe (value max : Nat) : KTerm :=
+  let v : KTerm := .nat (toString value)
+  let le (hi : KTerm) := kapps (kc "Nat.le") [v, hi]
+  let add (d : KTerm) := kapps (kc "Nat.add") [v, d]
+  let motive : KTerm := .lam (kc "Nat") (le (add (.bound 0)))
+  let step : KTerm := .lam (kc "Nat") (.lam (le (add (.bound 0)))
+    (kapps (kc "Nat.le.step") [v, add (.bound 1), .bound 0]))
+  kapps (kc "Nat.rec" [0]) [motive, .app (kc "Nat.le.refl") v, step, .nat (toString (max - value))]
+
+/-- The snapshot of an integer constant. A value out of range gives a term
+the kernel rejects. -/
+def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
+  let (domain, range) := intParts width signed
+  let max := 2 ^ (if signed then width - 1 else width) - 1
+  let (v, magnitude) : KTerm × Nat :=
+    if signed then
+      match value with
+      | .ofNat n => (.app (kc "Int.ofNat") (.nat (toString n)), n)
+      | .negSucc n => (.app (kc "Int.negSucc") (.nat (toString n)), n)
+    else (.nat (toString value.toNat), value.toNat)
+  embed (kapps (kc "PSigma.mk" [1, 0]) [domain, range, v, numeralLe magnitude max])
+
+/-! ## Programs -/
+
+abbrev Ty := CTy KTm KTy
+
+/-- The declarations of a program over the kernel logic. -/
+structure Program where
+  env : Lean.Environment
+  definitions : List ProofKernel.Definition := []
+  /-- Structs without type parameters or indices: fields, and whether the
+  struct is plain. -/
+  structs : List (String × List (String × Ty) × Bool) := []
+  /-- Permission types, with whether each is linear. -/
+  perms : List (String × Bool) := []
+  fns : List (String × FnSig KTm KTy) := []
+  steps : List (String × StepSig KTy) := []
+
+/-- The snapshot type of a runtime type, where it is represented. The fuel
+bounds the nesting of structs; a recursive struct has no snapshot type
+here. -/
+def shapeOfTy (P : Program) : Nat → Ty → Option Shape
+  | _, .bool => some (.scalar boolTy)
+  | _, .int w s => some (.scalar (intTy w s))
+  | _, .logical (.ty A) => some (.scalar A)
+  | _, .logical (.perm _ _) => some (.scalar unitTy)
+  | fuel + 1, .named n [] [] => do
+    let (fs, _) ← P.structs.lookup n
+    let shapes ← fs.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
+    some (.record n (.ofList shapes))
+  | _, _ => none
+
+def fuel : Nat := 64
+
+/-! ## Lowering to the kernel -/
+
+/-- The shape of a term that names a struct value, read from the context. -/
+partial def shapeOf (L : List (String × KTy)) : KTm → Except String Shape
+  | .var x =>
+    match L.lookup x with
+    | some (.snap s) => pure s
+    | _ => throw s!"{x} is not a described runtime value"
+  | .field t f => do
+    let .record _ fs ← shapeOf L t | throw s!"a field {f} of a value that is not a struct"
+    let some s := fs.toList.lookup f | throw s!"no field {f}"
+    pure s
+  | .setField t _ _ => shapeOf L t
+  | .record s _ => pure s
+  | _ => throw "the type of this term is not a struct's snapshot type"
+
+/-- The index of the variable among the binders: the names of `L` outermost
+first, then `depth` binders of the term itself. -/
+private def varIndex (names : List String) (depth : Nat) (x : String) : Except String Nat :=
+  match names.reverse.findIdx? (· == x) with
+  | some i => pure (i + depth)
+  | none => throw s!"no logical variable {x} in scope"
+
+mutual
+partial def lower (L : List (String × KTy)) (names : List String) (depth : Nat) :
+    KTm → Except String KTerm
+  | .var x => return .bound (← varIndex names depth x)
+  | .bound i => pure (.bound i)
+  | .sort u => pure (.sort u)
+  | .const n us => pure (.constant n us)
+  | .app f a => return .app (← lower L names depth f) (← lower L names depth a)
+  | .lam d b => return .lam (← lower L names depth d) (← lower L names (depth + 1) b)
+  | .pi d b => return .pi (← lower L names depth d) (← lower L names (depth + 1) b)
+  | .letE A v b =>
+    return .letE (← lower L names depth A) (← lower L names depth v) (← lower L names (depth + 1) b)
+  | .nat n => pure (.nat (toString n))
+  | .field t f => do
+    let .record n fs ← shapeOf L t | throw s!"a field {f} of a value that is not a struct"
+    let some i := fs.toList.findIdx? (·.1 == f) | throw s!"no field {f}"
+    let types ← fs.toList.mapM fun e => lowerShape L names depth e.2
+    RuntimeModel.project types (RuntimeModel.marker { name := n }).1 (← lower L names depth t) i
+  | .setField t f v => do
+    let s ← shapeOf L t
+    let .record _ fs := s | throw s!"a field {f} of a value that is not a struct"
+    unless fs.toList.any (·.1 == f) do throw s!"no field {f}"
+    let values := fs.toList.map fun e => if e.1 == f then v else .field t e.1
+    lower L names depth (.record s (.ofList values))
+  | .record s vs => do
+    let .record n fs := s | throw "a struct value of a type that is not a struct"
+    let types ← fs.toList.mapM fun e => lowerShape L names depth e.2
+    let values ← vs.toList.mapM (lower L names depth)
+    let (tail, unit) := RuntimeModel.marker { name := n }
+    RuntimeModel.productValue types tail values unit
+  | .isBool t b =>
+    return kapps (kc "Eq" [1])
+      [kc "Bool", ← lower L names depth t, kc (if b then "Bool.true" else "Bool.false")]
+  | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
+partial def lowerShape (L : List (String × KTy)) (names : List String) (depth : Nat) :
+    Shape → Except String KTerm
+  | .scalar A => lower L names depth A
+  | .record n fs => do
+    let types ← fs.toList.mapM fun e => lowerShape L names depth e.2
+    pure (RuntimeModel.productType types (RuntimeModel.marker { name := n }).1)
+end
+
+def lowerTy (L : List (String × KTy)) (names : List String) (depth : Nat) :
+    KTy → Except String KTerm
+  | .ty A => lower L names depth A
+  | .snap s => lowerShape L names depth s
+  | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
+  | .none => throw "a type that is not represented in the kernel logic"
+
+/-- The context as a telescope: the names bound, outermost first, and the
+type of each under those before it. A variable of a permission type or of
+an unrepresented type is not bound, so a term that mentions it is
+rejected. -/
+def telescope (L : List (String × KTy)) : List String × List KTerm :=
+  L.foldl (fun (names, types) (x, A) =>
+    match lowerTy L names 0 A with
+    | .ok T => (names ++ [x], types ++ [T])
+    | .error _ => (names, types)) ([], [])
+
+/-- `L |- t : A`, by the kernel. -/
+def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except String Unit := do
+  let (names, types) := telescope L
+  let term ← lower L names 0 t
+  let type ← lowerTy L names 0 A
+  ProofKernel.check P.env
+    { definitions := P.definitions
+      term := types.foldr .lam term
+      type := types.foldr .pi type }
+
+/-- Two logical types are equal: permission types by name and by their
+indices as written after lowering; other types where the kernel converts
+one to the other. -/
+def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except String Unit := do
+  let (names, types) := telescope L
+  match A, B with
+  | .perm n is, .perm m js =>
+    unless n == m do throw "permission types of different names"
+    let is ← is.toList.mapM (lower L names 0)
+    let js ← js.toList.mapM (lower L names 0)
+    unless is == js do throw "permission types with different indices"
+  | _, _ =>
+    let a ← lowerTy L names 0 A
+    let b ← lowerTy L names 0 B
+    ProofKernel.check P.env
+      { definitions := P.definitions
+        term := types.foldr .lam (.lam a (.bound 0))
+        type := types.foldr .pi (.pi a (RuntimeModel.shift 1 b)) }
+
+def accepted : Except String Unit → Bool
+  | .ok _ => true
+  | .error _ => false
+
+/-! ## The logic, the declarations and their deciders -/
+
+def isFinal (x : String) : Bool := x.startsWith (finalName "")
+
+def logic (P : Program) : Logic KTm KTy where
+  var := .var
+  hasType L t A := accepted (check P L t A) = true
+  snap T :=
+    match shapeOfTy P fuel T with
+    | some s => .snap s
+    | none => .none
+  isPerm
+    | .perm _ _ => true
+    | _ => false
+  isLinear
+    | .perm n _ => (P.perms.lookup n).getD true
+    | _ => false
+  permSnap _ := .snap (.scalar unitTy)
+  subst σ A := A.subst σ.terms
+  substTm σ t := t.subst σ.terms
+  mentionsFinal A := A.anyVar isFinal
+  conv L _ A B := accepted (convertible P L A B) = true
+  convTy _ _ T U := T == U
+  const
+    | .int v w s => intConst v w s
+    | .bool b => c (if b then "Bool.true" else "Bool.false")
+    | .char _ => .unrepresented "a char"
+  fnAddr _ := .unrepresented "a function pointer"
+  part
+    | t, .field f => .field t f
+    | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence"
+    | _, .payload _ => .unrepresented "the payload of a variant"
+  withPart
+    | t, .field f, v => .setField t f v
+    | _, _, _ => .unrepresented "a sequence or a variant with a part replaced"
+  len _ := .unrepresented "the length of a sequence"
+  lenOf
+    | .lit n => .nat n
+    | .param n => .var n
+  struct T fs :=
+    match shapeOfTy P fuel T with
+    | some (.record n shape) =>
+      .record (.record n shape) (.ofList (shape.toList.map fun e =>
+        (fs.lookup e.1).getD (.unrepresented s!"the missing field {e.1}")))
+    | _ => .unrepresented "a struct value"
+  variant _ _ _ := .unrepresented "an enum value"
+  tuple _ := .unrepresented "a tuple value"
+  array _ := .unrepresented "an array value"
+  repeated _ _ := .unrepresented "an array value"
+  isVariant t v := .ty (.isBool t (v == "true"))
+  inBounds _ _ := .none
+  rangeIn _ _ _ := .none
+  ne _ _ := .none
+  outside _ _ _ := .none
+  rangesApart _ _ _ _ := .none
+
+def isCopy : Ty → Bool
+  | .bool | .int _ _ => true
+  | _ => false
+
+def isPlain (P : Program) : Ty → Bool
+  | .bool | .int _ _ => true
+  | .named n [] [] => ((P.structs.lookup n).map (·.2)).getD false
+  | _ => false
+
+def decls (P : Program) : Decls KTm KTy where
+  sig
+    | .fn f => P.fns.lookup f
+    | _ => none
+  steps
+    | .fn g => P.steps.lookup g
+    | _ => none
+  implements _ _ := False
+  copy T := isCopy T = true
+  plain T := isPlain P T = true
+  droppable _ := False
+  fields
+    | .named n [] [] => (P.structs.lookup n).map (·.1)
+    | _ => none
+  dependedOn _ _ := False
+  destructible _ := True
+  variants
+    | .bool => some [("true", []), ("false", [])]
+    | _ => none
+  union _ := none
+  statics _ := none
+  exitOf _ := none
+  usize := 64
+  complete _ := True
+
+def oracle (P : Program) : Oracle KTm KTy where
+  hasType L t A := accepted (check P L t A)
+  conv L _ A B := accepted (convertible P L A B)
+  convTy _ _ T U := T == U
+  implements _ _ := false
+  copy := isCopy
+  plain := isPlain P
+  droppable _ := false
+  dependedOn _ _ := false
+  destructible _ := true
+  complete _ := true
+
+/-- `FnChecks` for a function of the program, decided. -/
+def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Except String Unit :=
+  CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
+
+end Proverb.CoreSpec.Kernel

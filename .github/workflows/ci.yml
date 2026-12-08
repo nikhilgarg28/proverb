@@ -79,6 +79,9 @@ jobs:
       - name: The model's litmus and random programs
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: lake build litmus && ./.lake/build/bin/litmus
+      - name: The chapter 13 checker over the proof kernel
+        working-directory: ${{ steps.validation.outputs.root }}/lean
+        run: lake env lean --run CoreSpecKernelTests.lean
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
