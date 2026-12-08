@@ -67,6 +67,9 @@ inductive Const where
   | int (value : Int) (width : Nat) (signed : Bool)
   | bool (value : Bool)
   | char (scalar : Nat)
+  /-- `()`, the value of the empty tuple: what a function with no runtime
+  result returns. -/
+  | unit
   deriving Repr, DecidableEq, Inhabited
 
 mutual

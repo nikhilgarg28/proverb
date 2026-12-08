@@ -225,6 +225,7 @@ def constTy : Const → Chk (CTy Tm LT)
     need (decide (c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000)))
       "core.check.literal: not a Unicode scalar value"
     pure .char
+  | .unit => pure (.tuple [])
 
 /-- `IndicesOk`. -/
 def indices (L : List (String × LT)) : Inst Tm LT → List Tm → List (String × LT) →
