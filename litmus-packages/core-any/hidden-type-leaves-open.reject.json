@@ -1,15 +1,8 @@
 {
   "question": "Is a value whose type mentions a name an open bound rejected when it would leave the open's body?",
   "spec": [
-    "core.any.open",
     "core.any.exit",
-    "gen.any.scope",
-    "core.syntax.types",
-    "core.syntax.places",
-    "core.syntax.statements",
-    "core.syntax.none",
-    "core.dyn.erasure",
-    "core.dyn.steps"
+    "gen.any.scope"
   ],
   "rfc": "0021",
   "entry": "app",
