@@ -381,6 +381,7 @@ fn enum_variants(program: &c::Program, ty: &c::Ty) -> Result<Vec<(String, Vec<c:
 /// Project the verified shared-lending operations into dictionary recipes.
 #[derive(Default)]
 struct SharedScopes {
+    has_entries: bool,
     tracked: BTreeSet<String>,
     holds: BTreeMap<String, usize>,
     immediate: BTreeSet<String>,
@@ -408,8 +409,15 @@ fn shared_scope_recipes(
     }
     fn scan(program: &c::Program, s: &c::Stmt, scopes: &mut SharedScopes) {
         match s {
-            c::Stmt::EnterInstance(_, _, _, held, _) => {
-                scopes.tracked.insert(held.clone());
+            c::Stmt::EnterInstance(_, entry, _, held, _) => {
+                scopes.has_entries = true;
+                if binding(program, entry).is_some_and(|f| {
+                    f.definition
+                        .intrinsic
+                        .is_some_and(c::Intrinsic::lifetime_entry)
+                }) {
+                    scopes.tracked.insert(held.clone());
+                }
             }
             c::Stmt::Hold(name, _, place) => {
                 *scopes.holds.entry(name.clone()).or_default() += 1;
@@ -559,15 +567,8 @@ fn shared_scope_recipes(
             c::Stmt::EnterInstance(result, enter, exit, name, _) => {
                 c::generics::calls::check_scope_pair(program, &enter, &exit).map_err(err)?;
                 let definition = binding(program, &enter)
-                    .filter(|f| {
-                        f.definition
-                            .intrinsic
-                            .is_some_and(c::Intrinsic::lifetime_entry)
-                    })
-                    .ok_or_else(|| {
-                        err("dictionary scope entry requires a validated lifetime binding")
-                    })?;
-                let c::CallTarget::Function(_, types, _) = &enter else {
+                    .ok_or_else(|| err("dictionary scope has no entry declaration"))?;
+                let c::CallTarget::Function(_, types, indices) = &enter else {
                     unreachable!()
                 };
                 let signature = Substitution {
@@ -577,12 +578,29 @@ fn shared_scope_recipes(
                         .map(|p| p.name.clone())
                         .zip(types.iter().cloned())
                         .collect(),
-                    ..Default::default()
+                    indices: definition
+                        .definition
+                        .lparams
+                        .iter()
+                        .cloned()
+                        .zip(indices.iter().cloned())
+                        .collect(),
                 }
                 .signature(&definition.definition);
-                let original = held
-                    .get(&name)
-                    .ok_or_else(|| err("dictionary scope entry requires an original place"))?;
+                let original = if signature
+                    .intrinsic
+                    .is_some_and(c::Intrinsic::lifetime_entry)
+                {
+                    held.get(&name)
+                        .cloned()
+                        .ok_or_else(|| err("dictionary scope entry requires an original place"))?
+                } else if definition.definition.body.is_some() {
+                    c::Place::Loc(name.clone())
+                } else {
+                    return Err(err(
+                        "dictionary scope entry requires a checked body or lifetime binding",
+                    ));
+                };
                 let mut entry = Vec::new();
                 if let Some(capture) = scopes.descriptors.get(&name) {
                     entry.push(c::Stmt::Var(
@@ -594,12 +612,7 @@ fn shared_scope_recipes(
                     c::Stmt::Var(result.clone(), signature.ret),
                     c::Stmt::Assign(
                         c::Place::Loc(result),
-                        c::RVal::Instance(
-                            enter,
-                            vec![c::Arg::Shr(original.clone())],
-                            vec![],
-                            vec![],
-                        ),
+                        c::RVal::Instance(enter, vec![c::Arg::Shr(original)], vec![], vec![]),
                     ),
                 ]);
                 c::Stmt::Block(entry)
@@ -620,7 +633,7 @@ fn shared_scope_recipes(
     }
     let mut scopes = SharedScopes::default();
     scan(program, &body, &mut scopes);
-    if scopes.tracked.is_empty() {
+    if !scopes.has_entries {
         return Ok((body, scopes.descriptors));
     }
     // A hold name denotes one origin for the whole template. In particular

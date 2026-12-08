@@ -1410,3 +1410,27 @@ The owner approved the six milestones above and asked for progress at each
 completion. The final corrections keep `()` as a real contract entry and
 allow an ordinary mutable borrow of a tuple place whose components satisfy
 the contract requirements. Variadic authority is deferred.
+
+### 2026-12-08, require the pinned scope token and execute ordinary hooks
+
+Rust and Lean Core now require an exit call to consume the exact token
+pinned to its held receiver. The hold records successful exit explicitly.
+An unrelated permission with an identical type and index cannot stand in
+for the token. Issuing another permission under the same spelling after
+the real exit cannot reactivate the hold. Both negative fixtures passed
+the old checkers and fail the corrected checkers.
+
+Registered Core scope hooks with checked bodies now execute as ordinary
+runtime calls. A development dictionary keeps the receiver's regular hold
+and invokes the chosen generic entry. Release invokes the specialized
+body. The Lean fixture includes a caller generic over its receiver, a
+returned data value, and a unit-returning exit with an observable abort.
+The data case returns 42 and the effect case aborts on C, Cranelift and LLVM
+in development and release. The existing source shared and mutable lending
+clients pass the same matrix. Surface selection of a user-defined
+`Scope`, call-scoped hook authority and abstract receiver modes remain open.
+
+The 5,000-trait-call Core control uses 0.20% fewer instructions than
+`4015b64f`, an ordinary scope check uses 0.014% fewer and the 800-helper
+source elaboration control uses 0.060% more. Wall samples are retained in
+`perf/log.jsonl`.

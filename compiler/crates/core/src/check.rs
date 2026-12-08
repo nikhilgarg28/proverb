@@ -120,7 +120,7 @@ struct Hold {
     finals: Vec<TermId>,
     entered: bool,
     mutable_loan: bool,
-    /// the pinned token, and the `exit` it is passed to
+    /// the pending pinned token and the `exit` that consumes it
     token: Option<(Name, Name)>,
     logical_results: Vec<(Option<Name>, TermId)>,
 }
@@ -1488,15 +1488,20 @@ impl<'a, 'p> Cx<'a, 'p> {
         }
         // core.check.enter.token: `exit` takes the token pinned to the place
         // it is called on
-        let allow = if callee.is_exit {
+        let exit = if callee.is_exit {
             let [IArg::Shr(IPlace::Loc(x))] = args else {
                 return Err(format!(
                     "{} implements Scope::exit and is called only on a held place",
                     self.n(f)
                 ));
             };
-            match s.hold_of(*x).and_then(|h| h.token) {
-                Some((k, ex)) => {
+            let pinned = s
+                .holds
+                .iter()
+                .position(|h| h.name == *x)
+                .and_then(|i| s.holds[i].token.map(|(k, ex)| (i, k, ex)));
+            match pinned {
+                Some((hold, k, ex)) => {
                     if ex != f {
                         return Err(format!(
                             "{} is not the exit of the scope entered on {}",
@@ -1504,11 +1509,11 @@ impl<'a, 'p> Cx<'a, 'p> {
                             self.n(*x)
                         ));
                     }
-                    Some(k)
+                    Some((hold, k))
                 }
                 None => {
                     return Err(format!(
-                        "{} implements Scope::exit and is called only on a place whose scope was entered",
+                        "{} implements Scope::exit and is called only on a place with an active scope",
                         self.n(f)
                     ));
                 }
@@ -1516,6 +1521,16 @@ impl<'a, 'p> Cx<'a, 'p> {
         } else {
             None
         };
+        let allow = exit.map(|(_, k)| k);
+        if let Some(k) = allow
+            && !largs.contains(&(k, Mode::Val))
+        {
+            return Err(format!(
+                "{} must consume the pinned token {}",
+                self.n(f),
+                self.n(k)
+            ));
+        }
         let exit_anchor = match (callee.intrinsic, allow, args) {
             (Some(crate::Intrinsic::EndMutableLifetime), Some(_), [IArg::Shr(IPlace::Loc(x))]) => {
                 Some(*x)
@@ -1542,6 +1557,9 @@ impl<'a, 'p> Cx<'a, 'p> {
             self.lb.clear();
         } else {
             self.pass_perms(s, callee, largs, allow)?;
+        }
+        if let Some((hold, _)) = exit {
+            s.holds[hold].token = None;
         }
         let (lb, m) = (&self.lb, &self.m);
         // The original typed token call checked its explicit live index
@@ -3281,9 +3299,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.n(x)
                     ));
                 }
-                if let Some((k, _)) = s.holds[i].token
-                    && s.perm(k).is_some()
-                {
+                if let Some((k, _)) = s.holds[i].token {
                     return Err(format!(
                         "release {}: the scope entered on {} has not been exited; its token {} is still held",
                         self.n(x),

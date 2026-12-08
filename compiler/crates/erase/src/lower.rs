@@ -1014,34 +1014,29 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown scope enter"))?;
-                if f.intrinsic.is_some_and(c::Intrinsic::lifetime_entry) {
-                    let place = self.place(&c::Place::Loc(held.clone()))?;
-                    let ty = self
-                        .checked
-                        .ty(&f.ret)?
-                        .ok_or_else(|| Error::new("missing shared reference layout"))?;
+                if f.body.is_some() || f.intrinsic.is_some_and(c::Intrinsic::lifetime_entry) {
+                    let (value, ty) = self.value(&c::RVal::Call(
+                        callee.clone(),
+                        vec![c::Arg::Shr(c::Place::Loc(held.clone()))],
+                        vec![],
+                        vec![],
+                    ))?;
                     let local = self.slot(name, ty);
-                    let callee = self.checked.functions[callee.as_str()];
-                    let statement = StmtId(self.statements.len());
-                    self.statements.push(Stmt::Assign(
-                        Place::Local(local),
-                        Value::Call(callee, vec![Arg::Shared(place)]),
-                    ));
-                    return Ok((statement, true));
-                }
-                if f.body.is_some()
-                    || !(callee.starts_with("Lending.enter.")
+                    (Stmt::Assign(Place::Local(local), value), true)
+                } else {
+                    if !(callee.starts_with("Lending.enter.")
                         || callee.starts_with("LendingMut.enter."))
-                {
-                    return Err(Error::new("no runtime scope binding was supplied"));
+                    {
+                        return Err(Error::new("no runtime scope binding was supplied"));
+                    }
+                    let p = self.place(&c::Place::Loc(held.clone()))?;
+                    let ty = self.pointer_type(self.place_ty(p));
+                    if self.checked.ty(&f.ret)? != Some(ty) {
+                        return Err(Error::new("model scope enter result has the wrong type"));
+                    }
+                    let id = self.slot(name, ty);
+                    (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
                 }
-                let p = self.place(&c::Place::Loc(held.clone()))?;
-                let ty = self.pointer_type(self.place_ty(p));
-                if self.checked.ty(&f.ret)? != Some(ty) {
-                    return Err(Error::new("model scope enter result has the wrong type"));
-                }
-                let id = self.slot(name, ty);
-                (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
             }
             c::Stmt::EnterInstance(..)
             | c::Stmt::HoldCallInstance(..)

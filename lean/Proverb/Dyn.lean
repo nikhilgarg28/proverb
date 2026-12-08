@@ -487,9 +487,13 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
           | stuck "shared accessor did not return a place"
         pure (.next, st'.bind x (.ref addr))
     | .release x => pure (.next, st.unbind x)
-    | .enter v f x _ =>
+    | .enter v f x _ => do
         let args := [.shr (.loc x)]
-        let binding := (prog.fn? f).bind (·.intrinsic)
+        let definition := prog.fn? f
+        if definition.any (·.body.isSome) then do
+          let (value, st') ← callFn prog n f args st
+          return (.next, st'.bind v (.own value))
+        let binding := definition.bind (·.intrinsic)
         match (binding.map fun i => callIntrinsic i args st).orElse
             (fun _ => scopeTrusted f args st) with
         | some r => do let val ← r; pure (.next, st.bind v (.own val))
