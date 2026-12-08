@@ -1186,6 +1186,21 @@ verdict, and the rejecting rule, match what is proved there. That the
 checker implies the relation is not proved; it is wanted before the checker
 replaces `Check.lean`.
 
+### What the litmus corpus uses that chapter 13 does not
+
+`lake env lean --run CoreCensus.lean` counts the departures of
+`issues/core-conformance.md` over the 1450 litmus programs. On 2026-12-08,
+132 programs use only forms of chapter 13. Of the rest, 1123 use a form or
+a contract that step 2 removes (deed step forms 356, `deedContract` 254,
+`typedPostcondition` 396, primitive operations as their own form 393), 715
+rest on search or matching that step 3 replaces with terms (`let` 227,
+logical arguments of a call 579, loops with no head signature 85, arms that
+merge with no join point 104), and 26 use a lifetime intrinsic (step 4).
+So the model's checker cannot be compared with `CoreSpec.Exec` by
+translating programs: for nine programs in ten the translation would have
+to do the work of steps 2 to 4. The count is the measure of those steps,
+and it reaches 1450 when they are done.
+
 ### How the contexts are represented
 
 - `G` maps a name to a type, an `Access` and a content. `Access` is how the
