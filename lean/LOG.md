@@ -1214,12 +1214,23 @@ without type parameters or indices. A permission's snapshot is the unit.
 Everything else has a logical type nothing inhabits, so a proof about it is
 rejected.
 
-`CoreSpecKernelTests.lean` checks four programs whose `gives` and `needs`
-proofs are kernel terms at `return` and at a call, each beside a planted
-mistake. Seen to fail: with `hasType` always true, the four rejections of a
-wrong proof are accepted. This is stage A of
-`issues/core-conformance-stages.md`; enums, sequences, pointers, the deed
-rules as step signatures and permission snapshots are still to come.
+`CoreSpec.Deeds` states the six deed rules (`perm.rules`,
+`perm.rules.validate-two.borrowed`) as step signatures. A charter is its
+carrier with a witness of `LogicalWitness.charterInterface`; the deed type
+is indexed by carrier, witness, asset and stake; `Asset` is an opaque
+family. `core.check.step` checks them with no deed form in the core.
+
+`CoreSpecKernelTests.lean` checks twenty programs whose proofs are kernel
+terms at `return`, at a call and at a step, each accepted program beside a
+planted mistake: a field's value, an integer constant, a struct value, a
+`needs` proof, and for deeds split and join, create, validate and update
+over the one-point charter, with half a deed returned as the whole, a deed
+used twice, a deed dropped, and deeds of two assets joined. Seen to fail:
+with `hasType` always true, the rejections of a wrong proof are accepted.
+This is stage A of `issues/core-conformance-stages.md`. Still to come:
+enums, sequences, pointers, permission records and their snapshots, a
+charter with more than one stake (so `validate_two` has an accepted
+example), and trait members in the logic.
 
 ### How the contexts are represented
 

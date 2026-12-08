@@ -170,7 +170,8 @@ is in range (`RuntimeModel.integerSnapshot`). -/
 private def intParts (width : Nat) (signed : Bool) : KTerm × KTerm :=
   RuntimeModel.integerSnapshot width signed
 
-private def embed : KTerm → KTm
+/-- A kernel term as a term of the logic. -/
+def embed : KTerm → KTm
   | .sort u => .sort u
   | .bound i => .bound i
   | .constant n us => .const n us

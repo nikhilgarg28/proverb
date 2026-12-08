@@ -158,7 +158,7 @@ private def charterProjection (name : String) (domain tail pair : ProofKernel.Te
 
 /-- Project the predicate from the canonical witness and apply it to a
 stake. The projection families retain their dependencies on join. -/
-private def charterValidity : Except String ProofKernel.Term := do
+def charterValidity : Except String ProofKernel.Term := do
   let .lam carrierDomain witnessDomain := charterInterface
     | throw "invalid canonical Charter family"
   let (joinDomain, joinTail) ← charterFields (shifted 2 witnessDomain)
@@ -209,7 +209,7 @@ def createResult (p : Program) (context : Generics.Scope)
   let loc ← (assetType p model).mapError fun _ => "Create needs a checked Loc family"
   return (domains, required, loc)
 
-private def charterJoin : Except String ProofKernel.Term := do
+def charterJoin : Except String ProofKernel.Term := do
   let .lam carrierDomain witnessDomain := charterInterface
     | throw "invalid canonical Charter family"
   let (joinDomain, joinTail) ← charterFields (shifted 1 witnessDomain)
