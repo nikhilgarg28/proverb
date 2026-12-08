@@ -1380,3 +1380,31 @@ by +0.016% and −0.019%, indexed packing changes by −0.147% and −0.012%,
 and generic relay elaboration changes by +0.003%. The call with an
 omitted entry first becomes measurable in this revision. The benchmark
 includes both the written and omitted calls in the same program.
+
+### Proof requirements on a shared record
+
+A helper can require a proof such as `@(value.count === wanted)` after
+borrowing `value` in `needs`. Core checks ordinary logical inputs first,
+then reads the checked fields of the shared record, then checks the
+remaining proof arguments against those actual field values. The helper
+can use that proof to establish its result. The caller can supply a
+proof through `#` or leave it to ordinary proof search. This path covers
+shared record contracts on erased helpers.
+
+A source test covers a written proof, an inferred proof, and reuse of
+the helper's proof result. A proof for the wrong count and an omitted
+proof the caller cannot establish both reject. The Lean model checks
+1,398 fixed cases and 64 generated dependent shared record inputs.
+Removing the model's proof argument check admits the wrong proof and
+fails both checks. Rust and Lean agree on all 1,398 exported cases and
+the existing generated differential suites. The exact source checks
+and returns 42 in Lean at 32 and 64 bits. All six native backend and
+profile combinations return 42 with the control's object instructions.
+The frontend reference still omits source resource bodies and logical
+index metadata. Source-to-Core preservation remains a separate obligation.
+
+Against `639451c3`, the 5,000-call Core trait control uses 0.494% more
+instructions. Ordinary elaboration uses 0.037% fewer and indexed packing
+uses 0.004% fewer. The preceding shared-record example with an omitted
+entry uses 0.007% more. The new dependent contract example first becomes
+measurable in this revision.

@@ -305,7 +305,8 @@ private def witnessImages (p : Program) (callerScope calleeScope : Generics.Scop
 private def memberContractShape (p : Program) (scope : Generics.Scope) (types : Generics.Types)
     (indices : Generics.Indices) (witnesses : List ProofKernel.Term)
     (contract : TokenContract) : Except String TokenContract := do
-  unless contract.sharedRecords.isEmpty do throw "shared record ports on trait members are unsupported"
+  unless contract.sharedRecords.isEmpty && contract.postRecordDomains.isEmpty do
+    throw "shared record ports on trait members are unsupported"
   let term locals := RuntimeModel.substitute (resultImages witnesses locals)
   let token locals (ty : TokenType) : Except String TokenType := do
     return {
@@ -435,7 +436,8 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (contract : TokenContract) (types : Generics.Types) (indices : Generics.Indices)
     (witnessArguments : List ProofKernel.Term)
     (args : List ProofKernel.Term) (tokens : List LArg) (results : List String) : Except String State := do
-  unless args.length == contract.domains.length && tokens.length == contract.needs.length + contract.sharedRecords.length &&
+  unless args.length == contract.domains.length + contract.postRecordDomains.length &&
+      tokens.length == contract.needs.length + contract.sharedRecords.length &&
       results.length == contract.results.length + contract.gives.length do
     throw "typed resource call has the wrong arity"
   let instantiate := fun images (ty : TokenType) => do
@@ -444,14 +446,18 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
       return {ty with carrier := ← Generics.normalize p scope (Generics.subst types indices ty.carrier)}
   let witnessScope ← LogicalWitness.scope p scope.parameters scope.bounds
   let domains := witnessScope.domains ++ s.domains
-  for ((argument,domain),i) in (args.zip contract.domains).zipIdx do
-    prove env p domains argument (← RuntimeModel.substitute (witnessArguments ++ args.take i) domain)
-  let mut images := witnessArguments ++ args
+  let mut images := witnessArguments
+  for (argument,domain) in args.zip contract.domains do
+    prove env p domains argument (← RuntimeModel.substitute images domain)
+    images := images ++ [argument]
   for ((_,ty),argument) in contract.sharedRecords.zip (tokens.drop contract.needs.length) do
     let .shr name := argument | throw "a shared permission port needs a shared borrow"
     let permission := Generics.subst types indices ty
     let values ← sharedPermissionValues env p scope s name permission
     images := images ++ values
+  for (argument,domain) in (args.drop contract.domains.length).zip contract.postRecordDomains do
+    prove env p domains argument (← RuntimeModel.substitute images domain)
+    images := images ++ [argument]
   let mut used : List (String × Mode) := []
   for (argument,param) in tokens.zip contract.needs do
     let (token,mode) := match argument with
@@ -776,6 +782,8 @@ private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   let mut entry : State := {certified}
   unless signature.indexInputs.length ≤ signature.domains.length do
     throw "typed token signature lacks index input domains"
+  unless signature.postRecordDomains.isEmpty || !signature.sharedRecords.isEmpty do
+    throw "post-record inputs need a shared record port"
   let witness ← LogicalWitness.scope p scope.parameters scope.bounds
   for type in signature.domains do
     prove env p (witness.domains ++ entry.domains) (.lam type (.constant "True.intro" []))
@@ -785,6 +793,10 @@ private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   entry := {entry with indexValues := signature.indexInputs.zipIdx}
   for (name,permission) in signature.sharedRecords do
     entry ← seedSharedPermission env p scope entry name permission
+  for type in signature.postRecordDomains do
+    prove env p (witness.domains ++ entry.domains) (.lam type (.constant "True.intro" []))
+      (.pi type (.constant "True" []))
+    entry := {entry with domains := entry.domains ++ [type]}
   entry := {entry with inputDepth := entry.domains.length}
   for param in signature.needs do
     checkType env p scope entry param.ty
@@ -820,7 +832,8 @@ def checkMembers (env : Option Lean.Environment) (p : Program) : Except String U
     let parent := Generics.traitScope interface
     for member in interface.members do
       if let some contract := member.definition.tokenContract then
-        unless contract.sharedRecords.isEmpty do throw "shared record ports on trait members are unsupported"
+        unless contract.sharedRecords.isEmpty && contract.postRecordDomains.isEmpty do
+          throw "shared record ports on trait members are unsupported"
         let some checked := env | throw "typed token members require the proof kernel environment"
         discard <| seed checked p (Generics.memberScope parent member) contract false
   for implementation in p.impls do

@@ -3789,6 +3789,51 @@ logic fn relay_count<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::emp
 }
 
 #[test]
+fn a_proof_requirement_uses_the_logical_value_of_a_shared_record() {
+    let client = include_str!("token-fungible-record.prvb").replace(
+        "    let repeated = CapturedRight::same(&value, &value);",
+        r#"    let supplied = count_at<Piece, key>(42) #{exact: count_is_42()};
+    let found = count_at<Piece, key>(42);
+    let replayed = count_at<Piece, key>(42) #{exact: found};"#,
+    ) + include_str!("token-record-proof-need.prvb");
+    let source = include_str!("resource-laws.prvb").replace("fn main() -> u32 { 42 }", &client);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let signature = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|function| function.definition.name == "count_at")
+        .and_then(|function| function.definition.token_contract.as_ref())
+        .unwrap();
+    assert_eq!(signature.domains.len(), 2);
+    assert_eq!(signature.shared_records.len(), 1);
+    assert_eq!(signature.post_record_domains.len(), 1);
+    proverb_core::check_program(&core.program).unwrap();
+
+    let invalid = source.replace(
+        "let supplied = count_at<Piece, key>(42)",
+        "let supplied = count_at<Piece, key>(41)",
+    );
+    let (_, diagnostics) = elaborate(&invalid);
+    assert!(
+        diagnostics.contains("this logical expression does not have the required type"),
+        "{diagnostics}"
+    );
+
+    let missing = source.replace(
+        "let found = count_at<Piece, key>(42)",
+        "let found = count_at<Piece, key>(41)",
+    );
+    let (_, diagnostics) = elaborate(&missing);
+    assert!(
+        diagnostics.contains("cannot prove this resource call's requirement"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

@@ -3521,9 +3521,11 @@ def generatedPackedPermissionChecks (env : Lean.Environment) (count : Nat) : Boo
 private inductive SharedPermissionPortCase where
   | checked | wrongType | wrongMode | wrongValue | exclusiveField | unpackCallee | moveCallee
   | checkedIndex | wrongIndex | exclusiveCallee
-  deriving BEq
+  | dependentInput | mismatchedInput | missingInput
+  deriving BEq, Inhabited
 
-private def sharedPermissionPortProgram (which : SharedPermissionPortCase) : Except String Program := do
+private def sharedPermissionPortProgram (which : SharedPermissionPortCase)
+    (number := 42) : Except String Program := do
   let base ← erasedRecordState false
   let [entry] := base.fns | throw "expected a record caller"
   let some (.seq (.tokenStep (.create carrier value validity location token)) _) := entry.body
@@ -3532,6 +3534,7 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase) : Exc
   let nat : LT := .constant "Nat" []
   let eq (n : LT) : LT := [nat,n,n].foldl ProofKernel.Term.app (.constant "Eq" [1])
   let refl (n : LT) : LT := [nat,n].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+  let takesProof := which == .dependentInput || which == .mismatchedInput || which == .missingInput
   let indexed := which == .checkedIndex || which == .wrongIndex
   let keys := if indexed then ["index"] else []
   let schema : TokenType := {carrier,location := .bound 2,contribution := value}
@@ -3547,7 +3550,8 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase) : Exc
     tokenContract := some {
       domains := if indexed then [locationType] else []
       indexInputs := keys, needs := [], sharedRecords := [("view",applied)]
-      results := [eq (.bound 1)], gives := []},
+      postRecordDomains := if takesProof then [eq (.bound 1)] else []
+      results := [eq (.bound (if takesProof then 2 else 1))], gives := []},
     body := some <| blk <| (if which == .unpackCallee then [record (.unpack "view")]
       else if which == .moveCallee then [record (.move "view" "stolen")] else []) ++ [
       record (.borrowAs "view" applied "held" "loan" (if which == .exclusiveCallee then .mut else .shr)),
@@ -3556,12 +3560,12 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase) : Exc
   let expected : FnDecl := {
     name := "expect forty-two",ret := .unit,resourceStep := true,
     tokenContract := some {
-      domains := [eq (.nat "42")], needs := []
+      domains := [eq (.nat (toString number))], needs := []
       results := [.constant "True" []], gives := []},
     body := some (.tokenStep (.return_ [.constant "True.intro" []] []))}
   let actual := Ty.apply (if which == .wrongType then "OtherRight" else declaration.name) []
     (if indexed then [.var location] else [])
-  let count : LT := .nat (if which == .wrongValue then "41" else "42")
+  let count : LT := .nat (toString (if which == .wrongValue then number - 1 else number))
   let borrow := if which == .wrongMode then LArg.mut "right" else LArg.shr "right"
   let steps := [Stmt.tokenStep (.create carrier value validity location token)] ++
     (if which == .wrongIndex then [.tokenStep (.create carrier value validity "other" "other token")] else [])
@@ -3574,12 +3578,16 @@ private def sharedPermissionPortProgram (which : SharedPermissionPortCase) : Exc
   let ask := if indexed then
       TokenStep.callInstance (.function read.name [] [.var (if which == .wrongIndex then "other" else location)])
         [] [borrow] ["from the record"]
-    else TokenStep.call read.name [] [borrow] ["from the record"]
+    else
+      let proof := if takesProof && which != .missingInput then
+        [refl (.nat (toString (if which == .mismatchedInput then number + 1 else number)))]
+        else []
+      TokenStep.call read.name proof [borrow] ["from the record"]
   let steps := steps ++ [Stmt.tokenStep ask,
     .tokenStep (.call expected.name [.bound 0] [] ["proved"])]
   let steps := steps ++ (if which == .exclusiveField then [record (.release "exclusive")] else [])
   let body := blk (steps ++ [record (.unpack "right"),record (.take "right" "held" "recovered"),
-    .ret (.nat 42) []])
+    .ret (.nat number) []])
   return {base with
     genericFns := if indexed then [{definition := read}] else []
     genericPermissions := [declaration,{declaration with name := "OtherRight"}]
@@ -3601,7 +3609,21 @@ private def sharedPermissionPortCases : List Test :=
    test .moveCallee "a shared permission input cannot be moved" false,
    test .checkedIndex "a grouped permission input keeps its checked logical index" true,
    test .wrongIndex "a grouped permission input rejects a different live index" false,
-   test .exclusiveCallee "a shared permission input cannot lend an exclusive field" false]
+   test .exclusiveCallee "a shared permission input cannot lend an exclusive field" false,
+   test .dependentInput "a proof argument can depend on the logical fields of a shared input" true,
+   test .mismatchedInput "a proof for a different logical field value fails the shared input contract" false,
+   test .missingInput "a caller cannot omit a proof that depends on a shared permission" false]
+
+def generatedSharedRecordInputChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[SharedPermissionPortCase.dependentInput,.mismatchedInput,.missingInput][sample % 3]!
+    match sharedPermissionPortProgram which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .dependentInput
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
 
 private inductive GenericSharedPermissionPortCase where
   | checked | missingWitness | wrongCarrier | indexed | wrongKey
