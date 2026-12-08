@@ -1,0 +1,636 @@
+//! The core of chapter 13, as the Lean model states it (`CoreSpec.Syntax`,
+//! `CoreSpec.Kernel`), and its JSON form (`CoreSpec.Export`).
+//!
+//! From stage B of `issues/core-conformance-stages.md` on, the compiler's
+//! core is compared with the model's chapter 13 checker on programs in this
+//! form. These types read and write it; nothing here checks a program yet.
+//!
+//! The form is the one serde derives for these declarations: a struct is an
+//! object of its fields, a variant with fields is an object whose one key is
+//! the variant's name, a variant without fields is its name, a pair is an
+//! array of two. Names are the model's, in camel case.
+//!
+//! Logical terms (`Tm`) are kernel terms with variables written by name and
+//! three struct forms (`t.f`, `t{f := v}`, a struct value); the checker binds
+//! the variables of `L` where a term is checked. Closed kernel terms, as in
+//! definitions, are [`crate::proof_kernel::Term`].
+//!
+//! A statement holds the rest of its block, so the depth of the JSON grows
+//! with the length of a body; serde_json's default nesting limit of 128
+//! bounds what can be read today.
+
+use crate::proof_kernel::Definition;
+use serde::{Deserialize, Serialize};
+
+/// A term of the logic (`Kernel.KTm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Tm {
+    Var {
+        x: String,
+    },
+    Bound {
+        i: u32,
+    },
+    Sort {
+        u: u32,
+    },
+    Const {
+        name: String,
+        levels: Vec<u32>,
+    },
+    App {
+        f: Box<Tm>,
+        a: Box<Tm>,
+    },
+    Lam {
+        domain: Box<Tm>,
+        body: Box<Tm>,
+    },
+    Pi {
+        domain: Box<Tm>,
+        body: Box<Tm>,
+    },
+    LetE {
+        ty: Box<Tm>,
+        value: Box<Tm>,
+        body: Box<Tm>,
+    },
+    /// A numeral, as a string of digits.
+    Nat {
+        n: String,
+    },
+    /// `t.f`
+    Field {
+        t: Box<Tm>,
+        f: String,
+    },
+    /// `t{f := v}`
+    SetField {
+        t: Box<Tm>,
+        f: String,
+        v: Box<Tm>,
+    },
+    /// A struct value, its fields in declaration order.
+    Record {
+        s: Shape,
+        values: Vec<Tm>,
+    },
+    /// `@(t === V)` for a `bool`.
+    IsBool {
+        t: Box<Tm>,
+        value: bool,
+    },
+    /// A snapshot type, as a type of the kernel.
+    ShapeTy {
+        s: Shape,
+    },
+    /// A term of a type that is not represented.
+    Unrepresented {
+        what: String,
+    },
+}
+
+/// The snapshot type of a runtime type (`Kernel.Shape`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Shape {
+    Scalar {
+        r#type: Box<Tm>,
+    },
+    Record {
+        name: String,
+        fields: Vec<(String, Shape)>,
+    },
+}
+
+/// A logical type (`Kernel.KTy`): a kernel type, the snapshot type of a
+/// runtime type, or a permission type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LogicalTy {
+    Ty { r#type: Tm },
+    Snap { s: Shape },
+    Perm { name: String, indices: Vec<Tm> },
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Val,
+    Shr,
+    Mut,
+}
+
+/// The length of an array type: a literal or a const parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Len {
+    Lit { n: u64 },
+    Param { name: String },
+}
+
+/// `T` of `core.syntax.types`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Ty {
+    Int {
+        width: u32,
+        signed: bool,
+    },
+    Bool,
+    Char,
+    Float {
+        width: u32,
+    },
+    Ptr {
+        target: Box<Ty>,
+    },
+    Array {
+        elem: Box<Ty>,
+        len: Len,
+    },
+    Slice {
+        elem: Box<Ty>,
+    },
+    Str,
+    Tuple {
+        elems: Vec<Ty>,
+    },
+    Named {
+        name: String,
+        args: Vec<Ty>,
+        indices: Vec<Tm>,
+    },
+    FnPtr {
+        modes: Vec<Mode>,
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
+    ExternFn {
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
+    Assoc {
+        r#trait: String,
+        name: String,
+        args: Vec<Ty>,
+        indices: Vec<Tm>,
+    },
+    Never,
+    Param {
+        name: String,
+    },
+    /// A logical type in a field or parameter position.
+    Logical {
+        ty: LogicalTy,
+    },
+}
+
+/// A constant: an integer carries its value and its resolved type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Const {
+    Int {
+        value: i128,
+        width: u32,
+        signed: bool,
+    },
+    Bool {
+        value: bool,
+    },
+    Char {
+        scalar: u32,
+    },
+    Unit,
+}
+
+/// `p` of `core.syntax.places`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Place {
+    Loc {
+        x: String,
+    },
+    Stat {
+        x: String,
+    },
+    Field {
+        p: Box<Place>,
+        f: String,
+    },
+    Elem {
+        p: Box<Place>,
+        index: Box<Operand>,
+        proof: Tm,
+    },
+    Range {
+        p: Box<Place>,
+        lo: Box<Operand>,
+        hi: Box<Operand>,
+        proof: Tm,
+    },
+    Payload {
+        p: Box<Place>,
+        variant: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Operand {
+    Copy {
+        p: Place,
+    },
+    Move {
+        p: Place,
+    },
+    Const {
+        c: Const,
+    },
+    FnAddr {
+        g: String,
+        types: Vec<Ty>,
+        indices: Vec<Tm>,
+    },
+}
+
+/// A runtime argument and its mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Arg {
+    Val { o: Operand },
+    Shr { p: Place },
+    Mut { p: Place },
+}
+
+/// `a ::= t | k | &k | &mut k | &p | &mut p`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LArg {
+    Term { t: Tm },
+    Perm { k: String, mode: Mode },
+    Place { p: Place, exclusive: bool },
+}
+
+/// What a call names: a declared function or step, or a trait member for a
+/// full trait application, receiver first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Callee {
+    Fn {
+        g: String,
+    },
+    Member {
+        r#trait: String,
+        args: Vec<Ty>,
+        m: String,
+    },
+}
+
+/// `f ::= g<T..; t..> | I::m<T..; t..>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub callee: Callee,
+    pub types: Vec<Ty>,
+    pub indices: Vec<Tm>,
+}
+
+/// `r` of `core.syntax.statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RVal {
+    Use {
+        o: Operand,
+    },
+    /// `f(arg..; a..) -> (x..) apart (t..)`
+    Call {
+        f: Target,
+        args: Vec<Arg>,
+        largs: Vec<LArg>,
+        binds: Vec<String>,
+        apart: Vec<Tm>,
+    },
+    CallPtr {
+        o: Operand,
+        args: Vec<Arg>,
+    },
+    Struct {
+        ty: Ty,
+        fields: Vec<(String, Operand)>,
+        logical: Vec<(String, Tm)>,
+    },
+    Variant {
+        ty: Ty,
+        v: String,
+        fields: Vec<Operand>,
+        logical: Vec<Tm>,
+    },
+    Tuple {
+        elems: Vec<Operand>,
+    },
+    Array {
+        elem: Ty,
+        elems: Vec<Operand>,
+    },
+    Repeated {
+        o: Operand,
+        n: u64,
+    },
+    Len {
+        p: Place,
+    },
+}
+
+/// `s` of `core.syntax.statements`. A statement holds the rest of its block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Stmt {
+    Var {
+        x: String,
+        ty: Ty,
+        rest: Box<Stmt>,
+    },
+    Assign {
+        p: Place,
+        r: RVal,
+        rest: Box<Stmt>,
+    },
+    LetE {
+        x: String,
+        ty: LogicalTy,
+        value: Tm,
+        rest: Box<Stmt>,
+    },
+    Step {
+        binds: Vec<String>,
+        g: Target,
+        largs: Vec<LArg>,
+        rest: Box<Stmt>,
+    },
+    Take {
+        k: String,
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    Put {
+        p: Place,
+        k: String,
+        rest: Box<Stmt>,
+    },
+    Unpack {
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    Destruct {
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    Pack {
+        p: Place,
+        proofs: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
+    /// `case o of { V(x..) => s | .. }`; `h` names the fact in each arm.
+    Case {
+        o: Operand,
+        h: String,
+        arms: Vec<(String, (Vec<String>, Stmt))>,
+    },
+    CasePlace {
+        exclusive: bool,
+        p: Place,
+        h: String,
+        arms: Vec<(String, Stmt)>,
+    },
+    Select {
+        p: Place,
+        v: String,
+        proof: Tm,
+        rest: Box<Stmt>,
+    },
+    Join {
+        j: String,
+        listed: Vec<(String, String)>,
+        params: Vec<(String, LogicalTy)>,
+        body: Box<Stmt>,
+        rest: Box<Stmt>,
+    },
+    Jump {
+        j: String,
+        args: Vec<LArg>,
+    },
+    Loop {
+        l: String,
+        listed: Vec<(String, String)>,
+        params: Vec<(String, LogicalTy)>,
+        inits: Vec<LArg>,
+        exit_listed: Vec<(String, String)>,
+        exit_params: Vec<(String, LogicalTy)>,
+        body: Box<Stmt>,
+        rest: Box<Stmt>,
+    },
+    Continue {
+        l: String,
+        args: Vec<LArg>,
+    },
+    Break {
+        l: String,
+        args: Vec<LArg>,
+    },
+    Ret {
+        o: Operand,
+        gives: Vec<LArg>,
+    },
+    RetPlaces {
+        ps: Vec<Place>,
+        gives: Vec<LArg>,
+    },
+    Abort,
+    EndE {
+        x: String,
+        rest: Box<Stmt>,
+    },
+    Hold {
+        x: String,
+        exclusive: bool,
+        p: Place,
+        apart: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
+    HoldCall {
+        x: String,
+        f: Target,
+        args: Vec<Arg>,
+        largs: Vec<LArg>,
+        binds: Vec<String>,
+        apart: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
+    Release {
+        x: String,
+        binds: Vec<String>,
+        rest: Box<Stmt>,
+    },
+    Enter {
+        v: String,
+        f: Target,
+        x: String,
+        key: String,
+        deed: String,
+        rest: Box<Stmt>,
+    },
+}
+
+/// A parameter of a `needs` block or an argument of a permission step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsParam {
+    pub name: String,
+    pub mode: Mode,
+    pub ty: LogicalTy,
+    pub perm: bool,
+    /// The type a `&mut` permission comes back at, where it changes.
+    pub after: Option<LogicalTy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TyParam {
+    pub name: String,
+    pub bounds: Vec<String>,
+}
+
+/// An owned result, or the places an accessor yields with their modes
+/// (`true` is `&mut`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum FnResult {
+    Owned { ty: Ty },
+    Places { components: Vec<(bool, Ty)> },
+}
+
+/// The one signature of a function (`core.syntax.functions`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FnSig {
+    pub type_params: Vec<TyParam>,
+    /// The generic logical group `y: A`.
+    pub generic: Vec<(String, LogicalTy)>,
+    pub params: Vec<(String, (Mode, Ty))>,
+    pub needs: Vec<NeedsParam>,
+    pub ret: FnResult,
+    /// The name of the result in `gives`.
+    pub result: String,
+    pub gives: Vec<(String, LogicalTy)>,
+    pub scope_enter: bool,
+    pub scope_exit: bool,
+    pub c_abi: bool,
+    pub drop_def: bool,
+}
+
+/// A permission step `g` (`core.syntax.steps`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepSig {
+    pub type_params: Vec<TyParam>,
+    pub generic: Vec<(String, LogicalTy)>,
+    pub args: Vec<NeedsParam>,
+    pub gives: Vec<(String, LogicalTy)>,
+}
+
+/// A struct; a field's type may mention the type parameters and indices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StructDecl {
+    pub name: String,
+    pub type_params: Vec<TyParam>,
+    pub indices: Vec<String>,
+    pub fields: Vec<(String, Ty)>,
+    pub plain: bool,
+}
+
+/// A trait as the logic sees it: the family of the types of its logical
+/// members and laws.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraitDecl {
+    pub name: String,
+    pub interface: Tm,
+}
+
+/// An implementation: the term it gives for the trait's family at the type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Impl {
+    pub ty: Ty,
+    pub r#trait: String,
+    pub witness: Tm,
+}
+
+/// A permission record `perm Name(indices) { values; fields }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermRecord {
+    pub name: String,
+    pub linear: bool,
+    pub indices: Vec<(String, Tm)>,
+    pub values: Vec<(String, Tm)>,
+    pub fields: Vec<(String, LogicalTy)>,
+}
+
+/// A program, without the kernel's own prelude (`Kernel.Exported`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Program {
+    pub definitions: Vec<Definition>,
+    pub structs: Vec<StructDecl>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<Impl>,
+    /// Permission types, with whether each is linear.
+    pub perms: Vec<(String, bool)>,
+    pub records: Vec<PermRecord>,
+    pub fns: Vec<(String, FnSig)>,
+    /// Trusted steps.
+    pub steps: Vec<(String, StepSig)>,
+    /// Steps with a body, in declaration order.
+    pub step_defs: Vec<(String, (StepSig, Option<Stmt>))>,
+    pub bodies: Vec<(String, Stmt)>,
+}
+
+impl Program {
+    /// The program's own declarations after those of a prelude.
+    pub fn after(self, prelude: &Program) -> Program {
+        fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
+            first.iter().cloned().chain(rest).collect()
+        }
+        Program {
+            definitions: join(&prelude.definitions, self.definitions),
+            structs: join(&prelude.structs, self.structs),
+            traits: join(&prelude.traits, self.traits),
+            impls: join(&prelude.impls, self.impls),
+            perms: join(&prelude.perms, self.perms),
+            records: join(&prelude.records, self.records),
+            fns: join(&prelude.fns, self.fns),
+            steps: join(&prelude.steps, self.steps),
+            step_defs: join(&prelude.step_defs, self.step_defs),
+            bodies: join(&prelude.bodies, self.bodies),
+        }
+    }
+}
+
+/// One program of a corpus, with the model's verdict and, for a rejection,
+/// its message (`Kernel.Fixture`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fixture {
+    pub name: String,
+    pub accept: bool,
+    pub error: Option<String>,
+    pub program: Program,
+}
+
+#[cfg(test)]
+mod tests;
