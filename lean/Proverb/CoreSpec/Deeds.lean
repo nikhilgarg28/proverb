@@ -94,6 +94,16 @@ def validateTwo : StepSig KTy :=
       { name := "ne", ty := .ty (.pi (eq C (v "a") (v "b")) (c "False")) }]
     gives := [("h", .ty (valid C w (join C w (v "a") (v "b"))))] }
 
+/-- `cast` on a deed (`core.syntax.steps`, `perm.index-eq`): a deed at
+indices proved equal to its own.
+`cast<C; x, a, y, b>(k: Deed<C>(x, a), @(x === y), @(a === b)) -> Deed<C>(y, b)` -/
+def cast : StepSig KTy :=
+  { generic := generic [("x", asset C), ("a", C), ("y", asset C), ("b", C)]
+    args := [owned "k" (deed C w (v "x") (v "a")),
+      { name := "asset", ty := .ty (eq (asset C) (v "x") (v "y")) },
+      { name := "stake", ty := .ty (eq C (v "a") (v "b")) }]
+    gives := [("k2", deed C w (v "y") (v "b"))] }
+
 /-- The whole trusted interface to deeds (`perm.rules`), under the names
 `std` gives them. -/
 def rules : List (String × StepSig KTy) :=
@@ -107,6 +117,6 @@ def withDeeds (P : Program) : Program :=
   { P with
     definitions := assetDefinition :: P.definitions
     perms := ("Deed", false) :: P.perms
-    steps := rules ++ P.steps }
+    steps := rules ++ [("Deed::cast", cast)] ++ P.steps }
 
 end Proverb.CoreSpec.Kernel.Deeds
