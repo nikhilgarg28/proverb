@@ -59,11 +59,12 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
     );
     let mut requests = FxMap::default();
     for (f, generic) in functions {
+        let admitted = (f.body.is_some() && f.trusted.is_none())
+            || (f.resource_step && f.body.is_none() && f.trusted.is_some());
         if let Some(signature) = &f.token_contract
-            && (f.body.is_none()
+            && (!admitted
                 || !signature.index_inputs.is_empty()
                     && (generic.is_none() || (!f.resource_step && !signature.has_record_ports()))
-                || f.trusted.is_some()
                 || !has_resource
                 || !f.needs.is_empty()
                 || !f.gives.is_empty()
