@@ -1,0 +1,15 @@
+{
+  "question": "May a trait value held in an enum payload be opened in place, through a shared `case`?",
+  "spec": [
+    "core.any.open",
+    "core.syntax.places"
+  ],
+  "rfc": "0021",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; fn bump(&mut self); }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nenum Slot { Empty, Full(AnyShow) }\n\nfn look(s: &Slot) -> u32 {\n    match s {\n        Slot::Empty => 0,\n        Slot::Full(AnyShow(b)) => b.show(),\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0021's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
+  }
+}
