@@ -1,7 +1,7 @@
-# 25. Proposed: trait values in the core calculus (RFC 0021)
+# 25. Proposed: trait values in the core calculus (RFC 0022)
 
 **Every rule in this chapter is proposed by
-[RFC 0021](../design/rfcs/0021-trait-values-in-core.md). None is accepted and
+[RFC 0022](../design/rfcs/0022-trait-values-in-core.md). None is accepted and
 none is implemented.** If the RFC is accepted, these rules move to
 [chapter 13](13-core.md), and the revisions at the end of this chapter apply.
 The source rules they serve are those of [chapter 23](23-trait-values.md).

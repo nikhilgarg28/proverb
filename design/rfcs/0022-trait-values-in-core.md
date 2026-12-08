@@ -1,4 +1,4 @@
-# RFC 0021: Trait values in the core calculus
+# RFC 0022: Trait values in the core calculus
 
 - **Status:** draft
 - **Issue:** issues/trait-values-core-shape.md
