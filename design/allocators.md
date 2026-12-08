@@ -22,10 +22,10 @@ on paper. Nothing has been checked by a tool.
    the memory primitives. A bump arena is about forty lines. Its `free` has
    no run-time work, so releasing a container allocated in it compiles to
    nothing beyond dropping the elements.
-4. **Four things are missing from the specification.** The block token
+4. **Four things are missing from the specification.** The block deed
    must name its allocator. Memory needs a byte-level view and a rule for
    turning uninitialized bytes into uninitialized typed cells. Traits
-   need logical parameters. The memory library needs a token for a set of
+   need logical parameters. The memory library needs a deed for a set of
    cells that is not an interval.
 5. **Freeing a whole arena without walking it needs two small additions.**
    A walk that is erased costs nothing. Making it erasable needs a derived
@@ -37,20 +37,20 @@ on paper. Nothing has been checked by a tool.
 
 Three things come back from a successful allocation: a pointer, the right to
 use the bytes, and the right to give them back. The third is the block
-token. Today it reads `Block(a, n)`, with the system allocator assumed.
+deed. Today it reads `Block(a, n)`, with the system allocator assumed.
 
-**Proposal: the block token names its allocator.**
+**Proposal: the block deed names its allocator.**
 
 ```
 // "Allocator `by` handed out n bytes at a, and will take them back."
-perm Block(by: AllocId, a: Addr, n: Nat) = Token<AllocMap>(by.loc, frag(Map::one(a, n)));
+perm Block(by: AllocId, a: Addr, n: Nat) = Deed<AllocMap>(by.asset, frag(Map::one(a, n)));
 ```
 
 `AllocId` is an opaque logical type, one value per allocator instance.
 `AllocMap` is an authoritative map, the same construction as the arena
 example's authoritative set: the allocator holds the map of everything it
 has handed out, and each allocation's owner holds one entry. So `Block` is a
-library permission built from the five token rules, not a trusted one.
+library permission built from the five deed rules, not a trusted one.
 
 For the system allocator there is a constant `SYS: AllocId`. Its entries are
 minted and consumed by the trusted declarations of C's allocation functions.
@@ -82,7 +82,7 @@ logic fn as_bytes<T>(p: Ptr<T>, n: Nat)
     gives(UninitRange<u8>(p.addr, 0, n * size_of<T>()))
 ```
 
-Both are resource steps with no run-time effect. Initialized memory is not
+Both are permission steps with no run-time effect. Initialized memory is not
 covered: reinterpreting a value's bytes is a separate question.
 
 ## The trait
@@ -112,8 +112,8 @@ The trait takes a logical parameter, the identity of the allocator that
 implements it. That is new: so far only structs take logical parameters.
 
 `free` cannot be called with memory from another allocator, because the
-block token would have the wrong identity. It cannot be called twice,
-because the token is consumed. It cannot be skipped, because the token is
+block deed would have the wrong identity. It cannot be called twice,
+because the deed is consumed. It cannot be skipped, because the deed is
 linear.
 
 ## The system allocator
@@ -168,7 +168,7 @@ struct Bump<a: AllocId, up: AllocId> {             // a: its own identity; up: w
     region: Block(up, base.addr, cap),
     rest:   UninitRange<u8>(base.addr, used, cap),
     stash:  UninitCells<u8>(base.addr, returned),  // bytes given back, in any order
-    auth:   Token<AllocMap>(a.loc, auth(live)),
+    auth:   Deed<AllocMap>(a.asset, auth(live)),
     tiles:  @(partition(returned, spans(live, base.addr), cap, used)),
 }
 
@@ -226,13 +226,13 @@ impl<a: AllocId, up: AllocId> Bump<a, up> {
 
 What this shows:
 
-- **No trusted code.** The arena uses range splitting, the token rules and
+- **No trusted code.** The arena uses range splitting, the deed rules and
   the parent's `free`.
-- **`free` is erased.** Its body is resource steps and assignments to
+- **`free` is erased.** Its body is permission steps and assignments to
   logical fields. A caller pays nothing at run time.
 - **Why the stash is a set of cells.** Allocations come back in any order,
-  so the returned bytes are not an interval. A range token cannot describe
-  them. `UninitCells<T>(a, S)` is the same heap resource indexed by a set of
+  so the returned bytes are not an interval. A range deed cannot describe
+  them. `UninitCells<T>(a, S)` is the same heap charter indexed by a set of
   offsets, with `UninitRange` as the interval case. It is derivable in the
   memory library; it is not in the specification yet.
 - **The cost is in the proofs.** `tiles` says the returned bytes, the live
@@ -270,7 +270,7 @@ impl<a: AllocId, T> VecIn<a, T> {
 }
 ```
 
-`VecIn` holds a linear token and has no `Drop`, so it is declared
+`VecIn` holds a linear deed and has no `Drop`, so it is declared
 `!Discard`: every one must be passed to `deinit`. It is three words, the
 same as a vector that knows nothing of allocators.
 
@@ -317,7 +317,7 @@ fn demo() {
 | Forget to release a container | Not possible; `Drop` runs | A leak, found by a testing allocator | Compile error |
 | Use after release | Not possible | A run-time bug | Use of a moved value |
 | Destroy an arena with live objects | Rejected by lifetimes | A run-time bug | Compile error |
-| Bug inside an allocator | Unchecked: allocators are `unsafe` | Unchecked | Checked against the token rules |
+| Bug inside an allocator | Unchecked: allocators are `unsafe` | Unchecked | Checked against the deed rules |
 
 Rust avoids the middle three by storing the allocator in the container and
 tying arena references to lifetimes. That is the design that needs a
@@ -339,8 +339,8 @@ lifetime is alive, and when it ends the Reclaim rule returns the whole
 region. This is how Rust's arena crates work.
 
 The cost is that an object in such an arena does not hold plain memory
-tokens; it holds tokens wrapped in a borrow, which must be opened with
-`Alive(k)` at every use. `VecIn` as written holds plain tokens, so every
+deeds; it holds deeds wrapped in a borrow, which must be opened with
+`Alive(k)` at every use. `VecIn` as written holds plain deeds, so every
 container would need a second, borrow-wrapped definition. That doubles the
 library.
 
@@ -348,8 +348,8 @@ library.
 
 The walk is the problem only because it runs. If it is erased, it is free.
 
-`Bump::free` is already erased: it moves tokens and updates logical fields.
-What is missing is a way to reach the tokens of values that are sitting in
+`Bump::free` is already erased: it moves deeds and updates logical fields.
+What is missing is a way to reach the deeds of values that are sitting in
 memory without reading that memory. Two additions give it.
 
 **`Held<T>`: what a value of `T` holds.** A logical type derived from `T` by
@@ -392,13 +392,13 @@ a loop. The erased release is three steps and no loop, because a `u32`
 holds nothing: the initialized range becomes uninitialized as a whole, is
 joined with the spare capacity, and goes back with the block.
 
-**A linked structure.** Each node holds the tokens for the next. The
+**A linked structure.** Each node holds the deeds for the next. The
 ordinary release follows the pointers, which is a loop that reads memory.
 The erased release follows the same structure in the logic. The checker
-already knows what each cell contains, because a cell's token carries the
+already knows what each cell contains, because a cell's deed carries the
 stored value as its state; it does not need the machine to read it.
 
-The linked case is a recursive resource step, written once per type:
+The linked case is a recursive permission step, written once per type:
 
 ```
 struct Cell<a: AllocId> { val: u32, next: Option<BoxIn<a, Cell<a>>> }
@@ -439,7 +439,7 @@ What this needs:
 - `Held<T>` and `held(x)` in the language.
 - `abandon` among the trusted memory primitives.
 - The arena's bookkeeping gathered into one logical part (`Book<a>`) so
-  that `free` is a resource step on it and can be called from erased code.
+  that `free` is a permission step on it and can be called from erased code.
 - A convention: every method that takes an allocator states how the
   allocator's outstanding count and the container's own block count moved.
   That is what lets `all` be re-established by the hole.
@@ -501,7 +501,7 @@ automatic dereference, so every read would be written `(*v).len()`.
 ## Decisions
 
 Adopted, and now in the specification (chapter 9 and `gen.trait.logical`):
-the block token names its allocator; the byte-level view and the retyping
+the block deed names its allocator; the byte-level view and the retyping
 steps; traits with a logical parameter; containers that take their
 allocator per call and are linear; `Result` on allocation failure for
 functions that take an allocator; `UninitCells`; the everyday containers

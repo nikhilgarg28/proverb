@@ -52,7 +52,7 @@ release x;
 
 Scoping the key does not help: the result of `hide` is a fresh value, and
 no term mentions `k` any more. What makes lending sound is that the
-particular token `enter` gave reaches `exit` before the hold ends.
+particular deed `enter` gave reaches `exit` before the hold ends.
 
 For memory reached through a permission, lending needs nothing of the
 core: the lifetime rules are stated over any permission, and the
@@ -66,7 +66,7 @@ statements, and the core checks the rest.
 ### Options
 
 - **A.** The core has a hold (`hold x = M p` and `release x`) and an
-  `enter` statement for a scope's `enter`. The token `enter` gives is
+  `enter` statement for a scope's `enter`. The deed `enter` gives is
   pinned to the hold: it may be borrowed, it is passed by value only to
   the scope's `exit` on the same place, and it must be gone before
   `release`. Elaboration writes the call of `exit` before each exit from
@@ -88,7 +88,7 @@ checker follows along each path, as an open struct is. What a block would
 give by its shape, the checker enforces:
 
 - at a return no hold is in force, except the one an accessor passes to
-  its caller, and every scope's token has reached its `exit`
+  its caller, and every scope's deed has reached its `exit`
   (`core.check.hold.exit`, `core.check.release`);
 - the holds in force agree where paths meet and round a loop
   (`core.check.hold.exit`);
@@ -110,10 +110,10 @@ So one form serves aliases, accessor calls and scopes, and the core checks
 what elaboration used to be trusted to check: that nothing overlapping a
 held place is used while it is held.
 
-The token rule is deliberately conservative. A helper may borrow the token;
+The deed rule is deliberately conservative. A helper may borrow the deed;
 nothing but `exit` may take it by value, not even a helper that gives it
-back. "The token is back before the scope ends" would admit more programs,
-but the checker would then have to follow the token through calls, fields
+back. "The deed is back before the scope ends" would admit more programs,
+but the checker would then have to follow the deed through calls, fields
 and other values. That can be relaxed later without changing what any
 accepted program means.
 
@@ -228,7 +228,7 @@ permission of each `static mut` is with the static.
 | # | Decision | Chosen |
 |---|---|---|
 | C1 | The core knows no lifetime, reference or lending. The lifetime rules are trusted declarations of `std::lifetime` | Yes |
-| C2 | A hold (`hold`, `release`) and `enter` with a pinned token, checked statically; `exit` is an ordinary call written by elaboration (option A) | A |
+| C2 | A hold (`hold`, `release`) and `enter` with a pinned deed, checked statically; `exit` is an ordinary call written by elaboration (option A) | A |
 | C3 | Aliases and accessor calls are holds, and the core checks that a held place is not used through anything else | Yes |
 | C4 | `assert` is a checked `std` function; the core has no form for it | Yes |
 | C5 | Function pointer types, the address of a function and a call through a pointer are in the core | Yes |
@@ -253,7 +253,7 @@ New rules:
 | `core.check.release` | Ending a hold, and the `final` facts of a `&mut` accessor |
 | `core.check.hold.exit` | No hold at a return; holds agree at join points |
 | `core.check.enter` | `enter` only on a place held by `&`, once per hold |
-| `core.check.enter.token` | The pinned token: borrowed, passed by value only to `exit`, gone before `release` |
+| `core.check.enter.deed` | The pinned deed: borrowed, passed by value only to `exit`, gone before `release` |
 | `core.check.fn-address` | The address of a function, and its type |
 | `core.check.call-pointer` | A call through a pointer |
 | `core.check.trait` | A call through a bound, and an implementation's members |
@@ -291,5 +291,5 @@ Restated:
 ## Trust
 
 `trusted.lifetimes` now names the declarations of `std::lifetime` and is
-discharged against `core.check.enter.token`. `assert` was never trusted and
+discharged against `core.check.enter.deed`. `assert` was never trusted and
 is not now. No other trust changes.

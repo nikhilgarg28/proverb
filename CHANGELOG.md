@@ -3,15 +3,24 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
-## 2026-12-12
+## 2026-12-08
 
-### Tuple comparisons in the library (RFC 0064)
+### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)
 
-- The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord`
-  for `()` and for tuples of 1 to 12 components, with the model relations
-  they require; nothing is generated at build time. Longer tuples have no
-  comparisons. Amends RFC 0005 T1-T2 (`gen.std.tuple-impl`,
-  `gen.std.equality`, `gen.std.ordering`).
+- Rename the permission algebra: `Resource` is `Charter`, `Loc<R>` is
+  `Asset<C>`, `Token<R>(loc, v)` is `Deed<C>(asset, stake)`, and a
+  contribution is a stake. The token rules are the deed rules. A resource
+  step is a permission step. `Scope::Token<k>` and `Assurance::Token` are
+  `Scope::Deed<k>` and `Assurance::Deed`.
+- Rename rule identifiers: `perm.resource`, `perm.resource.empty`,
+  `perm.loc`, `perm.token`, `logic.kept.token`, `ops.using.token`,
+  `mem.tokens` and `core.check.enter.token` become `perm.charter`,
+  `perm.charter.empty`, `perm.asset`, `perm.deed`, `logic.kept.deed`,
+  `ops.using.deed`, `mem.deeds` and `core.check.enter.deed`.
+- Add `perm.record`: a record with indices is declared
+  `perm Name(indices) { fields }` and is always `Logical`. It was written
+  `#[derive(Logical)] struct Name(indices) { fields }`, which is now
+  rejected.
 
 ## 2026-12-05
 

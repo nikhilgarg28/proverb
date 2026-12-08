@@ -103,7 +103,7 @@ entry and known exits.
 fn get(&self, h: &Handle<a>) -> (r: &T)
     gives(@(r === self[h.idx]))
 {
-    let here = auth_has() # (&self.auth, &h.tok);
+    let here = auth_has() # (&self.auth, &h.deed);
     let (inb, some) = self.live(h.idx, Map::keys_has(self.vals, h.idx, here));
     let r = &self.slots[h.idx as usize].get();          // gives slots[idx] === Some(r)
     prove(r === self.vals[h.idx]) by Option::some_inj(trans(sym(_), some));
