@@ -1,0 +1,16 @@
+//~ question: Do two locals, each needed after a different call and both needed between the calls, keep their values?
+//~ spec: task.layout.store, task.layout.extent, task.cert.flow, task.cert.entry, task.call.registers, task.call.record, task.check
+//~ rfc: 0021
+
+fn id(x: u32) -> u32 { x }
+
+fn between(a: u32) -> u32 {
+    let first = a;
+    let one = id(1u32);
+    let second = first.wrapping_add(one);
+    let again = first;
+    let two = id(2u32);
+    second.wrapping_add(again).wrapping_add(two)
+}
+
+//~ run: between(10) => 23

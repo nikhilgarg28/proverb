@@ -46,3 +46,10 @@ The owner adopted split stacks (C11) as the fiber design for now. The Lean
 model of the record layout checker goes first, with its assumptions about
 the calling convention stated in it; a numbered RFC for split stacks
 follows once the model is proved. C16 stays open.
+
+### 2026-12-08, RFC 0021
+
+[RFC 0021](../design/rfcs/0021-split-stack-task-records.md) states split
+stacks as rules, with the owner's decisions C11 to C15 and the four of the
+layout checker. It is a draft. The owner decides whether to accept it once
+it is reviewed and proposed. C16 stays open here.

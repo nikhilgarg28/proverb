@@ -1,0 +1,20 @@
+//~ question: Does a buffer lent to a callee keep its place, and a local beside it its value, across the call?
+//~ spec: task.layout.lent, task.scope, task.cert.whole, task.record.fixed, task.park.writes
+//~ rfc: 0021
+
+fn fill(a: &mut [u32; 4]) {
+    a[0] = 7u32;
+    a[3] = 9u32;
+}
+
+fn lent(n: u32) -> u32 {
+    let mut request = [0u32, 0u32, 0u32, 0u32];
+    fill(&mut request);
+    let size = request[0].wrapping_add(n);
+    let mut reply = [0u32, 0u32, 0u32, 0u32];
+    reply[1] = size;
+    fill(&mut reply);
+    reply[1].wrapping_add(reply[3]).wrapping_add(n)
+}
+
+//~ run: lent(1) => 18
