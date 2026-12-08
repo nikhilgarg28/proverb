@@ -38,3 +38,4 @@ import Proverb.CoreSpec.Lemmas
 import Proverb.CoreSpec.Examples
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
+import Proverb.CoreSpec.Kernel
