@@ -1176,6 +1176,10 @@ struct BoundOutputs {
     tokens: Vec<String>,
 }
 
+pub(crate) fn local_index_name(declaration: u32) -> String {
+    format!("$named logical result {declaration}")
+}
+
 fn bind_outputs(
     cx: &mut Context<'_>,
     call: Node<'_>,
@@ -1225,7 +1229,25 @@ fn bind_outputs(
     let mut logical_names = Vec::with_capacity(logical_count);
     let mut token_names = Vec::with_capacity(shapes.len() - logical_count);
     for (position, (kind, binding)) in shapes.iter().zip(output_bindings).enumerate() {
-        let name = format!("$resource result {} {position}", call.index());
+        let index_binding = |binding: u32| {
+            let body = cx.checked.bodies[cx.function_id().0 as usize].as_ref()?;
+            let local = body.locals.get(&binding)?;
+            let types = proverb_types::View {
+                global: &cx.checked.sigs.interner,
+                local: &body.local,
+            };
+            let Kind::Adt(item, _) = types.kind(local.ty) else {
+                return None;
+            };
+            cx.names
+                .logical_types
+                .contains_key(&item)
+                .then(|| local_index_name(binding))
+        };
+        let name = matches!(kind, Output::Logical)
+            .then(|| binding.and_then(index_binding))
+            .flatten()
+            .unwrap_or_else(|| format!("$resource result {} {position}", call.index()));
         match kind {
             Output::Runtime | Output::Record => {}
             Output::Logical => {
