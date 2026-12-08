@@ -1068,3 +1068,36 @@ indexed stress case uses 41.546M instructions and a 4.081 ms
 median. It passes with zero diagnostics, and the base reports 401
 ambiguities. The compile-time comparison is between equivalent
 successful runs for the matched controls.
+
+### 2026-12-08, indexed bounds on free erased resource helpers
+
+A free erased helper can declare `T: InspectAt<key>` and use that
+evidence with a token keyed by its logical input. The generic
+call uses the checked value both to select the bound and to
+instantiate the typed token ports. An ordinary borrowed token
+argument and an explicit `needs` entry both pass through this
+path. Source rejects a token at a different live location.
+
+Both Core checkers reject changing the emitted call to use
+another live key. The Lean suite passes 1,359 fixed cases and
+the generated token and proof checks. Removing the guard
+against locally created keys standing in for declared bound
+indices makes the new negative case check. The Rust fixture
+corpus and generated comparisons agree with Lean.
+
+The emitted ordinary-argument and `needs` clients check in
+Lean at 32 and 64 bits. Both return 42 with identical object
+instructions to the constant return program in C, Cranelift
+and LLVM dev and release. The previous receiver-selection
+checkpoint passed all 421 elaboration tests along with the
+type, coherence and associated-type suites. This checkpoint
+also passes the focused source and native tests and the Core
+unit and fixture suites.
+
+Against `1ded0547`, the matched 5,000 trait calls in Core use
+-0.003% instructions. The ordinary and indexed resource
+elaboration controls use -0.159% and -0.005%. The new relay
+uses 1,041.067M elaboration instructions and a 232.031 ms
+median. The base reports one elaboration diagnostic. Untied
+index expressions and independent source-level query coverage
+for the positive indexed bodies remain open.

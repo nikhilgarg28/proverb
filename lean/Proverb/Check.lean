@@ -1774,9 +1774,8 @@ private inductive ResourceRequest where
 /-- Runtime operations cannot be hidden in a body erased at its call. -/
 private def resourceCallees : Stmt → Option (List ResourceRequest)
   | .tokenStep (.call name ..) => some [.named name]
-  | .tokenStep (.callInstance (.function name _ []) ..) => some [.named name]
+  | .tokenStep (.callInstance (.function name ..) ..) => some [.named name]
   | .tokenStep (.callInstance target@(.member ..) ..) => some [.instance_ target]
-  | .tokenStep (.callInstance ..) => none
   | .tokenStep (.snapshot ..) | .tokenStep (.captureSnapshot ..)
   | .tokenStep (.runtimeCall ..) | .tokenStep (.runtimeCallInstance ..)
   | .tokenStep (.runtimeReturn ..) => none
@@ -1820,9 +1819,10 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
       unless (fns.filter (·.name == f.name)).length == 1 do
         err "typed resource call needs a unique free function"
       unless f.body.isSome && f.trusted.isNone &&
-          signature.indexInputs.isEmpty &&
+          (signature.indexInputs.isEmpty ||
+            (f.resourceStep && prog.genericFns.any (·.definition.name == f.name))) &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
-          f.lparams.isEmpty && f.lresults.isEmpty &&
+          f.lparams == signature.indexInputs && f.lresults.isEmpty &&
           !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
         err s!"{f.name}: invalid typed token signature"
       unless f.resourceStep || (f.name != "main" &&

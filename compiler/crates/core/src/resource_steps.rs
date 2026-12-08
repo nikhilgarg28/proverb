@@ -61,14 +61,14 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
     for (f, generic) in functions {
         if let Some(signature) = &f.token_contract
             && (f.body.is_none()
-                || !signature.index_inputs.is_empty()
+                || !signature.index_inputs.is_empty() && (!f.resource_step || generic.is_none())
                 || f.trusted.is_some()
                 || !has_resource
                 || !f.needs.is_empty()
                 || !f.gives.is_empty()
                 || !f.needs_p.is_empty()
                 || !f.gives_p.is_empty()
-                || !f.lparams.is_empty()
+                || f.lparams != signature.index_inputs
                 || !f.lresults.is_empty()
                 || (signature.needs.is_empty()
                     && signature.results.is_empty()
@@ -305,16 +305,13 @@ fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<Dependency<'a>>) -> Result
             crate::TokenStep::Call(name, ..) => {
                 dependencies.push(Dependency::Body(Step::Free(name)))
             }
-            crate::TokenStep::CallInstance(CallTarget::Function(name, _, indices), ..)
-                if indices.is_empty() =>
-            {
+            crate::TokenStep::CallInstance(CallTarget::Function(name, ..), ..) => {
                 dependencies.push(Dependency::Body(Step::Free(name)));
             }
             crate::TokenStep::CallInstance(target @ CallTarget::Member(..), ..) => {
                 dependencies.push(Dependency::Member(target))
             }
-            crate::TokenStep::CallInstance(..)
-            | crate::TokenStep::RuntimeCall(..)
+            crate::TokenStep::RuntimeCall(..)
             | crate::TokenStep::RuntimeCallInstance(..)
             | crate::TokenStep::RuntimeReturn(..)
             | crate::TokenStep::Snapshot(..)

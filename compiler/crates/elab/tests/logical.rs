@@ -3341,6 +3341,37 @@ fn resource_member_checks_the_explicit_trait_index() {
 }
 
 #[test]
+fn resource_helper_checks_the_bound_at_its_typed_input_index() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-indexed-trait.prvb"),
+    );
+    let wrong = source.replace(
+        "inspect_through<{last_key}, bool>(&last)",
+        "inspect_through<{other}, bool>(&last)",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("cannot satisfy a token call")
+            && diagnostics.contains("token locations"),
+        "{diagnostics}"
+    );
+
+    let contract = source
+        .replace(
+            "InspectAt<key>>(\n    token: &Token<Piece>(key, Piece::empty())\n) -> @(Piece::valid(Piece::empty())) {",
+            "InspectAt<key>>() -> @(Piece::valid(Piece::empty())) needs(token: &Token<Piece>(key, Piece::empty())) {",
+        )
+        .replace(
+            "inspect_through<{last_key}, bool>(&last)",
+            "inspect_through<{last_key}, bool>() #(&last)",
+        );
+    let (core, diagnostics) = elaborate(&contract);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

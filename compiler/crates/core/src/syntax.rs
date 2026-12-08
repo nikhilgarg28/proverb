@@ -432,7 +432,7 @@ pub struct TokenParam {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenContract {
     pub domains: Vec<crate::proof_kernel::Term>,
-    /// Prefix of the telescope bound by the owning trait or impl's indices.
+    /// Prefix of the telescope bound by a generic call's checked indices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub index_inputs: Vec<String>,
     pub needs: Vec<TokenParam>,

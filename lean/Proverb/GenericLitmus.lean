@@ -2343,6 +2343,67 @@ def generatedIndexedTokenMemberChecks (env : Lean.Environment) (count : Nat) : B
     | .ok program => (checkProgram program (some env)).isOk == accept
     | .error _ => false
 
+private inductive IndexedResourceRelayCase where
+  | checked | wrongKey | missingEvidence | localShadowsIndex
+  deriving BEq
+
+private def indexedResourceRelayProgram (which : IndexedResourceRelayCase) :
+    Except String Program := do
+  let p ← typedTokenMemberProgram (if which == .wrongKey then .wrongIndex else .indexed)
+  let [caller] := p.fns | throw "expected one client"
+  let traitDecl :: _ := p.traits | throw "expected the indexed trait"
+  let [member] := traitDecl.members | throw "expected the indexed member"
+  let some contract := member.definition.tokenContract | throw "expected the member signature"
+  let [key] := traitDecl.indices | throw "expected one trait index"
+  let [input] := contract.needs | throw "expected a token input"
+  let shadows := which == .localShadowsIndex
+  let bound : TraitApplication := {name := traitDecl.name, receiver := .param "S", indices := [.var key]}
+  let relayName := "relay at a checked index"
+  let some (.seq (.tokenStep (.create carrier value validity _ _)) _) := caller.body
+    | throw "expected client token creation"
+  let delegate name args := Stmt.tokenStep
+    (.callInstance (.member bound member.definition.name [] []) args [.shr name] ["relayed proof"])
+  let body := if shadows then blk [
+    .tokenStep (.create carrier (LogicalWitness.liftTerm 1 value)
+      (match validity with
+      | .term term => .term (LogicalWitness.liftTerm 1 term)
+      | .required site predicate => .required site predicate) key "local token"),
+    delegate "local token" [.bound 0,LogicalWitness.liftTerm 1 value],
+    .tokenStep (.validate input.name "input validity"),
+    .tokenStep (.return_ [.bound 0] [])]
+    else blk [
+      delegate input.name [.bound 1,.bound 0],
+      .tokenStep (.return_ [.bound 0] [])]
+  let relay : GenericFnDecl := {
+    parameters := [{name := "S", discard := false}]
+    bounds := if which == .missingEvidence then [] else [bound]
+    definition := {
+      name := relayName
+      resourceStep := true
+      lparams := if shadows then [] else [key]
+      tokenContract := some (if shadows then {contract with indexInputs := []} else contract)
+      body := some body } }
+  let rec forward : Stmt → Stmt
+    | .seq a b => .seq (forward a) (forward b)
+    | .tokenStep (.callInstance (.member app _ _ _) args needs gives) =>
+      let arguments := if shadows then .bound 0 :: args else args
+      let indices := if shadows then [] else app.indices
+      .tokenStep (.callInstance (.function relayName [app.receiver] indices) arguments needs gives)
+    | other => other
+  return {p with fns := [{caller with body := caller.body.map forward}], genericFns := [relay]}
+
+private def indexedResourceRelayCases : List Test :=
+  let check which name accept : Test := {
+    name, rule := "core.check.generic-logic", accept,
+    prog := match indexedResourceRelayProgram which with
+      | .ok program => program
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none }
+  [check .checked "an erased generic helper forwards checked evidence indexed by a logical input" true,
+   check .wrongKey "an erased generic helper rejects a token at a different live input index" false,
+   check .missingEvidence "an erased generic helper needs declared evidence at its input index" false,
+   check .localShadowsIndex "creating a local key cannot retarget declared resource evidence" false]
+
 private inductive ResourceCallChain where
   | selected | default_ | cycle | defaultCycle | unusedDefaultCycle
   deriving BEq
@@ -3453,7 +3514,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
