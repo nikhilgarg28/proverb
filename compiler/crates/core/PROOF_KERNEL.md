@@ -97,7 +97,10 @@ selected guarantee must check; failure never falls back to legacy search.
 Source definitions become opaque before subsequent source checking. The untrusted
 `unfold` builder pairs each supplied definition with its pointwise equality to
 the body; ordinary kernel admission checks the pair constructor and all universe
-annotations. Explicit source unfolding expressions return that equality as an ordinary proof.
+annotations. For proof-valued definitions, elaboration builds that equation
+only for declarations that source might explicitly open. Other proof-valued
+bodies are admitted directly as ordinary checked opaque definitions. Explicit
+source unfolding expressions return the pointwise equality as an ordinary proof.
 Standard equality helpers and explicit rewrites use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
 
 For equality of record snapshots, an explicit rewrite can change the

@@ -219,6 +219,8 @@ struct R<'w> {
     imports: Vec<Imported<'w>>,
     blocks: Vec<BlockImports>,
     block_traits: Vec<(Span, HashSet<ItemId>)>,
+    // These namespaces come from each declaration and its file's imports.
+    argument_spaces: HashMap<ItemId, Rc<[bool]>>,
     qualified_argument_spaces: HashMap<(ItemId, Kind, &'w str), Rc<[bool]>>,
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
@@ -491,6 +493,7 @@ impl<'w> R<'w> {
             imports: Vec::new(),
             blocks: Vec::new(),
             block_traits: Vec::new(),
+            argument_spaces: HashMap::new(),
             qualified_argument_spaces: HashMap::new(),
             locals: Vec::new(),
             gone: Vec::new(),
@@ -606,8 +609,17 @@ impl<'w> R<'w> {
         true
     }
 
-    fn argument_namespaces(&self, def: Def) -> Vec<bool> {
-        match self.canonical(def) {
+    fn argument_namespaces(&mut self, def: Def) -> Rc<[bool]> {
+        let item = match def {
+            Def::Item(id) => {
+                if let Some(spaces) = self.argument_spaces.get(&id) {
+                    return Rc::clone(spaces);
+                }
+                Some(id)
+            }
+            _ => None,
+        };
+        let spaces: Rc<[bool]> = match self.canonical(def) {
             Def::Item(id) => {
                 let item = self.w.item(id);
                 let node = self.w.file(item.file).parsed.tree.node(item.node);
@@ -624,6 +636,11 @@ impl<'w> R<'w> {
             }
             _ => vec![],
         }
+        .into();
+        if let Some(id) = item {
+            self.argument_spaces.insert(id, Rc::clone(&spaces));
+        }
+        spaces
     }
 
     fn declared_argument_namespaces(
@@ -694,7 +711,8 @@ impl<'w> R<'w> {
     }
 
     fn arguments(&mut self, n: Node<'w>, def: Def) {
-        self.arguments_in(n, &self.argument_namespaces(def));
+        let spaces = self.argument_namespaces(def);
+        self.arguments_in(n, &spaces);
     }
 
     fn arguments_in(&mut self, n: Node<'w>, spaces: &[bool]) {
@@ -933,34 +951,32 @@ impl<'w> R<'w> {
     /// Import every visible binding of the selected name, preserving identity.
     fn import_target(&mut self, module: ModuleId, name: Node<'w>, target: Node<'w>) {
         let m = self.w.module(module);
-        let mut defs = Vec::new();
-        for ty in [true, false] {
-            if let Some(id) = m
-                .names
-                .get(self.text(name))
-                .into_iter()
-                .flatten()
-                .find(|id| {
-                    is_type_like(self.w.item(**id).kind) == ty
-                        && self.w.visible(self.w.item(**id), self.id)
-                })
-            {
-                defs.push(Def::Item(*id));
-            } else if ty
-                && let Some(child) = m.children.get(self.text(name))
-                && self.w.module_visible(*child, self.f.module)
-            {
-                defs.push(Def::Module(*child));
-            } else if let Some(d) = self.w.std_by_rule(module, self.text(name))
-                && self.namespace(d) == ty
-            {
-                defs.push(d);
+        let text = self.text(name);
+        let declarations = m.names.get(text);
+        // Preserve the order in which the type and value imports are recorded.
+        let mut definitions = [None, None];
+        for &id in declarations.into_iter().flatten() {
+            let item = self.w.item(id);
+            let slot = usize::from(!is_type_like(item.kind));
+            if definitions[slot].is_none() && self.w.visible(item, self.id) {
+                definitions[slot] = Some(Def::Item(id));
             }
         }
-        if defs.is_empty() {
-            if let Some(id) = m.names.get(self.text(name)).and_then(|ids| ids.first()) {
-                self.not_visible(name, self.w.item(*id));
-                defs.push(Def::Item(*id));
+        if definitions[0].is_none()
+            && let Some(&child) = m.children.get(text)
+            && self.w.module_visible(child, self.f.module)
+        {
+            definitions[0] = Some(Def::Module(child));
+        }
+        if definitions.iter().any(Option::is_none)
+            && let Some(definition) = self.w.std_by_rule(module, text)
+        {
+            definitions[usize::from(!self.namespace(definition))].get_or_insert(definition);
+        }
+        if definitions.iter().all(Option::is_none) {
+            if let Some(&id) = declarations.and_then(|ids| ids.first()) {
+                self.not_visible(name, self.w.item(id));
+                definitions[0] = Some(Def::Item(id));
             } else {
                 let old = self.type_namespace;
                 self.type_namespace = false;
@@ -969,9 +985,9 @@ impl<'w> R<'w> {
                 return;
             }
         }
-        for def in defs {
-            self.used(name, def);
-            self.bring_in(target, def);
+        for definition in definitions.into_iter().flatten() {
+            self.used(name, definition);
+            self.bring_in(target, definition);
         }
     }
 

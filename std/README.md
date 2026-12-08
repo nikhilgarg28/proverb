@@ -85,6 +85,13 @@ Pure logical functions can carry a proof of `Dead(k)` they receive. Owned
 lending, reclaiming and returning a first-class death proof remain tracked
 in the lifetime task.
 
+The private lifetime carrier implements the checked `Resource` laws. A
+live contribution is exclusive, and ended contributions can coexist. The
+library creates a live token with `Token::create` and uses `Token::update`
+with a proof that changing live to ended preserves validity in every frame.
+The transition keeps the exact location. The public `Lifetime`, `Alive`
+and `Dead` interfaces still need to connect to this carrier.
+
 `std::perm::Resource` lets a source implementation prove the laws of its
 logical type, including `valid_empty`. Generic pure logical functions can
 call those laws through a `Resource` bound. `Loc<R>` retains its carrier

@@ -1735,3 +1735,38 @@ return 42. The typed proof comparison sends 1,834 terms to the two
 kernels with zero disagreements. Mutating scope reuse, binder
 substitution, rewrite capture and statement lifting makes the
 corresponding Rust tests fail.
+
+### 2026-12-08, check the lifetime carrier in standard source
+
+The private lifetime carrier implements the four-state algebra in
+`Proverb.LifetimeResource`. Its source implementation proves the
+`Resource` laws and checks the frame for a live-to-ended update.
+`new_live` calls the ordinary token creation rule. `end_live` takes the
+owned live contribution and returns an ended contribution at exactly the
+same location. Standard-library selection now retains the carrier's
+resource witness and its logical helpers. The public `Lifetime`,
+`Alive`, and first-class `Dead` interfaces still need to connect to these
+operations.
+
+A test exercises the actual standard source using a test-only entry
+point. Core accepts the transition and rejects an attempt to validate
+the consumed live token. Lean accepts and runs the emitted programs at
+32 and 64 bits and rejects the same stale token in Core. Removing
+selection of the standard resource witness fails the source regression.
+The independent lifetime model continues to prove that death is
+irreversible and incompatible with a live contribution at the same key.
+
+Elaboration now emits unfolding packages for proof-valued bodies when
+an explicit opening can reach them. Bodies without such a request are
+checked as opaque definitions. The alias and qualified member test fails
+if requested proof equations are omitted. The typed proof comparison
+checks 1,834 terms with zero disagreements.
+
+The ordinary 800-helper resolve benchmark uses 70.7% fewer instructions
+than `269ee453` after reusing generic argument namespaces and resolving
+both import namespaces together. Type checking uses 0.169% more and
+elaboration uses 0.008% fewer instructions. The lifetime frame proof
+uses 69.2% fewer elaboration instructions than `269ee453`, with peak
+RSS falling from 447,188 to 96,852 KiB. The independent resolver
+comparison agrees on all 649 programs and 15,690 names in its
+supported corpus.
