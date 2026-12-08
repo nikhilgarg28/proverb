@@ -4,12 +4,12 @@
     "core.any.witness",
     "gen.any.prebuilt"
   ],
-  "rfc": "0021",
+  "rfc": "0022",
   "entry": "app",
   "files": {
     "app/main.prvb": "trait Show { fn show(&self) -> u32; fn bump(&mut self); }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn again(d: AnyShow) -> AnyShow {\n    let AnyShow::<S>(b) = d;\n    AnyShow(b)\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0021's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
   }
 }

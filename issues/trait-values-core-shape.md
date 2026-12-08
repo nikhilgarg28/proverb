@@ -9,7 +9,7 @@
 
 RFC 0012 says the core has "an existential type with an introduction and a
 statement that eliminates it by binding type variables for a block", and no
-more. RFC 0021 proposes the forms. Four choices are the owner's.
+more. RFC 0022 proposes the forms. Four choices are the owner's.
 
 ### C1. The form of the elimination
 
@@ -34,7 +34,7 @@ more. RFC 0021 proposes the forms. Four choices are the owner's.
   and serialized core input written another way is wrongly rejected.
 
 On 2026-12-07 the owner left this to the agent's judgement, keeping (b) if
-unsure (see the log). RFC 0021 departs from that deliberately and
+unsure (see the log). RFC 0022 departs from that deliberately and
 recommends (a), so the choice is put back to the owner.
 
 ### C3. Logical trait values (`gen.any.held`)
@@ -71,9 +71,9 @@ binders, the owner answered: "I don't know about this - defer to your
 judgement? If unsure, better to keep it the way it is - can be changed
 later."
 
-### 2026-12-08, RFC 0021 (draft)
+### 2026-12-08, RFC 0022 (draft)
 
-Opened with RFC 0021 after the core conformance task made chapter 13 the
+Opened with RFC 0022 after the core conformance task made chapter 13 the
 target for the core. The owner ranked trait values fourth (after the audit
 fixes, the rest of the handoff and std), so #107 is not rebased until the
 core rework lands; this issue settles the shape it is rebased into. An
