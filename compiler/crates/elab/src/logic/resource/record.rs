@@ -704,7 +704,8 @@ impl Schemas {
         ty: proverb_types::Ty,
         mode: Mode,
     ) -> Result<(LocalRecord, Rc<Schema>)> {
-        let schema = self.for_type(cx, at, ty, false, at.child(K::ValueArgs))?;
+        let indices = at.child(K::ValueArgs).or_else(|| self_indices(cx, at, ty));
+        let schema = self.for_type(cx, at, ty, false, indices)?;
         cx.parameters.extend(
             schema
                 .domains
@@ -795,6 +796,38 @@ impl Schemas {
             index_arguments,
         )?))
     }
+}
+
+fn self_indices<'a>(cx: &Context<'a>, at: Node<'a>, ty: proverb_types::Ty) -> Option<Node<'a>> {
+    let mut segments = at.children().filter(|part| part.kind() == K::PathSeg);
+    segments.next()?.child(K::SelfUpper)?;
+    if segments.next().is_some() {
+        return None;
+    }
+    let owner = &cx.checked.sigs.impls[cx.scope()?.owner?.0 as usize];
+    if owner.self_ty != ty || owner.file != cx.file {
+        return None;
+    }
+    let receiver = cx
+        .resolved
+        .world
+        .file(owner.file)
+        .parsed
+        .tree
+        .node(owner.node)
+        .children()
+        .filter(|part| part.kind().is_type_node())
+        .nth(usize::from(owner.interface.is_some()))?;
+    let name = receiver
+        .children()
+        .filter(|part| part.kind() == K::PathSeg)
+        .last()?
+        .child(K::Ident)?;
+    let record = item(cx.checked, cx.names, ty)?;
+    if resolved_at(cx.resolved, cx.file, name.index()) != Some(Def::Item(record)) {
+        return None;
+    }
+    receiver.child(K::ValueArgs)
 }
 
 fn token_name(binding: u32, field: &str) -> String {

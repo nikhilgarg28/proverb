@@ -1020,3 +1020,26 @@ elaboration instructions and a 243.852 ms median. The base reports
 five diagnostics on that source. The remaining indexed cases include
 keys derived from an implementation's receiver type, indexed runtime
 members and abstract permission-backed `Fungible` evidence.
+
+### 2026-12-08, indexed permission record ports written as Self
+
+An erased helper in an implementation can use `&Self` for a logical
+record parameter. Elaboration resolves the implementing record and
+feeds its written index arguments through the same schema and
+equality ports as an explicit record annotation. The source case
+uses a location taken from the token and a separate location absent
+from the token field. Borrowing the record twice checks. Supplying a
+record at another token location fails even when the separate index
+agrees. Alias targets that need index substitution remain open.
+
+The source regression passes. Lean checks the exact emitted Core
+for 32 and 64 bits. Rust and Lean reject the emitted call after
+substituting its unrelated index for the token location. C,
+Cranelift and LLVM return 42 in both profiles with the same object
+instructions as a constant-return program. This slice changes
+elaboration and uses the existing checked Core resource ports.
+
+Against `0789243c`, the ordinary and explicitly indexed elaboration
+controls use -0.162% and -0.030% instructions. The new source uses
+1,082.299M elaboration instructions and a 361.057 ms median. The
+base reports two diagnostics on that source.
