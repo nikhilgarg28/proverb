@@ -623,15 +623,18 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   if kind == .accessor && d.retMode == .val then err s!"{f} is not an accessor; a hold is of a place or an accessor call" else
   if kind != .accessor && d.retMode != .val then err s!"{f} is an accessor and is called only as the head of a hold" else
   -- core.check.enter.token: `exit` takes the token pinned to the place it is called on
-  let allow ← if env.prog.isExit f then
+  let exit ← if env.prog.isExit f then
       match args with
       | [.shr (.loc x)] =>
           match (holdOf s x).bind (·.token) with
           | some (k, ex) =>
-              if ex == f then pure (some k) else err s!"{f} is not the exit of the scope entered on {x}"
-          | none => err s!"{f} implements Scope::exit and is called only on a place whose scope was entered"
+              if ex == f then pure (some (x, k)) else err s!"{f} is not the exit of the scope entered on {x}"
+          | none => err s!"{f} implements Scope::exit and is called only on a place with an active scope"
       | _ => err s!"{f} implements Scope::exit and is called only on a held place"
     else pure none
+  let allow := exit.map (·.2)
+  if let some k := allow then
+    unless largs.any (· == .own k) do err s!"{f} must consume the pinned token {k}"
   let exitAnchor := if d.intrinsic == some .endMutableLifetime then
     match allow, args with
     | some _, [.shr (.loc x)] => some x
@@ -643,6 +646,10 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   if uses.any (fun (k,m) => m != .shr && (uses.filter (fun (n,_) => n == k)).length > 1) then
     err "an exclusive permission argument aliases another argument" else
   let (s2, lb) ← passPerms env d.lparams m allow d.needs largs s1 []
+  let s2 := match exit with
+    | none => s2
+    | some (x, _) => {s2 with holds := s2.holds.map fun h =>
+        if h.name == x then {h with token := none} else h}
   -- The typed token checker has already verified the explicit live indices
   -- of the instance. Ordinary calls still determine their logical binders here.
   if kind != .typedRuntime && !(d.lparams.all fun x => ((lb ++ m).lookup x).isSome) then
@@ -1421,8 +1428,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       if s.holds.any (fun g => g.name != x && g.keeps.any (fun (q, _) => q.root == x)) then
         err s!"release {x}: another hold still keeps it" else
       if let some (k, _) := h.token then
-        if (s.L.lookup k).isSome then
-          err s!"release {x}: the scope entered on {x} has not been exited; its token {k} is still held" else pure ()
+        err s!"release {x}: the scope entered on {x} has not been exited; its token {k} is still held"
       for (_, key) in h.logical do
         if let .var name := key then
           let live := s.G.any fun (y,ty,c) => y != x && (match c.norm with

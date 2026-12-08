@@ -272,6 +272,65 @@ private def scopeIdentity (marked address exit : Bool) : Program := Id.run do
       .seq (if address then letv "pointer" (.fnPtr [] .unit) (.use (.fnInstance target))
         else letv "result" .unit (.instance target [] [] [])) retU)}] }
 
+private inductive ScopeExitCase where
+  | correct | wrongToken | reusedName | effects
+
+private def scopeExit (which : ScopeExitCase) (genericCaller := false) : Program := Id.run do
+  let token := Ty.perm "Gate" (.nat 0)
+  let issue : FnDecl := {
+    name := "issue", resourceStep := true, trusted := some "test ledger issues a gate token",
+    gives := [("token", token)] }
+  let spend : FnDecl := {
+    name := "spend", resourceStep := true, trusted := some "test ledger consumes a gate token",
+    needs := [⟨"token", .val, token⟩] }
+  let held : List Param := [⟨"place", .shr, .param "T"⟩]
+  let enter : FnDecl := {
+    name := "open_gate", params := held, ret := .param "T", gives := [("token", token)],
+    body := some (.seq (.step issue.name [] ["t"]) (.ret (cp "place") ["t"])) }
+  let finish : FnDecl := {
+    name := "close_gate", params := held, needs := [⟨"t", .val, token⟩],
+    body := some (.seq (.step spend.name [.own "t"] []) (match which with
+      | .effects => .abort
+      | _ => retU)) }
+  let t := if genericCaller then Ty.param "T" else u32
+  let enterTarget := CallTarget.function enter.name [t] []
+  let exitTarget := CallTarget.function finish.name [t] []
+  let exit := fun name => letv "done" .unit (.instance exitTarget [.shr (.loc "held")] [.own name] [])
+  let cleanup := match which with
+    | .correct | .effects => [exit "pinned"]
+    | .wrongToken => [.step issue.name [] ["other"], exit "other", .end_ "done", exit "pinned"]
+    | .reusedName => [exit "pinned", .end_ "done", .step issue.name [] ["pinned"], exit "pinned"]
+  let body := blk ((if genericCaller then [] else [letv "x" u32 (.use (.nat 42))]) ++
+      [.hold "held" .shr (.loc "x"),
+      .enterInstance "inside" enterTarget exitTarget "held" ["pinned"]] ++ cleanup ++
+      [.release "held", .ret (mv "inside") []])
+  let worker : FnDecl := {name := "run_gate", params := [⟨"x", .shr, t⟩], ret := t, body := some body}
+  let main := if genericCaller then
+    mainFn u32 [letv "input" u32 (.use (.nat 42)),
+      letv "answer" u32 (.instance (.function worker.name [u32] []) [.shr (.loc "input")] [] []),
+      .ret (mv "answer") []]
+    else {name := "main", ret := u32, body := some body}
+  let generic := [enter, finish] ++ (if genericCaller then [worker] else [])
+  return {
+    perms := [("Gate", true)], scopes := [(enter.name, finish.name)]
+    genericFns := generic.map fun definition =>
+      { parameters := [{ name := "T", copy := true, discard := false }], definition }
+    fns := [issue, spend, main] }
+
+private def scopeExitCases : List Test :=
+  [{name := "a scope exits by consuming its pinned token", rule := "core.check.enter.token",
+    accept := true, prog := scopeExit .correct, run := some (.returned "42")},
+   {name := "an unpinned permission with the same type cannot exit a scope", rule := "core.check.enter.token",
+    accept := false, prog := scopeExit .wrongToken},
+   {name := "reusing a token name cannot exit an already exited hold", rule := "core.check.enter.token",
+    accept := false, prog := scopeExit .reusedName},
+   {name := "an ordinary scope exit executes its checked body", rule := "core.dyn.steps",
+    accept := true, prog := scopeExit .effects, run := some .aborted},
+   {name := "a generic caller executes the ordinary scope body's returned value", rule := "core.dyn.steps",
+    accept := true, prog := scopeExit .correct true, run := some (.returned "42")},
+   {name := "a generic caller keeps an effectful unit scope exit", rule := "core.dyn.steps",
+    accept := true, prog := scopeExit .effects true, run := some .aborted}]
+
 private def associatedDispatch (promised : Bool := true) (implemented : Bool := true) : Program := Id.run do
   let out := fun t => Ty.assoc "Factory" t [] [] "Out" []
   let reader := fun t => TraitApplication.mk "Read" t [] []
@@ -4284,7 +4343,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ trustedTokenDeclarationCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ recordResultIndexCases ++ recordEdgeCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := scopeExitCases ++ resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ trustedTokenDeclarationCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ runtimeSharedPermissionPortCases ++ ownedPermissionPortCases ++ mutablePermissionPortCases ++ recordOutputCases ++ recordResultIndexCases ++ recordEdgeCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
