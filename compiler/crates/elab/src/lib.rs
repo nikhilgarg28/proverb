@@ -97,12 +97,26 @@ pub(crate) struct Names {
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
+    abstract_logical_types: std::collections::HashSet<ItemId>,
     std_logical_props: std::collections::HashSet<ItemId>,
-    borrowed_lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
+    std_implementations: std::collections::HashSet<proverb_types::ImplId>,
+    lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
+    ordinary_permissions: HashMap<FnId, OrdinaryPermissions>,
+    token_steps: std::collections::BTreeSet<u32>,
+    token_records: std::collections::HashSet<ItemId>,
+    erased_permission_heads: std::collections::HashSet<ItemId>,
+    permission_layouts: HashMap<ItemId, Vec<String>>,
+    has_permission_fields: bool,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
     mutable_scope: Option<(FnId, FnId)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct OrdinaryPermissions {
+    inputs: usize,
+    output: bool,
 }
 
 /// The core name of a declaration; `modules` holds each module's path,
@@ -156,6 +170,7 @@ pub(crate) fn pending_bounds(
     decl: proverb_syntax::Node<'_>,
     traits: bool,
     generics: &[proverb_types::Generic],
+    ledger_generics: bool,
 ) -> Option<proverb_syntax::Span> {
     use proverb_resolve::Def;
     use proverb_syntax::Kind as K;
@@ -169,9 +184,11 @@ pub(crate) fn pending_bounds(
     };
     for p in parameters {
         if p.child(K::Ident).is_some_and(|name| {
-            generics
-                .iter()
-                .any(|g| g.decl == name.index() && g.opaque_index.is_some())
+            generics.iter().any(|g| {
+                g.decl == name.index()
+                    && (g.opaque_index.is_some()
+                        || ledger_generics && logic::resource::ledger_generic(g))
+            })
         }) {
             continue;
         }
@@ -207,7 +224,9 @@ pub(crate) fn pending_bounds(
                     return Some(b.span());
                 }
                 let represented = traits
-                    && matches!(def,Some(Def::Item(id)) if resolved.world.item(id).kind==proverb_resolve::ItemKind::Interface);
+                    && matches!(def, Some(Def::Item(id)) if
+                        resolved.world.item(id).kind == proverb_resolve::ItemKind::Interface
+                        && !resolved.world.is_std_item(id, "perm", "Fungible"));
                 if !matches!(named, Some("Copy" | "Discard")) && !represented {
                     return Some(b.span());
                 }
@@ -233,6 +252,19 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
         .filter(|p| p.opaque_index.is_some())
         .map(|p| p.name.clone())
         .collect()
+}
+
+fn indexed_resource_trait(
+    checked: &Checked,
+    names: &Names,
+    tr: &proverb_types::items::TraitSig,
+) -> bool {
+    tr.generics.iter().any(logic::resource::ledger_generic)
+        && tr.associated.is_empty()
+        && !tr.methods.is_empty()
+        && tr.methods.iter().all(|id| {
+            checked.sigs.fns[id.0 as usize].resource_step && names.token_steps.contains(&id.0)
+        })
 }
 
 /// Direct source calls supply these erased inputs through the typed call
@@ -310,15 +342,23 @@ fn run(
 ) -> (Elaborated, SourceReuse) {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
-    let source_std = source_std::select(resolved, checked);
+    let mut source_std = source_std::select(resolved, checked);
     let mut names = Names {
         never_type_used: Default::default(),
         items: HashMap::default(),
         fns: HashMap::default(),
         logical_types: HashMap::default(),
+        abstract_logical_types: Default::default(),
         std_logical_props: source_std.logical_props.clone(),
-        borrowed_lifetime_needs: HashMap::default(),
+        std_implementations: source_std.implementations.clone(),
+        lifetime_needs: HashMap::default(),
         lifetime_gives: HashMap::default(),
+        ordinary_permissions: HashMap::default(),
+        token_steps: Default::default(),
+        token_records: Default::default(),
+        erased_permission_heads: Default::default(),
+        permission_layouts: Default::default(),
+        has_permission_fields: false,
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
         mutable_scope: None,
@@ -350,7 +390,74 @@ fn run(
     };
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
+    for (id, adt) in &adts {
+        use proverb_types::Kind;
+        if adt.kind == AdtKind::Struct
+            && !adt.foreign
+            && !adt.copy
+            && adt.not_discard
+            && adt
+                .generics
+                .iter()
+                .all(|g| g.kind == proverb_types::items::GenericKind::Type)
+            && (!unlowered_std(adt.file) || source_std.types.contains(id))
+            && adt
+                .fields
+                .iter()
+                .any(|f| logic::resource::token(checked, f.ty))
+            && adt.fields.iter().all(|f| {
+                !f.logical
+                    || logic::resource::token(checked, f.ty)
+                    || matches!(sigs.interner.global_kind(f.ty), Kind::Unknown)
+                    || matches!(sigs.interner.global_kind(f.ty), Kind::Adt(item, _) if
+                    sigs.adts.get(&item).is_some_and(|a| a.logical && a.copy && !a.not_discard))
+            })
+        {
+            names.token_records.insert(**id);
+            if sigs.erased_permission_record(resolved, **id) {
+                let file = resolved.world.file(adt.file);
+                let decl = file.parsed.tree.node(resolved.world.item(**id).node);
+                let params = decl.child(proverb_syntax::Kind::Params);
+                if params.is_none() {
+                    names.erased_permission_heads.insert(**id);
+                }
+                if sigs.resource_layout_models(resolved, adt) {
+                    let indices = params
+                        .into_iter()
+                        .flat_map(|list| list.children())
+                        .filter_map(|param| param.child(proverb_syntax::Kind::Ident))
+                        .map(|name| name.text(&file.text).to_owned())
+                        .collect();
+                    names.permission_layouts.insert(**id, indices);
+                }
+            }
+        }
+    }
+    names.token_steps = sigs
+        .fns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            (emit_function(i) && logic::resource::has_token_signature(resolved, checked, &names, f))
+                .then_some(i as u32)
+        })
+        .collect();
+    if names.token_steps.iter().any(|&id| {
+        let f = &sigs.fns[id as usize];
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        logic::resource::has_index_requirement(resolved, f, decl)
+    }) && let Some(&resource) = sigs
+        .traits
+        .keys()
+        .find(|&&id| resolved.world.is_std_item(id, "perm", "Resource"))
+    {
+        // These signatures use the checked logical telescope even when no
+        // source operation needs a Resource implementation.
+        source_std.traits.insert(resource);
+        source_std.logical_traits.insert(resource);
+    }
     let mut logical_definitions = Vec::new();
+    let mut location_representations = Vec::new();
     for (id, adt) in &adts {
         if unlowered_std(adt.file)
             && !source_std.types.contains(id)
@@ -358,9 +465,22 @@ fn run(
         {
             continue;
         }
-        if let Some(definition) = logic::opaque_type(resolved, &checked.sigs, adt) {
-            names.logical_types.insert(**id, definition.name.clone());
-            logical_definitions.push(definition);
+        if let Some(opaque) = logic::opaque_type(resolved, &checked.sigs, adt) {
+            match opaque {
+                logic::OpaqueType::Ready(definition) => {
+                    names.logical_types.insert(**id, definition.name.clone());
+                    logical_definitions.extend(logic::opaque_definitions(definition));
+                }
+                logic::OpaqueType::Location(location) => {
+                    names.logical_types.insert(**id, location.name.clone());
+                    if unlowered_std(adt.file) && !source_std.opaque_representations.contains(id) {
+                        names.abstract_logical_types.insert(**id);
+                        logical_definitions.push(location.abstract_type());
+                    } else {
+                        location_representations.push(location);
+                    }
+                }
+            }
             continue;
         }
         names
@@ -425,7 +545,7 @@ fn run(
             names.lifetime_bindings.insert(id, binding);
         }
         for (clause, entries) in [
-            (SyntaxKind::Needs, &mut names.borrowed_lifetime_needs),
+            (SyntaxKind::Needs, &mut names.lifetime_needs),
             (SyntaxKind::Gives, &mut names.lifetime_gives),
         ] {
             match permissions::contract(resolved, f, clause, intrinsic) {
@@ -434,6 +554,67 @@ fn run(
                 }
                 Ok(_) => {}
                 Err(diagnostic) => diags.push((f.file, *diagnostic)),
+            }
+        }
+        let lifetime_types = lower::Types {
+            sigs,
+            names: &names,
+            local: None,
+            parameters: &f.generics,
+            never_type_used: &names.never_type_used,
+        };
+        let inputs: Vec<_> = f
+            .params
+            .iter()
+            .filter_map(|p| {
+                if !matches!(
+                    sigs.interner.global_kind(p.ty),
+                    Kind::Std(proverb_types::Std::Alive, _)
+                ) {
+                    return None;
+                }
+                let mode = match p.mode {
+                    proverb_types::Mode::Val => proverb_core::Mode::Val,
+                    proverb_types::Mode::Shr => proverb_core::Mode::Shr,
+                    proverb_types::Mode::Mut => proverb_core::Mode::Mut,
+                };
+                Some(proverb_core::Param {
+                    name: p.name.clone(),
+                    ty: lifetime_types.core_ty(p.ty)?,
+                    mode,
+                })
+            })
+            .collect();
+        let output = matches!(
+            sigs.interner.global_kind(f.ret),
+            Kind::Std(proverb_types::Std::Alive, _)
+        )
+        .then(|| lifetime_types.core_ty(f.ret))
+        .flatten();
+        if !inputs.is_empty() || output.is_some() {
+            names.ordinary_permissions.insert(
+                id,
+                OrdinaryPermissions {
+                    inputs: inputs.len(),
+                    output: output.is_some(),
+                },
+            );
+            if !inputs.is_empty() {
+                names
+                    .lifetime_needs
+                    .entry(id)
+                    .or_default()
+                    .splice(..0, inputs);
+            }
+            if let Some(ty) = output {
+                names.lifetime_gives.entry(id).or_default().insert(
+                    0,
+                    proverb_core::Param {
+                        name: "$returned permission".into(),
+                        ty,
+                        mode: proverb_core::Mode::Val,
+                    },
+                );
             }
         }
         let name = if let Some(tr) = f.trait_owner {
@@ -461,6 +642,13 @@ fn run(
                 ),
             }
         };
+        let name = if f.owner.is_some() && f.resource_step && names.token_steps.contains(&id.0) {
+            // An erased associated function lowers to a checked Core
+            // function. Its declaration remains distinct across impls.
+            format!("{name}#{}", id.0)
+        } else {
+            name
+        };
         names.fns.insert(id, name);
     }
 
@@ -474,6 +662,14 @@ fn run(
         .zip(binding(proverb_core::Intrinsic::EndSharedLifetime));
     names.mutable_scope = binding(proverb_core::Intrinsic::BeginMutableLifetime)
         .zip(binding(proverb_core::Intrinsic::EndMutableLifetime));
+    names.has_permission_fields = adts.iter().any(|(_, adt)| {
+        adt.fields.iter().any(|field| {
+            matches!(
+                sigs.interner.global_kind(field.ty),
+                Kind::Std(proverb_types::Std::Alive, _)
+            )
+        })
+    });
 
     let mut program = Program {
         logical_definitions,
@@ -489,7 +685,10 @@ fn run(
         type_exports: Vec::new(),
         structs: Vec::new(),
         enums: Vec::new(),
-        perms: if names.borrowed_lifetime_needs.is_empty() {
+        perms: if names.lifetime_needs.is_empty()
+            && names.lifetime_gives.is_empty()
+            && !names.has_permission_fields
+        {
             Vec::new()
         } else {
             vec![(permissions::TOKEN.into(), true)]
@@ -497,9 +696,6 @@ fn run(
         fns: Vec::new(),
     };
     for (id, adt) in adts {
-        if !names.items.contains_key(id) {
-            continue;
-        }
         let lw = lower::Types {
             never_type_used: &names.never_type_used,
             sigs,
@@ -507,6 +703,40 @@ fn run(
             local: None,
             parameters: &adt.generics,
         };
+        let permission_indices = names.permission_layouts.get(id);
+        if names.erased_permission_heads.contains(id) || permission_indices.is_some() {
+            let Some(bounds) = adt
+                .bounds
+                .iter()
+                .map(|b| lw.application(b))
+                .collect::<Option<Vec<_>>>()
+            else {
+                diags.push((
+                    adt.file,
+                    codes::not_yet(
+                        resolved.world.item(*id).name_span,
+                        "this erased declaration",
+                        "an erased permission's generic requirement",
+                    ),
+                ));
+                continue;
+            };
+            program
+                .generics
+                .permissions
+                .push(proverb_core::GenericPermissionDecl {
+                    name: names.items[id].clone(),
+                    parameters: generic_parameters(&adt.generics),
+                    indices: permission_indices.cloned().unwrap_or_default(),
+                    discard: false,
+                    bounds,
+                    layout: None,
+                });
+            continue;
+        }
+        if !names.items.contains_key(id) || (adt.logical && names.token_records.contains(id)) {
+            continue;
+        }
         let at = resolved.world.item(*id).name_span;
         if adt
             .generics
@@ -527,7 +757,23 @@ fn run(
         let item = resolved.world.item(*id);
         let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
         let linkage = linkage(decl, item.vis, &item.name);
-        if let Some(span) = pending_bounds(resolved, adt.file, decl, false, &adt.generics) {
+        let resource_bounds = names.token_records.contains(id)
+            && !adt.bounds.is_empty()
+            && adt.bounds.iter().all(|bound| {
+                bound.arguments.is_empty()
+                    && matches!(sigs.interner.global_kind(bound.receiver), Kind::Param(_))
+                    && resolved
+                        .world
+                        .is_std_item(bound.interface, "perm", "Resource")
+            });
+        if let Some(span) = pending_bounds(
+            resolved,
+            adt.file,
+            decl,
+            resource_bounds,
+            &adt.generics,
+            false,
+        ) {
             diags.push((
                 adt.file,
                 codes::not_yet(
@@ -537,6 +783,22 @@ fn run(
                 ),
             ));
             continue;
+        }
+        let mut shape_bounds = Vec::new();
+        if resource_bounds {
+            let Some(bounds) = adt
+                .bounds
+                .iter()
+                .map(|bound| lw.application(bound))
+                .collect::<Option<Vec<_>>>()
+            else {
+                diags.push((
+                    adt.file,
+                    codes::not_yet(at, "this token record", "the record's resource bounds"),
+                ));
+                continue;
+            };
+            shape_bounds = bounds;
         }
         // a type is plain when it needs nothing done at the end of its
         // life: not linear, no `Drop`, and every part plain
@@ -557,23 +819,36 @@ fn run(
                 let sealed_reference = representation != StructRepresentation::Ordinary;
                 let mut fields = Vec::new();
                 let mut ok = true;
-                for f in adt.fields.iter().filter(|f| f.logical) {
-                    diags.push((
-                        adt.file,
-                        codes::not_yet(
-                            f.span,
-                            "this logical field",
-                            "proof or permission fields in a source struct",
-                        ),
-                    ));
-                    ok = false;
-                }
-                for f in adt.fields.iter().filter(|f| !f.logical) {
+                for f in &adt.fields {
+                    if f.logical && names.token_records.contains(id) {
+                        continue;
+                    }
                     let ty = if sealed_reference {
                         lw.sealed_ref_field(f.ty)
                     } else {
                         lw.core_ty(f.ty)
                     };
+                    if f.logical {
+                        let unsupported = match ty {
+                            Some(proverb_core::Ty::Perm(..))
+                                if adt.not_discard && !adt.logical && !adt.foreign =>
+                            {
+                                None
+                            }
+                            Some(proverb_core::Ty::Perm(..)) => {
+                                Some("an Alive field outside a runtime struct declared `!Discard`")
+                            }
+                            _ => Some("proof or permission fields in a source struct"),
+                        };
+                        if let Some(unsupported) = unsupported {
+                            diags.push((
+                                adt.file,
+                                codes::not_yet(f.span, "this logical field", unsupported),
+                            ));
+                            ok = false;
+                            continue;
+                        }
+                    }
                     match ty {
                         // Every named field type in an extern layout must itself
                         // opt in. Check the float at its declaring field once,
@@ -629,7 +904,7 @@ fn run(
                             .push(proverb_core::syntax::GenericStructDecl {
                                 parameters: generic_parameters(&adt.generics),
                                 indices: logical_parameters(&adt.generics),
-                                bounds: vec![],
+                                bounds: shape_bounds,
                                 definition,
                             });
                     }
@@ -693,6 +968,13 @@ fn run(
             AdtKind::Union => {
                 diags.push((adt.file, codes::not_yet(at, "a union", "a union")));
             }
+        }
+    }
+
+    for location in &location_representations {
+        match location.definitions(resolved, checked, &names, &program) {
+            Ok(definitions) => program.logical_definitions.extend(definitions),
+            Err(error) => diags.push((sigs.adts[&location.declaration].file, *error)),
         }
     }
 
@@ -768,7 +1050,8 @@ fn run(
     }
     // each function on its own, on whichever thread takes it
     let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
-        emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
+        emit_function(i)
+            .then(|| logic::typed_postcondition(resolved, checked, &names, FnId(i as u32)))
     });
     // Every call must satisfy a typed requirement. A caller proving its own
     // guarantee can also need the typed guarantee of a callee. Propagation is
@@ -836,7 +1119,7 @@ fn run(
             return (None, None);
         };
         let id = FnId(i as u32);
-        if f.logic && !f.resource_step {
+        if f.logic && !f.resource_step || f.resource_step && names.token_steps.contains(&id.0) {
             return (None, None);
         }
         let empty = proverb_types::Body::default();
@@ -884,6 +1167,7 @@ fn run(
         HashMap::default();
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
+    let mut resource_sites = Vec::new();
     let mut reuse = Reuse::default();
     let mut uses_guard_storage = false;
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
@@ -901,6 +1185,11 @@ fn run(
                 program.statics.extend(lowered.literals);
                 if let Some(markers) = lowered.source_scopes {
                     source_scopes.push((FnId(i as u32), markers));
+                }
+                if !lowered.resource_sites.is_empty()
+                    || !f.resource_step && names.token_steps.contains(&(i as u32))
+                {
+                    resource_sites.push((FnId(i as u32), lowered.resource_sites));
                 }
                 if !lowered.proofs.events.is_empty() {
                     proof_sites.insert(FnId(i as u32), lowered.proofs);
@@ -935,15 +1224,10 @@ fn run(
                     definition: decl,
                     logical: f.logic && !f.resource_step,
                 };
-                let owner = if let Some(tr) = f.trait_owner {
-                    Some((1 + sigs.traits[&tr].generics.len(), true, tr.0))
-                } else {
-                    f.owner
-                        .filter(|o| sigs.impls[o.0 as usize].interface.is_some())
-                        .map(|o| (sigs.impls[o.0 as usize].generics.len(), false, o.0))
-                };
-                if let Some((outer, is_trait, id)) = owner {
-                    generic.parameters = generic.parameters[outer..].to_vec();
+                if let Some((outer, is_trait, id)) =
+                    logic::resource::member_owner(resolved, checked, f)
+                {
+                    generic.parameters = generic_parameters(&f.generics[outer..]);
                     generic.bounds=f.bounds.iter().zip(generic.bounds).filter_map(|(b,c)|matches!(sigs.interner.global_kind(b.receiver),Kind::Param(i) if i as usize>=outer).then_some(c)).collect();
                     generic.definition.name = f.name.clone();
                     if is_trait {
@@ -954,13 +1238,72 @@ fn run(
                             .or_default()
                             .push(generic);
                     }
-                } else if (f.generics.is_empty() || f.resource_step) && generic.bounds.is_empty() {
+                } else if (f.generics.is_empty()
+                    || names.token_steps.contains(&(i as u32))
+                        && generic.parameters.is_empty()
+                        && generic.definition.lparams.is_empty()
+                    || (f.resource_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
+                    && generic.bounds.is_empty()
+                {
                     program.fns.push(generic.definition);
                 } else {
                     program.generics.functions.push(generic);
                 }
             }
             Some(Err(d)) => diags.push((f.file, *d)),
+            None if f.resource_step && names.token_steps.contains(&(i as u32)) => {
+                if let Some((outer, is_trait, owner)) =
+                    logic::resource::member_owner(resolved, checked, f)
+                {
+                    let types = lower::Types {
+                        never_type_used: &names.never_type_used,
+                        sigs,
+                        names: &names,
+                        local: None,
+                        parameters: &f.generics,
+                    };
+                    let bounds = f
+                        .bounds
+                        .iter()
+                        .filter(|bound| {
+                            matches!(
+                                sigs.interner.global_kind(bound.receiver),
+                                Kind::Param(parameter) if parameter as usize >= outer
+                            )
+                        })
+                        .map(|bound| types.application(bound))
+                        .collect::<Option<Vec<_>>>();
+                    let Some(bounds) = bounds else {
+                        diags.push((
+                            f.file,
+                            codes::not_yet(
+                                f.name_span,
+                                "declared here",
+                                "this resource member's bound",
+                            ),
+                        ));
+                        continue;
+                    };
+                    let declaration = proverb_core::GenericFnDecl {
+                        parameters: generic_parameters(&f.generics[outer..]),
+                        bounds,
+                        equalities: vec![],
+                        logical: true,
+                        definition: logic::resource::erased_declaration(f.name.clone()),
+                    };
+                    if is_trait {
+                        trait_members
+                            .entry(ItemId(owner))
+                            .or_default()
+                            .push(declaration);
+                    } else {
+                        impl_members
+                            .entry(proverb_types::ImplId(owner))
+                            .or_default()
+                            .push(declaration);
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -971,7 +1314,15 @@ fn run(
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
-        if let Some(span) = pending_bounds(resolved, tr.file, decl, true, &[]) {
+        let indexed_resources = indexed_resource_trait(checked, &names, tr);
+        if let Some(span) = pending_bounds(
+            resolved,
+            tr.file,
+            decl,
+            true,
+            if indexed_resources { &tr.generics } else { &[] },
+            indexed_resources,
+        ) {
             diags.push((
                 tr.file,
                 codes::not_yet(
@@ -983,7 +1334,11 @@ fn run(
             continue;
         }
 
-        if let Some(span) = proverb_types::unsupported_supertrait(resolved, tr) {
+        if let Some(span) = proverb_types::unsupported_supertrait(
+            resolved,
+            tr,
+            source_std.logical_traits.contains(&id),
+        ) {
             diags.push((
                 tr.file,
                 codes::not_yet(
@@ -1013,11 +1368,10 @@ fn run(
             ));
             continue;
         }
-        if tr
-            .generics
-            .iter()
-            .any(|p| p.kind != proverb_types::GenericKind::Type)
-        {
+        if tr.generics.iter().any(|p| {
+            p.kind != proverb_types::GenericKind::Type
+                && !(indexed_resources && logic::resource::ledger_generic(p))
+        }) {
             diags.push((
                 tr.file,
                 codes::not_yet(decl.span(), "declared here", "logical trait parameters"),
@@ -1058,7 +1412,7 @@ fn run(
             let source = resolved.world.file(tr.file).parsed.tree.node(a.node);
             if a.indexed
                 || a.value.is_some()
-                || pending_bounds(resolved, tr.file, source, true, &[]).is_some()
+                || pending_bounds(resolved, tr.file, source, true, &[], false).is_some()
             {
                 diags.push((
                     tr.file,
@@ -1094,13 +1448,31 @@ fn run(
                 bounds,
             });
         }
+        let resource = resolved.world.is_std_item(id, "perm", "Resource");
+        let resource_location = if resource {
+            names.logical_types.iter().find_map(|(id, name)| {
+                resolved
+                    .world
+                    .is_std_item(*id, "perm", "Loc")
+                    .then(|| name.clone())
+            })
+        } else {
+            None
+        };
         program.generics.traits.push(proverb_core::TraitDecl {
+            resource,
+            resource_location,
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,
             name: names.items[&id].clone(),
             parameters: generic_parameters(&tr.generics),
-            indices: vec![],
+            indices: tr
+                .generics
+                .iter()
+                .filter(|p| logic::resource::ledger_generic(p))
+                .map(|p| p.name.clone())
+                .collect(),
             bounds,
             associated,
             members: trait_members.remove(&id).unwrap_or_default(),
@@ -1117,6 +1489,11 @@ fn run(
         let Some((interface, _)) = &d.interface else {
             continue;
         };
+        if d.methods.iter().any(|id| {
+            logic::resource::concrete_fungible_law(resolved, checked, &sigs.fns[id.0 as usize])
+        }) {
+            continue;
+        }
         let decl = resolved.world.file(d.file).parsed.tree.node(d.node);
         if decl.children().any(|c| {
             c.kind() == proverb_syntax::Kind::Ident
@@ -1132,7 +1509,20 @@ fn run(
             ));
             continue;
         }
-        if let Some(span) = pending_bounds(resolved, d.file, decl, true, &[]) {
+        let declared_trait = match interface {
+            proverb_resolve::Def::Item(id) => sigs.traits.get(id),
+            _ => None,
+        };
+        let indexed_resources =
+            declared_trait.is_some_and(|tr| indexed_resource_trait(checked, &names, tr));
+        if let Some(span) = pending_bounds(
+            resolved,
+            d.file,
+            decl,
+            true,
+            if indexed_resources { &d.generics } else { &[] },
+            indexed_resources,
+        ) {
             diags.push((
                 d.file,
                 codes::not_yet(
@@ -1155,9 +1545,9 @@ fn run(
             ));
             continue;
         };
-        // The pure resource interface and its law witnesses are checked in
-        // the logical environment. It has no runtime dispatch table.
-        if source_std.logical_traits.contains(tr) {
+        // Pure logical calls can use a witness from the logical environment.
+        // Resource-step bounds additionally need the implementation in Core.
+        if source_std.logical_traits.contains(tr) && !source_std.traits.contains(tr) {
             continue;
         }
         let Some(name) = names.items.get(tr) else {
@@ -1197,14 +1587,56 @@ fn run(
             local: None,
             parameters: &d.generics,
         };
-        let application = d.interface_args.as_ref().and_then(|ts| {
-            Some(proverb_core::TraitApplication {
-                name: name.clone(),
-                receiver: lw.core_ty(d.self_ty)?,
-                types: ts.iter().map(|t| lw.core_ty(*t)).collect::<Option<_>>()?,
-                indices: vec![],
-            })
-        });
+        let indices: Vec<_> = d
+            .generics
+            .iter()
+            .filter(|p| indexed_resources && logic::resource::ledger_generic(p))
+            .map(|p| p.name.clone())
+            .collect();
+        let index_arguments = if indexed_resources {
+            let path = decl
+                .child(proverb_syntax::Kind::PathType)
+                .expect("the written trait application");
+            let tr = &sigs.traits[tr];
+            logic::resource::trait_arguments(path)
+                .into_iter()
+                .zip(&tr.generics)
+                .filter(|(_, p)| logic::resource::ledger_generic(p))
+                .map(|(node, _)| {
+                    let name = node
+                        .children()
+                        .filter(|c| c.kind() == proverb_syntax::Kind::PathSeg)
+                        .last()?
+                        .child(proverb_syntax::Kind::Ident)?;
+                    let proverb_resolve::Def::Local(local) =
+                        logic::resolved_at(resolved, d.file, name.index())?
+                    else {
+                        return None;
+                    };
+                    let parameter = d
+                        .generics
+                        .iter()
+                        .find(|p| p.decl == local.decl && logic::resource::ledger_generic(p))?;
+                    Some(parameter.name.clone())
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|args| args == &indices)
+                .map(|args| args.into_iter().map(proverb_core::Term::Var).collect())
+        } else {
+            Some(vec![])
+        };
+        let application =
+            d.interface_args
+                .as_ref()
+                .zip(index_arguments)
+                .and_then(|(ts, indices)| {
+                    Some(proverb_core::TraitApplication {
+                        name: name.clone(),
+                        receiver: lw.evidence_ty(d.self_ty)?,
+                        types: ts.iter().map(|t| lw.core_ty(*t)).collect::<Option<_>>()?,
+                        indices,
+                    })
+                });
         let bounds = d
             .bounds
             .iter()
@@ -1251,7 +1683,7 @@ fn run(
             logical_witness: None,
             name: format!("impl {}:{}", d.file.0, d.node),
             parameters: generic_parameters(&d.generics),
-            indices: vec![],
+            indices,
             application,
             bounds,
             equalities: vec![],
@@ -1302,7 +1734,12 @@ fn run(
         resolved,
         checked,
         &names,
-        (&proof_sites, &typed_contracts),
+        logic::BodyInputs {
+            proofs: &proof_sites,
+            typed_contracts: &typed_contracts,
+            resource_sites: &resource_sites,
+            location_representations: &location_representations,
+        },
         &mut program,
         &mut diags,
         proof_cache.as_mut(),

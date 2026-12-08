@@ -89,14 +89,23 @@ pub struct Sig {
     /// whether it implements `Scope::exit`
     pub is_exit: bool,
     pub intrinsic: Option<crate::Intrinsic>,
-    pub resource_step: bool,
+    pub resource_call: ResourceCall,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ResourceCall {
+    Ordinary,
+    Legacy,
+    Typed,
+    TypedRuntime,
 }
 
 impl Sig {
     /// Whether the function has a contract or logical parameters, which a
     /// function pointer cannot carry.
     pub fn has_contract(&self) -> bool {
-        !self.needs.is_empty()
+        self.resource_call != ResourceCall::Ordinary
+            || !self.needs.is_empty()
             || !self.needs_p.is_empty()
             || !self.gives.is_empty()
             || !self.gives_p.is_empty()
@@ -338,7 +347,17 @@ impl<'p> Decls<'p> {
                     .map(|(_, x)| names.intern(x));
                 Sig {
                     intrinsic: f.intrinsic,
-                    resource_step: f.resource_step,
+                    resource_call: if f.token_contract.is_some() {
+                        if f.resource_step {
+                            ResourceCall::Typed
+                        } else {
+                            ResourceCall::TypedRuntime
+                        }
+                    } else if f.resource_step {
+                        ResourceCall::Legacy
+                    } else {
+                        ResourceCall::Ordinary
+                    },
                     name: names.intern(&f.name),
                     perm_param: params.iter().any(|p| store.is_perm(p.ty.0)),
                     params,

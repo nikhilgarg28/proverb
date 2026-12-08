@@ -1,0 +1,27 @@
+use std::perm::{Loc, Token};
+
+logic fn carry<k: Loc<Piece>>()
+    needs(held: Token<Piece>(k, Piece::empty()))
+    gives(valid: @(Piece::valid(Piece::empty())), returned: Token<Piece>(k, Piece::empty()))
+{
+    let checked = Token<Piece>::validate(&held);
+}
+
+logic fn replay<k: Loc<Piece>>() -> @(Piece::valid(Piece::empty()))
+    needs(held: &Token<Piece>(k, Piece::empty()), valid: @(Piece::valid(Piece::empty())))
+{
+    valid
+}
+
+logic fn relay<k: Loc<Piece>>() -> @(Piece::valid(Piece::empty()))
+    needs(held: Token<Piece>(k, Piece::empty()))
+{
+    let _ # {returned: owned} = carry<k>() # {held: held};
+    replay<k>() # {held: &owned}
+}
+
+fn main() -> u32 {
+    let (key, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let checked = relay<key>() # {held: token};
+    42
+}

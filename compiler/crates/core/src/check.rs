@@ -24,6 +24,7 @@ use crate::intern::{
 };
 use crate::ir::{
     IArg, IArm, ICaseInput, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part,
+    ResourceChecks,
 };
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TY_BOOL, TY_U32, TY_UNIT, TermId, TyId, TyNode, find};
@@ -119,7 +120,7 @@ struct Hold {
     finals: Vec<TermId>,
     entered: bool,
     mutable_loan: bool,
-    /// the pinned token, and the `exit` it is passed to
+    /// the pending pinned token and the `exit` that consumes it
     token: Option<(Name, Name)>,
     logical_results: Vec<(Option<Name>, TermId)>,
 }
@@ -285,6 +286,7 @@ enum CallKind {
     Accessor,
     Enter,
     ResourceStep,
+    TypedRuntime,
 }
 
 struct Cx<'a, 'p> {
@@ -1448,8 +1450,23 @@ impl<'a, 'p> Cx<'a, 'p> {
         if callee.requires_certificate && !self.sig.checks_requirements {
             return Err("call requires a checked typed requirement certificate".into());
         }
-        if callee.resource_step != (kind == CallKind::ResourceStep) {
-            return Err("an erased resource step must call a resource-step declaration".into());
+        use crate::decls::ResourceCall;
+        let expected = match kind {
+            CallKind::ResourceStep => ResourceCall::Legacy,
+            CallKind::TypedRuntime => ResourceCall::TypedRuntime,
+            _ => ResourceCall::Ordinary,
+        };
+        if callee.resource_call != expected {
+            return Err(
+                if matches!(
+                    callee.resource_call,
+                    ResourceCall::Typed | ResourceCall::TypedRuntime
+                ) {
+                    "a typed token signature needs typed call arguments".into()
+                } else {
+                    "an erased resource step must call a resource-step declaration".into()
+                },
+            );
         }
         if callee.exit.is_some() && kind != CallKind::Enter {
             return Err(format!(
@@ -1471,15 +1488,20 @@ impl<'a, 'p> Cx<'a, 'p> {
         }
         // core.check.enter.token: `exit` takes the token pinned to the place
         // it is called on
-        let allow = if callee.is_exit {
+        let exit = if callee.is_exit {
             let [IArg::Shr(IPlace::Loc(x))] = args else {
                 return Err(format!(
                     "{} implements Scope::exit and is called only on a held place",
                     self.n(f)
                 ));
             };
-            match s.hold_of(*x).and_then(|h| h.token) {
-                Some((k, ex)) => {
+            let pinned = s
+                .holds
+                .iter()
+                .position(|h| h.name == *x)
+                .and_then(|i| s.holds[i].token.map(|(k, ex)| (i, k, ex)));
+            match pinned {
+                Some((hold, k, ex)) => {
                     if ex != f {
                         return Err(format!(
                             "{} is not the exit of the scope entered on {}",
@@ -1487,11 +1509,11 @@ impl<'a, 'p> Cx<'a, 'p> {
                             self.n(*x)
                         ));
                     }
-                    Some(k)
+                    Some((hold, k))
                 }
                 None => {
                     return Err(format!(
-                        "{} implements Scope::exit and is called only on a place whose scope was entered",
+                        "{} implements Scope::exit and is called only on a place with an active scope",
                         self.n(f)
                     ));
                 }
@@ -1499,6 +1521,16 @@ impl<'a, 'p> Cx<'a, 'p> {
         } else {
             None
         };
+        let allow = exit.map(|(_, k)| k);
+        if let Some(k) = allow
+            && !largs.contains(&(k, Mode::Val))
+        {
+            return Err(format!(
+                "{} must consume the pinned token {}",
+                self.n(f),
+                self.n(k)
+            ));
+        }
         let exit_anchor = match (callee.intrinsic, allow, args) {
             (Some(crate::Intrinsic::EndMutableLifetime), Some(_), [IArg::Shr(IPlace::Loc(x))]) => {
                 Some(*x)
@@ -1526,11 +1558,17 @@ impl<'a, 'p> Cx<'a, 'p> {
         } else {
             self.pass_perms(s, callee, largs, allow)?;
         }
+        if let Some((hold, _)) = exit {
+            s.holds[hold].token = None;
+        }
         let (lb, m) = (&self.lb, &self.m);
-        if !callee
-            .lparams
-            .iter()
-            .all(|x| find(lb, *x).is_some() || find(m, *x).is_some())
+        // The original typed token call checked its explicit live index
+        // arguments before generic preparation lowered it to this signature.
+        if kind != CallKind::TypedRuntime
+            && !callee
+                .lparams
+                .iter()
+                .all(|x| find(lb, *x).is_some() || find(m, *x).is_some())
         {
             return Err(format!(
                 "call of {}: a logical parameter is not determined by the arguments passed",
@@ -1818,14 +1856,20 @@ impl<'a, 'p> Cx<'a, 'p> {
                 args,
                 largs,
                 binds,
+                typed_tokens,
             } => {
+                let kind = if *typed_tokens {
+                    CallKind::TypedRuntime
+                } else {
+                    CallKind::Plain
+                };
                 let (r, ty, _) = self.check_call(
                     s,
                     *f,
                     lists.args(*args),
                     lists.largs(*largs),
                     lists.names(*binds),
-                    CallKind::Plain,
+                    kind,
                 )?;
                 Ok((r, ty))
             }
@@ -2410,7 +2454,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             IStmt::SourceScope(_, body) | IStmt::SourceLocation(_, body) | IStmt::Loop(_, body) => {
                 self.contains_source_proof(self.lists.stmt(*body))
             }
-            IStmt::Ite(_, a, b) => {
+            IStmt::Ite(_, a, b) | IStmt::LogicalIf(a, b) => {
                 self.contains_source_proof(self.lists.stmt(*a))
                     || self.contains_source_proof(self.lists.stmt(*b))
             }
@@ -2433,6 +2477,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 | IStmt::SourceScope(..)
                 | IStmt::SourceLocation(..)
                 | IStmt::Ite(..)
+                | IStmt::LogicalIf(..)
                 | IStmt::Case(..)
                 | IStmt::Loop(..)
         );
@@ -2468,6 +2513,13 @@ impl<'a, 'p> Cx<'a, 'p> {
         let lists = self.lists;
         match stmt {
             IStmt::Skip => Ok(true),
+            IStmt::TokenSnapshot(name, ty) => {
+                let (_, actual) = self.eval_op(s, IOperand::Copy(IPlace::Loc(*name)))?;
+                if actual != *ty {
+                    return Err("token snapshot type does not match its place".into());
+                }
+                Ok(true)
+            }
             IStmt::SourceLocation(id, body) => self
                 .stmt(lists.stmt(*body), s)
                 .map_err(|e| format!("source site {id}: {e}")),
@@ -2509,7 +2561,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 Ok(true)
             }
             IStmt::UnpreparedInstance => {
-                Err("a scope or accessor instance was not prepared".into())
+                Err("a statement's generic declaration instance was not prepared".into())
             }
             IStmt::Var(x, t) => {
                 let t = self.scoped_ty(s, *t);
@@ -2770,6 +2822,20 @@ impl<'a, 'p> Cx<'a, 'p> {
                 s.facts.extend(known);
                 s.remove_consumed(x);
                 Ok(true)
+            }
+            IStmt::LogicalIf(yes, no) => {
+                if self.sig.resource_call != crate::decls::ResourceCall::Typed {
+                    return Err("a logical condition requires a typed erased resource body".into());
+                }
+                let mut other = s.clone();
+                let yes_continues = self.stmt(lists.stmt(*yes), s)?;
+                let no_continues = self.stmt(lists.stmt(*no), &mut other)?;
+                if yes_continues || no_continues {
+                    return Err(
+                        "a terminal logical resource condition must return on both branches".into(),
+                    );
+                }
+                Ok(false)
             }
             IStmt::Ite(o, t, e) => {
                 let (c, ty) = self.eval_op(s, *o)?;
@@ -3233,9 +3299,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.n(x)
                     ));
                 }
-                if let Some((k, _)) = s.holds[i].token
-                    && s.perm(k).is_some()
-                {
+                if let Some((k, _)) = s.holds[i].token {
                     return Err(format!(
                         "release {}: the scope entered on {} has not been exited; its token {} is still held",
                         self.n(x),
@@ -3498,7 +3562,7 @@ impl<'a, 'p> Cx<'a, 'p> {
 impl<'p> Worker<'p> {
     /// A function definition.
     pub fn check_fn(&mut self, d: &Decls<'p>, f: &'p FnDecl, sig: &Sig) -> Chk<()> {
-        self.check_fn_with_context(d, f, sig, None, None)
+        self.check_fn_with_context(d, f, sig, None, None, ResourceChecks::Absent)
     }
     fn check_fn_with_context(
         &mut self,
@@ -3507,6 +3571,7 @@ impl<'p> Worker<'p> {
         sig: &Sig,
         source: Option<&'p crate::source_fact_scope::Code>,
         function_lookups: Option<&mut Vec<Name>>,
+        resource_checks: ResourceChecks,
     ) -> Chk<()> {
         if let Some(code) = source {
             if f.typed_postcondition.is_some() {
@@ -3668,11 +3733,17 @@ impl<'p> Worker<'p> {
             scope: &mut self.scope,
             store: &mut self.store,
             lists: &mut self.lists,
+            resource_checks,
+            unchecked_token_steps: false,
+            typed_token_returns: f.token_contract.is_some(),
         };
         let body = match source {
             Some(code) => lower.source_stmt(code),
             None => lower.stmt(body),
         };
+        if lower.unchecked_token_steps {
+            return Err("a token step requires a checked Resource interface and body".into());
+        }
 
         let st = &mut self.store;
         let mut param_terms = Binds::with_capacity(sig.params.len() + sig.needs.len());
@@ -3773,7 +3844,7 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
-    check_program_impl(prog, threads, &[], None)
+    check_program_impl(prog, threads, &[], None, false)
 }
 
 pub(crate) fn check_program_with_sources(
@@ -3782,7 +3853,7 @@ pub(crate) fn check_program_with_sources(
     sources: &[crate::source_fact_scope::ScopedFunction],
     memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
-    check_program_impl(prog, threads, sources, memo)
+    check_program_impl(prog, threads, sources, memo, false)
 }
 
 /// Revalidate declarations and check bodies whose receipts cannot be replayed.
@@ -3791,7 +3862,13 @@ pub fn check_program_with_memo(
     threads: usize,
     memo: &mut crate::check_memo::CheckMemo,
 ) -> Chk<()> {
-    check_program_impl(prog, threads, &[], Some(memo))
+    check_program_impl(prog, threads, &[], Some(memo), false)
+}
+
+/// Release checks the instantiated certificate with the premises retained
+/// by specialization from its already checked resource ledger.
+pub(super) fn check_specialized_with_resource_proofs(prog: &Program) -> Chk<()> {
+    check_program_impl(prog, 0, &[], None, true)
 }
 
 fn check_program_impl(
@@ -3799,6 +3876,7 @@ fn check_program_impl(
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
+    specialized_resource_proofs: bool,
 ) -> Chk<()> {
     crate::typed_postcondition::check_requirement_coverage(prog)?;
     let mut source_ids = std::collections::BTreeSet::new();
@@ -3828,7 +3906,9 @@ fn check_program_impl(
             .iter()
             .any(|f| f.definition.typed_postcondition.is_some())
         || prog.generics.traits.iter().any(|t| {
-            t.logical_interface.is_some()
+            t.resource
+                || t.resource_location.is_some()
+                || t.logical_interface.is_some()
                 || !t.logical_models.is_empty()
                 || t.logical_self_snapshot
                 || t.members
@@ -3843,9 +3923,29 @@ fn check_program_impl(
         }))
     .then(|| crate::proof_kernel::CheckedLogicEnv::new(prog.logical_definitions.clone()))
     .transpose()?;
+    let check_ledger = prog.generics.traits.iter().any(|t| t.resource);
+    if !check_ledger
+        && prog
+            .generics
+            .permissions
+            .iter()
+            .any(|decl| decl.layout.is_some())
+    {
+        return Err("permission record layouts require the checked Resource interface".into());
+    }
+    let resource_checks = if check_ledger {
+        ResourceChecks::Ledger
+    } else if specialized_resource_proofs {
+        ResourceChecks::Specialized
+    } else {
+        ResourceChecks::Absent
+    };
     if let Some(environment) = &mut logic {
         crate::runtime_model::validate(environment, prog)?;
         crate::logical_witness::check(environment, prog)?;
+        if check_ledger {
+            crate::token_steps::check(environment, prog)?;
+        }
         for f in &prog.fns {
             crate::typed_postcondition::check(environment, prog, f, &[], &[])
                 .map_err(|e| format!("{}: {e}", f.name))?;
@@ -3935,7 +4035,9 @@ fn check_program_impl(
         }
     }
     for member in prog.generics.impls.iter().flat_map(|d| &d.members) {
-        if member.definition.intrinsic.is_some() || member.definition.resource_step {
+        if member.definition.intrinsic.is_some()
+            || (member.definition.resource_step && member.definition.token_contract.is_none())
+        {
             return Err(
                 "an intrinsic or erased resource-step binding requires a free declaration".into(),
             );
@@ -3949,7 +4051,7 @@ fn check_program_impl(
         .find(|member| {
             member.definition.trusted.is_some()
                 || member.definition.intrinsic.is_some()
-                || member.definition.resource_step
+                || (member.definition.resource_step && member.definition.token_contract.is_none())
         })
     {
         return Err(format!(
@@ -3968,7 +4070,18 @@ fn check_program_impl(
                 _ => Err("source fact scope: template in an ordinary program".to_string()),
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-        check_prepared(prog, threads, &[], &[], &Default::default(), &scoped, memo)
+        check_prepared(
+            prog,
+            threads,
+            &[],
+            &[],
+            &Default::default(),
+            BodyChecks {
+                sources: &scoped,
+                resource_checks,
+            },
+            memo,
+        )
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
             let mut scoped = std::collections::BTreeMap::new();
@@ -3991,12 +4104,20 @@ fn check_program_impl(
                 &prepared.abstract_types,
                 &prepared.discard_types,
                 &prepared.shape_slots,
-                &scoped,
+                BodyChecks {
+                    sources: &scoped,
+                    resource_checks,
+                },
                 memo.as_deref_mut(),
             )?;
         }
         Ok(())
     }
+}
+
+struct BodyChecks<'a> {
+    sources: &'a std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+    resource_checks: ResourceChecks,
 }
 
 fn check_prepared(
@@ -4005,7 +4126,10 @@ fn check_prepared(
     abstract_types: &[crate::syntax::TypeParameter],
     discard_types: &[(String, bool)],
     shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
-    sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+    BodyChecks {
+        sources,
+        resource_checks,
+    }: BodyChecks<'_>,
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
@@ -4024,9 +4148,16 @@ fn check_prepared(
         }
     }
     let foreign = crate::foreign::Interface::new(prog);
-    let plan = memo
-        .as_deref_mut()
-        .map(|memo| memo.plan(prog, abstract_types, discard_types, shape_slots, sources));
+    let plan = memo.as_deref_mut().map(|memo| {
+        memo.plan(
+            prog,
+            abstract_types,
+            discard_types,
+            shape_slots,
+            sources,
+            resource_checks != ResourceChecks::Absent,
+        )
+    });
     let pending = plan.as_ref().map(|plan| &plan.pending);
     let n = pending.map_or(prog.fns.len(), Vec::len);
     let work: usize = match pending {
@@ -4072,6 +4203,7 @@ fn check_prepared(
                                 &d.fns[i],
                                 source,
                                 Some(&mut lookups),
+                                resource_checks,
                             )?;
                             lookups.sort_unstable_by_key(|n| n.index());
                             lookups.dedup();
@@ -4081,7 +4213,14 @@ fn check_prepared(
                             ));
                             Ok(())
                         } else {
-                            worker.check_fn_with_context(&d, &prog.fns[i], &d.fns[i], source, None)
+                            worker.check_fn_with_context(
+                                &d,
+                                &prog.fns[i],
+                                &d.fns[i],
+                                source,
+                                None,
+                                resource_checks,
+                            )
                         }
                     });
                 if let Err(e) = result {

@@ -1,0 +1,5 @@
+logic fn certify<S: CertifyToken, R: ?Discard + Resource, key: Loc<R>>(
+    token: &Token<R>(key, R::empty())
+) -> @(R::valid(R::empty())) {
+    <S as CertifyToken>::observe<R, key>(&token)
+}

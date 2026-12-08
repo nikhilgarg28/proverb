@@ -296,11 +296,8 @@ impl Context<'_> {
             if tail.kind() != K::ExprStmt || tail.child(K::Semi).is_some() {
                 return Err(unsupported(*tail, "a logical block without a final value"));
             }
-            let mut value = self.expr(one(*tail)?)?;
-            for (ty, checked) in checks.into_iter().rev() {
-                value = sequence::checked_let(ty, checked, value);
-            }
-            Ok(value)
+            let value = self.expr(one(*tail)?)?;
+            Ok(sequence::checked_lets(checks, value))
         })();
         self.rewrites.truncate(rewrites);
         self.local_values.truncate(locals);

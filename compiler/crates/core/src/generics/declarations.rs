@@ -155,7 +155,8 @@ pub fn check(program: &Program) -> Result<()> {
             .map(|d| d.name.as_str())
             .chain(program.enums.iter().map(|d| d.name.as_str()))
             .chain(g.structs.iter().map(|d| d.definition.name.as_str()))
-            .chain(g.enums.iter().map(|d| d.definition.name.as_str())),
+            .chain(g.enums.iter().map(|d| d.definition.name.as_str()))
+            .chain(g.permissions.iter().map(|d| d.name.as_str())),
     )?;
     unique(
         "trait declaration",
@@ -166,6 +167,45 @@ pub fn check(program: &Program) -> Result<()> {
         g.impls.iter().map(|d| d.name.as_str()),
     )?;
     let mut env = Environment::new(program);
+    for d in &g.permissions {
+        if program.perms.iter().any(|(name, _)| *name == d.name) {
+            return Err(format!("duplicate permission type declaration: {}", d.name));
+        }
+        unique(
+            "permission type parameter",
+            d.parameters.iter().map(|p| p.name.as_str()),
+        )?;
+        unique(
+            "permission logical parameter",
+            d.indices.iter().map(String::as_str),
+        )?;
+        let scope = Scope {
+            parameters: d.parameters.clone(),
+            bounds: d.bounds.clone(),
+            ..Scope::default()
+        };
+        for bound in &d.bounds {
+            env.application_well_formed(&scope, bound)?;
+        }
+    }
+    if !g.permissions.is_empty() {
+        let scope = Scope::default();
+        for ty in program
+            .structs
+            .iter()
+            .flat_map(|d| d.fields.iter().map(|(_, ty)| ty))
+            .chain(
+                program
+                    .enums
+                    .iter()
+                    .flat_map(|d| d.variants.iter().flat_map(|(_, fields)| fields)),
+            )
+            .chain(program.statics.iter().map(|d| &d.ty))
+        {
+            let ty = env.normalize(&scope, ty)?;
+            env.check_runtime_type(&ty)?;
+        }
+    }
     for f in &g.functions {
         member(&mut env, &Scope::default(), f)?;
     }
@@ -215,6 +255,10 @@ pub fn check(program: &Program) -> Result<()> {
         }
         for t in fields {
             env.well_formed(&scope, t)?;
+            if !g.permissions.is_empty() {
+                let ty = env.normalize(&scope, t)?;
+                env.check_runtime_type(&ty)?;
+            }
         }
     }
     for d in &g.structs {

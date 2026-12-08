@@ -191,6 +191,7 @@ pub enum IRVal {
         args: Run,
         largs: Run,
         binds: Run,
+        typed_tokens: bool,
     },
     Struct(TyId, Run),
     Enum(TyId, Name, Run),
@@ -220,6 +221,7 @@ pub enum ICaseInput {
 pub enum IStmt {
     UnpreparedInstance,
     Skip,
+    TokenSnapshot(Name, TyId),
     /// Optional frontend policy wrapper. Never produced from serialized core.
     SourceScope(u32, StmtId),
     SourceLocation(u32, StmtId),
@@ -233,6 +235,7 @@ pub enum IStmt {
     Destruct(Name),
     Pack(Name),
     Ite(IOperand, StmtId, StmtId),
+    LogicalIf(StmtId, StmtId),
     Case(ICaseInput, Run),
     Loop(Name, StmtId),
     Brk(Name),
@@ -267,12 +270,22 @@ pub enum IStmt {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResourceChecks {
+    Absent,
+    Ledger,
+    Specialized,
+}
+
 /// What lowering a body writes to.
 pub struct Lower<'a, 'p> {
     pub names: &'a Names<'p>,
     pub scope: &'a mut Scope<'p>,
     pub store: &'a mut Store,
     pub lists: &'a mut Lists,
+    pub(crate) resource_checks: ResourceChecks,
+    pub(crate) unchecked_token_steps: bool,
+    pub(crate) typed_token_returns: bool,
 }
 
 impl<'p> Lower<'_, 'p> {
@@ -540,6 +553,7 @@ impl<'p> Lower<'_, 'p> {
                 args: self.args(args),
                 largs: self.largs(largs),
                 binds: self.names(binds),
+                typed_tokens: false,
             },
             RVal::Struct(n, fields) => {
                 let n = self.name(n);
@@ -617,6 +631,48 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Step(g, largs, binds) => {
                 IStmt::Step(self.name(g), self.largs(largs), self.names(binds))
             }
+            Stmt::TokenStep(step) => {
+                self.unchecked_token_steps |= match self.resource_checks {
+                    ResourceChecks::Absent => true,
+                    ResourceChecks::Ledger => false,
+                    ResourceChecks::Specialized => {
+                        step.exported_proof().is_none()
+                            && step.required_proof().is_none()
+                            && !matches!(
+                                step.as_ref(),
+                                crate::TokenStep::CaptureSnapshot(..)
+                                    | crate::TokenStep::ExportValue(..)
+                            )
+                    }
+                };
+                match step.as_ref() {
+                    crate::TokenStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),
+                    crate::TokenStep::RuntimeReturn(value, ..) => {
+                        IStmt::Ret(self.operand(value), self.names(&[]))
+                    }
+                    crate::TokenStep::RuntimeCall(destination, name, args, ..) => IStmt::Assign(
+                        self.place(destination),
+                        IRVal::Call {
+                            f: self.name(name),
+                            args: self.args(args),
+                            largs: self.largs(&[]),
+                            binds: self.names(&[]),
+                            typed_tokens: true,
+                        },
+                    ),
+                    crate::TokenStep::RuntimeCallInstance(destination, ..) => {
+                        IStmt::Assign(self.place(destination), IRVal::UnpreparedGeneric)
+                    }
+                    crate::TokenStep::Snapshot(name, ty)
+                    | crate::TokenStep::CaptureSnapshot(name, ty, _) => {
+                        let name = self.name(name);
+                        let (names, scope) = (self.names, &mut *self.scope);
+                        let ty = self.store.lower_ty(ty, &mut |s| scope.resolve(names, s));
+                        IStmt::TokenSnapshot(name, ty)
+                    }
+                    _ => IStmt::Skip,
+                }
+            }
             Stmt::Take(k, p) => IStmt::Take(self.name(k), self.place(p)),
             Stmt::Put(p, k) => IStmt::Put(self.place(p), self.name(k)),
             Stmt::Unpack(x) => IStmt::Unpack(self.name(x)),
@@ -625,6 +681,9 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Ite(o, t, e) => {
                 let o = self.operand(o);
                 IStmt::Ite(o, self.place_stmt(t), self.place_stmt(e))
+            }
+            Stmt::LogicalIf(_, yes, no) => {
+                IStmt::LogicalIf(self.place_stmt(yes), self.place_stmt(no))
             }
             Stmt::CaseE(o, arms) => {
                 IStmt::Case(ICaseInput::Value(self.operand(o)), self.case_arms(arms))
@@ -638,6 +697,11 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Cont(l) => IStmt::Cont(self.name(l)),
             Stmt::Ret(o, gives) => {
                 let o = self.operand(o);
+                let gives = if self.typed_token_returns {
+                    &[]
+                } else {
+                    gives.as_slice()
+                };
                 IStmt::Ret(o, self.names(gives))
             }
             Stmt::ReturnPlace(p, gives) => IStmt::ReturnPlace(self.place(p), self.names(gives)),
@@ -677,7 +741,9 @@ impl<'p> Lower<'_, 'p> {
                 x: self.name(x),
                 binds: self.names(binds),
             },
-            Stmt::EnterInstance(..) | Stmt::HoldCallInstance(..) => IStmt::UnpreparedInstance,
+            Stmt::EnterInstance(..) | Stmt::HoldCallInstance(..) | Stmt::StepInstance(..) => {
+                IStmt::UnpreparedInstance
+            }
         }
     }
 }

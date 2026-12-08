@@ -1,0 +1,13 @@
+{
+  "question": "Is a root permission given to the entry and lent to the function that stops the process?",
+  "spec": [
+    "perm.root",
+    "ops.abort.authority"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn stop_if(bad: bool) needs(&Abort) {\n    if bad { abort!() }\n}\n\nfn main() -> u32 needs(Abort) {\n    stop_if(false);\n    0u32\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

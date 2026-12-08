@@ -378,10 +378,10 @@ def logicalType (w : World) (d : Def) : Bool :=
   | .loc _ "generic" => true
   | _ => false
 
-def genericType (w : World) (fi g p : Nat) : Bool :=
+def genericType (w : World) (fi g p : Nat) (outer : Array String := #[]) : Bool :=
   let f := w.files[fi]!.src
   if f.kind p == "ConstParam" then false else
-  let names := (f.nodes g).filterMap (fun n => (f.child n "Ident").map f.text)
+  let names := outer ++ (f.nodes g).filterMap (fun n => (f.child n "Ident").map f.text)
   !((f.child p "Bounds").map fun bs => (f.nodes bs).any fun b =>
     (f.nodes b).any fun path =>
       let words := headerSegments f path
@@ -396,10 +396,24 @@ def argumentSpaces (w : World) (d : Def) : Array Bool :=
     let f := w.files[it.file]!.src
     match f.child it.node "Generics" with
     | none => #[]
-    | some g => (f.nodes g).map (w.genericType it.file g)
+    | some g => (f.nodes g).map (fun p => w.genericType it.file g p)
   | .planned _ "Ref" | .planned _ "RefMut" | .planned _ "VecIn" => #[false, true]
   | .planned _ "Lent" | .planned _ "Alive" | .planned _ "Dead" | .planned _ "Allocator" | .planned _ "Raw" | .planned _ "StringIn" => #[false]
   | _ => #[]
+
+def qualifiedArgumentSpaces (w : World) (interface : Def) (name kind : String) : Array Bool := Id.run do
+  let .item i := w.canonical interface | return #[]
+  let item := w.items[i]!
+  if item.kind != "TraitItem" then return #[]
+  let f := w.files[item.file]!.src
+  let some items := f.child item.node "ItemList" | return #[]
+  let some member := (f.nodes items).find? (fun member =>
+    f.kind member == kind && ((f.child member "Ident").map f.text) == some name)
+    | return #[]
+  let some g := f.child member "Generics" | return #[]
+  let outer := (f.child item.node "Generics").map (fun group =>
+    (f.nodes group).filterMap (fun p => (f.child p "Ident").map f.text))
+  return (f.nodes g).map (fun p => w.genericType item.file g p (outer.getD #[]))
 
 end World
 
@@ -721,11 +735,14 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
       let owner := segs.toList.reverse.find? (fun t => t < x)
       let d := owner.bind (fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2))
       let spaces := d.map (← read).w.argumentSpaces |>.getD #[]
-      let args := f.nodes x
-      for k in [0:args.size] do
-        let a := args[k]!
-        if f.kind a == "PathType" then segPath a (spaces[k]?.getD true) else visit a
+      genericArguments x spaces
     else visit x
+
+partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
+  let f := (← read).f
+  for (arg, index) in (f.nodes n).zipIdx do
+    if f.kind arg == "PathType" then segPath arg (spaces[index]?.getD true)
+    else visit arg
 
 /-- The names declared directly in a block: in scope throughout it
 (choice 5). -/
@@ -739,14 +756,34 @@ partial def nestedItems (n : Nat) : M Unit := do
 
 /-- Generic parameters: all in scope in each other's bounds (choice 6). -/
 partial def generics (n : Nat) : M Unit := do
-  let f := (← read).f
+  let c ← read
+  let f := c.f
   let some g := f.child n "Generics" | return
+  let first := (← get).localTypes.size
   let mut names := #[]
   for p in f.nodes g do
     if let some tok := f.child p "Ident" then
       names := names.push (f.text tok, tok, "generic")
-      typeLocal tok ((← read).w.genericType (← read).fi g p)
+      typeLocal tok (f.kind p != "ConstParam")
   declareAll names
+  -- Bounds can refer to type parameters of an enclosing impl or trait.
+  -- Probe their heads in the lexical type namespace before walking uses.
+  let params := (f.nodes g).filter (fun p => (f.child p "Ident").isSome)
+  for i in [:params.size] do
+    let p := params[i]!
+    let some bs := f.child p "Bounds" | continue
+    let mut ty := f.kind p != "ConstParam"
+    for b in f.nodes bs do
+      for bound in f.nodes b do
+        if !ty || f.kind bound != "PathType" then continue
+        let segs := (f.nodes bound).filter (fun s => f.kind s == "PathSeg")
+        let heads := segs.filterMap fun s =>
+          (f.children s).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t))
+        let saved ← get
+        let d ← path heads true
+        set saved
+        ty := !c.w.logicalType d
+    modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   for p in f.nodes g do
     for x in f.nodes p do visit x
 
@@ -886,6 +923,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
           if let some tok := f.child fld "Ident" then
             declare (f.text tok) (.loc tok "field")
             modify fun s => { s with fieldVis := s.fieldVis.push (tok, fv) }
+      else if f.kind c == "Params" then params c "param"
       else visit c
     pop
   | "TraitItem" | "ImplItem" =>
@@ -977,6 +1015,11 @@ partial def letStmt (n : Nat) : M Unit := do
     else if f.kind c == "PermBinds" then
       for t in f.children c do
         if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
+      if let some named := f.child c "NamedPerms" then
+        for entry in f.nodes named do
+          let names := (f.children entry).filter (fun t => f.kind t == "Ident")
+          if let some binding := names[1]? then
+            held := held.push (f.text binding, binding, "held")
     else visit c
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
@@ -1011,9 +1054,29 @@ partial def visit (n : Nat) : M Unit := do
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
   | "QualifiedExpr" | "QualifiedType" =>
+    let mut interface := Def.unresolved
+    let mut member := none
+    let mut afterAs := false
     for c in f.children n do
-      if f.kind c == "Ident" then use c .member
-      else if !f.isToken c then visit c
+      match f.kind c with
+      | "As" => afterAs := true
+      | "PathType" =>
+        segPath c true
+        if afterAs then
+          if let some last := ((f.nodes c).filter (fun seg => f.kind seg == "PathSeg")).back? then
+            if let some name := (f.children last).find? (fun tok => ["Ident", "SelfUpper"].contains (f.kind tok)) then
+              let state ← get
+              interface := ((state.uses.toList.reverse.find? (·.1 == name)).map (·.2)).getD .unresolved
+          afterAs := false
+      | "Ident" =>
+        use c .member
+        member := some (f.text c)
+      | "GenericArgs" =>
+        let kind := if f.kind n == "QualifiedExpr" then "FnItem" else "TypeItem"
+        let w := (← read).w
+        let spaces := member.map (fun name => w.qualifiedArgumentSpaces interface name kind)
+        genericArguments c (spaces.getD #[])
+      | _ => if !f.isToken c then visit c
   | "TakeExpr" =>
     for child in f.nodes n do
       if f.kind child == "CallExpr" then

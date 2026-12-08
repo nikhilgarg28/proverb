@@ -164,6 +164,10 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             statement(a, out);
             statement(b, out);
         }
+        Stmt::LogicalIf(_, yes, no) => {
+            statement(yes, out);
+            statement(no, out);
+        }
         Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
             if let Stmt::CaseE(o, _) = s {
                 operand(o, out);
@@ -173,6 +177,23 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             }
         }
         Stmt::Loop(_, b) => statement(b, out),
+        Stmt::StepInstance(call, ..) => target(call, out),
+        Stmt::TokenStep(step) => match step.as_ref() {
+            crate::TokenStep::CallInstance(call, ..) => target(call, out),
+            crate::TokenStep::RuntimeReturn(value, ..) => operand(value, out),
+            crate::TokenStep::RuntimeCallInstance(_, call, arguments, ..) => {
+                target(call, out);
+                args(arguments, out);
+            }
+            crate::TokenStep::RuntimeCall(_, name, arguments, ..) => {
+                out.push(Query {
+                    operation: Operation::Function(name.clone()),
+                    arguments: vec![],
+                });
+                args(arguments, out);
+            }
+            _ => {}
+        },
         Stmt::HoldCallInstance(_, call, args, _, _) => {
             target(call, out);
             for arg in args {

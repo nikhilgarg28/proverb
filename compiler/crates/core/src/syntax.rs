@@ -243,12 +243,266 @@ pub struct Arm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TokenFamily {
+    Closed(crate::proof_kernel::Term),
+    Captured {
+        predicate: crate::proof_kernel::Term,
+        captures: Vec<String>,
+    },
+}
+
+impl TokenFamily {
+    pub(crate) fn parts(&self) -> (&crate::proof_kernel::Term, &[String]) {
+        match self {
+            Self::Closed(predicate) => (predicate, &[]),
+            Self::Captured {
+                predicate,
+                captures,
+            } => (predicate, captures),
+        }
+    }
+
+    pub(crate) fn predicate_mut(&mut self) -> &mut crate::proof_kernel::Term {
+        match self {
+            Self::Closed(predicate) | Self::Captured { predicate, .. } => predicate,
+        }
+    }
+}
+
+pub type TokenProof = TokenFamily;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TokenInput {
+    Term(crate::proof_kernel::Term),
+    /// An obligation in the runtime certificate, checked against the
+    /// ledger's required proposition under the exact capture identities.
+    Required {
+        required: String,
+        proof: TokenProof,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TokenStep {
+    /// Read a scalar local at this point and bind its logical snapshot.
+    Snapshot(String, Ty),
+    /// Give an observation an identity for a later exported proof.
+    CaptureSnapshot(String, Ty, String),
+    /// Carrier, contribution, validity proof, and fresh result names.
+    Create(Ty, crate::proof_kernel::Term, TokenInput, String, String),
+    /// Consume one token and bind two contributions at its location.
+    Split(
+        String,
+        crate::proof_kernel::Term,
+        crate::proof_kernel::Term,
+        String,
+        String,
+    ),
+    /// Consume two tokens at one location and bind their combined contribution.
+    Join(String, String, String),
+    /// Move a token, optionally checking equal new indices at the same carrier.
+    Transfer(String, Option<Box<(TokenIndex, TokenIndex)>>, String),
+    /// Erased permission storage for the token fields of a local record.
+    Record(TokenRecordStep),
+    /// Shared borrow of a live token and the result proof's name.
+    Validate(String, String),
+    /// Validate with a proof type exported over the generic witness telescope.
+    ValidateProof(String, String, TokenProof),
+    /// Supply ordinary certificate evidence after checking a proof in the ledger.
+    ExportProof(String, crate::proof_kernel::Term, TokenProof),
+    /// Share the exact ledger binder with the ordinary certificate.
+    ExportValue(String, usize, TokenFamily),
+    /// Require a checked certificate proof and bind it in the ledger.
+    ImportProof(String, String, TokenProof),
+    /// Consume an old token, checking the replacement against every frame.
+    Update(String, crate::proof_kernel::Term, TokenInput, String),
+    /// Borrow two tokens at one location, with proof of distinct contributions.
+    ValidateTwo(String, String, TokenInput, String),
+    /// ValidateTwo with a proof type exported over the generic witness telescope.
+    ValidateTwoProof(String, String, TokenInput, String, TokenProof),
+    /// Call a checked resource function with logical and permission arguments.
+    Call(
+        String,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
+    /// Instantiate a free resource function with its checked logical witnesses.
+    CallInstance(
+        CallTarget,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
+    /// Return typed logical results and owned tokens from a checked resource function.
+    Return(Vec<crate::proof_kernel::Term>, Vec<String>),
+    /// Destination, function, runtime arguments, logical arguments, tokens and token results.
+    RuntimeCall(
+        Place,
+        String,
+        Vec<Arg>,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
+    /// The runtime and logical operands of a checked generic token call.
+    RuntimeCallInstance(
+        Place,
+        CallTarget,
+        Vec<Arg>,
+        Vec<crate::proof_kernel::Term>,
+        Vec<LArg>,
+        Vec<String>,
+    ),
+    /// Return ordinary data and checked logical results and tokens together.
+    RuntimeReturn(Operand, Vec<crate::proof_kernel::Term>, Vec<String>),
+}
+
+impl TokenStep {
+    pub fn required_proof(&self) -> Option<(&str, &TokenProof)> {
+        match self {
+            Self::ImportProof(site, _, predicate) => Some((site, predicate)),
+            Self::Create(_, _, TokenInput::Required { required, proof }, _, _)
+            | Self::Update(_, _, TokenInput::Required { required, proof }, _)
+            | Self::ValidateTwo(_, _, TokenInput::Required { required, proof }, _)
+            | Self::ValidateTwoProof(_, _, TokenInput::Required { required, proof }, _, _) => {
+                Some((required, proof))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn exported_proof(&self) -> Option<(&str, &TokenProof)> {
+        match self {
+            Self::ValidateProof(_, name, predicate)
+            | Self::ValidateTwoProof(_, _, _, name, predicate)
+            | Self::ExportProof(name, _, predicate) => Some((name, predicate)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenIndex {
+    pub value: crate::proof_kernel::Term,
+    pub equality: Option<crate::proof_kernel::Term>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TokenEquality {
+    pub location: Option<crate::proof_kernel::Term>,
+    pub contribution: Option<crate::proof_kernel::Term>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TokenRecordStep {
+    Declare(String, Vec<(String, TokenType)>),
+    /// Declare an erased record whose live contents must be consumed.
+    DeclareLinear(String, Vec<(String, TokenType)>),
+    End(String),
+    Put(String, String, String),
+    Take(String, String, String),
+    Pack(String, Vec<(String, TokenEquality)>),
+    /// Check a record against its declared erased fields and retain its type.
+    PackAs(
+        String,
+        Ty,
+        Vec<crate::proof_kernel::Term>,
+        Vec<(String, TokenEquality)>,
+    ),
+    Unpack(String),
+    Move(String, String),
+    /// Share a packed field without moving its token out of the record.
+    Borrow(String, String, String),
+    /// Exclusively borrow a packed field without changing its token type.
+    BorrowMut(String, String, String),
+    /// Borrow a field of a packed record at an exact nominal permission type.
+    BorrowAs(String, Ty, String, String, Mode),
+    /// End a borrowed field binding before leaving its lexical scope.
+    Release(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenType {
+    pub carrier: Ty,
+    pub location: crate::proof_kernel::Term,
+    pub contribution: crate::proof_kernel::Term,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRecordLayout {
+    pub indices: Vec<crate::proof_kernel::Term>,
+    pub values: Vec<(String, crate::proof_kernel::Term)>,
+    pub fields: Vec<(String, TokenType)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenParam {
+    pub name: String,
+    pub mode: Mode,
+    pub ty: TokenType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenContract {
+    pub domains: Vec<crate::proof_kernel::Term>,
+    /// Prefix of the telescope bound by a generic call's checked indices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub index_inputs: Vec<String>,
+    pub needs: Vec<TokenParam>,
+    /// Whole shared permissions follow the primitive inputs in the call operands.
+    /// Their logical fields extend the input telescope in declaration order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_records: Vec<(String, Ty)>,
+    /// Packed nominal records transferred to the callee after any shared inputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owned_records: Vec<(String, Ty)>,
+    /// Packed permissions borrowed exclusively after any owned inputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutable_records: Vec<(String, Ty)>,
+    /// Explicit inputs whose types can refer to logical record fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post_record_domains: Vec<crate::proof_kernel::Term>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<crate::proof_kernel::Term>,
+    pub gives: Vec<TokenType>,
+    /// Packed permissions transferred to the caller after primitive results.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_gives: Vec<Ty>,
+    /// Names of logical result binders used by the returned records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_result_indices: Vec<(String, usize)>,
+}
+
+impl TokenContract {
+    pub(crate) fn logical_arity(&self) -> usize {
+        self.domains.len() + self.post_record_domains.len()
+    }
+
+    pub(crate) fn has_record_inputs(&self) -> bool {
+        !self.shared_records.is_empty()
+            || !self.owned_records.is_empty()
+            || !self.mutable_records.is_empty()
+    }
+
+    pub(crate) fn has_record_ports(&self) -> bool {
+        self.has_record_inputs() || !self.record_gives.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stmt {
     Skip,
     Block(Vec<Stmt>),
     Var(String, Ty),
     Assign(Place, RVal),
     Step(String, Vec<LArg>, Vec<String>),
+    StepInstance(CallTarget, Vec<LArg>, Vec<String>),
+    TokenStep(Box<TokenStep>),
+    /// A terminal Boolean case split in a typed erased resource body.
+    LogicalIf(crate::proof_kernel::Term, Box<Stmt>, Box<Stmt>),
     Take(String, Place),
     Put(Place, String),
     Unpack(String),
@@ -409,6 +663,8 @@ pub struct FnDecl {
     pub intrinsic: Option<Intrinsic>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resource_step: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_contract: Option<TokenContract>,
     #[serde(default, skip_serializing_if = "Linkage::is_internal")]
     pub linkage: Linkage,
     pub params: Vec<Param>,
@@ -557,6 +813,23 @@ pub struct GenericEnumDecl {
     pub definition: EnumDecl,
 }
 
+/// A nominal erased record used in evidence and associated type queries.
+/// Its fields are represented by the resource ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenericPermissionDecl {
+    pub name: String,
+    #[serde(default)]
+    pub parameters: Vec<TypeParameter>,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    #[serde(default)]
+    pub discard: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<TraitApplication>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<PermissionRecordLayout>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssociatedDecl {
     pub name: String,
@@ -573,6 +846,12 @@ pub struct AssociatedDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub name: String,
+    /// Declares the checked witness family used by primitive resource steps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resource: bool,
+    /// Opaque logical family for the locations issued by this Resource interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_location: Option<String>,
     /// Checked logical interface; erased before runtime dictionary construction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logical_interface: Option<crate::proof_kernel::Term>,
@@ -631,6 +910,8 @@ pub struct GenericDeclarations {
     pub structs: Vec<GenericStructDecl>,
     #[serde(default)]
     pub enums: Vec<GenericEnumDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<GenericPermissionDecl>,
     #[serde(default)]
     pub traits: Vec<TraitDecl>,
     #[serde(default)]
@@ -641,6 +922,7 @@ impl GenericDeclarations {
         self.functions.is_empty()
             && self.structs.is_empty()
             && self.enums.is_empty()
+            && self.permissions.is_empty()
             && self.traits.is_empty()
             && self.impls.is_empty()
     }

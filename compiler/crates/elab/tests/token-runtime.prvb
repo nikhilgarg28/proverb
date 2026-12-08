@@ -1,0 +1,24 @@
+use std::perm::{Loc, Token as Permission};
+
+logic fn relay<R: ?Discard + Resource>(at: Loc<R>, value: R, token: Permission<R>(at, value))
+    -> (location: Loc<R>, carried: Permission<R>(location, value)) {
+    (at, token)
+}
+
+logic fn observe<R: ?Discard + Resource>(
+    at: Loc<R>, value: R, token: &Permission<R>(at, value), proof: @(R::valid(value))
+) {}
+
+fn invoke<R: ?Discard + Resource>(value: u32) -> u32 {
+    let (place, original) = Permission<R>::create(R::empty(), R::valid_empty());
+    let saved = value;
+    let valid = Permission<R>::validate(&original);
+    let (carried_at, carried) = relay<R>(place, R::empty(), original);
+    observe<R>(carried_at, R::empty(), &carried, valid);
+    let inspected = Permission<R>::validate(&carried);
+    let (fresh_at, fresh) = Permission<R>::create(R::empty(), inspected);
+    observe<R>(fresh_at, R::empty(), &fresh, inspected);
+    saved
+}
+
+fn main() -> u32 { invoke<Piece>(42) }

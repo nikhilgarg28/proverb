@@ -117,7 +117,19 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         (nextPost : Term) (nextFrames : List Frame) : Except String Report := do
       return (← analyze requested program context next binders nextInputs nextPost nextFrames rest).point requested
         {path,phase := .after} next binders
-    let result ← match code with
+    let result ← match TypedPostcondition.runtimeEffect state.tokenReturns code with
+      | .tokenStep action => do
+        let transition ← state.tokenTransition context action
+        let count := if transition.binder.isSome then 1 else 0
+        let added := transition.binder.toList.map fun (name,domain) =>
+          let origin := match action with
+            | .exportValue name _ _ => TypedPostcondition.BinderOrigin.resourceValue path name
+            | _ => name.elim (.resourceSnapshotRange path) (.resourceProof path ·)
+          ({origin := .ordinary origin,domain} : Binder)
+        let report ← after transition.state (telescope ++ added)
+          (inputs.map (shift count)) (shift count post) (shiftFrames count frames)
+        let report := report.introduce (added.map (·.domain))
+        pure <| transition.requirement.elim report (fun required => {report with goal := andP required report.goal})
       | .skip => after state telescope inputs post frames
       | .var name ty => do
         discard <| model state.models ty program
@@ -273,6 +285,7 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
   let some code := f.body | throw "proof loop trace: missing body"
   let inputs := (List.range domains.length).map fun index => ProofKernel.Term.bound (domains.length - 1 - index)
   let state : ProofLoop.State := {
+    tokenReturns := f.tokenContract.isSome
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some),resultType := f.ret
     finalNames := (f.params.filter (·.mode == .mut)).map (·.name)

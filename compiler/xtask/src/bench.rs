@@ -292,6 +292,7 @@ fn generate(spec: &Spec) -> Program {
             trusted: None,
             intrinsic: None,
             resource_step: false,
+            token_contract: None,
             lresults: Vec::new(),
             ret_mode: proverb_core::Mode::Val,
             typed_postcondition: None,

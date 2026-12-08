@@ -32,10 +32,12 @@ already be represented by a checked eliminator.
 
 Conversion includes beta, let and transparent-definition reduction, the modeled
 constructor/recursor equations, function/record eta and proof irrelevance at the same
-proposition. Context-dependent equality transport reductions are not cached
-across different binder telescopes. Interning, normalization and successful inference caches are private to an environment.
-Inference keys contain the complete binder telescope, term and reduction mode;
-no result from another scope or source-comparison mode can authorize a check.
+proposition. Inference and context-dependent normalization keys identify the
+complete interned binder telescope, term and reduction mode. Interning each
+telescope prefix reuses the identity of scopes with identical binder types.
+Context-independent normalization can reuse a result across telescopes.
+All caches are private to an environment. The required binder count of each
+interned term also lets lifting and substitution skip unaffected subterms.
 Changing a declaration requires another environment. Natural literals serialize
 as decimal strings, avoiding a machine-width limit on the logical domain.
 
@@ -95,8 +97,18 @@ selected guarantee must check; failure never falls back to legacy search.
 Source definitions become opaque before subsequent source checking. The untrusted
 `unfold` builder pairs each supplied definition with its pointwise equality to
 the body; ordinary kernel admission checks the pair constructor and all universe
-annotations. Explicit source unfolding expressions return that equality as an ordinary proof.
+annotations. For proof-valued definitions, elaboration builds that equation
+only for declarations that source might explicitly open. Other proof-valued
+bodies are admitted directly as ordinary checked opaque definitions. Explicit
+source unfolding expressions return the pointwise equality as an ordinary proof.
 Standard equality helpers and explicit rewrites use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
+
+For equality of record snapshots, an explicit rewrite can change the
+proposition stored in a neighboring proof field. Elaboration generalizes
+the affected visible proof fields, checks reflexivity in the rewritten
+telescope, and uses `Eq.rec` to recover the original goal. The original
+field witnesses discharge the generalized premises in the reflexive
+case. Proof irrelevance still applies only at the same proposition.
 The internal equation is unavailable to ordinary source naming or automatic law
 enumeration. Core kernel acceptance establishes mathematical validity, not
 source module authority; that policy is separately checked in the frontend.

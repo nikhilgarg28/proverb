@@ -13,6 +13,7 @@ pub(super) enum Receiver {
     Item(ItemId),
     Applied(ItemId, Vec<Receiver>),
     Builtin(u16),
+    Unit,
 }
 pub(super) struct MethodTarget {
     pub receiver: Receiver,
@@ -155,7 +156,7 @@ pub(super) fn shifted(t: &Term, amount: u32, depth: u32) -> Term {
         _ => t.clone(),
     }
 }
-fn tuple_value(members: &[Member], values: &[Term]) -> Term {
+pub(super) fn tuple_value(members: &[Member], values: &[Term]) -> Term {
     fn closed(t: &Term, depth: u32) -> bool {
         match t {
             Term::Bound { index } => *index < depth,
@@ -342,6 +343,7 @@ fn runtime_type(
     }
     Some(match receiver {
         Receiver::Item(id) => Ty::Named(names.get(id)?.clone()),
+        Receiver::Unit => Ty::Unit,
         Receiver::Applied(id, args) => Ty::Apply(
             names.get(id)?.clone(),
             args.iter()
@@ -450,8 +452,18 @@ impl Traits {
             .enumerate()
             .map(|(i, (_, t))| (format!("$model{i}"), t.clone()))
             .collect();
+        self.project_field_model(&ty, &models, value, field)
+    }
+
+    pub(super) fn project_field_model(
+        &self,
+        ty: &proverb_core::Ty,
+        models: &std::collections::HashMap<String, Term>,
+        value: Term,
+        field: &str,
+    ) -> Option<Term> {
         let (shape, fields) =
-            proverb_core::runtime_model::struct_model(&self.model_program, &models, &ty).ok()?;
+            proverb_core::runtime_model::struct_model(&self.model_program, models, ty).ok()?;
         let index = shape.fields.iter().position(|(n, _)| n == field)?;
         let (tail, _) = proverb_core::runtime_model::marker(&shape.origin).ok()?;
         proverb_core::runtime_model::project(&fields, &tail, value, index).ok()
@@ -549,6 +561,7 @@ impl Receiver {
             Kind::Int(t) => builtin(t.name()),
             Kind::Bool => builtin("bool"),
             Kind::Char => builtin("char"),
+            Kind::Tuple(items) if view.list(items).is_empty() => Some(Self::Unit),
             _ => None,
         }
     }
@@ -627,6 +640,10 @@ impl Receiver {
                     )
                 })
             }
+            Self::Unit => {
+                let items = store.mk_list(&[]);
+                store.mk(proverb_types::Kind::Tuple(items))
+            }
         })
     }
 }
@@ -688,7 +705,10 @@ impl Traits {
                 .methods
                 .iter()
                 .copied()
-                .filter(|f| checked.sigs.fns[f.0 as usize].logic)
+                .filter(|id| {
+                    let f = &checked.sigs.fns[id.0 as usize];
+                    f.logic && !f.resource_step
+                })
                 .collect();
             if methods.is_empty() && !tr.associated.iter().any(|a| a.logical) {
                 continue;
@@ -889,18 +909,28 @@ impl Traits {
         }
         let mut next = checked.sigs.fns.len() as u32;
         'implementations: for (i, imp) in checked.sigs.impls.iter().enumerate() {
+            if resolved.world.in_std(resolved.world.file(imp.file).module)
+                && !names
+                    .std_implementations
+                    .contains(&proverb_types::ImplId(i as u32))
+            {
+                continue;
+            }
             let Some((Def::Item(tr), _)) = &imp.interface else {
                 continue;
             };
+            let fungible = resolved.world.is_std_item(*tr, "perm", "Fungible");
             for declared in &checked.sigs.traits[tr].methods {
                 let declaration = &checked.sigs.fns[declared.0 as usize];
-                if let Some(provided) = imp
+                let Some(provided) = imp
                     .methods
                     .iter()
                     .map(|id| &checked.sigs.fns[id.0 as usize])
                     .find(|f| f.name == declaration.name)
-                    && provided.logic != declaration.logic
-                {
+                else {
+                    continue;
+                };
+                if provided.logic != declaration.logic {
                     diags.push((
                         provided.file,
                         Diagnostic::new(
@@ -913,6 +943,38 @@ impl Traits {
                     ));
                     continue 'implementations;
                 }
+                if fungible {
+                    let source = resolved
+                        .world
+                        .file(provided.file)
+                        .parsed
+                        .tree
+                        .node(provided.node);
+                    if provided.receiver.is_some()
+                        || provided.params.len() != 2
+                        || provided
+                            .params
+                            .iter()
+                            .any(|p| p.mode != proverb_types::Mode::Shr || p.ty != imp.self_ty)
+                        || provided.ret_mode != proverb_types::Mode::Val
+                        || source.child(K::TrustedNote).is_some()
+                    {
+                        diags.push((provided.file, *unsupported(source,
+                            "this Fungible method without the borrowed Self signature and a checked body")));
+                        continue 'implementations;
+                    }
+                }
+            }
+            if fungible
+                && imp.methods.iter().any(|id| {
+                    resource::concrete_fungible_law(
+                        resolved,
+                        checked,
+                        &checked.sigs.fns[id.0 as usize],
+                    )
+                })
+            {
+                continue;
             }
             let Some(interface) = result.interfaces.get(tr) else {
                 continue;
@@ -925,7 +987,22 @@ impl Traits {
                 ));
                 continue;
             };
+            let fungible_unit = fungible && receiver == Receiver::Unit;
+            if fungible
+                && !fungible_unit
+                && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
+                if checked.sigs.adts.get(id).is_some_and(|adt| adt.logical && adt.copy)
+                    && !names.token_records.contains(id))
+            {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(decl, "a Fungible implementation outside Copy logical data"),
+                ));
+                continue;
+            }
             if interface.logical_carrier
+                && !fungible_unit
                 && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
                     if checked.sigs.adts.get(id).is_some_and(|d| d.logical))
             {
@@ -1168,6 +1245,9 @@ impl Traits {
         result
     }
     pub fn receiver(&self, cx: &Context<'_>, n: Node<'_>) -> Result<Receiver> {
+        if n.kind() == K::TupleType && children(n).is_empty() {
+            return Ok(Receiver::Unit);
+        }
         if n.child(K::ValueArgs).is_some() {
             return Err(unsupported(n, "this indexed logical witness receiver"));
         }
@@ -1255,13 +1335,11 @@ impl Traits {
                 f.trait_owner.into_iter().collect()
             }
             Receiver::Local(decl) => {
-                let Some(f) = cx.scope() else {
+                let (generics, bounds) = cx.generic_signature();
+                let Some(index) = generics.iter().position(|g| g.decl == *decl) else {
                     return vec![];
                 };
-                let Some(index) = f.generics.iter().position(|g| g.decl == *decl) else {
-                    return vec![];
-                };
-                f.bounds.iter().filter(|b|self.interfaces.contains_key(&b.interface)&&b.arguments.is_empty()&&matches!(cx.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(p) if p as usize==index)).map(|b|b.interface).collect()
+                bounds.iter().filter(|b|self.interfaces.contains_key(&b.interface)&&b.arguments.is_empty()&&matches!(cx.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(p) if p as usize==index)).map(|b|b.interface).collect()
             }
             _ => cx
                 .checked
@@ -1571,7 +1649,7 @@ impl Traits {
         let member = if matches!(path.kind(), K::QualifiedExpr | K::QualifiedType) {
             let parts: Vec<_> = path
                 .children()
-                .filter(|n| n.kind() == K::PathType)
+                .filter(|n| matches!(n.kind(), K::PathType | K::TupleType))
                 .collect();
             let [receiver, trait_path] = parts.as_slice() else {
                 return Err(unsupported(path, "this logical qualification"));
@@ -1730,6 +1808,9 @@ impl Traits {
         let Some(tr) = target.owner.as_ref() else {
             if !cx.checked.sigs.fns[fid.0 as usize].logic {
                 return Err(unsupported(path, "a runtime member in pure logical code"));
+            }
+            if !cx.names.fns.contains_key(fid) {
+                return Err(unsupported(path, "this logical member's source body"));
             }
             return Ok(Some(c(&self.function_name(*fid, cx.names))));
         };

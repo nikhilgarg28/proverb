@@ -28,6 +28,216 @@ impl<'a> ExecutionProfiles<'a> {
 }
 
 #[test]
+fn typed_resource_members_erase_in_both_profiles() {
+    let all = fixtures();
+    let programs = [
+        "a typed resource member supplies checked evidence at a selected call",
+        "a typed resource member can use its checked default",
+        "a typed resource member supplies evidence through an abstract bound",
+        "an erased helper dispatches to a typed resource override",
+        "an erased helper dispatches to a typed resource default",
+        "a typed resource member uses the selected trait index as its logical input",
+        "an erased generic helper forwards checked evidence indexed by a logical input",
+        "an erased permission head determines its associated output",
+        "a permission law proves equality of two independently borrowed states",
+        "erased permission evidence checks the declared carrier bound",
+        "a packed nominal permission lends its checked field at the declared key",
+        "a shared permission port carries one record and its dependent proof",
+        "a grouped permission input keeps its checked logical index",
+        "a shared generic permission port retains its checked Resource witness",
+        "a shared indexed generic permission port carries its carrier and key",
+    ]
+    .into_iter()
+    .map(|name| {
+        &all.iter()
+            .find(|(_, fixture)| fixture.name == name)
+            .unwrap()
+            .1
+            .program
+    });
+
+    let text = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-resource-member.prvb"),
+    );
+    let relay = text.replace(
+        "<bool as CertifyToken>::observe<Piece, key>(&token)",
+        "certify<bool, Piece, key>(&token)",
+    ) + include_str!("../../elab/tests/token-resource-relay.prvb");
+    let indexed_owner = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-indexed-owner.prvb"),
+    );
+    let indexed_trait = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-indexed-trait.prvb"),
+    );
+    let nominal_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-nominal-permission.prvb"),
+    );
+    let fungible = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-fungible-record.prvb"),
+    );
+    let record_needs = fungible.replace(
+        "    let repeated = CapturedRight::same(&value, &value);",
+        "    let checked = checked_count() #{value: &value};\n    let omitted = checked_count<Piece, key>();\n    let (witnessed, recovered) = Token<Piece>::create(Piece::empty(), omitted);",
+    ) + include_str!("../../elab/tests/token-record-need.prvb");
+    let record_proof_needs = fungible.replace(
+        "    let repeated = CapturedRight::same(&value, &value);",
+        "    let supplied = count_at<Piece, key>(42) #{exact: count_is_42()};\n    let found = count_at<Piece, key>(42);\n    let replayed = count_at<Piece, key>(42) #{exact: found};",
+    ) + include_str!("../../elab/tests/token-record-proof-need.prvb");
+    let runtime_record_needs = fungible
+        .replace(
+            "    let repeated = CapturedRight::same(&value, &value);",
+            "    let observed = observe_right<key>(42);\n    let forwarded = relay_right(observed) #{value: &value};",
+        )
+        .replace("    42\n}", "    forwarded\n}")
+        + include_str!("../../elab/tests/token-runtime-record-need.prvb");
+    let bounded_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-bounded-permission.prvb"),
+    );
+    let packed_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-packed-permission.prvb"),
+    );
+    let shared_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-shared-permission-port.prvb"),
+    );
+    let generic_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-generic-permission-port.prvb"),
+    );
+    let sources = [
+        text,
+        relay,
+        indexed_owner,
+        indexed_trait,
+        nominal_permission,
+        fungible,
+        record_needs,
+        record_proof_needs,
+        runtime_record_needs,
+        bounded_permission,
+        packed_permission,
+        shared_permission,
+        generic_permission,
+    ]
+    .map(|text| {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let source = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(source.diags.is_empty(), "{}", source.render(&resolved));
+        source.program
+    });
+
+    for original in programs.chain(&sources) {
+        let profiles = ExecutionProfiles::new(original);
+        for (program, release) in profiles.cases() {
+            let checked = proverb_erase::Checked::new(program).unwrap();
+            let erased = proverb_erase::erase(&checked, 1).unwrap();
+            assert!(
+                erased
+                    .functions
+                    .iter()
+                    .all(|function| !function.name.contains("observe"))
+            );
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            assert_eq!(
+                proverb_testkit::run_llvm(program, release).unwrap(),
+                "returns 42"
+            );
+        }
+    }
+}
+
+#[test]
+fn typed_runtime_members_execute_with_erased_permissions() {
+    let all = fixtures();
+    let (_, fixture) = all
+        .iter()
+        .find(|(_, fixture)| {
+            fixture.name == "a typed runtime member returns data and a checked proof"
+        })
+        .unwrap();
+    let direct = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-runtime-member.prvb"),
+    );
+    let generic = direct
+        .replace(
+            "fn main() -> u32 {",
+            "fn observe<S: ObserveRuntime>() -> u32 {",
+        )
+        .replace("<bool as ObserveRuntime>", "<S as ObserveRuntime>")
+        + "\nfn main() -> u32 { observe<bool>() }";
+    let fallback = direct.replace("<bool as ObserveRuntime>", "<u32 as ObserveRuntime>");
+    let receiver = include_str!("../../elab/tests/resource-laws.prvb")
+        .replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("../../elab/tests/token-runtime-receiver.prvb"),
+        )
+        .replace(
+            "<bool as ObserveRuntime>::read<Piece, key>(&receiver, ",
+            "receiver.read(",
+        );
+    let receiver_generic = receiver
+        .replace(
+            "fn main() -> u32 {",
+            "fn observe<S: ObserveRuntime>(receiver: S) -> u32 {",
+        )
+        .replace("    let receiver = true;\n", "")
+        + "\nfn main() -> u32 { observe<bool>(true) }";
+    let exclusive = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-runtime-mutable-receiver.prvb"),
+    );
+    let returned_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-generic-logical-wrapper.prvb"),
+    );
+    let sources = [
+        direct,
+        generic,
+        fallback,
+        receiver,
+        receiver_generic,
+        exclusive,
+        returned_permission,
+    ]
+    .map(|text| {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let source = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(source.diags.is_empty(), "{}", source.render(&resolved));
+        source.program
+    });
+
+    for original in std::iter::once(&fixture.program).chain(&sources) {
+        for (program, release) in ExecutionProfiles::new(original).cases() {
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            assert_eq!(
+                proverb_testkit::run_llvm(program, release).unwrap(),
+                "returns 42"
+            );
+        }
+    }
+}
+
+#[test]
 fn independent_lifetime_keys_share_one_checked_runtime_layout() {
     let all = fixtures();
     for name in [
@@ -78,6 +288,145 @@ fn indexed_permission_fields_keep_outer_key_bindings() {
     assert_eq!(proverb_core::check_program(&program), Ok(()));
     let error = Specialized::new(&program).err().unwrap();
     assert!(error.contains("dependent fields or invariants"), "{error}");
+}
+
+#[test]
+fn owned_permission_transfers_execute_in_all_profiles() {
+    let cases = fixtures();
+    for name in [
+        "a runtime function returns a permission transferred by an erased step",
+        "an owned permission crosses a call in an aggregate field",
+    ] {
+        let (_, fixture) = cases.iter().find(|(_, f)| f.name == name).unwrap();
+        for (program, release) in ExecutionProfiles::new(&fixture.program).cases() {
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
+        }
+    }
+}
+
+#[test]
+fn token_helpers_with_logical_results_have_no_runtime_entries() {
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, f)| f.name == "typed resource call returns a value and its validity proof")
+        .unwrap();
+    for (program, release) in ExecutionProfiles::new(&fixture.program).cases() {
+        let checked = proverb_erase::Checked::new(program).unwrap();
+        let runtime = proverb_erase::erase(&checked, 1).unwrap();
+        let [main] = runtime.functions.as_slice() else {
+            panic!("erased resource helpers emitted runtime functions");
+        };
+        assert_eq!(main.name, "main");
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
+fn source_permission_transfer_survives_erasure() {
+    use proverb_core::{Arg, CallTarget, LArg, Operand, Place, RVal, Stmt, Term, Ty};
+    let source = String::from(include_str!("../../elab/tests/resource-laws.prvb"))
+        + r#"
+        use std::lifetime::{Alive, Lifetime};
+        #[derive(!Discard)]
+        struct Envelope<k: Lifetime> { data: u32, permission: Alive(k) }
+
+        logic fn pass<R: ?Discard + Resource, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
+            permission
+        }
+        logic fn forward<R: ?Discard + Resource, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
+            pass<R, k>(permission)
+        }
+        fn pack<k: Lifetime>(data: u32, permission: Alive(k)) -> Envelope<k> {
+            Envelope { data, permission }
+        }
+
+        fn relay<k: Lifetime>(data: u32) -> u32 needs(permission: Alive(k)) gives(Alive(k)) {
+            loop {
+                match data {
+                    42 if data == 42u32 => {
+                        let carried = forward<Piece, k>(permission);
+                        let envelope = pack(data, carried);
+                        let Envelope { data: answer, permission: returned } = envelope;
+                        return answer;
+                    }
+                    _ => {}
+                }
+                break;
+            }
+            data
+        }
+    "#;
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    let mut program = lowered.program;
+    let relay = program
+        .fns
+        .iter()
+        .chain(program.generics.functions.iter().map(|f| &f.definition))
+        .find(|f| f.name.ends_with("::relay") || f.name == "relay")
+        .unwrap_or_else(|| {
+            let ordinary: Vec<_> = program.fns.iter().map(|f| &f.name).collect();
+            let generic: Vec<_> = program
+                .generics
+                .functions
+                .iter()
+                .map(|f| &f.definition.name)
+                .collect();
+            panic!("missing relay in {ordinary:?} and {generic:?}");
+        })
+        .name
+        .clone();
+    // Source currently introduces Alive via using, where the token is pinned.
+    // Supply an owned input with the existing model fixture's test adapters.
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, f)| f.name == "an owned permission crosses a call in an aggregate field")
+        .unwrap();
+    for name in ["mintEnvelope", "redeemEnvelope"] {
+        program.fns.push(fixture.program.fn_(name).unwrap().clone());
+    }
+    for input in [42, 7] {
+        let result = Place::Loc("answer".into());
+        program
+            .fns
+            .iter_mut()
+            .find(|f| f.name == "main")
+            .unwrap()
+            .body = Some(Stmt::Block(vec![
+            Stmt::Step("mintEnvelope".into(), vec![], vec!["input".into()]),
+            Stmt::Var("answer".into(), Ty::Int(32)),
+            Stmt::Assign(
+                result.clone(),
+                RVal::Instance(
+                    CallTarget::Function(
+                        relay.clone(),
+                        vec![],
+                        vec![Term::Const("envelope key".into())],
+                    ),
+                    vec![Arg::Val(Operand::Nat(input))],
+                    vec![LArg::Own("input".into())],
+                    vec!["output".into()],
+                ),
+            ),
+            Stmt::Step(
+                "redeemEnvelope".into(),
+                vec![LArg::Own("output".into())],
+                vec![],
+            ),
+            Stmt::Ret(Operand::Move(result), vec![]),
+        ]));
+        let expected = format!("returns {input}");
+        for (program, release) in ExecutionProfiles::new(&program).cases() {
+            assert_eq!(run_program(program, release, true).unwrap(), expected);
+            assert_eq!(run_native(program, release).unwrap(), expected);
+        }
+    }
 }
 
 #[test]

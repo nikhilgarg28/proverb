@@ -39,15 +39,20 @@ private def shape (p : Program) : Ty → Except String (StructShape × List Ty)
     let some d := p.structs.find? (·.name == name) | throw "runtime model: unknown struct"
     let complete := d.modelOrigin.isNone && !d.sharedReference && !d.mutableReference && d.invariants.isEmpty
     return ({origin := d.modelOrigin.getD {name},fields := d.fields,snapshotComplete := complete},[])
-  | .apply name arguments [] => do
+  | .apply name arguments indices => do
     let some d := p.genericStructs.find? (·.definition.name == name)
       | throw "runtime model: this aggregate is not represented"
-    unless d.indices.isEmpty && d.parameters.length == arguments.length && d.definition.modelOrigin.isNone do
-      throw "runtime model: indexed or malformed struct application"
+    unless d.indices.length == indices.length &&
+        d.parameters.length == arguments.length && d.definition.modelOrigin.isNone do
+      throw "runtime model: malformed struct application"
     let substitution := (d.parameters.map (·.name)).zip arguments
     let complete := !d.definition.sharedReference && !d.definition.mutableReference && d.definition.invariants.isEmpty
-    return ({origin := {name},snapshotComplete := complete,fields := d.definition.fields.map fun (n,t) =>
-      (n,Generics.subst substitution [] t)},arguments)
+    if !indices.isEmpty then
+      unless complete && d.definition.fields.all (fun (_, t) =>
+          !(Generics.indexVariables t).any (fun key => d.indices.contains key)) do
+        throw "runtime model: this indexed field layout is not represented"
+    let fields := d.definition.fields.map fun (n,t) => (n,Generics.subst substitution [] t)
+    return ({origin := {name},snapshotComplete := complete && indices.isEmpty,fields},arguments)
   | _ => throw "runtime model: this struct type is not represented"
 
 def integerSnapshot (width : Nat) (signed : Bool) : Term × Term :=
@@ -64,7 +69,7 @@ private def boundedSnapshot (width : Nat) (signed : Bool) : Except String Term :
   let (domain,range) := integerSnapshot width signed
   return [domain,range].foldl ProofKernel.Term.app (.constant "PSigma" [1,0])
 
-private def scalarSnapshot : Ty → Except String Term
+def scalarSnapshot : Ty → Except String Term
   | .bool => pure (c "Bool")
   | .unit => pure unit
   | .int width => boundedSnapshot width false

@@ -1142,6 +1142,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let out = root.join("compiler/target/fuzz-core.jsonl");
     let _ = fs::create_dir_all(out.parent().unwrap());
     let status = Command::new(&exporter)
+        .current_dir(root.join("lean"))
         .arg("fuzz")
         .arg(fuzz.to_string())
         .arg(&out)
@@ -1200,6 +1201,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     // the proof search alone, where random programs ask it little
     let out = root.join("compiler/target/fuzz-search.jsonl");
     let status = Command::new(&exporter)
+        .current_dir(root.join("lean"))
         .arg("search")
         .arg(fuzz.to_string())
         .arg(&out)

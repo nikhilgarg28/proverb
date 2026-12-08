@@ -59,6 +59,13 @@ pub fn instantiate(
         type_variables(t, &mut avoid_types);
         index_variables(t, &mut avoid_terms);
         env.well_formed(scope, t)?;
+        if !env.program.generics.permissions.is_empty()
+            && !template.logical
+            && !template.definition.resource_step
+        {
+            let ty = env.normalize(scope, t)?;
+            env.check_runtime_type(&ty)?;
+        }
     }
     for t in indices {
         term_variables(t, &mut avoid_terms);
@@ -133,6 +140,15 @@ pub fn resolve(
                 .iter()
                 .find(|m| m.definition.name == *name)
                 .ok_or_else(|| format!("unknown trait member {name}"))?;
+            if !env.program.generics.permissions.is_empty()
+                && !declared.logical
+                && !declared.definition.resource_step
+            {
+                for ty in std::iter::once(&app.receiver).chain(&app.types) {
+                    let ty = env.normalize(scope, ty)?;
+                    env.check_runtime_type(&ty)?;
+                }
+            }
             let mut parent = env.arguments(scope, &trait_decl.parameters, &app.types)?;
             parent.types.insert("Self".into(), app.receiver.clone());
             parent.indices.extend(
@@ -252,6 +268,9 @@ pub fn exact_signature(
     actual: &GenericFnDecl,
 ) -> Result<()> {
     let (e, a) = (&expected.definition, &actual.definition);
+    if e.resource_step != a.resource_step {
+        return Err("member implementation changes the trait member's execution mode".into());
+    }
     if expected.logical != actual.logical
         || expected.parameters.len() != actual.parameters.len()
         || expected
@@ -325,4 +344,30 @@ pub fn exact_signature(
         return Err("member signature must exactly match the trait declaration after substitution and renaming".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_signature_preserves_execution_mode() {
+        let fixture = crate::Fixture::from_json(include_str!(
+            "../../../../../litmus-core/runtime-member-retains-its-execution-mode.accept.json"
+        ))
+        .unwrap();
+        let mut env = Environment::new(&fixture.program);
+        let mut expected = fixture.program.generics.traits[0].members[0].clone();
+        let mut provided = fixture.program.generics.impls[0].members[0].clone();
+        let scope = Scope::default();
+        exact_signature(&mut env, &scope, &expected, &provided).unwrap();
+        for (declared, implemented) in [(false, true), (true, false)] {
+            expected.definition.resource_step = declared;
+            provided.definition.resource_step = implemented;
+            assert_eq!(
+                exact_signature(&mut env, &scope, &expected, &provided).unwrap_err(),
+                "member implementation changes the trait member's execution mode",
+            );
+        }
+    }
 }

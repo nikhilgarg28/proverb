@@ -6,6 +6,45 @@ hands the result to the core checker. It covers ordinary runtime programs,
 generic declarations and the typed logical-contract fragment described below.
 Unsupported source forms report a diagnostic; they do not become unchecked core.
 
+Primitive `Token<R>` helpers lower to typed Core resource contracts. Their
+ordinary resource type determines the witness and kernel model. Their
+location and contribution remain typed logical terms throughout lowering.
+A direct call between these helpers can move or share a named token. An
+owned token result can bind a local or flow directly into the caller's
+return. A single logical result, including a proof, binds a fresh local
+at its call site or flows directly into a return. The local has the
+instantiated type from the signature. The call contributes no equality
+with the callee's implementation. Named result tuples may combine a
+location, value, proof and owned token. The token's indices and a later
+proof's type can refer to earlier logical results. Destructuring the
+tuple creates those bindings at the call site. `Token::create(value, valid)`
+checks `valid` against the selected `Resource` implementation and binds a
+fresh location together with its token. Resource helpers can also split,
+join and update owned tokens, and borrow tokens to prove the validity of
+one contribution or the join of two distinct contributions. The checker
+tracks the current contribution across calls, and checks the ledger before
+erasing these operations.
+
+Free runtime functions, inherent methods, and trait implementation
+methods can call these operations in statements and bindings inside
+blocks, branches, matches and loops. A method can use the Resource
+evidence of its enclosing implementation. The logical inputs must be
+available at the call. Implicit proof search uses facts from the current
+source scope, and continuing paths must agree on live tokens.
+The same function can capture runtime snapshots and prove ordinary typed
+obligations. A token action leaves the runtime model unchanged and the
+resource ledger still checks it at that point in control flow. A call to
+a resource action can read `snap!(x)` for a scalar local. The ownership
+checker validates the read and its type. Within the resource check, each
+call observes the current version of the local and can reuse that
+observation inside the call. The action must be valid for every value of
+that snapshot type. A resource call can also use an immutable
+`let saved = snap!(x)` binding. Its read stays at the binding, so later
+assignments to `x` preserve the value denoted by `saved`.
+Proof facts from the runtime certificate, resource-produced proofs in
+runtime certificates, trait defaults, and token ports on runtime
+signatures remain outside this fragment.
+
 ## Input and output
 
 The input is what name resolution made and what type checking kept with

@@ -1,0 +1,7 @@
+
+logic fn count_at<R: ?Discard + Resource, key: Loc<R>>(wanted: Nat) -> @(wanted === 42)
+    needs(value: &CapturedRight<R>(key), exact: @(value.count === wanted))
+{
+    rewrite value.count => wanted using exact;
+    value.evidence
+}

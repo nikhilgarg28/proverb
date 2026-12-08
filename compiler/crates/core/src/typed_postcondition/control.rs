@@ -34,6 +34,9 @@ pub enum Origin {
     CallResult(String),
     EntryRequirement,
     CallGuarantee,
+    ResourceProof(String),
+    ResourceValue(String),
+    ResourceSnapshotRange,
     ComparisonResult(String),
     ComparisonFacts,
     BranchGuard(bool),
@@ -67,6 +70,7 @@ pub struct PointState {
 pub enum Step {
     Point(Boundary, PointState),
     Intro(Binder),
+    ResourceRequirement(String, Term),
     Split(Vec<Step>, Vec<Step>),
     Goal(Term),
 }
@@ -82,6 +86,9 @@ fn erase(steps: &[Step]) -> Result<Term> {
         match (step, goal.take()) {
             (Step::Point(..), body) => goal = body,
             (Step::Intro(binder), Some(body)) => goal = Some(pi(binder.domain.clone(), body)),
+            (Step::ResourceRequirement(_, required), Some(body)) => {
+                goal = Some(conjunction(required.clone(), body));
+            }
             (Step::Goal(body), None) => goal = Some(body.clone()),
             (Step::Split(yes, no), None) => {
                 goal = Some(app(app(c("And"), erase(yes)?), erase(no)?))
@@ -646,6 +653,8 @@ impl SourceContext {
         let category = match binder.origin {
             Origin::EntryRequirement => Some("requirement"),
             Origin::CallGuarantee => Some("call"),
+            Origin::ResourceProof(_) => Some("resource"),
+            Origin::ResourceSnapshotRange => Some("resourceRange"),
             Origin::ComparisonFacts => Some("comparison"),
             Origin::BranchGuard(_) => Some("guard"),
             Origin::EnumGuard(_) => Some("enumGuard"),
@@ -864,7 +873,7 @@ pub(super) fn with_events_mode(
                     collect(environment, a, events, view.clone(), points)?;
                     collect(environment, b, events, view.clone(), points)?;
                 }
-                Step::Goal(_) => {}
+                Step::Goal(_) | Step::ResourceRequirement(..) => {}
             }
         }
         Ok(())

@@ -105,6 +105,15 @@ theorem validate {led : Ledger R} (h : Inv led) {l : Nat} {a : R} {rest : List R
   rw [sum_perm hp] at hv
   exact valid_part a (sum rest) hv
 
+/-- Affine weakening uses a Resource law to forget one owned contribution. -/
+theorem discard_inv {led : Ledger R} (h : Inv led) {l : Nat} {a : R} {rest : List R}
+    (hp : (led l).Perm (a :: rest)) : Inv (led.set l rest) := by
+  have hv := h l
+  rw [sum_perm hp] at hv
+  change valid (join a (sum rest)) at hv
+  rw [comm] at hv
+  exact inv_set h l rest (valid_part _ _ hv)
+
 /-- Validate-two: two different tokens for one location have a valid join. -/
 theorem validate_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R} {rest : List R}
     (hp : (led l).Perm (a :: b :: rest)) : valid (join a b) := by
@@ -112,6 +121,17 @@ theorem validate_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R} {rest : 
   rw [sum_perm hp] at hv
   have : valid (join (join a b) (sum rest)) := by rw [assoc]; exact hv
   exact valid_part _ _ this
+
+/-- Two borrowed contributions can use the owned-pair validity lemma when
+their values differ. Erasing the first occurrence leaves the second. -/
+theorem validate_two_borrowed {led : Ledger R} (h : Inv led) {l : Nat} {a b : R}
+    (first : a ∈ led l) (second : b ∈ led l) (different : a ≠ b) :
+    valid (join a b) := by
+  classical
+  have second_after_first : b ∈ (led l).erase a :=
+    (List.mem_erase_of_ne different.symm).mpr second
+  have pair := (List.perm_cons_erase first).trans ((List.perm_cons_erase second_after_first).cons a)
+  exact validate_two h pair
 
 /-- A wrapper proves agreement when equal contributions imply equal
 snapshots and a valid join of the two contributions also implies agreement.

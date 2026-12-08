@@ -381,6 +381,7 @@ fn enum_variants(program: &c::Program, ty: &c::Ty) -> Result<Vec<(String, Vec<c:
 /// Project the verified shared-lending operations into dictionary recipes.
 #[derive(Default)]
 struct SharedScopes {
+    has_entries: bool,
     tracked: BTreeSet<String>,
     holds: BTreeMap<String, usize>,
     immediate: BTreeSet<String>,
@@ -408,8 +409,15 @@ fn shared_scope_recipes(
     }
     fn scan(program: &c::Program, s: &c::Stmt, scopes: &mut SharedScopes) {
         match s {
-            c::Stmt::EnterInstance(_, _, _, held, _) => {
-                scopes.tracked.insert(held.clone());
+            c::Stmt::EnterInstance(_, entry, _, held, _) => {
+                scopes.has_entries = true;
+                if binding(program, entry).is_some_and(|f| {
+                    f.definition
+                        .intrinsic
+                        .is_some_and(c::Intrinsic::lifetime_entry)
+                }) {
+                    scopes.tracked.insert(held.clone());
+                }
             }
             c::Stmt::Hold(name, _, place) => {
                 *scopes.holds.entry(name.clone()).or_default() += 1;
@@ -559,15 +567,8 @@ fn shared_scope_recipes(
             c::Stmt::EnterInstance(result, enter, exit, name, _) => {
                 c::generics::calls::check_scope_pair(program, &enter, &exit).map_err(err)?;
                 let definition = binding(program, &enter)
-                    .filter(|f| {
-                        f.definition
-                            .intrinsic
-                            .is_some_and(c::Intrinsic::lifetime_entry)
-                    })
-                    .ok_or_else(|| {
-                        err("dictionary scope entry requires a validated lifetime binding")
-                    })?;
-                let c::CallTarget::Function(_, types, _) = &enter else {
+                    .ok_or_else(|| err("dictionary scope has no entry declaration"))?;
+                let c::CallTarget::Function(_, types, indices) = &enter else {
                     unreachable!()
                 };
                 let signature = Substitution {
@@ -577,12 +578,29 @@ fn shared_scope_recipes(
                         .map(|p| p.name.clone())
                         .zip(types.iter().cloned())
                         .collect(),
-                    ..Default::default()
+                    indices: definition
+                        .definition
+                        .lparams
+                        .iter()
+                        .cloned()
+                        .zip(indices.iter().cloned())
+                        .collect(),
                 }
                 .signature(&definition.definition);
-                let original = held
-                    .get(&name)
-                    .ok_or_else(|| err("dictionary scope entry requires an original place"))?;
+                let original = if signature
+                    .intrinsic
+                    .is_some_and(c::Intrinsic::lifetime_entry)
+                {
+                    held.get(&name)
+                        .cloned()
+                        .ok_or_else(|| err("dictionary scope entry requires an original place"))?
+                } else if definition.definition.body.is_some() {
+                    c::Place::Loc(name.clone())
+                } else {
+                    return Err(err(
+                        "dictionary scope entry requires a checked body or lifetime binding",
+                    ));
+                };
                 let mut entry = Vec::new();
                 if let Some(capture) = scopes.descriptors.get(&name) {
                     entry.push(c::Stmt::Var(
@@ -594,12 +612,7 @@ fn shared_scope_recipes(
                     c::Stmt::Var(result.clone(), signature.ret),
                     c::Stmt::Assign(
                         c::Place::Loc(result),
-                        c::RVal::Instance(
-                            enter,
-                            vec![c::Arg::Shr(original.clone())],
-                            vec![],
-                            vec![],
-                        ),
+                        c::RVal::Instance(enter, vec![c::Arg::Shr(original)], vec![], vec![]),
                     ),
                 ]);
                 c::Stmt::Block(entry)
@@ -620,7 +633,7 @@ fn shared_scope_recipes(
     }
     let mut scopes = SharedScopes::default();
     scan(program, &body, &mut scopes);
-    if scopes.tracked.is_empty() {
+    if !scopes.has_entries {
         return Ok((body, scopes.descriptors));
     }
     // A hold name denotes one origin for the whole template. In particular
@@ -1297,6 +1310,28 @@ impl Plan {
                     ),
                 ])
             }
+            c::Stmt::TokenStep(step) => {
+                let (destination, args, call) = match step.as_ref() {
+                    c::TokenStep::RuntimeReturn(value, ..) => {
+                        return self.control(&c::Stmt::Ret(value.clone(), vec![]));
+                    }
+                    c::TokenStep::RuntimeCall(destination, name, args, ..) => (
+                        destination,
+                        args,
+                        c::RVal::Call(name.clone(), args.clone(), vec![], vec![]),
+                    ),
+                    c::TokenStep::RuntimeCallInstance(destination, target, args, ..) => (
+                        destination,
+                        args,
+                        c::RVal::Instance(target.clone(), args.clone(), vec![], vec![]),
+                    ),
+                    _ => return Ok(Control::Block(vec![])),
+                };
+                let mut roots = vec![];
+                roots_place(destination, &mut roots);
+                roots_args(args, &mut roots);
+                self.operation(c::Stmt::Assign(destination.clone(), call), roots)?
+            }
             c::Stmt::Loop(n, b) => Control::Loop(n.clone(), Box::new(self.control(b)?)),
             c::Stmt::Brk(n) => Control::Break(n.clone()),
             c::Stmt::Cont(n) => Control::Continue(n.clone()),
@@ -1306,6 +1341,7 @@ impl Plan {
             c::Stmt::Skip
             | c::Stmt::Var(..)
             | c::Stmt::Step(..)
+            | c::Stmt::StepInstance(..)
             | c::Stmt::Take(..)
             | c::Stmt::Put(..)
             | c::Stmt::Unpack(..)
@@ -1324,14 +1360,28 @@ impl<'p> Builder<'p> {
             return Ok(name.clone());
         }
         let t = runtime::template(&mut self.env, target).map_err(err)?;
-        if t.definition.intrinsic.is_some() {
+        let index_only = matches!(target, c::CallTarget::Function(_, types, _) if types.is_empty())
+            && t.definition
+                .token_contract
+                .as_ref()
+                .is_some_and(|contract| {
+                    !t.definition.resource_step && !contract.index_inputs.is_empty()
+                });
+        if t.definition.intrinsic.is_some() || index_only {
             let mut f = t.substitution.signature(t.definition);
             f.name = self.layouts.fresh();
             f.lparams.clear();
             let name = f.name.clone();
             let f = self.signature(f)?;
             self.instances.push((target.clone(), name.clone()));
+            let index = self.functions.len();
             self.functions.push(f);
+            if index_only && let Some(body) = &t.definition.body {
+                // There is no ordinary type selection to adapt. Register the
+                // entry before lowering its body so recursive calls can use it.
+                let body = self.statement(&t.substitution.statement(body))?;
+                self.functions[index].body = Some(body);
+            }
             return Ok(name);
         }
         let plan = if let Some(i) = self.plans.iter().position(|p| p.identity == t.identity) {
@@ -1466,6 +1516,25 @@ impl<'p> Builder<'p> {
             c::Stmt::Ret(o, gs) => c::Stmt::Ret(self.operand(o)?, gs.clone()),
             c::Stmt::Assert(o) => c::Stmt::Assert(self.operand(o)?),
             c::Stmt::Store(n, o, k) => c::Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
+            c::Stmt::TokenStep(step) => match step.as_ref() {
+                c::TokenStep::RuntimeReturn(value, ..) => {
+                    c::Stmt::Ret(self.operand(value)?, vec![])
+                }
+                c::TokenStep::RuntimeCall(destination, name, args, ..) => c::Stmt::Assign(
+                    destination.clone(),
+                    c::RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
+                ),
+                c::TokenStep::RuntimeCallInstance(destination, target, args, ..) => {
+                    c::Stmt::Assign(
+                        destination.clone(),
+                        c::RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
+                    )
+                }
+                _ => s.clone(),
+            },
+            // Core has checked the instance already. An erased step does
+            // not require a dictionary entry or a runtime specialization.
+            c::Stmt::StepInstance(..) => c::Stmt::Skip,
             c::Stmt::HoldCall(x, n, args, ls, gs) => c::Stmt::HoldCall(
                 x.clone(),
                 n.clone(),
@@ -1503,11 +1572,16 @@ impl<'p> Builder<'p> {
     }
     fn run(mut self, threads: usize) -> Result<Program> {
         let mut projection_helpers = FxMap::default();
-        let roots = &self.env.program.fns;
-        // Entry admission and foreign interfaces use the original function
-        // ordinals. Instantiating an intrinsic must append outside that prefix.
-        self.functions.extend(roots.iter().cloned());
-        for (index, f) in roots.iter().enumerate() {
+        // Checked token helpers have no runtime entry. Keep the remaining
+        // declarations in order and append instances outside that prefix.
+        let roots = self
+            .env
+            .program
+            .fns
+            .iter()
+            .filter(|f| !f.resource_step || f.token_contract.is_none());
+        self.functions.extend(roots.clone().cloned());
+        for (index, f) in roots.enumerate() {
             let mut out = self.signature(f.clone())?;
             out.body = f.body.as_ref().map(|b| self.statement(b)).transpose()?;
             self.functions[index] = out;
@@ -1574,6 +1648,7 @@ impl<'p> Builder<'p> {
                     trusted: None,
                     intrinsic: None,
                     resource_step: false,
+                    token_contract: None,
                     name: self.layouts.fresh(),
                     linkage: c::Linkage::Internal,
                     params,

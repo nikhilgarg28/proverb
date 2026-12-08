@@ -22,7 +22,135 @@ and, on the Lean side, in `lean/Proverb/Syntax.lean` with the writer in
 Constructor names are those of `src/syntax.rs`. A record's keys are its
 field names there.
 
+An erased resource step may use `StepInstance` with a free generic call
+target, a list of permission arguments and a list of result names. Core
+checks the instantiated signature and includes the declaration in the
+resource-step cycle check. Preparation rewrites it to a checked `Step`.
+
+`TokenStep` contains a primitive erased token operation. `Create` is
+`[carrier, value, validity, location_name, token_name]`. `Split` is
+`[token, left, right, first_name, second_name]`. `Join` is
+`[first, second, token_name]`, and `Validate` is `[token, proof_name]`.
+`Update` is `[token, replacement, frame_proof, token_name]`.
+`ValidateTwo` is `[first, second, disequality_proof, proof_name]`.
+`Transfer` is `[source, indices, destination]`. It moves an owned token
+to a fresh binding. `indices` is `null` to keep its type, or a pair of
+`{value, equality}` records for the location and contribution. Each
+equality proves that the original index equals the supplied value at the
+token's unchanged carrier. A `null` equality uses reflexivity checked by
+the kernel.
+Values and proofs are typed kernel terms. Their binders are the function's
+type models and logical witnesses, followed in order by the location
+values from `Create` and the proofs from `Validate` and `ValidateTwo`.
+`Create` issues an opaque `Loc<R>` and an owned token. `Split`, `Join` and `Update` consume
+their inputs and keep the location. `Update` requires evidence of validity
+preservation under every frame of the carrier. `Validate` borrows one token
+and binds a proof of its contribution's validity. `ValidateTwo` borrows two
+tokens at one location and checks that their exact contributions differ
+before binding a proof of validity of their join. Continuing case arms and
+loop exits agree on which incoming tokens remain live. Every backedge
+preserves the live tokens on loop entry. Proof, location, and token names
+created inside an arm or iteration belong to that region. An erased step
+needs no runtime dictionary entry.
+
+`TokenStep.Record` stores primitive permissions in an erased local record.
+`Declare` is `[name, fields]`, where fields pair a name and a token type.
+`Put` is `[record, field, token]` and moves an owned token into an empty
+field of the open record. `Take` is `[record, field, destination]` and
+moves its actual contents into a fresh binding. `Pack` is `[record, proofs]`,
+where `proofs` pairs a field name with an optional equality proof for each
+index. Every field must be present and match the declared carrier and indices.
+`Unpack` takes a packed record name and opens its fields for further moves.
+`Move` is `[source, destination]` and transfers a packed record with all its
+fields to a fresh binding. The source binding becomes unavailable.
+Local record operations currently stay in their declaring control-flow region.
+
+A nominal permission declaration can provide a `layout` with an
+`indices` telescope, named logical `values` and named token `fields`.
+The value types follow the index binders. The token types refer to the
+complete logical telescope. Both checkers validate this declaration
+with its declared type models and bound witnesses, including unused
+layouts.
+
+`PackAs` is `[record, permission_type, logical_values, field_equalities]`.
+It checks the packed fields against the instantiated layout and retains
+the nominal type, checked indices and logical field values. `BorrowAs` is
+`[record, permission_type, field, loan, mode]`. It checks that type and
+its indices before creating the shared or exclusive field loan. Unpacking
+ends the association with the nominal layout. Moving a packed record
+carries the association to its new place. These operations erase.
+
+`TokenStep.Call` is `[function, logical_arguments, permission_arguments,
+result_names]`. It calls a checked free resource step with a
+`token_contract`. This contract has `domains` for the dependent telescope
+of logical inputs, `needs` entries with `name`, `mode` and `ty`, optional
+`results` for the types of pure logical outputs, and a `gives` list of owned
+token types. Each token type records the ordinary `carrier` and typed
+`location` and `contribution` terms. Needs refer to logical inputs. Each
+logical result type can refer to inputs and earlier logical results. Gives
+can refer to the full input and output telescope.
+
+An erased free resource step may list `shared_records` as pairs
+`[name, permission_type]`. The call supplies one shared record operand
+per pair after the primitive token operands. The checker reads the
+logical fields from each actual checked record and appends them to the
+input telescope in declaration order, after the explicit `domains`.
+The callee receives a shared record with those exact indices and fields.
+It can share or forward the record and may share its fields. The checker
+rejects moving or unpacking it, an exclusive borrow of its fields, and
+sharing an owner with an outstanding exclusive field loan.
+
+`TokenStep.CallInstance` has the same arguments and results, with a free
+`CallTarget.Function` in place of the name. Its ordinary type arguments
+select the checked models and logical trait witnesses in declaration order.
+For an erased `CallTarget.Function`, the optional `token_contract.index_inputs`
+matches the function's `lparams`. The call target supplies those inputs
+through its indices for selecting any declared evidence. For
+`CallTarget.Member`, `token_contract.index_inputs` names
+the telescope prefix corresponding to the declaration's erased trait or
+implementation indices. A call supplies that prefix through the trait
+application. Each index must name a live logical binder. The Core checker
+uses its typed value directly. The remaining logical arguments are supplied
+in the call's typed argument list. An overriding implementation currently
+passes its own index binders in order to the trait. Renaming those binders
+preserves the contract. The checker instantiates the ordinary carrier and
+verifies the token's indices in the caller's kernel context.
+
+`TokenStep.Return` is `[logical_values, token_names]`. It ends the helper
+and checks each logical output and the types of the actual owned tokens.
+With no logical results, `Ret` can name the owned tokens in signature
+order. A call first checks its arguments and modes. Multiple shared
+borrows may use one token. A move conflicts with any other use of that
+token in the call. The call consumes moved inputs, binds fresh logical
+results with the declared types, then binds tokens with indices instantiated
+from those results. The call is included in the erased call graph. This
+fragment supports by-value, shared and exclusive permission inputs.
+Indexed calls in this fragment are erased. Runtime calls use the
+separately checked `RuntimeCall` and `RuntimeCallInstance` operations.
+
+A trait declaration may set `resource` to mark the program's `Resource`
+interface. The checker requires the single carrier model binder `Self`
+and a logical witness family convertible to the dependent layout for
+`join`, `valid`, `empty` and their five laws. Implementations still
+supply witnesses through ordinary kernel checking. `resource_location`
+names the opaque type family used to bind each `Create` result. Both
+checkers require a closed `Type -> Type` family with the supported
+unbounded private representation, `Nat` or `Int`. A `Create` requires that
+family. The carrier is the same checked model as the selected witness uses.
+
 ## Retained logical model identity
+
+The optional `generics.permissions` list declares nominal erased
+permission heads with a `name`, ordinary `parameters`, logical `indices`,
+optional trait `bounds` and a `discard` class. Applications use
+`Ty::Apply` and participate in ordinary evidence selection and
+associated type normalization. Both checkers substitute the actual type
+and index arguments into the declaration's bounds and require matching
+evidence, as for other generic applications. The declaration
+has no runtime layout, snapshot type or authority to issue a permission.
+Neither runtime storage nor ordinary runtime generic instantiation can
+materialize this type. An associated type selected through the head may
+still normalize to a runtime type with its own layout.
 
 Concrete struct and enum declarations may carry `model_origin`, an object with a source
 `name` and `arguments` (closed typed-kernel model terms). Layout specialization

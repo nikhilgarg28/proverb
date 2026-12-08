@@ -308,11 +308,15 @@ impl P<'_> {
                     self.bump();
                     (m, TryExpr)
                 }
-                // `e # (p, q)`: the proofs and permissions passed to `e`'s call
-                Hash if self.nth(1) == LParen => {
+                // Proofs and permissions supplied to this call.
+                Hash if matches!(self.nth(1), LParen | LBrace) => {
                     let m = self.open_before(lhs);
                     self.bump();
-                    self.args(Args);
+                    if self.at(LBrace) {
+                        self.named_permissions(false);
+                    } else {
+                        self.args(Args);
+                    }
                     (m, WithPerms)
                 }
                 // `Ctor(..) @ proof`: a proof of a proposition from its parts
@@ -336,6 +340,28 @@ impl P<'_> {
     /// `(a, b)` as arguments, with the current token the `(`.
     pub(crate) fn args(&mut self, kind: Kind) {
         self.list(RParen, kind, "the arguments", P::at_expr_start, P::expr);
+    }
+
+    fn named_permissions(&mut self, binding: bool) {
+        self.list(
+            RBrace,
+            NamedPerms,
+            "the named contract entries",
+            |p| p.at(Ident),
+            |p| {
+                let entry = p.open();
+                p.bump();
+                p.expect(Colon, "`:` after the contract entry name");
+                if binding {
+                    if !p.eat(Ident) && !p.eat(Underscore) {
+                        p.expected("a local name or `_` after `:`");
+                    }
+                } else {
+                    p.expr();
+                }
+                p.close(entry, PermEntry);
+            },
+        );
     }
 
     /// `(e)`, with the current token the `(`.
@@ -895,7 +921,9 @@ impl P<'_> {
                 if self.eat(Hash) {
                     // the names of the permissions and proofs a call gives
                     let b = self.open();
-                    if self.at(LParen) {
+                    if self.at(LBrace) {
+                        self.named_permissions(true);
+                    } else if self.at(LParen) {
                         self.list_here(
                             RParen,
                             "the names",

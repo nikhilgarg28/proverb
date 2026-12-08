@@ -1,0 +1,12 @@
+{
+  "question": "Can a caller bind one named output and leave another permission in scope unnamed?",
+  "spec": [
+    "fn.contract.explicit.named"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime};\nfn forward<a: Lifetime, b: Lifetime>() -> u32 needs(x: Alive(a), y: Alive(b)) gives(left: Alive(a), right: Alive(b)) { 5u32 }\nfn first<k: Lifetime>() needs(a: Alive(k)) gives(Alive(k)) {}\nfn client<a: Lifetime, b: Lifetime>() -> u32 needs(Alive(a), Alive(b)) gives(Alive(a), Alive(b)) { let x # {right: kept} = forward<a, b>(); first<b>() # (kept); first<a>(); x }\n"
+  }
+}

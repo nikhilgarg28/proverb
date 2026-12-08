@@ -755,7 +755,8 @@ private def FlowState.advanceRuntime (flow : FlowState) (env : Lean.Environment)
     id := first.id,boundary := first.boundary,source := {oldView with facts := retained}}}
   for (origin,index) in shape.zipIdx do
     match origin with
-    | .callFinal .. | .callResult .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts .. =>
+    | .callFinal .. | .callResult .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts ..
+    | .resourceProof .. | .resourceSnapshotRange .. | .resourceValue .. =>
       if enumArm then throw "proof join: match entry includes an unrelated runtime binder"
     | .enumPayload .. | .enumGuard .. =>
       unless enumArm do throw "proof join: match entry requires explicit arm transport"
@@ -764,7 +765,10 @@ private def FlowState.advanceRuntime (flow : FlowState) (env : Lean.Environment)
     let domain ← abstractImages joined.edges domains
     let arguments := suffixes.map fun suffix => (ProofKernel.Term.bound (suffix.length - 1 - index))
     joined ← joined.extend env definitions {origin,domain} arguments
-    let isFact := match origin with | .callGuarantee .. | .comparisonFacts .. | .enumGuard .. => true | _ => false
+    let isFact := match origin with
+      | .callGuarantee .. | .comparisonFacts .. | .enumGuard ..
+      | .resourceProof .. | .resourceSnapshotRange .. => true
+      | _ => false
     if isFact && next.all (fun p => p.source.facts.any (·.origin == .runtime origin)) then
       let view := joined.point.source
       joined := {joined with point := {joined.point with source := {view with

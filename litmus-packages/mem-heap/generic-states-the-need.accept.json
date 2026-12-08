@@ -1,0 +1,13 @@
+{
+  "question": "Does a function that takes an allocator state the allocator's need?",
+  "spec": [
+    "mem.alloc.heap",
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{Allocator};\nuse std::vec::{Vec};\n\n// A is determined by `alloc`, so &A::Needs is determined.\nfn fill<a: AllocId, A: Allocator<a>>(v: &mut Vec<a, u8>, alloc: &mut A) -> Result<(), u8>\n    needs(&A::Needs)\n{\n    v.push(alloc, 0u8)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

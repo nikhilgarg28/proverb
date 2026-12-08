@@ -1,12 +1,13 @@
 // Lifetimes (chapter 10 of the specification).
 //
 use std::class::{Copy, Logical};
-use std::logical::Nat;
+use std::logical::{False, sym};
 use std::mem::Ptr;
+use std::perm::{Loc, Resource, Token};
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[derive(Logical, Copy)]
-pub struct Lifetime { key: Nat }
+pub struct Lifetime { location: Loc<State> }
 
 #[derive(Copy)]
 pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
@@ -66,3 +67,517 @@ fn end_mutable<k: Lifetime, T: ?Discard>(place: &T)
 pub prop Dead(k: Lifetime);
 
 // Remaining declarations: Lent, Scope and the remaining rules of life.rules.
+
+// The resource used to track a lifetime.
+// Empty is the identity. A live contribution is exclusive. Ended
+// contributions can coexist, and incompatible combinations yield Conflict.
+#[derive(Logical, Copy)]
+enum State {
+    Empty,
+    Live,
+    Ended,
+    Conflict,
+}
+
+impl State {
+    logic fn cases(a: State, predicate: State -> Prop,
+        empty: @(predicate(State::Empty)), live: @(predicate(State::Live)),
+        ended: @(predicate(State::Ended)), conflict: @(predicate(State::Conflict)))
+        -> @(predicate(a)) {
+        match a {
+            arm: State::Empty => {
+                rewrite a => State::Empty using arm;
+                empty
+            },
+            arm: State::Live => {
+                rewrite a => State::Live using arm;
+                live
+            },
+            arm: State::Ended => {
+                rewrite a => State::Ended using arm;
+                ended
+            },
+            arm: State::Conflict => {
+                rewrite a => State::Conflict using arm;
+                conflict
+            },
+        }
+    }
+
+    // The identity and absorbing element of join.
+    logic fn empty_left(b: State) -> @(State::join(State::Empty, b) === b) {
+        unfold!(State::join(State::Empty, b))
+    }
+    logic fn empty_right(a: State) -> @(State::join(a, State::Empty) === a) {
+        State::cases(a, |candidate: State| State::join(candidate, State::Empty) === candidate,
+            unfold!(State::join(State::Empty, State::Empty)),
+            unfold!(State::join(State::Live, State::Empty)),
+            unfold!(State::join(State::Ended, State::Empty)),
+            unfold!(State::join(State::Conflict, State::Empty)),
+        )
+    }
+    logic fn conflict_left(b: State) -> @(State::join(State::Conflict, b) === State::Conflict) {
+        unfold!(State::join(State::Conflict, b))
+    }
+    logic fn conflict_right(a: State) -> @(State::join(a, State::Conflict) === State::Conflict) {
+        State::cases(a, |candidate: State| State::join(candidate, State::Conflict) === State::Conflict,
+            unfold!(State::join(State::Empty, State::Conflict)),
+            unfold!(State::join(State::Live, State::Conflict)),
+            unfold!(State::join(State::Ended, State::Conflict)),
+            unfold!(State::join(State::Conflict, State::Conflict)),
+        )
+    }
+    logic fn live_live() -> @(State::join(State::Live, State::Live) === State::Conflict) {
+        unfold!(State::join(State::Live, State::Live))
+    }
+    logic fn live_ended() -> @(State::join(State::Live, State::Ended) === State::Conflict) {
+        unfold!(State::join(State::Live, State::Ended))
+    }
+    logic fn ended_live() -> @(State::join(State::Ended, State::Live) === State::Conflict) {
+        unfold!(State::join(State::Ended, State::Live))
+    }
+    logic fn ended_ended() -> @(State::join(State::Ended, State::Ended) === State::Ended) {
+        unfold!(State::join(State::Ended, State::Ended))
+    }
+
+    // These two rows exchange the arguments of every finite join.
+    logic fn comm_live(b: State) -> @(State::join(State::Live, b) === State::join(b, State::Live)) {
+        State::cases(b, |candidate: State| State::join(State::Live, candidate) === State::join(candidate, State::Live),
+            {
+                rewrite State::join(State::Empty, State::Live) => State::Live
+                    using State::empty_left(State::Live);
+                rewrite State::join(State::Live, State::Empty) => State::Live
+                    using State::empty_right(State::Live);
+                _
+            },
+            _,
+            {
+                rewrite State::join(State::Live, State::Ended) => State::Conflict
+                    using State::live_ended();
+                rewrite State::join(State::Ended, State::Live) => State::Conflict
+                    using State::ended_live();
+                _
+            },
+            {
+                rewrite State::join(State::Conflict, State::Live) => State::Conflict
+                    using State::conflict_left(State::Live);
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                _
+            },
+        )
+    }
+    logic fn comm_ended(b: State) -> @(State::join(State::Ended, b) === State::join(b, State::Ended)) {
+        State::cases(b, |candidate: State| State::join(State::Ended, candidate) === State::join(candidate, State::Ended),
+            {
+                rewrite State::join(State::Empty, State::Ended) => State::Ended
+                    using State::empty_left(State::Ended);
+                rewrite State::join(State::Ended, State::Empty) => State::Ended
+                    using State::empty_right(State::Ended);
+                _
+            },
+            {
+                rewrite State::join(State::Ended, State::Live) => State::Conflict
+                    using State::ended_live();
+                rewrite State::join(State::Live, State::Ended) => State::Conflict
+                    using State::live_ended();
+                _
+            },
+            _,
+            {
+                rewrite State::join(State::Conflict, State::Ended) => State::Conflict
+                    using State::conflict_left(State::Ended);
+                rewrite State::join(State::Ended, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Ended);
+                _
+            },
+        )
+    }
+
+    // Both bracketings reduce to the same state under these four equations.
+    logic fn assoc_through(a: State, b: State, c: State, ab: State, bc: State, result: State,
+        left_inner: @(State::join(a, b) === ab), right_inner: @(State::join(b, c) === bc),
+        left: @(State::join(ab, c) === result), right: @(State::join(a, bc) === result))
+        -> @(State::join(State::join(a, b), c) === State::join(a, State::join(b, c))) {
+        rewrite State::join(a, b) => ab using left_inner;
+        rewrite State::join(b, c) => bc using right_inner;
+        rewrite State::join(ab, c) => result using left;
+        rewrite State::join(a, bc) => result using right;
+        _
+    }
+    logic fn assoc_live_live(c: State)
+        -> @(State::join(State::join(State::Live, State::Live), c) === State::join(State::Live, State::join(State::Live, c))) {
+        State::cases(c, |candidate: State| State::join(State::join(State::Live, State::Live), candidate) === State::join(State::Live, State::join(State::Live, candidate)),
+            {
+                rewrite State::join(State::join(State::Live, State::Live), State::Empty) => State::join(State::Live, State::Live)
+                    using State::empty_right(State::join(State::Live, State::Live));
+                rewrite State::join(State::Live, State::Empty) => State::Live
+                    using State::empty_right(State::Live);
+                _
+            },
+            {
+                State::assoc_through(
+                    State::Live, State::Live, State::Live, State::Conflict, State::Conflict, State::Conflict,
+                    State::live_live(), State::live_live(),
+                    State::conflict_left(State::Live), State::conflict_right(State::Live),
+                )
+            },
+            {
+                State::assoc_through(
+                    State::Live, State::Live, State::Ended, State::Conflict, State::Conflict, State::Conflict,
+                    State::live_live(), State::live_ended(),
+                    State::conflict_left(State::Ended), State::conflict_right(State::Live),
+                )
+            },
+            {
+                rewrite State::join(State::join(State::Live, State::Live), State::Conflict) => State::Conflict
+                    using State::conflict_right(State::join(State::Live, State::Live));
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                _
+            },
+        )
+    }
+    logic fn assoc_live_ended(c: State)
+        -> @(State::join(State::join(State::Live, State::Ended), c) === State::join(State::Live, State::join(State::Ended, c))) {
+        State::cases(c, |candidate: State| State::join(State::join(State::Live, State::Ended), candidate) === State::join(State::Live, State::join(State::Ended, candidate)),
+            {
+                rewrite State::join(State::join(State::Live, State::Ended), State::Empty) => State::join(State::Live, State::Ended)
+                    using State::empty_right(State::join(State::Live, State::Ended));
+                rewrite State::join(State::Ended, State::Empty) => State::Ended
+                    using State::empty_right(State::Ended);
+                _
+            },
+            {
+                State::assoc_through(
+                    State::Live, State::Ended, State::Live, State::Conflict, State::Conflict, State::Conflict,
+                    State::live_ended(), State::ended_live(),
+                    State::conflict_left(State::Live), State::conflict_right(State::Live),
+                )
+            },
+            {
+                State::assoc_through(
+                    State::Live, State::Ended, State::Ended, State::Conflict, State::Ended, State::Conflict,
+                    State::live_ended(), State::ended_ended(),
+                    State::conflict_left(State::Ended), State::live_ended(),
+                )
+            },
+            {
+                rewrite State::join(State::join(State::Live, State::Ended), State::Conflict) => State::Conflict
+                    using State::conflict_right(State::join(State::Live, State::Ended));
+                rewrite State::join(State::Ended, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Ended);
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                _
+            },
+        )
+    }
+    logic fn assoc_live(b: State, c: State)
+        -> @(State::join(State::join(State::Live, b), c) === State::join(State::Live, State::join(b, c))) {
+        State::cases(b, |candidate: State| State::join(State::join(State::Live, candidate), c) === State::join(State::Live, State::join(candidate, c)),
+            {
+                rewrite State::join(State::Live, State::Empty) => State::Live
+                    using State::empty_right(State::Live);
+                rewrite State::join(State::Empty, c) => c
+                    using State::empty_left(c);
+                _
+            },
+            State::assoc_live_live(c),
+            State::assoc_live_ended(c),
+            {
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                rewrite State::join(State::Conflict, c) => State::Conflict
+                    using State::conflict_left(c);
+                rewrite State::join(State::Conflict, c) => State::Conflict
+                    using State::conflict_left(c);
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                _
+            },
+        )
+    }
+    logic fn assoc_ended_live(c: State)
+        -> @(State::join(State::join(State::Ended, State::Live), c) === State::join(State::Ended, State::join(State::Live, c))) {
+        State::cases(c, |candidate: State| State::join(State::join(State::Ended, State::Live), candidate) === State::join(State::Ended, State::join(State::Live, candidate)),
+            {
+                rewrite State::join(State::join(State::Ended, State::Live), State::Empty) => State::join(State::Ended, State::Live)
+                    using State::empty_right(State::join(State::Ended, State::Live));
+                rewrite State::join(State::Live, State::Empty) => State::Live
+                    using State::empty_right(State::Live);
+                _
+            },
+            {
+                State::assoc_through(
+                    State::Ended, State::Live, State::Live, State::Conflict, State::Conflict, State::Conflict,
+                    State::ended_live(), State::live_live(),
+                    State::conflict_left(State::Live), State::conflict_right(State::Ended),
+                )
+            },
+            {
+                State::assoc_through(
+                    State::Ended, State::Live, State::Ended, State::Conflict, State::Conflict, State::Conflict,
+                    State::ended_live(), State::live_ended(),
+                    State::conflict_left(State::Ended), State::conflict_right(State::Ended),
+                )
+            },
+            {
+                rewrite State::join(State::join(State::Ended, State::Live), State::Conflict) => State::Conflict
+                    using State::conflict_right(State::join(State::Ended, State::Live));
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                rewrite State::join(State::Ended, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Ended);
+                _
+            },
+        )
+    }
+    logic fn assoc_ended_ended(c: State)
+        -> @(State::join(State::join(State::Ended, State::Ended), c) === State::join(State::Ended, State::join(State::Ended, c))) {
+        State::cases(c, |candidate: State| State::join(State::join(State::Ended, State::Ended), candidate) === State::join(State::Ended, State::join(State::Ended, candidate)),
+            {
+                rewrite State::join(State::join(State::Ended, State::Ended), State::Empty) => State::join(State::Ended, State::Ended)
+                    using State::empty_right(State::join(State::Ended, State::Ended));
+                rewrite State::join(State::Ended, State::Empty) => State::Ended
+                    using State::empty_right(State::Ended);
+                _
+            },
+            {
+                State::assoc_through(
+                    State::Ended, State::Ended, State::Live, State::Ended, State::Conflict, State::Conflict,
+                    State::ended_ended(), State::ended_live(),
+                    State::ended_live(), State::conflict_right(State::Ended),
+                )
+            },
+            {
+                State::assoc_through(
+                    State::Ended, State::Ended, State::Ended, State::Ended, State::Ended, State::Ended,
+                    State::ended_ended(), State::ended_ended(),
+                    State::ended_ended(), State::ended_ended(),
+                )
+            },
+            {
+                rewrite State::join(State::join(State::Ended, State::Ended), State::Conflict) => State::Conflict
+                    using State::conflict_right(State::join(State::Ended, State::Ended));
+                rewrite State::join(State::Ended, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Ended);
+                rewrite State::join(State::Ended, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Ended);
+                _
+            },
+        )
+    }
+    logic fn assoc_ended(b: State, c: State)
+        -> @(State::join(State::join(State::Ended, b), c) === State::join(State::Ended, State::join(b, c))) {
+        State::cases(b, |candidate: State| State::join(State::join(State::Ended, candidate), c) === State::join(State::Ended, State::join(candidate, c)),
+            {
+                rewrite State::join(State::Ended, State::Empty) => State::Ended
+                    using State::empty_right(State::Ended);
+                rewrite State::join(State::Empty, c) => c
+                    using State::empty_left(c);
+                _
+            },
+            State::assoc_ended_live(c),
+            State::assoc_ended_ended(c),
+            {
+                rewrite State::join(State::Ended, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Ended);
+                rewrite State::join(State::Conflict, c) => State::Conflict
+                    using State::conflict_left(c);
+                rewrite State::join(State::Conflict, c) => State::Conflict
+                    using State::conflict_left(c);
+                rewrite State::join(State::Ended, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Ended);
+                _
+            },
+        )
+    }
+
+    // A valid live contribution can only coexist with the empty frame.
+    logic fn end_with_frame(f: State, live: @(State::valid(State::join(State::Live, f))))
+        -> @(State::valid(State::join(State::Ended, f))) {
+        match f {
+            arm: State::Empty => {
+                rewrite f => State::Empty using arm;
+                rewrite State::join(State::Ended, State::Empty) => State::Ended
+                    using State::empty_right(State::Ended);
+                rewrite State::valid(State::Ended) => (0 === 0)
+                    using unfold!(State::valid(State::Ended));
+                _
+            },
+            arm: State::Live => {
+                rewrite f => State::Live using arm;
+                rewrite State::join(State::Live, State::Live) => State::Conflict
+                    using State::live_live();
+                rewrite State::valid(State::Conflict) => False
+                    using unfold!(State::valid(State::Conflict));
+                let impossible: @False = live;
+                match impossible {}
+            },
+            arm: State::Ended => {
+                rewrite f => State::Ended using arm;
+                rewrite State::join(State::Live, State::Ended) => State::Conflict
+                    using State::live_ended();
+                rewrite State::valid(State::Conflict) => False
+                    using unfold!(State::valid(State::Conflict));
+                let impossible: @False = live;
+                match impossible {}
+            },
+            arm: State::Conflict => {
+                rewrite f => State::Conflict using arm;
+                rewrite State::join(State::Live, State::Conflict) => State::Conflict
+                    using State::conflict_right(State::Live);
+                rewrite State::valid(State::Conflict) => False
+                    using unfold!(State::valid(State::Conflict));
+                let impossible: @False = live;
+                match impossible {}
+            },
+        }
+    }
+    logic fn end_frame() -> @(forall |f: State|
+        State::valid(State::join(State::Live, f)) ==> State::valid(State::join(State::Ended, f))) {
+        |f, live| State::end_with_frame(f, live)
+    }
+    logic fn valid_live() -> @(State::valid(State::Live)) {
+        rewrite State::valid(State::Live) => (0 === 0)
+            using unfold!(State::valid(State::Live));
+        _
+    }
+}
+
+impl Resource for State {
+    logic fn join(a: Self, b: Self) -> Self {
+        match a {
+            State::Empty => b,
+            State::Live => match b { State::Empty => State::Live, _ => State::Conflict },
+            State::Ended => match b {
+                State::Empty => State::Ended,
+                State::Ended => State::Ended,
+                _ => State::Conflict,
+            },
+            State::Conflict => State::Conflict,
+        }
+    }
+    logic fn valid(a: Self) -> Prop {
+        match a { State::Conflict => False, _ => (0 === 0) }
+    }
+    logic fn empty() -> Self {
+        State::Empty
+    }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        State::cases(a, |candidate: State| State::join(candidate, b) === State::join(b, candidate),
+            {
+                rewrite State::join(State::Empty, b) => b
+                    using State::empty_left(b);
+                rewrite State::join(b, State::Empty) => b
+                    using State::empty_right(b);
+                _
+            },
+            State::comm_live(b),
+            State::comm_ended(b),
+            {
+                rewrite State::join(State::Conflict, b) => State::Conflict
+                    using State::conflict_left(b);
+                rewrite State::join(b, State::Conflict) => State::Conflict
+                    using State::conflict_right(b);
+                _
+            },
+        )
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        State::cases(a, |candidate: State| State::join(State::join(candidate, b), c) === State::join(candidate, State::join(b, c)),
+            {
+                rewrite State::join(State::Empty, b) => b
+                    using State::empty_left(b);
+                rewrite State::join(State::Empty, State::join(b, c)) => State::join(b, c)
+                    using State::empty_left(State::join(b, c));
+                _
+            },
+            State::assoc_live(b, c),
+            State::assoc_ended(b, c),
+            {
+                rewrite State::join(State::Conflict, b) => State::Conflict
+                    using State::conflict_left(b);
+                rewrite State::join(State::Conflict, c) => State::Conflict
+                    using State::conflict_left(c);
+                rewrite State::join(State::Conflict, State::join(b, c)) => State::Conflict
+                    using State::conflict_left(State::join(b, c));
+                _
+            },
+        )
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        rewrite State::empty() => State::Empty
+            using unfold!(State::empty());
+        State::empty_right(a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
+        match a {
+            arm: State::Empty => {
+                rewrite a => State::Empty using arm;
+                rewrite State::valid(State::Empty) => (0 === 0)
+                    using unfold!(State::valid(State::Empty));
+                _
+            },
+            arm: State::Live => {
+                rewrite a => State::Live using arm;
+                rewrite State::valid(State::Live) => (0 === 0)
+                    using unfold!(State::valid(State::Live));
+                _
+            },
+            arm: State::Ended => {
+                rewrite a => State::Ended using arm;
+                rewrite State::valid(State::Ended) => (0 === 0)
+                    using unfold!(State::valid(State::Ended));
+                _
+            },
+            arm: State::Conflict => {
+                rewrite a => State::Conflict using arm;
+                rewrite State::join(State::Conflict, b) => State::Conflict
+                    using State::conflict_left(b);
+                rewrite State::valid(State::Conflict) => False
+                    using unfold!(State::valid(State::Conflict));
+                let impossible: @False = v;
+                match impossible {}
+            },
+        }
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite State::empty() => State::Empty
+            using unfold!(State::empty());
+        rewrite State::valid(State::Empty) => (0 === 0)
+            using unfold!(State::valid(State::Empty));
+        _
+    }
+}
+
+
+logic fn new_live() -> (key: Lifetime, live: Token<State>(key.location, State::Live)) {
+    let (location, token) = Token<State>::create(State::Live, State::valid_live());
+    let key = Lifetime { location };
+    let projection = prove(key.location === location);
+    prove(location === key.location) by sym(projection);
+    let live: Token<State>(key.location, State::Live) = token;
+    (key, live)
+}
+
+logic fn end_live(key: Lifetime, live: Token<State>(key.location, State::Live))
+    -> Token<State>(key.location, State::Ended)
+{
+    Token<State>::update(live, State::Ended, State::end_frame())
+}
+
+trusted "End certifies death at the lifetime's issued resource location"
+logic fn certify_death(key: Lifetime, ended: Token<State>(key.location, State::Ended))
+    -> @Dead(key);
+
+logic fn end_with_proof(key: Lifetime, live: Token<State>(key.location, State::Live))
+    -> @Dead(key)
+{
+    let ended = end_live(key, live);
+    certify_death(key, ended)
+}

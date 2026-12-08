@@ -1,0 +1,15 @@
+use std::perm::{Loc, Token};
+
+logic fn observe<R: ?Discard + Resource>(
+    at: Loc<R>, token: &Token<R>(at, R::empty()), proof: @(R::valid(R::empty()))
+) {}
+
+fn worker<R: ?Discard + Resource>() -> u32 {
+    let (at, token) = Token<R>::create(R::empty(), R::valid_empty());
+    let valid = Token<R>::validate(&token);
+    prove(R::valid(R::empty())) by valid;
+    observe<R>(at, &token, valid);
+    42
+}
+
+fn main() -> u32 { worker<Piece>() }

@@ -149,6 +149,29 @@ fn source_comparison_preserves_names_without_changing_kernel_conversion() {
 }
 
 #[test]
+fn open_normalization_checks_the_binder_telescope() {
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let argument = Term::Bound { index: 0 };
+    let term = Term::LetE {
+        r#type: Box::new(c("Nat")),
+        value: Box::new(argument.clone()),
+        body: Box::new(argument.clone()),
+    };
+    assert_eq!(
+        env.normalize_opaque_in_context([&c("Nat")], &term).unwrap(),
+        argument
+    );
+    assert!(
+        env.normalize_opaque_in_context([&c("Bool")], &term)
+            .is_err()
+    );
+    assert!(
+        env.normalize_opaque_in_context([&c("True.intro")], &c("True.intro"))
+            .is_err()
+    );
+}
+
+#[test]
 fn inference_reuse_keeps_the_complete_binder_context() {
     let pi = |domain, body| Term::Pi {
         domain: Box::new(domain),

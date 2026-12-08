@@ -143,6 +143,46 @@ def rval : RVal → String
   | .len p => con "Len" [place p]
   | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
 
+private def tokenProof (proof : TokenProof) : String :=
+  let predicate := (Lean.toJson proof.predicate).compress
+  if proof.captures.isEmpty then predicate
+  else jobj [("predicate",predicate),("captures",strs proof.captures)]
+
+private def tokenInput : TokenInput → String
+  | .term proof => (Lean.toJson proof).compress
+  | .required site proof => jobj [("required",jstr site),("proof",tokenProof proof)]
+
+private def tokenIndex (index : TokenIndex) : String :=
+  jobj [("value", (Lean.toJson index.value).compress),
+    ("equality", jopt (index.equality.map fun proof => (Lean.toJson proof).compress))]
+
+private def tokenType (t : TokenType) : String := jobj [("carrier",ty t.carrier),
+  ("location",(Lean.toJson t.location).compress), ("contribution",(Lean.toJson t.contribution).compress)]
+
+private def packProofs (proofs : List (String × TokenEquality)) : String :=
+  jarr (proofs.map fun (field,p) => jarr [jstr field,
+    jobj [("location",jopt (p.location.map fun e => (Lean.toJson e).compress)),
+      ("contribution",jopt (p.contribution.map fun e => (Lean.toJson e).compress))]])
+
+private def tokenRecord : TokenRecordStep → String
+  | .declare name fields => con "Declare" [jstr name,
+      jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
+  | .declareLinear name fields => con "DeclareLinear" [jstr name,
+      jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
+  | .end_ name => con "End" [jstr name]
+  | .put name field token => con "Put" [jstr name,jstr field,jstr token]
+  | .take name field token => con "Take" [jstr name,jstr field,jstr token]
+  | .pack name proofs => con "Pack" [jstr name,packProofs proofs]
+  | .packAs name permission values proofs => con "PackAs"
+      [jstr name,ty permission,jarr (values.map fun value => (Lean.toJson value).compress),packProofs proofs]
+  | .unpack name => con "Unpack" [jstr name]
+  | .move source destination => con "Move" [jstr source, jstr destination]
+  | .borrow name field destination => con "Borrow" [jstr name, jstr field, jstr destination]
+  | .borrowMut name field destination => con "BorrowMut" [jstr name, jstr field, jstr destination]
+  | .borrowAs name permission field destination m => con "BorrowAs"
+      [jstr name,ty permission,jstr field,jstr destination,mode m]
+  | .release loan => con "Release" [jstr loan]
+
 mutual
 partial def stmt : Stmt → String
   | .skip => jstr "Skip"
@@ -150,6 +190,58 @@ partial def stmt : Stmt → String
   | .var x t => con "Var" [jstr x, ty t]
   | .assign p r => con "Assign" [place p, rval r]
   | .step g largs binds => con "Step" [jstr g, jarr (largs.map larg), strs binds]
+  | .stepInstance f largs binds => con "StepInstance" [target f, jarr (largs.map larg), strs binds]
+  | .logicalIf condition yes no =>
+      con "LogicalIf" [(Lean.toJson condition).compress, stmt yes, stmt no]
+  | .tokenStep (.snapshot name t) => con "TokenStep" [con "Snapshot" [jstr name, ty t]]
+  | .tokenStep (.captureSnapshot name t capture) =>
+      con "TokenStep" [con "CaptureSnapshot" [jstr name, ty t, jstr capture]]
+  | .tokenStep (.create carrier value validity location token) =>
+      con "TokenStep" [con "Create" [ty carrier, (Lean.toJson value).compress,
+        tokenInput validity, jstr location, jstr token]]
+  | .tokenStep (.split token left right first second) =>
+      con "TokenStep" [con "Split" [jstr token, (Lean.toJson left).compress,
+        (Lean.toJson right).compress, jstr first, jstr second]]
+  | .tokenStep (.join first second token) => con "TokenStep" [con "Join" [jstr first, jstr second, jstr token]]
+  | .tokenStep (.transfer source indices destination) =>
+      con "TokenStep" [con "Transfer" [jstr source,
+        jopt (indices.map fun (location, contribution) => jarr [tokenIndex location, tokenIndex contribution]),
+        jstr destination]]
+  | .tokenStep (.record operation) => con "TokenStep" [con "Record" [tokenRecord operation]]
+  | .tokenStep (.validate token proof) => con "TokenStep" [con "Validate" [jstr token, jstr proof]]
+  | .tokenStep (.validateProof token proof predicate) =>
+      con "TokenStep" [con "ValidateProof" [jstr token, jstr proof, tokenProof predicate]]
+  | .tokenStep (.exportProof name evidence predicate) =>
+      con "TokenStep" [con "ExportProof" [jstr name, (Lean.toJson evidence).compress, tokenProof predicate]]
+  | .tokenStep (.exportValue name index domain) =>
+      con "TokenStep" [con "ExportValue" [jstr name, toString index, tokenProof domain]]
+  | .tokenStep (.importProof site name predicate) =>
+      con "TokenStep" [con "ImportProof" [jstr site, jstr name, tokenProof predicate]]
+  | .tokenStep (.update token value frame result) =>
+      con "TokenStep" [con "Update" [jstr token, (Lean.toJson value).compress,
+        tokenInput frame, jstr result]]
+  | .tokenStep (.validateTwo first second distinct proof) =>
+      con "TokenStep" [con "ValidateTwo" [jstr first, jstr second, tokenInput distinct, jstr proof]]
+  | .tokenStep (.validateTwoProof first second distinct proof predicate) =>
+      con "TokenStep" [con "ValidateTwoProof" [jstr first, jstr second, tokenInput distinct,
+        jstr proof, tokenProof predicate]]
+  | .tokenStep (.call name arguments tokens results) =>
+      con "TokenStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
+        jarr (tokens.map larg), strs results]]
+  | .tokenStep (.callInstance f arguments tokens results) =>
+      con "TokenStep" [con "CallInstance" [target f, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
+        jarr (tokens.map larg), strs results]]
+  | .tokenStep (.runtimeCall destination name runtime logical tokens results) =>
+      con "TokenStep" [con "RuntimeCall" [place destination, jstr name, jarr (runtime.map arg),
+        jarr (logical.map fun value => (Lean.toJson value).compress), jarr (tokens.map larg), strs results]]
+  | .tokenStep (.runtimeCallInstance destination receiver runtime logical tokens results) =>
+      con "TokenStep" [con "RuntimeCallInstance" [place destination, target receiver, jarr (runtime.map arg),
+        jarr (logical.map fun value => (Lean.toJson value).compress), jarr (tokens.map larg), strs results]]
+  | .tokenStep (.return_ values tokens) =>
+      con "TokenStep" [con "Return" [jarr (values.map fun value => (Lean.toJson value).compress), strs tokens]]
+  | .tokenStep (.runtimeReturn value logical tokens) =>
+      con "TokenStep" [con "RuntimeReturn" [operand value,
+        jarr (logical.map fun result => (Lean.toJson result).compress), strs tokens]]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]
@@ -215,6 +307,20 @@ def fnDecl (f : FnDecl) : String := jobj ([
   (f.trusted.toList.map fun reason => ("trusted",jstr reason)) ++
   (f.intrinsic.toList.map fun binding => ("intrinsic",intrinsic binding)) ++
   (if f.resourceStep then [("resource_step","true")] else []) ++
+  (f.tokenContract.toList.map fun c =>
+    ("token_contract", jobj ([
+      ("domains",jarr (c.domains.map fun d => (Lean.toJson d).compress)),
+      ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",tokenType n.ty)])),
+      ("gives",jarr (c.gives.map tokenType))] ++
+      (if c.sharedRecords.isEmpty then [] else [("shared_records",jarr (c.sharedRecords.map fun (n,t) => jarr [jstr n,ty t]))]) ++
+      (if c.ownedRecords.isEmpty then [] else [("owned_records",jarr (c.ownedRecords.map fun (n,t) => jarr [jstr n,ty t]))]) ++
+      (if c.mutableRecords.isEmpty then [] else [("mutable_records",jarr (c.mutableRecords.map fun (n,t) => jarr [jstr n,ty t]))]) ++
+      (if c.postRecordDomains.isEmpty then [] else [("post_record_domains",jarr (c.postRecordDomains.map fun t => (Lean.toJson t).compress))]) ++
+      (if c.results.isEmpty then [] else [("results",jarr (c.results.map fun t => (Lean.toJson t).compress))]) ++
+      (if c.recordGives.isEmpty then [] else [("record_gives",jarr (c.recordGives.map ty))]) ++
+      (if c.recordResultIndices.isEmpty then [] else [("record_result_indices",
+        jarr (c.recordResultIndices.map fun (name,i) => jarr [jstr name,toString i]))]) ++
+      (if c.indexInputs.isEmpty then [] else [("index_inputs",strs c.indexInputs)])))) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
@@ -265,6 +371,8 @@ def genericEnum (d : GenericEnumDecl) : String := jobj [
   ("bounds",jarr (d.bounds.map application)),("linear",jbool d.linear),("definition",enumDecl d.definition)]
 
 def traitDecl (d : TraitDecl) : String := jobj (
+  (if d.resource then [("resource",jbool true)] else []) ++
+  (d.resourceLocation.toList.map fun name => ("resource_location",jstr name)) ++
   (if d.logicalModels.isEmpty then [] else [("logical_models",strs d.logicalModels)]) ++
   (if d.logicalSelfSnapshot then [("logical_self_snapshot",jbool true)] else []) ++
   (d.logicalInterface.toList.map fun t => ("logical_interface", (Lean.toJson t).compress)) ++ [
@@ -285,10 +393,22 @@ def implDecl (d : ImplDecl) : String := jobj (
   ("associated",jarr (d.associated.map fun a => jobj [
     ("name",jstr a.name),("indices",strs a.indices),("value",ty a.value)]))])
 
-def generics (p : Program) : String := jobj [
+private def permissionLayout (layout : PermissionRecordLayout) : String := jobj [
+  ("indices",jarr (layout.indices.map fun ty => (Lean.toJson ty).compress)),
+  ("values",jarr (layout.values.map fun (name,ty) => jarr [jstr name,(Lean.toJson ty).compress])),
+  ("fields",jarr (layout.fields.map fun (name,ty) => jarr [jstr name,tokenType ty]))]
+
+private def genericPermission (d : GenericPermissionDecl) : String := jobj ([
+  ("name",jstr d.name), ("parameters",jarr (d.parameters.map typeParameter)),
+  ("indices",strs d.indices), ("discard",jbool d.discard)] ++
+  (if d.bounds.isEmpty then [] else [("bounds",jarr (d.bounds.map application))]) ++
+  (d.layout.toList.map fun layout => ("layout",permissionLayout layout)))
+
+def generics (p : Program) : String := jobj ([
   ("functions",jarr (p.genericFns.map genericFn)),("structs",jarr (p.genericStructs.map genericStruct)),
   ("enums",jarr (p.genericEnums.map genericEnum)),("traits",jarr (p.traits.map traitDecl)),
-  ("impls",jarr (p.impls.map implDecl))]
+  ("impls",jarr (p.impls.map implDecl))] ++
+  (if p.genericPermissions.isEmpty then [] else [("permissions",jarr (p.genericPermissions.map genericPermission))]))
 
 def program (p : Program) : String := jobj ([
   ("structs", jarr (p.structs.map fun d => jobj ([
@@ -312,7 +432,7 @@ def program (p : Program) : String := jobj ([
     | none => []) ++
   (if p.logicalDefinitions.isEmpty then [] else
     [("logical_definitions", (Lean.toJson p.logicalDefinitions).compress)]) ++
-  (if p.genericFns.isEmpty && p.genericStructs.isEmpty && p.genericEnums.isEmpty &&
+  (if p.genericFns.isEmpty && p.genericStructs.isEmpty && p.genericEnums.isEmpty && p.genericPermissions.isEmpty &&
       p.traits.isEmpty && p.impls.isEmpty then [] else [("generics",generics p)]) ++
   (if p.typeExports.isEmpty then [] else
     [("type_exports", jarr (p.typeExports.map fun (n, t) => jarr [jstr n, ty t]))]) ++
@@ -355,9 +475,9 @@ def fixture (t : Litmus.Test) (kernelEnvironment : Option Lean.Environment := no
       ("outcome", jstr (outcome (runMain t.prog)))]),
     ("program", program t.prog)]
 
-def fuzzLine (seed : Nat) : String :=
+def fuzzLine (seed : Nat) (env : Lean.Environment) : String :=
   let p := Fuzz.genProgram seed
-  let (v, e) := verdict (checkProgram p)
+  let (v, e) := verdict (checkProgram p (some env))
   jobj [("seed", toString seed), ("verdict", jstr v), ("error", jopt (e.map jstr)),
     ("outcome", jstr (outcome (runMain p))), ("program", program p)]
 
@@ -443,9 +563,11 @@ def main (args : List String) : IO UInt32 := do
       pure 0
   | ["fuzz", n, file] =>
       let some count := n.toNat? | do IO.eprintln "fuzz: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
       let h ← IO.FS.Handle.mk file .write
       for seed in [0:count] do
-        h.putStrLn (Export.fuzzLine seed)
+        h.putStrLn (Export.fuzzLine seed env)
       IO.println s!"wrote {count} random programs to {file}"
       pure 0
   | ["witness", n, file] =>

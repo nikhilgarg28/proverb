@@ -43,6 +43,20 @@ theorem no_live_ended
     (pair : (ledger key).Perm (.live :: .ended :: rest)) : False :=
   Resource.validate_two valid pair rfl
 
+/-- One exclusive contribution supports two shared aliases. Its repeated
+value still cannot be validated as two contributions. -/
+theorem aliased_live_cannot_be_validated_twice :
+    ∃ ledger : Resource.Ledger Piece, Resource.Inv ledger ∧
+      Piece.live ∈ ledger 0 ∧
+      ¬ Resource.valid (combine .live .live) := by
+  let empty : Resource.Ledger Piece := fun _ => []
+  refine ⟨empty.set 0 [.live], ?_, ?_, ?_⟩
+  · apply Resource.inv_set (led := empty) Resource.inv_initial 0 [Piece.live]
+    change Piece.live ≠ .conflict
+    decide
+  · simp [empty, Resource.Ledger.set]
+  · exact fun invalid => invalid rfl
+
 /-- The token update rule cannot undo End while respecting every frame. -/
 theorem cannot_revive :
     ¬ ∀ frame, Resource.valid (combine .ended frame) →
@@ -111,6 +125,15 @@ theorem end_dead {world : Resource.World Piece} {key : Nat} {rest : List Piece}
   change Resource.valid (combine .live (Resource.sum rest)) at valid
   have empty := live_frame_empty (Resource.sum rest) valid
   exact ⟨issued, by simpa [Resource.Ledger.set] using empty_sum_has_no_live empty⟩
+
+/-- An ended contribution at an issued location certifies the ledger fact
+recorded by the standard lifetime End declaration. -/
+theorem ended_dead {world : Resource.World Piece} {key : Nat}
+    (inv : Resource.Inv world.ledger) (issued : key ∈ world.issued)
+    (ended : Piece.ended ∈ world.ledger key) : DeadAt world key := by
+  refine ⟨issued, ?_⟩
+  intro live
+  exact (Resource.validate_two_borrowed inv live ended (by decide)) rfl
 
 /-- The public death fact survives further lawful token operations. In the
 Create case, historical freshness is needed even if the key has no tokens. -/

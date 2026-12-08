@@ -11,6 +11,7 @@ type Result<T> = std::result::Result<T, String>;
 pub struct Specialized<'p> {
     original: &'p Program,
     program: Program,
+    resource_proofs: bool,
 }
 impl<'p> Specialized<'p> {
     pub fn original(&self) -> &'p Program {
@@ -19,13 +20,24 @@ impl<'p> Specialized<'p> {
     pub fn program(&self) -> &Program {
         &self.program
     }
+    pub fn retains_resource_proofs(&self) -> bool {
+        self.resource_proofs
+    }
     pub fn new(original: &'p Program) -> Result<Self> {
         crate::check_program(original)?;
-        let program = Builder::new(original, true)?.run()?;
+        let (program, resource_proofs) = Builder::new(original, true)?.run()?;
         // An additional invariant check, not a source-to-core preservation
         // proof. The original generic body was independently checked above.
-        crate::check_program(&program)?;
-        Ok(Self { original, program })
+        if resource_proofs {
+            crate::check::check_specialized_with_resource_proofs(&program)?;
+        } else {
+            crate::check_program(&program)?;
+        }
+        Ok(Self {
+            original,
+            program,
+            resource_proofs,
+        })
     }
 }
 struct Builder<'p> {
@@ -37,6 +49,7 @@ struct Builder<'p> {
     shapes: Vec<(Ty, String)>,
     pending: VecDeque<FnDecl>,
     recheck_bodies: bool,
+    resource_proofs: bool,
 }
 /// Shared concrete-layout interning for both compilation strategies. This is
 /// a transformation utility, not a checking token; callers must check the
@@ -140,8 +153,15 @@ impl<'p> Builder<'p> {
             instances: vec![],
             shapes: vec![],
             recheck_bodies: bodies,
+            resource_proofs: false,
             pending: if bodies {
-                original.fns.clone().into()
+                // Pure resource steps erase. Runtime calls still need their bodies.
+                original
+                    .fns
+                    .iter()
+                    .filter(|f| !f.resource_step || f.token_contract.is_none())
+                    .cloned()
+                    .collect()
             } else {
                 VecDeque::new()
             },
@@ -230,11 +250,9 @@ impl<'p> Builder<'p> {
                     .iter()
                     .find(|d| d.definition.name == *n)
                 {
-                    check_layout_slots(
-                        &d.indices,
-                        d.definition.fields.iter().map(|(_, ty)| ty),
-                        &d.definition.invariants,
-                    )?;
+                    // Erasure drops permission fields. When retaining a body
+                    // for rechecking, keep the dependent shape slots below.
+                    check_layout_slots(&d.indices, std::iter::empty(), &d.definition.invariants)?;
                     let subst = Substitution {
                         types: d
                             .parameters
@@ -408,8 +426,13 @@ impl<'p> Builder<'p> {
                     .iter()
                     .find(|f| f.definition.name == *n)
                     .ok_or("unknown generic function")?;
-                let mut definition =
-                    super::runtime::free_arguments(f, ts, is)?.function(&f.definition);
+                let subst = super::runtime::free_arguments(f, ts, is)?;
+                let mut definition = instantiate(
+                    self.env.program,
+                    || calls::member_scope(&Scope::default(), f),
+                    f,
+                    &subst,
+                )?;
                 definition.lparams.clear();
                 definition
             }
@@ -429,7 +452,12 @@ impl<'p> Builder<'p> {
                         .substitution
                         .types
                         .extend(m.parameters.iter().map(|p| p.name.clone()).zip(ts.clone()));
-                    matching.substitution.function(&m.definition)
+                    instantiate(
+                        self.env.program,
+                        || calls::member_scope(&super::declarations::impl_scope(d), m),
+                        m,
+                        &matching.substitution,
+                    )?
                 } else {
                     let tr = self
                         .env
@@ -455,7 +483,12 @@ impl<'p> Builder<'p> {
                     subst
                         .types
                         .extend(m.parameters.iter().map(|p| p.name.clone()).zip(ts.clone()));
-                    subst.function(&m.definition)
+                    instantiate(
+                        self.env.program,
+                        || calls::member_scope(&super::declarations::trait_scope(tr), m),
+                        m,
+                        &subst,
+                    )?
                 }
             }
         };
@@ -557,39 +590,75 @@ impl<'p> Builder<'p> {
             _ => r.clone(),
         })
     }
-    fn case_arms(&mut self, arms: &[Arm]) -> Result<Vec<Arm>> {
+    fn case_arms(&mut self, arms: &[Arm], token_returns: bool) -> Result<Vec<Arm>> {
         arms.iter()
             .map(|a| {
                 Ok(Arm {
-                    body: self.statement(&a.body)?,
+                    body: self.statement(&a.body, token_returns)?,
                     ..a.clone()
                 })
             })
             .collect::<Result<_>>()
     }
 
-    fn statement(&mut self, s: &Stmt) -> Result<Stmt> {
+    fn statement(&mut self, s: &Stmt, token_returns: bool) -> Result<Stmt> {
         Ok(match s {
             Stmt::Block(ss) => Stmt::Block(
                 ss.iter()
-                    .map(|s| self.statement(s))
+                    .map(|s| self.statement(s, token_returns))
                     .collect::<Result<_>>()?,
             ),
             Stmt::Var(n, t) => Stmt::Var(n.clone(), self.ty(t)?),
             Stmt::Assign(p, r) => Stmt::Assign(p.clone(), self.rval(r)?),
             Stmt::Ite(o, a, b) => Stmt::Ite(
                 self.operand(o)?,
-                Box::new(self.statement(a)?),
-                Box::new(self.statement(b)?),
+                Box::new(self.statement(a, token_returns)?),
+                Box::new(self.statement(b, token_returns)?),
             ),
-            Stmt::CaseE(o, arms) => Stmt::CaseE(self.operand(o)?, self.case_arms(arms)?),
-            Stmt::CasePlace(mode, p, arms) => {
-                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms)?)
+            Stmt::LogicalIf(..) => {
+                return Err("an erased logical condition has no runtime lowering".into());
             }
-            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b)?)),
-            Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o)?, gs.clone()),
+            Stmt::CaseE(o, arms) => {
+                Stmt::CaseE(self.operand(o)?, self.case_arms(arms, token_returns)?)
+            }
+            Stmt::CasePlace(mode, p, arms) => {
+                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms, token_returns)?)
+            }
+            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b, token_returns)?)),
+            Stmt::Ret(o, gs) => Stmt::Ret(
+                self.operand(o)?,
+                if token_returns { vec![] } else { gs.clone() },
+            ),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)?),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
+            Stmt::StepInstance(target, needs, gives) => {
+                Stmt::Step(self.instance(target)?, needs.clone(), gives.clone())
+            }
+            // The premise and the observations it can refer to participate
+            // in the recheck. The original body has already checked the ledger.
+            Stmt::TokenStep(step)
+                if step.exported_proof().is_some()
+                    || step.required_proof().is_some()
+                    || matches!(
+                        step.as_ref(),
+                        TokenStep::CaptureSnapshot(..) | TokenStep::ExportValue(..)
+                    ) =>
+            {
+                self.resource_proofs = true;
+                s.clone()
+            }
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeReturn(value, ..) => Stmt::Ret(self.operand(value)?, vec![]),
+                TokenStep::RuntimeCall(destination, name, args, ..) => Stmt::Assign(
+                    destination.clone(),
+                    RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
+                ),
+                TokenStep::RuntimeCallInstance(destination, target, args, ..) => Stmt::Assign(
+                    destination.clone(),
+                    RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
+                ),
+                _ => Stmt::Skip,
+            },
             Stmt::HoldCall(x, n, args, ls, gs) => Stmt::HoldCall(
                 x.clone(),
                 n.clone(),
@@ -656,7 +725,7 @@ impl<'p> Builder<'p> {
             .collect::<Result<_>>()?;
         Ok(())
     }
-    fn run(mut self) -> Result<Program> {
+    fn run(mut self) -> Result<(Program, bool)> {
         self.base()?;
         while let Some(mut f) = self.pending.pop_front() {
             f.typed_postcondition = f
@@ -671,13 +740,122 @@ impl<'p> Builder<'p> {
             for (_, t) in &mut f.gives {
                 *t = self.ty(t)?;
             }
-            f.body = f.body.as_ref().map(|s| self.statement(s)).transpose()?;
+            let token_returns = f.token_contract.take().is_some();
+            f.body = f
+                .body
+                .as_ref()
+                .map(|s| self.statement(s, token_returns))
+                .transpose()?;
             self.out.fns.push(f);
         }
         let functions: BTreeSet<_> = self.out.fns.iter().map(|f| &f.name).collect();
         self.out
             .scopes
             .retain(|(begin, end)| functions.contains(begin) && functions.contains(end));
-        Ok(self.out)
+        Ok((self.out, self.resource_proofs))
     }
+}
+
+fn instantiate(
+    program: &Program,
+    scope: impl Fn() -> Scope,
+    source: &GenericFnDecl,
+    substitution: &Substitution,
+) -> Result<FnDecl> {
+    let mut definition = substitution.function(&source.definition);
+    if definition.typed_postcondition.is_some()
+        && let Some(body) = &mut definition.body
+    {
+        let mut arguments = None;
+        instantiate_resource_proofs(body, &mut arguments, &|| {
+            let scope = scope();
+            let telescope = crate::logical_witness::Scope::new_in(
+                &program.generics.traits,
+                &scope.parameters,
+                &scope.bounds,
+                Some(program),
+            )?;
+            let mut args = Vec::with_capacity(telescope.domains.len());
+            let models = crate::logical_witness::Models::new();
+            let evidence = crate::logical_witness::Evidence::new();
+            for parameter in &scope.parameters {
+                let ty = substitution.ty(&Ty::Param(parameter.name.clone()));
+                args.push(crate::runtime_model::model_type(
+                    Some(program),
+                    &models,
+                    &ty,
+                )?);
+            }
+            for (application, _) in telescope.evidence {
+                args.push(crate::logical_witness::selected(
+                    program,
+                    &Scope::default(),
+                    &models,
+                    &evidence,
+                    &substitution.application(&application),
+                )?);
+            }
+            Ok(args)
+        })?;
+    }
+    Ok(definition)
+}
+
+fn instantiate_resource_proofs(
+    body: &mut Stmt,
+    args: &mut Option<Vec<crate::proof_kernel::Term>>,
+    arguments: &impl Fn() -> Result<Vec<crate::proof_kernel::Term>>,
+) -> Result<()> {
+    match body {
+        Stmt::Block(code) => {
+            for statement in code {
+                instantiate_resource_proofs(statement, args, arguments)?;
+            }
+        }
+        Stmt::Ite(_, yes, no) => {
+            instantiate_resource_proofs(yes, args, arguments)?;
+            instantiate_resource_proofs(no, args, arguments)?;
+        }
+        Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+            for arm in arms {
+                instantiate_resource_proofs(&mut arm.body, args, arguments)?;
+            }
+        }
+        Stmt::Loop(_, body) => instantiate_resource_proofs(body, args, arguments)?,
+        Stmt::TokenStep(step) => {
+            let (input, output) = match step.as_mut() {
+                TokenStep::Create(_, _, input, _, _)
+                | TokenStep::Update(_, _, input, _)
+                | TokenStep::ValidateTwo(_, _, input, _) => (Some(input), None),
+                TokenStep::ValidateTwoProof(_, _, input, _, output) => (Some(input), Some(output)),
+                TokenStep::ValidateProof(_, _, output)
+                | TokenStep::ExportProof(_, _, output)
+                | TokenStep::ExportValue(_, _, output)
+                | TokenStep::ImportProof(_, _, output) => (None, Some(output)),
+                _ => (None, None),
+            };
+            let input = match input {
+                Some(crate::TokenInput::Required { proof, .. }) => Some(proof),
+                _ => None,
+            };
+            for predicate in input.into_iter().chain(output) {
+                let predicate = predicate.predicate_mut();
+                let args = match args {
+                    Some(args) => args,
+                    None => args.insert(arguments()?),
+                };
+                for argument in args {
+                    *predicate = crate::proof_kernel::Term::App {
+                        r#fn: Box::new(std::mem::replace(
+                            predicate,
+                            crate::proof_kernel::Term::Sort { level: 0 },
+                        )),
+                        arg: Box::new(argument.clone()),
+                    };
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

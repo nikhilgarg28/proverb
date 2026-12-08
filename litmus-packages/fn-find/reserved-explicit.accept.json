@@ -1,0 +1,12 @@
+{
+  "question": "Does a sparse explicit mutable argument reserve its place before omitted lookup?",
+  "spec": [
+    "fn.contract.find.choice"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::mem::{Frac, PointsTo};\nfn tick<f: Frac>(p: Ptr<u8>) needs(view: &PointsTo<u8>(p.addr, f), edit: &mut PointsTo<u8>(p.addr, f)) {}\nfn forward<f: Frac>(p: Ptr<u8>) needs(old: &PointsTo<u8>(p.addr, f), recent: &mut PointsTo<u8>(p.addr, f)) { tick<f>(p) # {edit: &mut recent}; }\n"
+  }
+}

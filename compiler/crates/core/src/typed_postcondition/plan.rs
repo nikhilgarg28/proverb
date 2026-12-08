@@ -24,6 +24,7 @@ pub enum Step {
         entry_inputs: Vec<(String, Term)>,
     },
     Intro(Term),
+    ResourceRequirement(Term),
     Goal(Term),
 }
 
@@ -45,6 +46,7 @@ impl Plan {
             match step {
                 Step::Intro(domain) => result = pi(domain.clone(), result),
                 Step::Point { .. } => {}
+                Step::ResourceRequirement(goal) => result = conjunction(goal.clone(), result),
                 Step::Goal(_) => {
                     return Err("typed proof plan has multiple terminal obligations".into());
                 }
@@ -257,7 +259,13 @@ impl Trace {
     }
     fn consume(&mut self, statement: &Stmt, open: Option<&str>, locals: &Locals) -> Result<()> {
         match statement {
-            Stmt::Unpack(name) | Stmt::Destruct(name) => {
+            Stmt::Unpack(name) => {
+                if !locals.contains_key(name) {
+                    return Err("typed proof plan: unpack of an undeclared record".into());
+                }
+                self.remove(name);
+            }
+            Stmt::Destruct(name) => {
                 self.read(name)?;
                 self.remove(name);
             }
@@ -339,6 +347,16 @@ impl Trace {
         }
         Ok(())
     }
+    pub(super) fn resource_requirement(&mut self, site: &str, goal: Term) {
+        if let Some(control) = &mut self.control {
+            control
+                .steps
+                .push(control::Step::ResourceRequirement(site.to_owned(), goal));
+        } else {
+            self.steps.push(Step::ResourceRequirement(goal));
+        }
+    }
+
     pub(super) fn intro(&mut self, domain: Term, origin: control::Origin) {
         if let Some(control) = &mut self.control {
             control.intro(domain, origin);

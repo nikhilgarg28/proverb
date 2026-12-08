@@ -102,7 +102,9 @@ private def writeFact (f : VisibleFact) : Json :=
     | .anonymous id => Json.mkObj [("kind",.str "anonymous"),("id",toJson id)]
     | .joinValue site name => Json.mkObj [("kind",.str "joinValue"),("site",toJson site),("name",toJson name)]
     | .runtime binder => Json.mkObj [("kind",.str "runtime"),("category",.str (match binder with
-      | .entryRequirement => "requirement" | .callGuarantee _ => "call" | .comparisonFacts _ => "comparison" | .branchGuard _ _ => "guard" | .enumGuard _ _ => "enumGuard"
+      | .entryRequirement => "requirement" | .callGuarantee _ => "call" | .resourceProof .. => "resource"
+      | .resourceSnapshotRange _ => "resourceRange"
+      | .comparisonFacts _ => "comparison" | .branchGuard _ _ => "guard" | .enumGuard _ _ => "enumGuard"
       | _ => "invalid"))]
   Json.mkObj [("origin",origin),("owner",toJson f.owner),("type",toJson f.type),("proof",toJson f.proof)]
 private def writeRewrite (r : ActiveRewrite) : Json := Json.mkObj [

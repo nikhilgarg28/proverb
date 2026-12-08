@@ -75,31 +75,6 @@ fn pi(domain: Term, body: Term) -> Term {
     }
 }
 
-fn shift(term: &Term, depth: u32) -> Result<Term> {
-    Ok(match term {
-        Term::Bound { index } if *index >= depth => Term::Bound {
-            index: index
-                .checked_add(1)
-                .ok_or("logical witness binder overflow")?,
-        },
-        Term::App { r#fn, arg } => app(shift(r#fn, depth)?, shift(arg, depth)?),
-        Term::Pi { domain, body } => pi(shift(domain, depth)?, shift(body, depth + 1)?),
-        Term::Lam { domain, body } => Term::Lam {
-            domain: Box::new(shift(domain, depth)?),
-            body: Box::new(shift(body, depth + 1)?),
-        },
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => Term::LetE {
-            r#type: Box::new(shift(r#type, depth)?),
-            value: Box::new(shift(value, depth)?),
-            body: Box::new(shift(body, depth + 1)?),
-        },
-        _ => term.clone(),
-    })
-}
 /// Shared ABI for witness validation, source construction and runtime contracts.
 /// Bounds are deduplicated in the declaration, never after substitution.
 pub struct Scope {
@@ -152,10 +127,10 @@ impl Scope {
             })?;
             scope.domains.push(domain);
             for term in scope.models.values_mut() {
-                *term = shift(term, 0)?;
+                *term = crate::runtime_model::shift(term, 1, 0)?;
             }
             for (_, term) in &mut scope.evidence {
-                *term = shift(term, 0)?;
+                *term = crate::runtime_model::shift(term, 1, 0)?;
             }
             scope
                 .evidence
@@ -192,8 +167,12 @@ struct WitnessNode {
     ty: Term,
     value: Term,
 }
-fn shifted_by(term: &Term, count: usize) -> Result<Term> {
-    (0..count).try_fold(term.clone(), |t, _| shift(&t, 0))
+pub(crate) fn shifted_by(term: &Term, count: usize) -> Result<Term> {
+    if count == 0 {
+        return Ok(term.clone());
+    }
+    let count = u32::try_from(count).map_err(|_| "logical witness binder overflow")?;
+    crate::runtime_model::shift(term, count, 0)
 }
 impl WitnessRef {
     fn at(&self, depth: usize) -> Result<Term> {
@@ -351,6 +330,231 @@ pub(crate) fn selected(
         }))
 }
 
+fn resource_scope(
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let mut resources = program.generics.traits.iter().filter(|t| t.resource);
+    let resource = resources
+        .next()
+        .ok_or("token steps require one Resource interface")?;
+    if resources.next().is_some() {
+        return Err("token steps require one Resource interface".into());
+    }
+    let mut binders = Scope::new_in(
+        &program.generics.traits,
+        &context.parameters,
+        &context.bounds,
+        Some(program),
+    )?;
+    for model in binders.models.values_mut() {
+        *model = shifted_by(model, locals.len())?;
+    }
+    for (_, term) in &mut binders.evidence {
+        *term = shifted_by(term, locals.len())?;
+    }
+    let model = crate::runtime_model::model_type(Some(program), &binders.models, carrier)?;
+    let application = TraitApplication {
+        name: resource.name.clone(),
+        receiver: carrier.clone(),
+        types: Vec::new(),
+        indices: Vec::new(),
+    };
+    let witness = selected(
+        program,
+        context,
+        &binders.models,
+        &binders.evidence,
+        &application,
+    )?;
+    binders.domains.extend_from_slice(locals);
+    Ok((binders.domains, model, witness))
+}
+
+/// The exact proposition for Create's typed input. Its predicate comes from
+/// the selected Resource witness for `carrier`. The resulting telescope and
+/// proposition must be checked with the supplied proof before a step is admitted.
+pub fn create_requirement(
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+) -> Result<(Vec<Term>, Term)> {
+    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
+    let required = [model, witness, value.clone()]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    Ok((domains, required))
+}
+
+pub fn joined_contribution(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    left: Term,
+    right: Term,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    let joined = [model.clone(), witness, left, right]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_join(), app);
+    Ok((domains, model, joined))
+}
+
+fn with_resource_witness(model: Term, witness: Term, body: Term) -> Term {
+    Term::LetE {
+        r#type: Box::new(app(crate::proof_kernel::resource_interface(), model)),
+        value: Box::new(witness),
+        body: Box::new(body),
+    }
+}
+
+pub fn update_requirement(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    old: &Term,
+    new: &Term,
+) -> Result<(Vec<Term>, Term)> {
+    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    // In the frame body, index 1 is the let-bound witness and index 0
+    // is the arbitrary frame. Both sides use this same witness binding.
+    let framed_model = shifted_by(&model, 2)?;
+    let framed_witness = Term::Bound { index: 1 };
+    let join = app(
+        app(crate::proof_kernel::resource_join(), framed_model.clone()),
+        framed_witness.clone(),
+    );
+    let valid = app(
+        app(crate::proof_kernel::resource_validity(), framed_model),
+        framed_witness,
+    );
+    let framed = |value: &Term| -> Result<Term> {
+        let sum = app(
+            app(join.clone(), shifted_by(value, 2)?),
+            Term::Bound { index: 0 },
+        );
+        Ok(app(valid.clone(), sum))
+    };
+    let required = pi(
+        shifted_by(&model, 1)?,
+        pi(framed(old)?, shifted_by(&framed(new)?, 1)?),
+    );
+    Ok((domains, with_resource_witness(model, witness, required)))
+}
+
+pub fn borrowed_validation(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    left: Term,
+    right: Term,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, witness) = resource_scope(program, scope, locals, carrier)?;
+    let equality = [model.clone(), left.clone(), right.clone()]
+        .into_iter()
+        .fold(
+            Term::Constant {
+                name: "Eq".into(),
+                levels: vec![1],
+            },
+            app,
+        );
+    let distinct = pi(
+        equality,
+        Term::Constant {
+            name: "False".into(),
+            levels: vec![],
+        },
+    );
+    let bound_model = shifted_by(&model, 1)?;
+    let bound_witness = Term::Bound { index: 0 };
+    let joined = [
+        bound_model.clone(),
+        bound_witness.clone(),
+        shifted_by(&left, 1)?,
+        shifted_by(&right, 1)?,
+    ]
+    .into_iter()
+    .fold(crate::proof_kernel::resource_join(), app);
+    let conclusion = [bound_model, bound_witness, joined]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    Ok((
+        domains,
+        distinct,
+        with_resource_witness(model, witness, conclusion),
+    ))
+}
+
+/// Check only Create's logical operands. Freshness and ownership are
+/// obligations of the step that uses this judgement.
+pub fn check_create_inputs(
+    env: &mut CheckedLogicEnv,
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+    validity: &Term,
+) -> Result<()> {
+    let (domains, required) = create_requirement(program, context, locals, carrier, value)?;
+    env.check_in_context(&domains, validity, &required)
+}
+
+/// Create's input telescope, required proof type and fresh location's type.
+/// Elaboration uses these types to check the supplied source terms before
+/// emitting a step. Core independently checks the step and handles freshness.
+pub fn create_result_types(
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, witness) = resource_scope(program, context, locals, carrier)?;
+    let location =
+        location_type(program, &model).map_err(|_| "Create needs a checked Loc family")?;
+    let required = [model, witness, value.clone()]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    Ok((domains, required, location))
+}
+
+fn location_type(program: &Program, model: &Term) -> Result<Term> {
+    let name = program
+        .generics
+        .traits
+        .iter()
+        .find(|t| t.resource)
+        .and_then(|t| t.resource_location.as_ref())
+        .ok_or("a token needs a checked Loc family")?;
+    Ok(app(
+        Term::Constant {
+            name: name.clone(),
+            levels: vec![],
+        },
+        model.clone(),
+    ))
+}
+
+pub(crate) fn token_domains(
+    program: &Program,
+    scope: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+) -> Result<(Vec<Term>, Term, Term)> {
+    let (domains, model, _) = resource_scope(program, scope, locals, carrier)?;
+    let location = location_type(program, &model)?;
+    Ok((domains, model, location))
+}
+
 /// The complete unchecked candidate type of an implementation's witness.
 /// Used by independent admission and by actual-kernel comparison requests.
 pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
@@ -401,8 +605,62 @@ pub fn checked_interface_type(
     }
 }
 
+fn check_resource_interface(env: &mut CheckedLogicEnv, p: &Program, t: &TraitDecl) -> Result<()> {
+    if t.logical_models != ["Self"]
+        || t.logical_self_snapshot
+        || !t.parameters.is_empty()
+        || !t.indices.is_empty()
+        || !t.bounds.is_empty()
+        || !t.associated.is_empty()
+        || !t.members.is_empty()
+    {
+        return Err("invalid Resource interface declaration".into());
+    }
+    let actual = t
+        .logical_interface
+        .as_ref()
+        .ok_or("Resource declaration has no logical interface")?;
+    let expected = crate::proof_kernel::resource_interface();
+    let family = pi(Term::Sort { level: 1 }, Term::Sort { level: 1 });
+    if let Some(name) = &t.resource_location {
+        let definition = p
+            .logical_definitions
+            .iter()
+            .find(|definition| &definition.name == name)
+            .ok_or("missing definition of the Resource location family")?;
+        let infinite = matches!(&definition.value, Term::Lam { domain, body }
+            if **domain == (Term::Sort {level: 1})
+                && matches!(body.as_ref(), Term::Constant {name, levels}
+                    if matches!(name.as_str(), "Nat" | "Int") && levels.is_empty()));
+        if !definition.opaque_body || definition.r#type != family || !infinite {
+            return Err("invalid opaque Resource location family".into());
+        }
+    }
+    let constant = |name: &str| Term::Constant {
+        name: name.into(),
+        levels: vec![2],
+    };
+    let term = app(app(constant("Eq.refl"), family.clone()), expected.clone());
+    let ty = app(app(app(constant("Eq"), family), expected), actual.clone());
+    env.check(term, ty)
+        .map_err(|_| "Resource interface must declare join, valid, empty and their checked laws")?;
+    Ok(())
+}
+
 pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
+    let mut resource_seen = false;
     for t in &p.generics.traits {
+        if t.resource {
+            if resource_seen {
+                return Err("more than one Resource interface declaration".into());
+            }
+            resource_seen = true;
+            check_resource_interface(env, p, t)?;
+            continue;
+        }
+        if t.resource_location.is_some() {
+            return Err("only the Resource interface can designate its location family".into());
+        }
         if (!t.logical_models.is_empty() || t.logical_self_snapshot)
             && t.logical_interface.is_none()
         {
@@ -450,4 +708,67 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    #[test]
+    fn create_checks_the_contribution_in_its_dependent_context() {
+        let mut program: Program = serde_json::from_str(
+            r#"{"structs":[],"enums":[],"perms":[],"fns":[],"generics":{"traits":[
+                  {"name":"Resource","resource":true,"logical_models":["Self"]}
+                ]}}"#,
+        )
+        .unwrap();
+        program.generics.traits[0].logical_interface =
+            Some(crate::proof_kernel::resource_interface());
+        let carrier = Ty::Param("R".into());
+        let mut scope = GenericScope {
+            parameters: vec![TypeParameter {
+                name: "R".into(),
+                discard: false,
+                copy: false,
+            }],
+            bounds: vec![TraitApplication {
+                name: "Resource".into(),
+                receiver: carrier.clone(),
+                types: vec![],
+                indices: vec![],
+            }],
+            ..Default::default()
+        };
+        let bound = |index| Term::Bound { index };
+        // The initial telescope is [R, witness, a, b].
+        let mut locals = vec![bound(1), bound(2)];
+        let (_, valid_a) =
+            create_requirement(&program, &scope, &locals, &carrier, &bound(1)).unwrap();
+        locals.push(valid_a);
+        // Under the new proof binder, a and b are indices 2 and 1.
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        check_create_inputs(
+            &mut env,
+            &program,
+            &scope,
+            &locals,
+            &carrier,
+            &bound(2),
+            &bound(0),
+        )
+        .unwrap();
+        let stale = check_create_inputs(
+            &mut env,
+            &program,
+            &scope,
+            &locals,
+            &carrier,
+            &bound(1),
+            &bound(0),
+        );
+        assert_eq!(stale.unwrap_err(), "inferred and claimed types differ");
+
+        scope.bounds.clear();
+        assert!(create_requirement(&program, &scope, &[], &carrier, &bound(0)).is_err());
+    }
 }

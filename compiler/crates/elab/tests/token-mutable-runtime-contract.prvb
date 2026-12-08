@@ -1,0 +1,19 @@
+use std::perm::{Loc, Token};
+
+fn inspect<key: Loc<Piece>>(data: u32, held: &mut Token<Piece>(key, Piece::empty())) -> u32 {
+    let validity = Token<Piece>::validate(&held);
+    data
+}
+
+fn forward<key: Loc<Piece>>(data: u32) -> u32
+    needs(held: &mut Token<Piece>(key, Piece::empty()))
+{
+    inspect<key>(data, &mut held)
+}
+
+fn main() -> u32 {
+    let (key, mut token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let value = forward<key>(42);
+    let validity = Token<Piece>::validate(&token);
+    value
+}

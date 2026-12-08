@@ -167,6 +167,7 @@ impl<'a> Lw<'a> {
         };
         let before = self.deferred.clone();
         let opened = self.opened.clone();
+        let mut permissions = self.permission_arms();
         let mut states = vec![];
         let mut openings = vec![];
         let mut inspect = vec![];
@@ -182,6 +183,9 @@ impl<'a> Lw<'a> {
             };
             states.push(std::mem::replace(&mut self.deferred, before.clone()));
             openings.push(std::mem::replace(&mut self.opened, opened.clone()));
+            if let Some(permissions) = &mut permissions {
+                permissions.record(self, false, expr.span())?;
+            }
             payload_names.push(binds.clone());
             inspect.push(Arm {
                 variant: variant.name.clone(),
@@ -191,6 +195,9 @@ impl<'a> Lw<'a> {
         }
         self.deferred = meet(states).unwrap_or(before);
         self.opened = self.agree(last_token(expr), openings)?.unwrap_or(opened);
+        if let Some(permissions) = permissions {
+            permissions.finish(self);
+        }
         let names = (!guard_names.is_empty()).then_some(PatternNames::Cases(guard_names));
         self.emit_enum_match(
             expr,
@@ -202,6 +209,7 @@ impl<'a> Lw<'a> {
 
         let before = self.deferred.clone();
         let opened = self.opened.clone();
+        let permissions = self.permission_context();
         let subject = || Subject::MoveBound(parent.clone(), Some((ty, expr.span())));
         let fallthrough = self.plan_enum_arms(expr, subject(), owner, arguments, suffix_arms())?;
         let mut paths = fallthrough.paths.clone();
@@ -237,6 +245,7 @@ impl<'a> Lw<'a> {
         let yes = self.end_branch(!continues);
         let yes_state = std::mem::replace(&mut self.deferred, before);
         let yes_open = std::mem::replace(&mut self.opened, opened);
+        let yes_permissions = self.replace_permission_context(permissions);
         let (no, ended) = if let Some(last) = suffix_arms().next()
             && suffix_arms().nth(1).is_none()
             && arm_pattern(last).is_some_and(|p| p.kind() == K::WildPat)
@@ -253,7 +262,14 @@ impl<'a> Lw<'a> {
             let ended = !self.emit_dispatch(expr, fallthrough, dst, returning)?;
             (self.end_branch(ended), ended)
         };
-        self.join_match_paths(yes_state, yes_open, !continues, ended, expr.span())?;
+        self.join_match_paths(
+            yes_state,
+            yes_open,
+            yes_permissions,
+            !continues,
+            ended,
+            expr.span(),
+        )?;
         let matched = if numbered {
             self.selected_test(&selected, "ne", 0)
         } else {
@@ -412,6 +428,8 @@ impl<'a> Lw<'a> {
                 shown: self.source_name(parent.root()),
                 at: field.span(),
                 lifetime: None,
+                token_field: None,
+                borrowed_permission: None,
                 temporary: false,
                 guard_binding: true,
             });
@@ -449,10 +467,18 @@ impl<'a> Lw<'a> {
         );
         let before = self.deferred.clone();
         let opened = self.opened.clone();
+        let permissions = self.permission_context();
         self.open();
         self.guard_choice(rest, views, selected)?;
         let no = self.end_branch(false);
-        self.join_match_paths(before, opened, false, false, first.guard.span())?;
+        self.join_match_paths(
+            before,
+            opened,
+            permissions,
+            false,
+            false,
+            first.guard.span(),
+        )?;
         self.emit_conditional(test, yes, no, true, first.guard.span())
     }
 
@@ -489,12 +515,21 @@ impl<'a> Lw<'a> {
         let test = self.selected_test(selected, "eq", first.body.index());
         let before = self.deferred.clone();
         let opened = self.opened.clone();
+        let permissions = self.permission_context();
         let (yes, yes_ended) =
             self.guarded_candidates(std::slice::from_ref(first), dst.clone(), returning, at)?;
         let yes_state = std::mem::replace(&mut self.deferred, before);
         let yes_open = std::mem::replace(&mut self.opened, opened);
+        let yes_permissions = self.replace_permission_context(permissions);
         let (no, no_ended) = self.selected_guard_body(selected, rest, dst, returning, at)?;
-        self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
+        self.join_match_paths(
+            yes_state,
+            yes_open,
+            yes_permissions,
+            yes_ended,
+            no_ended,
+            at,
+        )?;
         let ended = yes_ended && no_ended;
         self.emit_conditional(test, yes, no, !ended, at)?;
         Ok((self.end_branch(ended), ended))

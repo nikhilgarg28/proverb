@@ -1,0 +1,64 @@
+use std::perm::{Loc, Token};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Resource> {
+    location: Loc<R>,
+    owned: Token<R>(location, R::empty()),
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Resource>(value: u32) -> Wrapped<R> {
+    let (location, owned) = Token<R>::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { location, owned, value };
+    wrapped
+}
+
+fn unpack<R: ?Discard + Resource>(record: Wrapped<R>) -> u32 {
+    let Wrapped { location, owned, value } = record;
+    let token: Token<R>(location, R::empty()) = owned;
+    let valid = Token<R>::validate(&token);
+    value
+}
+
+fn inspect<R: ?Discard + Resource>(record: &Wrapped<R>) -> u32 {
+    let held = &record.owned;
+    let good = Token<R>::validate(&held);
+    record.value
+}
+
+fn inspect_twice<R: ?Discard + Resource>(left: &Wrapped<R>, right: &Wrapped<R>) -> u32 {
+    let left_ref = &left;
+    let first = inspect<R>(&left_ref);
+    let second = inspect<R>(&right);
+    if first == second { first } else { 0 }
+}
+
+fn inspect_across_regions<R: ?Discard + Resource>(record: Wrapped<R>, repeat: bool) -> u32 {
+    if repeat {
+        let checked = inspect<R>(&record);
+    } else {}
+    let mut again = repeat;
+    loop {
+        let held = &record.owned;
+        let valid = Token<R>::validate(&held);
+        if !repeat { abort!(); }
+        if again { again = false; continue; }
+        break;
+    }
+    unpack<R>(record)
+}
+
+fn main() -> u32 {
+    let wrapped = make_wrapped<Piece>(42);
+    let observed = {
+        let view = &wrapped;
+        let other = &view;
+        let held_token = &other.owned;
+        let reborrowed = &held_token;
+        let directly = Token<Piece>::validate(&reborrowed);
+        let via_aliases = inspect_twice<Piece>(&view, &other);
+        if via_aliases == view.value { via_aliases } else { 0 }
+    };
+    let extracted = inspect_across_regions<Piece>(wrapped, true);
+    if observed == extracted { observed } else { 0 }
+}

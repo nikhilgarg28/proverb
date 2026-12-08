@@ -10,6 +10,7 @@ fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Targe
 
 enum SnapshotSource {
     LogicalValue,
+    SharedPrimitiveToken,
     Runtime(Receiver),
 }
 
@@ -142,8 +143,10 @@ impl Context<'_> {
     }
     // Use the declared source type. A runtime u32 also has Nat as its model,
     // but its snapshot requires a range proof.
-    fn identity_snapshot_type(&self, annotation: Node<'_>) -> bool {
-        if annotation.kind() == K::ProofType {
+    pub(super) fn identity_snapshot_type(&self, annotation: Node<'_>) -> bool {
+        if annotation.kind() == K::ProofType
+            || annotation.kind() == K::TupleType && children(annotation).is_empty()
+        {
             return true;
         }
         if annotation.kind() != K::PathType {
@@ -153,11 +156,28 @@ impl Context<'_> {
             .children()
             .filter(|n| n.kind() == K::PathSeg)
             .last()
-            .and_then(|segment| segment.child(K::Ident))
+            .and_then(|segment| {
+                segment
+                    .child(K::Ident)
+                    .or_else(|| segment.child(K::SelfUpper))
+            })
         else {
             return false;
         };
         match resolved_at(self.resolved, self.file, token.index()) {
+            Some(Def::SelfType) => self.scope().is_some_and(|scope| {
+                let owner = scope.trait_owner.or_else(|| {
+                    match self.checked.sigs.impls[scope.owner?.0 as usize]
+                        .interface
+                        .as_ref()?
+                        .0
+                    {
+                        Def::Item(id) => Some(id),
+                        _ => None,
+                    }
+                });
+                owner.is_some_and(|id| self.resolved.world.is_std_item(id, "perm", "Fungible"))
+            }),
             Some(Def::Builtin(i)) => matches!(
                 proverb_resolve::names::BUILTIN[i as usize].0,
                 "Nat" | "Int" | "Prop" | "Snap"
@@ -167,13 +187,33 @@ impl Context<'_> {
                     p.decl == local.decl && p.copy && logical_carrier(self.resolved, scope.file, p)
                 })
             }),
+            Some(Def::Item(item)) => self.checked.sigs.adts.get(&item).is_some_and(|adt| {
+                adt.logical && adt.copy && !self.names.token_records.contains(&item)
+            }),
             _ => false,
+        }
+    }
+
+    pub(super) fn logical_parameter_annotation<'s>(&self, annotation: Node<'s>) -> Node<'s> {
+        if annotation.kind() == K::RefType
+            && annotation.child(K::Mut).is_none()
+            && let Ok(value) = one(annotation)
+            && self.identity_snapshot_type(value)
+        {
+            value
+        } else {
+            annotation
         }
     }
 
     fn snapshot_source(&self, place: Node<'_>) -> Result<SnapshotSource> {
         if capture_form(self.resolved, self.file, place) == Some("final") {
-            return self.snapshot_source(final_operand(place)?);
+            return match self.snapshot_source(final_operand(place)?)? {
+                SnapshotSource::SharedPrimitiveToken => {
+                    Err(unsupported(place, "a final snapshot of a shared token"))
+                }
+                source => Ok(source),
+            };
         }
         match place.kind() {
             K::ParenExpr => return self.snapshot_source(one(place)?),
@@ -226,6 +266,14 @@ impl Context<'_> {
         let receiver = if local.kind == proverb_resolve::LocalKind::Result {
             Receiver::from_type(self.checked, scope.ret, &scope.generics)
         } else if let Some(param) = scope.params.iter().find(|p| p.decl == local.decl) {
+            if scope.resource_step
+                && param.mode == proverb_types::Mode::Shr
+                && resource::token(self.checked, param.ty)
+            {
+                // The typed ledger keeps the shared parameter live throughout
+                // the step. A primitive token's snapshot carries only unit.
+                return Ok(SnapshotSource::SharedPrimitiveToken);
+            }
             if scope.logic
                 && self
                     .resolved
@@ -240,7 +288,9 @@ impl Context<'_> {
                     .filter(|p| p.kind() == K::Param)
                     .find(|p| p.child(K::Ident).is_some_and(|n| n.index() == param.decl))
                     .and_then(|p| one(p).ok())
-                    .is_some_and(|annotation| self.identity_snapshot_type(annotation))
+                    .is_some_and(|annotation| {
+                        self.identity_snapshot_type(self.logical_parameter_annotation(annotation))
+                    })
             {
                 return Ok(SnapshotSource::LogicalValue);
             }
@@ -253,9 +303,23 @@ impl Context<'_> {
             .ok_or_else(|| unsupported(place, "a snapshot of this place type"))
     }
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
+        if let Some((_, position)) = self
+            .resource_snapshots
+            .iter()
+            .find(|(node, _)| *node == at.index())
+        {
+            return Ok(Term::Bound {
+                index: (self.parameters.len() - 1 - position) as u32,
+            });
+        }
         let place = one(at)?;
+        if let Some(record) = self.shared_record(place) {
+            let (schema, item, depth) = (record.schema.clone(), record.item, record.depth);
+            return schema.snapshot(self, at, item, depth);
+        }
         let receiver = match self.snapshot_source(place)? {
             SnapshotSource::LogicalValue => return self.expr(place),
+            SnapshotSource::SharedPrimitiveToken => return Ok(cu("PUnit.unit", vec![1])),
             SnapshotSource::Runtime(receiver) => receiver,
         };
         let ty = self
@@ -455,6 +519,10 @@ impl Context<'_> {
         let [arg] = arguments.as_slice() else {
             return Err(unsupported(path, "a snapshot without one type argument"));
         };
+        if resource::token_path(self.resolved, self.file, *arg) {
+            resource::token_type(self, *arg)?;
+            return Ok(cu("PUnit", vec![1]));
+        }
         if arg.kind() == K::ProofType {
             let proposition = self.ty(*arg)?;
             if !self.check(proposition.clone(), Term::Sort { level: 0 }) {

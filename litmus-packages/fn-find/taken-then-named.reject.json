@@ -1,0 +1,16 @@
+{
+  "question": "Is naming a permission rejected after a lookup has taken it?",
+  "spec": [
+    "fn.contract.find.choice"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{PointsTo};\n\nfn stash(p: Ptr<u8>) needs(PointsTo<u8>(p.addr, 1/2)) { .. }\n\nfn two(p: Ptr<u8>)\n    needs(a: PointsTo<u8>(p.addr, 1/2), b: PointsTo<u8>(p.addr, 1/2))\n{\n    stash(p);\n    stash(p) # (b);\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "b is no longer available"
+  }
+}

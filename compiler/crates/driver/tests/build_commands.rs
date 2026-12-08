@@ -2107,6 +2107,24 @@ fn warm_source_replay_type_checks_changed_imports_and_function_types() {
 }
 
 #[test]
+fn a_resource_proof_erases_after_specialization() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"resource_proof\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/resource-laws.prvb").replace(
+            "fn main() -> u32 { 42 }",
+            include_str!("../../elab/tests/token-proof-runtime.prvb"),
+        ),
+    );
+    for profile in ["dev", "release"] {
+        let result = w.run(&["run", "--backend", "cranelift", "--profile", profile]);
+        assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+    }
+}
+
+#[test]
 fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -2588,6 +2606,99 @@ fn module_imports_preserve_namespaces_and_follow_forward_aliases() {
     );
     let cycle = w.run(&["check"]);
     assert!(!cycle.status.success() && text(&cycle).contains("cannot resolve"));
+}
+
+#[test]
+fn token_records_cross_crates_with_declared_field_visibility() {
+    let w = Workspace::new();
+    for path in ["app/src", "provider/src"] {
+        fs::create_dir_all(w.0.join(path)).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname = \"app\"\n[dependencies]\nparcel = { path = \"../provider\" }\n",
+    );
+    w.write("provider/Proverb.toml", "[package]\nname = \"provider\"\n");
+    let provider = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        r#"use std::perm::{Loc as Address, Token as Inventory};
+
+#[derive(!Discard)]
+pub struct Packet {
+    place: Address<Piece>,
+    token: Inventory<Piece>(place, Piece::empty()),
+    value: u32,
+}
+
+pub fn new(value: u32) -> Packet {
+    let (place, token) = Inventory<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let packet = Packet { place, token, value };
+    packet
+}
+
+pub fn read(packet: Packet) -> u32 {
+    let Packet { place, token, value } = packet;
+    let permission: Inventory<Piece>(place, Piece::empty()) = token;
+    let valid = Inventory<Piece>::validate(&permission);
+    value
+}"#,
+    );
+    let client = r#"use parcel::{Packet as Renamed, new, read};
+
+fn relay(packet: Renamed) -> Renamed { packet }
+
+fn main() -> u32 {
+    let input = new(42);
+    let output = relay(input);
+    read(output)
+}"#;
+    w.write("provider/src/lib.prvb", &provider);
+    w.write("app/src/main.prvb", client);
+    success(w.run(&["check", "app"]));
+
+    let unpacked = client.replace(
+        "    read(output)",
+        "    let Renamed { place, token, value } = output;\n    value",
+    );
+    w.write("app/src/main.prvb", &unpacked);
+    let rejected = w.run(&["check", "app"]);
+    assert!(!rejected.status.success());
+    let diagnostic = text(&rejected);
+    assert!(
+        diagnostic.contains("P0204") && diagnostic.contains("the field `token` of `Packet`"),
+        "{diagnostic}"
+    );
+
+    let public_provider = provider
+        .replace("enum Piece", "pub enum Piece")
+        .replace("    place: Address", "    pub place: Address")
+        .replace("    token: Inventory", "    pub token: Inventory")
+        .replace("    value: u32,", "    pub value: u32,");
+    let constructed = unpacked
+        .replace(
+            "use parcel::{Packet as Renamed, new, read};",
+            "use parcel::{Packet as Renamed, Piece};\nuse std::perm::{Resource, Token};",
+        )
+        .replace(
+            "    let input = new(42);",
+            "    let (place, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, token, value: 42 };",
+        );
+    w.write("provider/src/lib.prvb", public_provider);
+    w.write("app/src/main.prvb", &constructed);
+    success(w.run(&["check", "app"]));
+
+    let stale = constructed.replace(
+        "    let input = Renamed { place, token, value: 42 };",
+        "    let (other, other_token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, token, value: 42 };",
+    );
+    w.write("app/src/main.prvb", stale);
+    let rejected = w.run(&["check", "app"]);
+    assert!(!rejected.status.success());
+    let diagnostic = text(&rejected);
+    assert!(
+        diagnostic.contains("P0312") && diagnostic.contains("the location of `token`"),
+        "{diagnostic}"
+    );
 }
 
 #[test]

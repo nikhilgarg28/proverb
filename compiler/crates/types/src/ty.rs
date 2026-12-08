@@ -131,25 +131,32 @@ impl IntTy {
     }
 }
 
-/// The types of the standard library that are written out in the
-/// specification, and so known without a declaration.
+/// Standard types with compiler-recognized shape. Permission types require
+/// their resolved declarations in the standard library.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
+    /// The canonical standard lifetime capability, with one logical key.
+    Alive,
+    /// The primitive token's carrier. Its value indices are checked by the
+    /// typed resource checker in elaboration.
+    Token,
 }
 
 impl Std {
     pub fn name(self) -> &'static str {
         match self {
             Std::Ptr => "Ptr",
+            Std::Alive => "Alive",
+            Std::Token => "Token",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr => 1,
+            Std::Ptr | Std::Alive | Std::Token => 1,
         }
     }
 }
@@ -191,6 +198,8 @@ pub enum Kind {
     /// A type that could not be found; an error has been reported. It
     /// agrees with every type, so that one mistake is reported once.
     Error,
+    /// A local immutable logical binder used by an erased resource call.
+    LocalIndex(u32, ItemId),
 }
 
 /// A hash for the compiler's own tables: a multiply and a rotate a word,

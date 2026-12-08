@@ -14,16 +14,19 @@ mod equality;
 mod kept;
 mod matching;
 mod model_values;
+mod opaque;
 mod opening;
 mod proof_exports;
 mod propositions;
 mod quantification;
+pub(crate) mod resource;
 pub(crate) mod runtime;
 mod search;
 mod sequence;
 mod snapshots;
 mod totality;
 mod traits;
+pub(crate) use opaque::{LocationRepresentation, OpaqueType, opaque_definitions};
 use traits::{Receiver, Traits};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -34,17 +37,18 @@ fn c(name: &str) -> Term {
     cu(name, vec![])
 }
 
-/// A copyable, opaque logical struct with one scalar field has the field's
+/// A copyable, opaque logical struct with one supported field has the field's
 /// representation inside its checked type definition. Clients see a distinct
-/// opaque type, and source construction and projections require their own rules.
+/// opaque type, with construction and projection guarded by field visibility.
 pub(crate) fn opaque_type(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
     adt: &proverb_types::AdtSig,
-) -> Option<Definition> {
+) -> Option<OpaqueType> {
     let [field] = adt.fields.as_slice() else {
         return None;
     };
+    let field_type = field.ty;
     let location_family = resolved.world.is_std_item(adt.item, "perm", "Loc")
         && adt.generics.len() == 1
         && adt.generics[0].kind == proverb_types::GenericKind::Type
@@ -100,9 +104,31 @@ pub(crate) fn opaque_type(
     let [field] = fields.as_slice() else {
         return None;
     };
-    let representation = match builtin(field.child(K::PathType)?)? {
-        "Nat" => c("Nat"),
-        "Int" => c("Int"),
+    let source_type = field.child(K::PathType)?;
+    let name = format!("$source opaque type {}", adt.item.0);
+    let representation = match builtin(source_type) {
+        Some("Nat") => c("Nat"),
+        Some("Int") => c("Int"),
+        _ if !location_family => {
+            let proverb_types::Kind::Adt(location, arguments) =
+                sigs.interner.global_kind(field_type)
+            else {
+                return None;
+            };
+            if !resolved.world.is_std_item(location, "perm", "Loc") {
+                return None;
+            }
+            let [carrier] = sigs.interner.global_list(arguments) else {
+                return None;
+            };
+            return Some(OpaqueType::Location(LocationRepresentation {
+                name,
+                declaration: adt.item,
+                location,
+                carrier: *carrier,
+                source_type: source_type.index(),
+            }));
+        }
         _ => return None,
     };
     let universe = Term::Sort { level: 1 };
@@ -116,12 +142,12 @@ pub(crate) fn opaque_type(
     } else {
         (universe, representation)
     };
-    Some(Definition {
-        name: format!("$source opaque type {}", adt.item.0),
+    Some(OpaqueType::Ready(Definition {
+        name,
         r#type,
         value,
         opaque_body: true,
-    })
+    }))
 }
 fn cu(name: &str, levels: Vec<u32>) -> Term {
     Term::Constant {
@@ -260,16 +286,35 @@ pub(super) fn model_argument(call: Node<'_>) -> Result<Node<'_>> {
     Ok(arg)
 }
 
-pub(super) fn model_place(resolved: &Resolved, file: FileId, place: Node<'_>) -> Result<()> {
+fn names_logical_local(resolved: &Resolved, file: FileId, place: Node<'_>) -> bool {
     use proverb_resolve::LocalKind::{Field, Held, Let, Param, Result, SelfValue};
-    if place.kind() == K::PathExpr
-        && let Some(segment) = place.children().filter(|n| n.kind() == K::PathSeg).last()
-        && let Some(token) = segment
+    place.kind() == K::PathExpr
+        && place
             .children()
-            .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
-        && let Some(Def::Local(local)) = resolved_at(resolved, file, token.index())
-        && matches!(local.kind, Let | Param | Field | Held | Result | SelfValue)
-    {
+            .filter(|n| n.kind() == K::PathSeg)
+            .last()
+            .and_then(|segment| {
+                segment
+                    .children()
+                    .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
+            })
+            .is_some_and(|token| {
+                matches!(resolved_at(resolved, file, token.index()), Some(Def::Local(local))
+                    if matches!(local.kind, Let | Param | Field | Held | Result | SelfValue))
+            })
+}
+
+fn logical_local_place(resolved: &Resolved, file: FileId, place: Node<'_>) -> bool {
+    match place.kind() {
+        K::FieldExpr | K::ParenExpr => {
+            one(place).is_ok_and(|base| logical_local_place(resolved, file, base))
+        }
+        _ => names_logical_local(resolved, file, place),
+    }
+}
+
+pub(super) fn model_place(resolved: &Resolved, file: FileId, place: Node<'_>) -> Result<()> {
+    if names_logical_local(resolved, file, place) {
         return Ok(());
     }
     match place.kind() {
@@ -521,9 +566,18 @@ pub(super) fn proof_assignment_value<'a>(
     children(expression).into_iter().nth(1)
 }
 
+#[derive(Clone)]
+struct SharedRecordValues {
+    item: proverb_resolve::ItemId,
+    depth: usize,
+    fields: Vec<(String, Term)>,
+    schema: std::rc::Rc<resource::RecordSchema>,
+}
+
 struct Context<'a> {
     traits: &'a Traits,
     current: Option<FnId>,
+    record: Option<proverb_resolve::ItemId>,
     recursive_proposition: Option<(proverb_resolve::ItemId, usize)>,
     self_impl: Option<usize>,
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
@@ -547,9 +601,15 @@ struct Context<'a> {
     /// it across scopes does not retain a value or a fact: expr still checks the
     /// live binding and every projection checks its actual kernel model.
     model_values: BTreeMap<u32, Receiver>,
+    /// Only erased, shared formals are represented here. The permission
+    /// fields stay in the token ledger and have no pure term.
+    shared_record_values: BTreeMap<u32, SharedRecordValues>,
     /// Snapshot projections use the declaration's snapshot field types.
     snapshot_values: BTreeMap<u32, Receiver>,
     snapshot_bindings: std::collections::BTreeSet<u32>,
+    resource_snapshots: Vec<(u32, usize)>,
+    resource_proof_sources: BTreeMap<String, u32>,
+    resource_index_sources: BTreeMap<u32, String>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -588,6 +648,7 @@ impl<'a> Context<'a> {
             names,
             traits,
             current: None,
+            record: None,
             recursive_proposition: None,
             self_impl: None,
             file,
@@ -601,8 +662,12 @@ impl<'a> Context<'a> {
             rewrites: vec![],
             local_values: vec![],
             model_values: BTreeMap::new(),
+            shared_record_values: BTreeMap::new(),
             snapshot_values: BTreeMap::new(),
             snapshot_bindings: std::collections::BTreeSet::new(),
+            resource_snapshots: vec![],
+            resource_proof_sources: BTreeMap::new(),
+            resource_index_sources: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,
@@ -612,6 +677,32 @@ impl<'a> Context<'a> {
     }
     fn scope(&self) -> Option<&proverb_types::FnSig> {
         self.current.map(|id| &self.checked.sigs.fns[id.0 as usize])
+    }
+
+    fn shared_record(&self, place: Node<'_>) -> Option<&SharedRecordValues> {
+        if self.shared_record_values.is_empty() || place.kind() != K::PathExpr {
+            return None;
+        }
+        let name = one(place).ok()?.child(K::Ident)?;
+        let Def::Local(local) = resolved_at(self.resolved, self.file, name.index())? else {
+            return None;
+        };
+        self.shared_record_values.get(&local.decl)
+    }
+    fn generic_signature(
+        &self,
+    ) -> (
+        &[proverb_types::Generic],
+        &[proverb_types::items::TraitApplication],
+    ) {
+        if let Some(item) = self.record {
+            let record = &self.checked.sigs.adts[&item];
+            (&record.generics, &record.bounds)
+        } else if let Some(function) = self.scope() {
+            (&function.generics, &function.bounds)
+        } else {
+            (&[], &[])
+        }
     }
     fn function_id(&self) -> FnId {
         self.current
@@ -650,6 +741,17 @@ impl<'a> Context<'a> {
         tr: proverb_resolve::ItemId,
         at: Node<'_>,
     ) -> Result<()> {
+        if self.resolved.world.is_std_item(tr, "perm", "Fungible")
+            && !matches!(receiver, Receiver::Local(decl) if self.scope().is_some_and(|scope| {
+                scope.generics.iter().any(|p| p.decl == decl && p.copy
+                    && logical_carrier(self.resolved, scope.file, p))
+            }))
+        {
+            return Err(unsupported(
+                at,
+                "a Fungible witness without known pure logical inputs",
+            ));
+        }
         let interface = &self.traits.interfaces[&tr];
         if interface.self_model && self.model(&receiver).is_none() {
             self.bind_model(receiver.clone());
@@ -801,16 +903,31 @@ impl<'a> Context<'a> {
         if let Some(value) = self.logical_variant(n, &[])? {
             return Ok(value);
         }
+        if resource::primitive_path(self, &segments) {
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::RESOURCE_STEP_TERM,
+                    format!("`{}` is a resource step", n.text(self.text)),
+                    n.span(),
+                    "a proposition requires a pure logical term",
+                )
+                .help("call the resource step as an action outside this proposition"),
+            ));
+        }
         if let Some(term) = self.traits.method(self, n)? {
             return Ok(term);
         }
-        let token = segments
-            .last()
-            .and_then(|s| {
-                s.children()
-                    .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
-            })
-            .ok_or_else(|| unsupported(n, "this logical path"))?;
+        let token = if n.kind() == K::Ident {
+            n
+        } else {
+            segments
+                .last()
+                .and_then(|s| {
+                    s.children()
+                        .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
+                })
+                .ok_or_else(|| unsupported(n, "this logical path"))?
+        };
         let target = resolved_at(self.resolved, self.file, token.index());
         if !matches!(target, Some(Def::Item(_)))
             && segments
@@ -985,6 +1102,18 @@ impl<'a> Context<'a> {
                         ));
                     }
                     actual.push(ty);
+                    if !required.is_empty() {
+                        if !self.identity_snapshot_type(a) {
+                            return Err(unsupported(
+                                a,
+                                "a type argument without pure Copy logical values",
+                            ));
+                        }
+                        let receiver = self.traits.receiver(self, a)?;
+                        for tr in required {
+                            actual.push(self.traits.witness(self, &receiver, tr, a)?);
+                        }
+                    }
                 }
                 let _ = name;
                 Ok(apps(c(&self.traits.function_name(*id, self.names)), actual))
@@ -1005,6 +1134,7 @@ impl<'a> Context<'a> {
     }
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
+            K::TupleType if children(n).is_empty() => Ok(cu("PUnit", vec![1])),
             K::ProofType => self.proposition(one(n)?),
             K::QualifiedType => self
                 .traits
@@ -1100,16 +1230,19 @@ impl<'a> Context<'a> {
                 if let Some(Def::Item(id)) = definition
                     && self.checked.sigs.adts.get(&id).is_some_and(|a| a.logical)
                 {
+                    if self.names.token_records.contains(&id) {
+                        return Err(unsupported(n, "a token record as a pure logical value"));
+                    }
                     let receiver = self.traits.receiver(self, n)?;
                     self.model_requirements(&receiver, n)?;
                     return self
                         .model(&receiver)
                         .ok_or_else(|| unsupported(n, "this logical data type"));
                 }
+                let (generics, bounds) = self.generic_signature();
                 if let Some(Def::Local(local)) = definition
-                    && let Some(scope) = self.scope()
-                    && let Some(index) = scope.generics.iter().position(|p| p.decl == local.decl)
-                    && scope.bounds.iter().any(|bound| {
+                    && let Some(index) = generics.iter().position(|p| p.decl == local.decl)
+                    && bounds.iter().any(|bound| {
                         self.checked.sigs.interner.global_kind(bound.receiver)
                             == proverb_types::Kind::Param(index as u32)
                             && self
@@ -1189,14 +1322,60 @@ impl<'a> Context<'a> {
         ))
     }
 
+    fn logical_call_signature(
+        &self,
+        call: Node<'_>,
+        target: Node<'_>,
+    ) -> Option<&'a proverb_types::FnSig> {
+        let id = self
+            .current
+            .and_then(|id| self.checked.bodies[id.0 as usize].as_ref())
+            .and_then(|body| body.calls.get(&call.index()))
+            .map(|actual| actual.function)
+            .or_else(|| {
+                let token = target
+                    .children()
+                    .filter(|node| node.kind() == K::PathSeg)
+                    .last()?
+                    .child(K::Ident)?;
+                match resolved_at(self.resolved, self.file, token.index())? {
+                    Def::Item(item) => self.checked.sigs.fn_of_item.get(&item).copied(),
+                    Def::Local(local) => self
+                        .checked
+                        .sigs
+                        .local_fns
+                        .get(&(self.file, local.decl))
+                        .copied(),
+                    Def::Member => self
+                        .traits
+                        .method_target(self, target)
+                        .ok()?
+                        .map(|method| method.function),
+                    _ => None,
+                }
+            })
+            .or_else(|| {
+                if target.kind() != K::QualifiedExpr {
+                    return None;
+                }
+                self.traits
+                    .method_target(self, target)
+                    .ok()?
+                    .map(|method| method.function)
+            })?;
+        Some(&self.checked.sigs.fns[id.0 as usize])
+    }
+
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
-            K::PathExpr | K::PathType => self.path(n),
+            K::PathExpr | K::PathType | K::Ident => self.path(n),
             K::QualifiedExpr => self
                 .traits
                 .method(self, n)?
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
+            K::TupleExpr if children(n).is_empty() => Ok(cu("PUnit.unit", vec![1])),
+            K::StructExpr => self.opaque_constructor(n),
             K::FieldExpr => self.model_field(n),
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
@@ -1272,13 +1451,40 @@ impl<'a> Context<'a> {
                     return Ok(value);
                 }
                 let mut f = self.expr(target)?;
-                let args = n.child(K::Args).map(children).unwrap_or_default();
-                for argument in args {
+                let signature = (!args.is_empty())
+                    .then(|| self.logical_call_signature(n, target))
+                    .flatten();
+                for (position, argument) in args.into_iter().enumerate() {
                     let ty = self.infer(f.clone(), target)?;
                     let Term::Pi { domain, .. } = ty else {
                         return Err(self.mismatch(argument));
                     };
-                    let value = self.logical_value(argument, &domain, argument)?;
+                    let source = if signature
+                        .and_then(|signature| signature.params.get(position))
+                        .is_some_and(|param| param.mode == proverb_types::Mode::Shr)
+                    {
+                        if argument.kind() != K::RefExpr || argument.child(K::Mut).is_some() {
+                            return Err(Box::new(Diagnostic::new(
+                                proverb_types::codes::WRONG_MODE,
+                                "this logical argument must be passed by `&`",
+                                argument.span(),
+                                "expected a shared borrow",
+                            )));
+                        }
+                        let place = one(argument)?;
+                        if !logical_local_place(self.resolved, self.file, place) {
+                            return Err(Box::new(Diagnostic::new(
+                                proverb_types::codes::NOT_A_PLACE,
+                                "only a place can be borrowed",
+                                place.span(),
+                                "bind this value before borrowing it",
+                            )));
+                        }
+                        place
+                    } else {
+                        argument
+                    };
+                    let value = self.logical_value(source, &domain, argument)?;
                     f = app(f, value);
                 }
                 Ok(f)
@@ -1352,6 +1558,9 @@ impl<'a> Context<'a> {
         }
     }
     fn proof(&mut self, original_goal: &Term) -> Option<Term> {
+        if let Some(proof) = self.rewrite_snapshot_proof(original_goal) {
+            return Some(proof);
+        }
         if let Some(proof) = self.proof_base(original_goal) {
             return Some(proof);
         }
@@ -1466,14 +1675,11 @@ impl<'a> Context<'a> {
             }
             checks.push(self.logical_statement(statement)?);
         }
-        let mut value = match destructured {
+        let value = match destructured {
             Some(value) => value,
             None => self.logical_value(tail, goal, result)?,
         };
-        for (ty, checked) in checks.into_iter().rev() {
-            value = sequence::checked_let(ty, checked, value);
-        }
-        Ok(value)
+        Ok(sequence::checked_lets(checks, value))
     }
     fn logical_statement(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
         if let Some(checked) = self.assign_kept(statement)? {
@@ -1564,14 +1770,20 @@ impl<'a> Context<'a> {
         let (head, arguments) = search::spine(original_goal);
         if let (Term::Constant { name, levels }, [ty, left, right]) = (head, arguments.as_slice())
             && name == "Eq"
-            && left == right
         {
-            let refl = apps(
-                cu("Eq.refl", levels.clone()),
-                [(*ty).clone(), (*left).clone()],
-            );
-            if self.check(refl.clone(), original_goal.clone()) {
-                return Some(refl);
+            if left == right {
+                let refl = apps(
+                    cu("Eq.refl", levels.clone()),
+                    [(*ty).clone(), (*left).clone()],
+                );
+                if self.check(refl.clone(), original_goal.clone()) {
+                    return Some(refl);
+                }
+            }
+            if let Some(proof) = self.opaque_field_equation(left)
+                && self.check(proof.clone(), original_goal.clone())
+            {
+                return Some(proof);
             }
         }
         let reduced = self
@@ -1639,6 +1851,12 @@ impl<'a> Context<'a> {
                 _ => {}
             }
         }
+        if let Some(proof) = self.first_proof_candidate(&candidates, goal, original_goal) {
+            return Some(proof);
+        }
+        // Witness projections carry the full dependent method telescope.
+        // Build them only when local facts and primitive certificates fail.
+        let first_law = candidates.len();
         for (receiver, tr, position) in &self.witness_parameters {
             let interface = &self.traits.interfaces[tr];
             let Some(inputs) = interface.inputs_at(self, receiver) else {
@@ -1662,12 +1880,10 @@ impl<'a> Context<'a> {
                 }
             }
         }
-        for candidate in &candidates {
-            if self.possible_bound_candidate(candidate, goal)
-                && let Some(proof) = self.convert(candidate.clone(), original_goal)
-            {
-                return Some(proof);
-            }
+        if let Some(proof) =
+            self.first_proof_candidate(&candidates[first_law..], goal, original_goal)
+        {
+            return Some(proof);
         }
         if let Some(proof) = self.proof_from_facts(original_goal, &candidates) {
             return Some(proof);
@@ -1684,6 +1900,21 @@ impl<'a> Context<'a> {
         let left = self.comparison_form(left)?;
         let right = self.comparison_form(right)?;
         self.convert(search::numeral_order(&left, &right)?, original_goal)
+    }
+
+    fn first_proof_candidate(
+        &mut self,
+        candidates: &[Term],
+        goal: &Term,
+        original: &Term,
+    ) -> Option<Term> {
+        candidates.iter().find_map(|candidate| {
+            if self.possible_bound_candidate(candidate, goal) {
+                self.convert(candidate.clone(), original)
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -1706,7 +1937,12 @@ pub(super) fn consumes_guarantee(decl: Node<'_>) -> bool {
 
 /// Logical calls, explicit proof code and model-typed capture equalities select
 /// the typed path for the complete guarantee. Failure never falls back to search.
-pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
+pub(crate) fn typed_postcondition(
+    resolved: &Resolved,
+    checked: &Checked,
+    names: &Names,
+    id: FnId,
+) -> bool {
     use proverb_types::ty::Store;
     let f = &checked.sigs.fns[id.0 as usize];
     if f.logic {
@@ -1725,7 +1961,19 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     {
         return true;
     }
-    if crate::has_proof_inputs(f) && decl.child(K::Block).is_some() {
+    if !f.resource_step
+        && names.token_steps.contains(&id.0)
+        && [K::Needs, K::Gives]
+            .into_iter()
+            .any(|clause| decl.child(clause).is_some_and(has_proof_item))
+    {
+        return true;
+    }
+    // Mixed token calls check explicit logical parameters in the token telescope.
+    if crate::has_proof_inputs(f)
+        && decl.child(K::Block).is_some()
+        && !resource::has_token_signature(resolved, checked, names, f)
+    {
         return true;
     }
     let simple_match_context = decl.child(K::Needs).is_none()
@@ -1994,6 +2242,13 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     })
 }
 
+pub(crate) struct BodyInputs<'a> {
+    pub proofs: &'a crate::HashMap<FnId, crate::lower::ProofSites>,
+    pub typed_contracts: &'a [Option<bool>],
+    pub resource_sites: &'a [(FnId, Vec<crate::lower::ResourceSite>)],
+    pub location_representations: &'a [LocationRepresentation],
+}
+
 /// Returns exactly the function declarations handled here, including failures
 /// already diagnosed. Unsupported generic/resource forms retain the existing
 /// explicit gap diagnostic; they are never erased as though checked.
@@ -2001,15 +2256,17 @@ pub(crate) fn elaborate(
     resolved: &Resolved,
     checked: &Checked,
     names: &Names,
-    sites_and_contracts: (
-        &crate::HashMap<FnId, crate::lower::ProofSites>,
-        &[Option<bool>],
-    ),
+    inputs: BodyInputs<'_>,
     program: &mut proverb_core::Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
     mut cache: Option<&mut crate::replay::ProofCache<'_>>,
 ) -> BTreeSet<u32> {
-    let (proof_sites, typed_contracts) = sites_and_contracts;
+    let BodyInputs {
+        proofs: proof_sites,
+        typed_contracts,
+        resource_sites,
+        location_representations,
+    } = inputs;
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
     let mut traits = Traits::new(resolved, checked, names, program, diags);
@@ -2024,10 +2281,10 @@ pub(crate) fn elaborate(
         if f.logic || !names.fns.contains_key(&id) {
             continue;
         }
-        if typed_contracts[i].unwrap_or_else(|| typed_postcondition(resolved, checked, id))
+        if typed_contracts[i].unwrap_or_else(|| typed_postcondition(resolved, checked, names, id))
             || runtime::declared_member(checked, id).is_some_and(|declared| {
                 typed_contracts[declared.0 as usize]
-                    .unwrap_or_else(|| typed_postcondition(resolved, checked, declared))
+                    .unwrap_or_else(|| typed_postcondition(resolved, checked, names, declared))
             })
         {
             // Most runtime functions do not carry typed proof code. Avoid a
@@ -2055,6 +2312,7 @@ pub(crate) fn elaborate(
         .map(|target| (*target, target.postcondition(program)))
         .collect();
     use runtime::TaskPart::{Certificate, Definition as Body, Predicate};
+    let mut prepared_exports = BTreeSet::new();
     let task_names = traits
         .tasks
         .iter()
@@ -2113,12 +2371,23 @@ pub(crate) fn elaborate(
         dependencies.remove(invalid);
     }
     let mut source_predicates = BTreeMap::new();
+    let requested_equations = opening::requested_equations(resolved, checked);
     if let Some(cache) = cache.as_deref_mut() {
         for definition in &program.logical_definitions {
             cache.observe(definition);
         }
     }
     let mut environment = CheckedLogicEnv::new(program.logical_definitions.clone());
+    for location in location_representations {
+        environment = environment.map(|admitted| {
+            let file = checked.sigs.adts[&location.declaration].file;
+            let mut cx = Context::at_file(resolved, checked, names, &traits, file, admitted);
+            if let Err(diagnostic) = location.check_source(&mut cx) {
+                diags.push((file, *diagnostic));
+            }
+            cx.environment
+        });
+    }
     while !dependencies.is_empty() {
         let ready = dependencies
             .iter()
@@ -2234,6 +2503,7 @@ pub(crate) fn elaborate(
                 .read(stage, task.file.0 as usize, id as usize, key)
         });
         let hit = previous.is_some();
+        let mut prepared_body = None;
         let (lowered, mut next, source_arity) = if let Some(previous) = previous {
             if let Some(target) = runtime_targets.get(&id) {
                 if matches!(part, Predicate(_))
@@ -2242,6 +2512,10 @@ pub(crate) fn elaborate(
                     source_predicates.insert(id, predicate);
                 }
                 target.set_postcondition(program, previous.postcondition);
+                if let Some(body) = previous.resource_body {
+                    target.definition_mut(program).body = Some(body);
+                    prepared_exports.insert(id);
+                }
             }
             (
                 Ok((previous.definition, previous.level)),
@@ -2273,10 +2547,59 @@ pub(crate) fn elaborate(
                 function(&mut cx, decl, task.name.clone())
             } else if let Some(target) = runtime_targets.get(&id) {
                 let (mut core, scope) = target.data(program);
+                let mut preparation = Ok(());
+                let mut exports = false;
+                let mut resource_proof_sites = None;
                 if matches!(part, Certificate(_)) {
                     core.typed_postcondition = source_predicates.get(&id).cloned();
+                    if let Ok(i) = resource_sites.binary_search_by_key(&fid.0, |(id, _)| id.0)
+                        && let Some(body) = &mut core.body
+                    {
+                        let sites = &resource_sites[i].1;
+                        let requested =
+                            resource::requested_proofs(&cx, sites, proof_sites.get(&fid));
+                        // Even without exported resource facts, certificate
+                        // replay needs the runtime effects of mixed calls.
+                        if !names.token_steps.contains(&id)
+                            && requested.is_empty()
+                            && sites.iter().all(|site| site.runtime.is_none())
+                        {
+                            resource::mask_resource_markers(body, sites);
+                        } else {
+                            exports = true;
+                            let prepared;
+                            (cx, prepared) = resource::lower_for_certificate(
+                                cx,
+                                program,
+                                scope.clone(),
+                                sites,
+                                body,
+                                &requested,
+                            );
+                            preparation = prepared.map(|prepared| {
+                                core.token_contract = prepared.token_contract;
+                                resource_proof_sites = requested.attach_input_sites(
+                                    body,
+                                    proof_sites.get(&fid),
+                                    prepared.parameter_prefix,
+                                );
+                            });
+                            let sources = std::mem::take(&mut cx.resource_proof_sources);
+                            cx = Context::new(
+                                resolved,
+                                checked,
+                                names,
+                                &traits,
+                                fid,
+                                task.default_for,
+                                cx.environment,
+                            );
+                            cx.resource_proof_sources = sources;
+                        }
+                    }
                 }
-                let result = runtime::check_source_structure(resolved, checked, fid)
+                let result = preparation
+                    .and_then(|()| runtime::check_source_structure(resolved, checked, fid))
                     .and_then(|()| {
                         postcondition(
                             &mut cx,
@@ -2284,7 +2607,9 @@ pub(crate) fn elaborate(
                             &mut core,
                             program,
                             &scope,
-                            proof_sites.get(&fid),
+                            resource_proof_sites
+                                .as_ref()
+                                .or_else(|| proof_sites.get(&fid)),
                             matches!(part, Predicate(_)),
                         )
                     })
@@ -2302,6 +2627,11 @@ pub(crate) fn elaborate(
                     });
                 if result.is_ok() {
                     target.set_postcondition(program, core.typed_postcondition);
+                    if exports {
+                        prepared_body = core.body;
+                        target.definition_mut(program).body = prepared_body.clone();
+                        prepared_exports.insert(id);
+                    }
                 }
                 result
             } else {
@@ -2339,15 +2669,20 @@ pub(crate) fn elaborate(
                             postcondition: runtime_targets
                                 .get(&id)
                                 .and_then(|target| target.postcondition(program)),
+                            resource_body: prepared_body,
                         },
                     )
                 });
-                let definitions = if let Some(arity) = source_arity {
-                    unfold::result_level(&mut next, &d.0, arity)
-                        .and_then(|level| unfold::definition(&d.0, d.1, level, arity))
-                } else {
-                    Ok(vec![d.0])
-                };
+                let proof_opened = task
+                    .function
+                    .is_some_and(|function| requested_equations.contains(&function));
+                let definitions =
+                    if let Some(arity) = source_arity.filter(|_| d.1 != 0 || proof_opened) {
+                        unfold::result_level(&mut next, &d.0, arity)
+                            .and_then(|level| unfold::definition(&d.0, d.1, level, arity))
+                    } else {
+                        Ok(vec![d.0])
+                    };
                 environment = definitions.and_then(|definitions| {
                     for definition in definitions {
                         next = next.with_definition(definition.clone())?;
@@ -2406,6 +2741,21 @@ pub(crate) fn elaborate(
         }
         return handled;
     }
+    if !names.token_steps.is_empty()
+        && let Ok(environment) = environment
+    {
+        resource::elaborate(
+            resolved,
+            checked,
+            names,
+            &traits,
+            environment,
+            resource_sites,
+            &prepared_exports,
+            program,
+            diags,
+        );
+    }
     handled
 }
 fn annotate_traits(
@@ -2441,6 +2791,24 @@ fn annotate_traits(
             d.logical_witness = Some(c(&traits.tasks[&imp.task].name));
         }
     }
+}
+
+fn bind_logical_generic(cx: &mut Context<'_>, generic: Node<'_>, token: Node<'_>) -> Result<()> {
+    let bounds = generic.child(K::Bounds).map(children).unwrap_or_default();
+    let [bound] = bounds.as_slice() else {
+        return Err(unsupported(
+            generic,
+            "a logical value parameter with multiple bounds",
+        ));
+    };
+    let annotation = bound
+        .child(K::PathType)
+        .filter(|_| bound.child(K::Question).is_none() && bound.child(K::Bang).is_none())
+        .ok_or_else(|| unsupported(*bound, "this logical value parameter type"))?;
+    let ty = cx.ty(annotation)?;
+    cx.remember_model(token.index(), Some(annotation), None);
+    cx.parameters.push((token.index(), ty));
+    Ok(())
 }
 
 fn signature<'s>(
@@ -2481,19 +2849,7 @@ fn signature<'s>(
                 .iter()
                 .any(|p| p.decl == token.index() && p.kind == proverb_types::GenericKind::Logical)
         {
-            let bounds = generic.child(K::Bounds).map(children).unwrap_or_default();
-            let [bound] = bounds.as_slice() else {
-                return Err(unsupported(
-                    generic,
-                    "a logical value parameter with multiple bounds",
-                ));
-            };
-            let annotation = bound
-                .child(K::PathType)
-                .filter(|_| bound.child(K::Question).is_none() && bound.child(K::Bang).is_none())
-                .ok_or_else(|| unsupported(*bound, "this logical value parameter type"))?;
-            let ty = cx.ty(annotation)?;
-            cx.parameters.push((token.index(), ty));
+            bind_logical_generic(cx, generic, token)?;
             continue;
         }
         let mut logical = false;
@@ -2555,7 +2911,10 @@ fn signature<'s>(
             }
             continue;
         }
-        if !trait_bounds.is_empty() {
+        if trait_bounds
+            .iter()
+            .any(|tr| !cx.resolved.world.is_std_item(*tr, "perm", "Fungible"))
+        {
             return Err(unsupported(
                 generic,
                 "a logical carrier with trait evidence",
@@ -2570,7 +2929,15 @@ fn signature<'s>(
                 "a pure logical type parameter without Logical and Copy bounds",
             ));
         }
+        let position = cx.parameters.len();
         cx.parameters.push((token.index(), Term::Sort { level: 1 }));
+        if !trait_bounds.is_empty() {
+            let receiver = Receiver::Local(token.index());
+            cx.runtime_models.push((receiver.clone(), position));
+            for tr in trait_bounds {
+                cx.bind_witness(receiver.clone(), tr, generic)?;
+            }
+        }
     }
     for param in decl.child(K::Params).map(children).unwrap_or_default() {
         if param.kind() != K::Param {
@@ -2579,7 +2946,7 @@ fn signature<'s>(
         let token = param
             .child(K::Ident)
             .ok_or_else(|| unsupported(param, "this logical parameter"))?;
-        let annotation = one(param)?;
+        let annotation = cx.logical_parameter_annotation(one(param)?);
         let ty = cx.ty(annotation)?;
         cx.remember_model(token.index(), Some(annotation), None);
         cx.parameters.push((token.index(), ty));
@@ -2625,13 +2992,36 @@ pub(super) fn has_proof_item(clause: Node<'_>) -> bool {
         .any(|item| item.child(K::ProofType).is_some())
 }
 
-fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> {
+fn contract_proposition(
+    cx: &mut Context<'_>,
+    clause: Node<'_>,
+    record_proofs: &BTreeSet<u32>,
+) -> Result<Term> {
     let mut propositions = Vec::new();
+    let function = cx.function_id();
+    let signature = &cx.checked.sigs.fns[function.0 as usize];
     for item in children(clause) {
+        if record_proofs.contains(&item.index()) {
+            continue;
+        }
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional typed contract"));
         }
-        if crate::permissions::permission_contract_item(cx.resolved, cx.file, clause.kind(), item) {
+        if (clause.kind() == K::Needs
+            && (proverb_types::items::unit_need(item).is_some()
+                || signature
+                    .record_needs
+                    .iter()
+                    .any(|need| need.node == item.index())))
+            || crate::permissions::permission_contract_item(
+                cx.resolved,
+                cx.file,
+                clause.kind(),
+                item,
+            )
+            || cx.names.token_steps.contains(&function.0)
+                && resource::token_need(cx.resolved, cx.file, item)
+        {
             continue;
         }
         let proof = item
@@ -2738,12 +3128,28 @@ fn postcondition(
         )
         .ok()
     };
-    let source_parameters = f.receiver.iter().map(|(_, decl)| *decl).chain(
-        f.params
-            .iter()
-            .filter(|p| p.proof_type.is_none())
-            .map(|p| p.decl),
-    );
+    let token_function = cx.names.token_steps.contains(&cx.function_id().0);
+    let tree = &cx.resolved.world.file(f.file).parsed.tree;
+    let unit_needs = f.unit_needs.iter().map(|need| {
+        tree.node(need.node)
+            .child(K::Ident)
+            .map_or(u32::MAX, |name| name.index())
+    });
+    let source_parameters = f
+        .receiver
+        .iter()
+        .map(|(_, decl)| *decl)
+        .chain(
+            f.params
+                .iter()
+                .filter(|p| {
+                    p.proof_type.is_none()
+                        && (!token_function
+                            || resource::runtime_parameter(cx.resolved, cx.checked, f, p.ty))
+                })
+                .map(|p| p.decl),
+        )
+        .chain(unit_needs);
     if source_parameters.clone().count() != core.params.len() {
         return Err(unsupported(decl, "this runtime parameter telescope"));
     }
@@ -2754,14 +3160,19 @@ fn postcondition(
     }
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
+        let ledger_proofs = resource::ledger_proof_requirements(cx.resolved, f, decl);
         let mut requirements = Vec::new();
-        for proof in f.params.iter().filter_map(|p| p.proof_type) {
-            let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
-            requirements.push(cx.ty(proof)?);
+        if !token_function {
+            for proof in f.params.iter().filter_map(|p| p.proof_type) {
+                let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
+                requirements.push(cx.ty(proof)?);
+            }
         }
         if let Some(needs) = decl.child(K::Needs) {
-            let proposition = contract_proposition(cx, needs)?;
-            if has_proof_item(needs) {
+            let proposition = contract_proposition(cx, needs, &ledger_proofs)?;
+            if needs.children().any(|entry| {
+                entry.child(K::ProofType).is_some() && !ledger_proofs.contains(&entry.index())
+            }) {
                 requirements.push(proposition);
             }
         }
@@ -2783,18 +3194,25 @@ fn postcondition(
             .and_then(|n| n.child(K::NamedRet))
             .map(children)
             .unwrap_or_default();
-        let result = match result.as_slice() {
-            [result] => Some(
-                result
-                    .child(K::Ident)
-                    .ok_or_else(|| unsupported(*result, "this result binder"))?,
-            ),
-            [] => None,
-            _ => {
-                return Err(unsupported(
-                    decl,
-                    "a typed postcondition without one named result",
-                ));
+        let result = if token_function && !result.is_empty() {
+            let shape = resource::runtime_result(cx.resolved, cx.checked, f)?;
+            shape
+                .data
+                .and_then(|(position, _)| result[position].child(K::Ident))
+        } else {
+            match result.as_slice() {
+                [result] => Some(
+                    result
+                        .child(K::Ident)
+                        .ok_or_else(|| unsupported(*result, "this result binder"))?,
+                ),
+                [] => None,
+                _ => {
+                    return Err(unsupported(
+                        decl,
+                        "a typed postcondition without one named result",
+                    ));
+                }
             }
         };
         let result_ty = model(&core.ret, cx.parameters.len())
@@ -2811,7 +3229,7 @@ fn postcondition(
             cx.parameters.push((u32::MAX, ty));
         }
         let proposition = match decl.child(K::Gives) {
-            Some(clause) => contract_proposition(cx, clause)?,
+            Some(clause) => contract_proposition(cx, clause, &ledger_proofs)?,
             None => c("True"),
         };
         let condition = cx.close(proposition, true);

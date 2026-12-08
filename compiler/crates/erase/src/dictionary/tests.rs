@@ -14,6 +14,7 @@ fn redeclaration(second: c::Ty, end_first: bool) -> (c::Program, c::FnDecl) {
         trusted: None,
         intrinsic: None,
         resource_step: false,
+        token_contract: None,
         name: "reuse".into(),
         linkage: Default::default(),
         params: vec![],
@@ -59,4 +60,16 @@ fn dictionary_slot_reuse_requires_disjoint_lifetimes_and_exact_types() {
     // Physical reuse never bypasses admission of the original core body.
     let (program, _) = redeclaration(c::Ty::Param("T".into()), false);
     assert!(c::check_program(&program).is_err());
+}
+
+#[test]
+fn an_erased_key_alone_does_not_need_a_runtime_adapter() {
+    let fixture = c::Fixture::from_json(include_str!(
+        "../../../../../litmus-core/a-runtime-permission-contract-preserves-the-declared-logical-key.accept.json"
+    ))
+    .unwrap();
+    let checked = Checked::new(&fixture.program).unwrap();
+    let runtime = compile(&checked, 1).unwrap();
+    // The entry and its ordinary callee are the only runtime bodies.
+    assert_eq!(runtime.functions.len(), 2);
 }

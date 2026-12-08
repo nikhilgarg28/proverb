@@ -188,6 +188,22 @@ private def readTrait (w : World) (key : String) : Build Unit := do
 
 private def readData (w : World) (key : String) : Build Unit := do
   let some a := w.adts[key]? | throw "data declaration is unavailable"
+  let tf := w.files[a.file]!
+  let f := tf.src
+  let linear := (((f.child a.node "Bounds").map f.nodes).getD #[]).any fun b =>
+    f.has b "Bang" && ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any
+      (fun tok => tf.names[tok]? == some (.builtin "class" "Discard"))
+  if a.kind == "StructItem" && linear && !a.copy &&
+      hasClass w a.file a.node "Logical" && (f.child a.node "Extern").isNone &&
+      (f.child a.node "WhereClause").isNone && (f.child a.node "Params").isNone &&
+      a.generics.all (·.kind == .type) && a.fields.all (·.logical) &&
+      a.fields.any (fun field => match field.ty with | .adt "Token" [_] => true | _ => false) then
+    let scope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+    let ps ← parameters w a.file a.generics
+    let requirements ← genericBounds w scope false
+    modify fun s => {s with program := {s.program with genericPermissions :=
+      s.program.genericPermissions ++ [{name := dataName key,parameters := ps,bounds := requirements}]}}
+    return
   if a.kind == "UnionItem" || a.fields.any (·.logical) then throw "unrepresented data class dependencies"
   for fi in [:w.files.size] do
     let tf := w.files[fi]!
@@ -212,8 +228,6 @@ private def readData (w : World) (key : String) : Build Unit := do
       if let .adt owner _ := readTy w sc selfNode then
         if owner == key then throw "unrepresented Drop implementation"
   let sc : TyScope := {file := a.file,generics := a.generics,selfTy := some (.adt key ((List.range a.generics.size).map Ty.param))}
-  let tf := w.files[a.file]!
-  let f := tf.src
   if (f.child a.node "WhereClause").isSome || (f.child a.node "Params").isSome then throw "unrepresented data requirements"
   let written := (((f.child a.node "Bounds").map f.nodes).getD #[])
   discard <| bounds w sc (sc.selfTy.getD .unknown) written false
@@ -228,11 +242,6 @@ private def readData (w : World) (key : String) : Build Unit := do
   let fields := a.fields.toList.map (fun f => (f.name,f.ty)) ++
     a.variants.toList.flatMap (fun (v,ts) => ts.zipIdx.map (fun (t,i) => (s!"{v}:{i}",t)))
   let fields ← fields.mapM fun (n,t) => do return (n,← encode false t)
-  let tf := w.files[a.file]!
-  let f := tf.src
-  let linear := (((f.child a.node "Bounds").map f.nodes).getD #[]).any fun b =>
-    f.has b "Bang" && ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any
-      (fun tok => tf.names[tok]? == some (.builtin "class" "Discard"))
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
     parameters := ps,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear}}]}}
 

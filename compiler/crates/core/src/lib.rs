@@ -23,10 +23,29 @@ pub mod search;
 pub mod source_fact_scope;
 pub mod store;
 pub mod syntax;
+mod token_steps;
 pub mod typed_postcondition;
 
 pub use check::{check_program, check_program_on};
 pub use syntax::*;
+pub use token_steps::{
+    RecordCallResult, TokenCallInputs, TokenCallResults, TokenCheckError, token_call_argument_type,
+    token_call_needs, token_call_results,
+};
+
+/// Check the typed resource fragment before publishing a source elaboration.
+/// The ordinary Core entry point independently runs the same checks on input.
+pub fn check_source_token_steps(
+    environment: &mut proof_kernel::CheckedLogicEnv,
+    program: &Program,
+    runtime_callers: bool,
+) -> Result<(), TokenCheckError> {
+    token_steps::check_selected(environment, program, !runtime_callers)?;
+    resource_steps::check(program).map_err(|message| TokenCheckError {
+        declaration: None,
+        message,
+    })
+}
 
 use serde::{Deserialize, Serialize};
 

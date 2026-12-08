@@ -1,0 +1,19 @@
+use std::perm::{Loc, Token};
+
+fn check_and_forward<R: ?Discard + Resource, T>(
+    number: T, unused: T, location: Loc<R>, value: R, owned: Token<R>(location, value)
+) -> (kept: R, valid: @(R::valid(kept)), forwarded: Token<R>(location, kept), data: T) {
+    let valid = Token<R>::validate(&owned);
+    (value, valid, owned, number)
+}
+
+fn worker<R: ?Discard + Resource>(number: u32) -> u32 {
+    let (location, owned) = Token<R>::create(R::empty(), R::valid_empty());
+    let (value, valid, forwarded, answer) = check_and_forward<R, u32>(number, 0, location, R::empty(), owned);
+    let (other_location, other_token) = Token<R>::create(value, valid);
+    let forwarded_valid = Token<R>::validate(&forwarded);
+    let (third_location, third_token) = Token<R>::create(value, forwarded_valid);
+    answer
+}
+
+fn main() -> u32 { worker<Piece>(42) }

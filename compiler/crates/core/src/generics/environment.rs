@@ -540,6 +540,21 @@ impl<'p> Environment<'p> {
                     }
                 }
                 Ty::Apply(n, args, indices) => {
+                    if let Some(d) = this
+                        .program
+                        .generics
+                        .permissions
+                        .iter()
+                        .find(|d| d.name == *n)
+                    {
+                        if args.len() != d.parameters.len() || indices.len() != d.indices.len() {
+                            return Err(format!("{n}: wrong permission argument count"));
+                        }
+                        return Ok(Classes {
+                            discard: d.discard,
+                            ..Classes::default()
+                        });
+                    }
                     let (parameters, logical, fields, copy, discard, plain) = if let Some(d) = this
                         .program
                         .generics
@@ -644,7 +659,7 @@ impl<'p> Environment<'p> {
                 }
             }
             Ty::Apply(n, args, indices) => {
-                let (parameters, logical, bounds) = if let Some(d) = self
+                let (parameters, logical, bounds): (&[_], &[_], &[_]) = if let Some(d) = self
                     .program
                     .generics
                     .structs
@@ -658,6 +673,14 @@ impl<'p> Environment<'p> {
                     .enums
                     .iter()
                     .find(|d| d.definition.name == *n)
+                {
+                    (&d.parameters, &d.indices, &d.bounds)
+                } else if let Some(d) = self
+                    .program
+                    .generics
+                    .permissions
+                    .iter()
+                    .find(|d| d.name == *n)
                 {
                     (&d.parameters, &d.indices, &d.bounds)
                 } else {
@@ -769,7 +792,55 @@ impl<'p> Environment<'p> {
             *t = self.normalize(scope, t)?;
         }
         f.ret = self.normalize(scope, &f.ret)?;
+        if !self.program.generics.permissions.is_empty() {
+            self.check_runtime_type(&f.ret)?;
+            for p in f.params.iter().chain(&f.needs) {
+                self.check_runtime_type(&p.ty)?;
+            }
+            for (_, ty) in &f.gives {
+                self.check_runtime_type(ty)?;
+            }
+        }
         Ok(f)
+    }
+
+    pub(super) fn check_runtime_type(&self, ty: &Ty) -> Result<()> {
+        let name = match ty {
+            Ty::Apply(name, _, _) | Ty::Named(name) | Ty::Indexed(name, _) => Some(name),
+            _ => None,
+        };
+        if let Some(name) = name
+            && self
+                .program
+                .generics
+                .permissions
+                .iter()
+                .any(|d| &d.name == name)
+        {
+            return Err(format!(
+                "{name}: an erased permission has no runtime layout"
+            ));
+        }
+        match ty {
+            Ty::Apply(_, args, _) => {
+                args.iter().try_for_each(|ty| self.check_runtime_type(ty))?;
+            }
+            Ty::ExternFn(args, ret) => {
+                args.iter().try_for_each(|ty| self.check_runtime_type(ty))?;
+                self.check_runtime_type(ret)?;
+            }
+            Ty::Ptr(ty) | Ty::Slice(ty) | Ty::Array(ty, _) | Ty::Ref(_, _, ty) => {
+                self.check_runtime_type(ty)?;
+            }
+            Ty::FnPtr(params, ret) => {
+                for (_, ty) in params {
+                    self.check_runtime_type(ty)?;
+                }
+                self.check_runtime_type(ret)?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 

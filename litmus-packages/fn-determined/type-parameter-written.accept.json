@@ -1,0 +1,12 @@
+{
+  "question": "May an entry's type mention a type parameter that no ordinary parameter determines, if the call writes it?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Fungible};\n\ntrait Source {\n    type Item;\n    type Needs: Fungible;\n}\n\n// S occurs only inside S::Item, so no argument's type says which S is meant. It is explicit.\nfn drain<S: Source>(x: S::Item)\n    needs(&S::Needs)\n{ }\n\nstruct Tape;\nstruct Reading;\n\nimpl Source for Tape {\n    type Item = u8;\n    type Needs = Reading;\n}\n\nfn run(x: u8) needs(&Reading) {\n    drain<Tape>(x)                  // the entry is &Tape::Needs, which is &Reading\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

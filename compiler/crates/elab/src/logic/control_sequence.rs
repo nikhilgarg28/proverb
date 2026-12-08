@@ -3,7 +3,7 @@
 use super::*;
 use crate::lower::{PatternNames, ProofEvent, ProofSites};
 use proverb_core::typed_postcondition::control::{
-    Boundary, EventKind, Fact, FactOrigin, Plan, PointState, SourceContext, SourcePoint,
+    Boundary, EventKind, Fact, FactOrigin, Origin, Plan, PointState, SourceContext, SourcePoint,
 };
 use proverb_core::typed_postcondition::join;
 use std::collections::BTreeMap;
@@ -271,6 +271,19 @@ impl Replay<'_, '_> {
                 .flatten()
                 .filter_map(move |(variant, name)| (variant == tag).then_some(*name))
         })
+    }
+
+    fn binder_source(
+        &self,
+        cx: &Context<'_>,
+        binder: &proverb_core::typed_postcondition::control::Binder,
+    ) -> Option<u32> {
+        match &binder.origin {
+            Origin::ResourceProof(name) | Origin::ResourceValue(name) => {
+                cx.resource_proof_sources.get(name).copied()
+            }
+            _ => self.arm_proof_names(binder).next(),
+        }
     }
 
     fn visible(&self, cx: &mut Context<'_>, view: &SourceContext) {
@@ -546,6 +559,11 @@ impl Replay<'_, '_> {
         Ok(proof)
     }
 
+    fn resource_proof(&self, cx: &mut Context<'_>, node: u32, goal: &Term) -> Result<Term> {
+        let argument = cx.resolved.world.file(cx.file).parsed.tree.node(node);
+        cx.logical_value(argument, goal, argument)
+    }
+
     fn steps(
         &mut self,
         cx: &mut Context<'_>,
@@ -557,11 +575,13 @@ impl Replay<'_, '_> {
             Intro(Term),
             Check(Term, Term),
             SharedCheck(usize),
+            ResourceRequirement(Term, Recipe),
         }
         let mut frames = vec![];
         let mut result = None;
         let mut shared_return = None;
         let mut pending_call = None;
+        let mut pending_resource = None;
         for step in steps.iter() {
             if pending_call.is_some() && !matches!(step, Step::Split(..)) {
                 return Err(unsupported(
@@ -569,12 +589,17 @@ impl Replay<'_, '_> {
                     "explicit witnesses without a matching call requirement",
                 ));
             }
+            if pending_resource.is_some() && !matches!(step, Step::ResourceRequirement(..)) {
+                return Err(unsupported(
+                    self.block,
+                    "a resource witness without its obligation",
+                ));
+            }
             match step {
                 Step::Intro(binder) => {
-                    cx.parameters.push((
-                        self.arm_proof_names(binder).next().unwrap_or(u32::MAX),
-                        binder.domain.clone(),
-                    ));
+                    let name = self.binder_source(cx, binder);
+                    cx.parameters
+                        .push((name.unwrap_or(u32::MAX), binder.domain.clone()));
                     view.intro(binder)
                         .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
                     frames.push(Frame::Intro(binder.domain.clone()));
@@ -721,6 +746,14 @@ impl Replay<'_, '_> {
                                     ));
                                 }
                             }
+                            ProofEvent::ResourceRequirement(node) => {
+                                if pending_resource.replace((*node, shared)).is_some() {
+                                    return Err(unsupported(
+                                        self.block,
+                                        "two source witnesses for a resource obligation",
+                                    ));
+                                }
+                            }
                             ProofEvent::Return => shared_return = shared,
                             ProofEvent::Fork(_)
                             | ProofEvent::Arm(..)
@@ -756,6 +789,25 @@ impl Replay<'_, '_> {
                             }
                         }
                     }
+                }
+                Step::ResourceRequirement(site, goal) => {
+                    let (node, shared) = pending_resource
+                        .take()
+                        .filter(|(node, _)| site.parse() == Ok(*node))
+                        .ok_or_else(|| {
+                            unsupported(
+                                self.block,
+                                "a resource proof obligation without its source argument",
+                            )
+                        })?;
+                    let proof = if let Some(hole) = shared {
+                        self.shared[hole].goal = Some(goal.clone());
+                        Recipe::Hole(hole)
+                    } else {
+                        self.visible(cx, &view);
+                        Recipe::Value(self.resource_proof(cx, node, goal)?)
+                    };
+                    frames.push(Frame::ResourceRequirement(goal.clone(), proof));
                 }
                 Step::Split(yes, no) => {
                     let saved = Saved::new(cx);
@@ -944,6 +996,12 @@ impl Replay<'_, '_> {
                 "a witness after the last checked call",
             ));
         }
+        if pending_resource.is_some() {
+            return Err(unsupported(
+                self.block,
+                "a resource witness without its obligation",
+            ));
+        }
         let mut certificate = result
             .ok_or_else(|| unsupported(self.block, "a source proof path without a return"))?;
         for frame in frames.into_iter().rev() {
@@ -954,6 +1012,15 @@ impl Replay<'_, '_> {
                 }
                 Frame::Check(ty, value) => {
                     certificate.proof = Recipe::Check(ty, value, Box::new(certificate.proof))
+                }
+                Frame::ResourceRequirement(goal, proof) => {
+                    certificate.proof = Recipe::Pair(
+                        goal.clone(),
+                        certificate.goal.clone(),
+                        Box::new(proof),
+                        Box::new(certificate.proof),
+                    );
+                    certificate.goal = apps(c("And"), [goal, certificate.goal]);
                 }
                 Frame::SharedCheck(hole) => {
                     certificate.proof = Recipe::SharedCheck(hole, Box::new(certificate.proof))
@@ -1064,8 +1131,7 @@ impl Replay<'_, '_> {
                     if i < self.initial {
                         sites[0].saved.parameters[i].0
                     } else {
-                        self.arm_proof_names(&joined.point.state.binders[i])
-                            .next()
+                        self.binder_source(cx, &joined.point.state.binders[i])
                             .unwrap_or(u32::MAX)
                     },
                     t.clone(),
@@ -1310,8 +1376,7 @@ impl Replay<'_, '_> {
                             .get(i)
                             .copied()
                             .or_else(|| {
-                                self.arm_proof_names(&current.joined.point.state.binders[i])
-                                    .next()
+                                self.binder_source(cx, &current.joined.point.state.binders[i])
                             })
                             .unwrap_or(u32::MAX),
                         d.clone(),
@@ -1386,6 +1451,7 @@ impl Replay<'_, '_> {
                 | ProofEvent::Statement(_)
                 | ProofEvent::Export { .. }
                 | ProofEvent::CallProofs { .. }
+                | ProofEvent::ResourceRequirement(_)
                 | ProofEvent::Return => {
                     let (equations, conditions) =
                         self.join_equations(&current.joined.point.source, depth)?;
@@ -1415,7 +1481,9 @@ impl Replay<'_, '_> {
                                 Ok((ty, proof))
                             })
                         }
-                        ProofEvent::Return | ProofEvent::CallProofs { .. } => {
+                        ProofEvent::Return
+                        | ProofEvent::CallProofs { .. }
+                        | ProofEvent::ResourceRequirement(_) => {
                             let goals = sites
                                 .iter()
                                 .map(|s| {
@@ -1434,23 +1502,26 @@ impl Replay<'_, '_> {
                                         "a shared return with an unrepresented result",
                                     )
                                 })?;
-                            if let ProofEvent::CallProofs { proofs, .. } = event {
-                                self.call_proof(
-                                    cx,
-                                    &goal,
-                                    &proofs.arguments,
-                                    proofs.written_requirement,
-                                    &current.joined.point.source,
-                                )
-                                .map(|proof| (goal, proof))
-                            } else {
-                                cx.proof(&goal).map(|proof| (goal, proof)).ok_or_else(|| {
+                            match event {
+                                ProofEvent::CallProofs { proofs, .. } => self
+                                    .call_proof(
+                                        cx,
+                                        &goal,
+                                        &proofs.arguments,
+                                        proofs.written_requirement,
+                                        &current.joined.point.source,
+                                    )
+                                    .map(|proof| (goal, proof)),
+                                ProofEvent::ResourceRequirement(node) => self
+                                    .resource_proof(cx, *node, &goal)
+                                    .map(|proof| (goal, proof)),
+                                _ => cx.proof(&goal).map(|proof| (goal, proof)).ok_or_else(|| {
                                     Box::new(codes::postcondition_proof(
                                         self.gives.span(),
                                         self.gives.text(cx.text),
                                         self.block.span(),
                                     ))
-                                })
+                                }),
                             }
                         }
                         _ => unreachable!(),

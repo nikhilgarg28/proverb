@@ -172,6 +172,75 @@ def decodeCaseAccess (j : Json) : Except String CaseAccess := do
   if (← j.getStr?) == "ShareBound" then return .shareBound
   return .borrow (← mode j)
 
+private def tokenProof (j : Json) : Except String TokenProof := do
+  if let .ok predicate := j.getObjVal? "predicate" then
+    fields j ["predicate","captures"]
+    return ⟨← fromJson? predicate, ← items Json.getStr? j "captures"⟩
+  return ⟨← fromJson? j, []⟩
+
+private def tokenInput (j : Json) : Except String TokenInput := do
+  if let .ok site := j.getObjVal? "required" then
+    fields j ["required","proof"]
+    return .required (← site.getStr?) (← tokenProof (← j.getObjVal? "proof"))
+  return .term (← fromJson? j)
+
+private def tokenIndices (j : Json) : Except String (TokenIndex × TokenIndex) := do
+  let pair ← args j 2
+  let index (value : Json) : Except String TokenIndex := do
+    fields value ["value", "equality"]
+    return ⟨← fromJson? (← value.getObjVal? "value"), ← optional fromJson? (field value "equality")⟩
+  return (← index pair[0]!, ← index pair[1]!)
+
+private def tokenType (j : Json) : Except String TokenType := do
+  fields j ["carrier","location","contribution"]
+  return {
+    carrier := ← ty (field j "carrier")
+    location := ← fromJson? (field j "location")
+    contribution := ← fromJson? (field j "contribution") }
+
+private def packProofs (j : Json) : Except String (List (String × TokenEquality)) := do
+  let proof (v : Json) : Except String TokenEquality := do
+    fields v ["location", "contribution"]
+    return ⟨← optional fromJson? (field v "location"), ← optional fromJson? (field v "contribution")⟩
+  list (pair Json.getStr? proof) j
+
+private def tokenRecord (j : Json) : Except String TokenRecordStep := do
+  match ← tag j with
+  | ("Declare",payload) =>
+    let a ← args payload 2
+    return .declare (← a[0]!.getStr?) (← list (pair Json.getStr? tokenType) a[1]!)
+  | ("DeclareLinear",payload) =>
+    let a ← args payload 2
+    return .declareLinear (← a[0]!.getStr?) (← list (pair Json.getStr? tokenType) a[1]!)
+  | ("End",payload) => return .end_ (← payload.getStr?)
+  | ("Put",payload) =>
+    let a ← args payload 3
+    return .put (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("Take",payload) =>
+    let a ← args payload 3
+    return .take (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("Pack",payload) =>
+    let a ← args payload 2
+    return .pack (← a[0]!.getStr?) (← packProofs a[1]!)
+  | ("PackAs",payload) =>
+    let a ← args payload 4
+    return .packAs (← a[0]!.getStr?) (← ty a[1]!) (← list fromJson? a[2]!) (← packProofs a[3]!)
+  | ("Unpack",payload) => return .unpack (← payload.getStr?)
+  | ("Move",payload) =>
+    let a ← args payload 2
+    return .move (← a[0]!.getStr?) (← a[1]!.getStr?)
+  | ("Borrow",payload) =>
+    let a ← args payload 3
+    return .borrow (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("BorrowMut",payload) =>
+    let a ← args payload 3
+    return .borrowMut (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?)
+  | ("BorrowAs",payload) =>
+    let a ← args payload 5
+    return .borrowAs (← a[0]!.getStr?) (← ty a[1]!) (← a[2]!.getStr?) (← a[3]!.getStr?) (← mode a[4]!)
+  | ("Release",payload) => return .release (← payload.getStr?)
+  | (name,_) => throw s!"unsupported token record operation {name}"
+
 private partial def statement (j : Json) : Except String Stmt := do
   let cases (value : Json) : Except String Arms := do
     let arms ← (← value.getArr?).toList.mapM fun arm => do
@@ -189,6 +258,85 @@ private partial def statement (j : Json) : Except String Stmt := do
   | ("Block",v) => return blk (← list statement v)
   | ("Var",v) => let a ← args v 2; return .var (← a[0]!.getStr?) (← ty a[1]!)
   | ("Assign",v) => let a ← args v 2; return .assign (← place a[0]!) (← rval a[1]!)
+  | ("Step",v) =>
+    let a ← args v 3
+    return .step (← a[0]!.getStr?) (← list larg a[1]!) (← list Json.getStr? a[2]!)
+  | ("StepInstance",v) =>
+    let a ← args v 3
+    return .stepInstance (← target a[0]!) (← list larg a[1]!) (← list Json.getStr? a[2]!)
+  | ("LogicalIf",v) =>
+    let a ← args v 3
+    return .logicalIf (← fromJson? a[0]!) (← statement a[1]!) (← statement a[2]!)
+  | ("TokenStep", v) =>
+    match ← tag v with
+    | ("Snapshot", payload) =>
+      let a ← args payload 2
+      return .tokenStep (.snapshot (← a[0]!.getStr?) (← ty a[1]!))
+    | ("CaptureSnapshot", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.captureSnapshot (← a[0]!.getStr?) (← ty a[1]!) (← a[2]!.getStr?))
+    | ("Create", payload) =>
+      let a ← args payload 5
+      return .tokenStep (.create (← ty a[0]!) (← fromJson? a[1]!) (← tokenInput a[2]!)
+        (← a[3]!.getStr?) (← a[4]!.getStr?))
+    | ("Validate", payload) =>
+      let a ← args payload 2
+      return .tokenStep (.validate (← a[0]!.getStr?) (← a[1]!.getStr?))
+    | ("ValidateProof", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.validateProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← tokenProof a[2]!))
+    | ("ExportProof", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.exportProof (← a[0]!.getStr?) (← fromJson? a[1]!) (← tokenProof a[2]!))
+    | ("ExportValue", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.exportValue (← a[0]!.getStr?) (← a[1]!.getNat?) (← tokenProof a[2]!))
+    | ("ImportProof", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.importProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← tokenProof a[2]!))
+    | ("Split", payload) =>
+      let a ← args payload 5
+      return .tokenStep (.split (← a[0]!.getStr?) (← fromJson? a[1]!) (← fromJson? a[2]!)
+        (← a[3]!.getStr?) (← a[4]!.getStr?))
+    | ("Join", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.join (← a[0]!.getStr?) (← a[1]!.getStr?) (← a[2]!.getStr?))
+    | ("Transfer", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.transfer (← a[0]!.getStr?) (← optional tokenIndices a[1]!) (← a[2]!.getStr?))
+    | ("Record", payload) => return .tokenStep (.record (← tokenRecord payload))
+    | ("Update", payload) =>
+      let a ← args payload 4
+      return .tokenStep (.update (← a[0]!.getStr?) (← fromJson? a[1]!) (← tokenInput a[2]!) (← a[3]!.getStr?))
+    | ("ValidateTwo", payload) =>
+      let a ← args payload 4
+      return .tokenStep (.validateTwo (← a[0]!.getStr?) (← a[1]!.getStr?) (← tokenInput a[2]!) (← a[3]!.getStr?))
+    | ("ValidateTwoProof", payload) =>
+      let a ← args payload 5
+      return .tokenStep (.validateTwoProof (← a[0]!.getStr?) (← a[1]!.getStr?) (← tokenInput a[2]!)
+        (← a[3]!.getStr?) (← tokenProof a[4]!))
+    | ("Call", payload) =>
+      let a ← args payload 4
+      return .tokenStep (.call (← a[0]!.getStr?) (← list fromJson? a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!))
+    | ("CallInstance", payload) =>
+      let a ← args payload 4
+      return .tokenStep (.callInstance (← target a[0]!) (← list fromJson? a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!))
+    | ("RuntimeCall", payload) =>
+      let a ← args payload 6
+      return .tokenStep (.runtimeCall (← place a[0]!) (← a[1]!.getStr?) (← list arg a[2]!)
+        (← list fromJson? a[3]!) (← list larg a[4]!) (← list Json.getStr? a[5]!))
+    | ("RuntimeCallInstance", payload) =>
+      let a ← args payload 6
+      return .tokenStep (.runtimeCallInstance (← place a[0]!) (← target a[1]!) (← list arg a[2]!)
+        (← list fromJson? a[3]!) (← list larg a[4]!) (← list Json.getStr? a[5]!))
+    | ("Return", payload) =>
+      let a ← args payload 2
+      return .tokenStep (.return_ (← list fromJson? a[0]!) (← list Json.getStr? a[1]!))
+    | ("RuntimeReturn", payload) =>
+      let a ← args payload 3
+      return .tokenStep (.runtimeReturn (← operand a[0]!) (← list fromJson? a[1]!)
+        (← list Json.getStr? a[2]!))
+    | (name, _) => throw s!"unsupported token step {name}"
   | ("Hold",v) => let a ← args v 3; return .hold (← a[0]!.getStr?) (← mode a[1]!) (← place a[2]!)
   | ("HoldCall",v) =>
     let a ← args v 5
@@ -246,14 +394,37 @@ private def intrinsic (j : Json) : Except String Intrinsic := do
   | "FreezeMutableRef" => return .freezeMutableRef
   | name => throw s!"unsupported: intrinsic {name}"
 
+private def tokenContract (j : Json) : Except String TokenContract := do
+  fields j ["domains","index_inputs","needs","shared_records","owned_records","mutable_records",
+    "post_record_domains","results","gives","record_gives","record_result_indices"]
+  let needs : List TokenParam ← items (fun param => do
+    fields param ["name","mode","ty"]
+    return {
+      name := ← (field param "name").getStr?
+      mode := ← mode (field param "mode")
+      ty := ← tokenType (field param "ty") }) j "needs"
+  return {
+    domains := ← items fromJson? j "domains"
+    indexInputs := ← items Json.getStr? j "index_inputs"
+    needs
+    sharedRecords := ← items (pair Json.getStr? ty) j "shared_records"
+    ownedRecords := ← items (pair Json.getStr? ty) j "owned_records"
+    mutableRecords := ← items (pair Json.getStr? ty) j "mutable_records"
+    postRecordDomains := ← items fromJson? j "post_record_domains"
+    results := ← items fromJson? j "results"
+    gives := ← items tokenType j "gives"
+    recordGives := ← items ty j "record_gives"
+    recordResultIndices := ← items (pair Json.getStr? Json.getNat?) j "record_result_indices" }
+
 private def function (j : Json) : Except String FnDecl := do
-  fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode","trusted","intrinsic","resource_step"]
+  fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode","trusted","intrinsic","resource_step","token_contract"]
   return {
     name := ← (← j.getObjVal? "name").getStr?
     linkage := ← linkage (field j "linkage" (Json.str "Internal"))
     trusted := ← optional Json.getStr? (field j "trusted")
     intrinsic := ← optional intrinsic (field j "intrinsic")
     resourceStep := ← (field j "resource_step" (.bool false)).getBool?
+    tokenContract := ← optional tokenContract (field j "token_contract")
     params := ← items parameter j "params"
     lparams := ← items Json.getStr? j "lparams"
     needs := ← items parameter j "needs"
@@ -282,10 +453,12 @@ private def associatedDecl (j : Json) : Except String AssociatedDecl := do
     discard := ← (field j "discard" (.bool true)).getBool?
     bounds := ← items application j "bounds"}
 private def traitDecl (j : Json) : Except String TraitDecl := do
-  fields j ["name","logical_interface","logical_models","logical_self_snapshot","parameters","indices","bounds","associated","members"]
+  fields j ["name","resource","resource_location","logical_interface","logical_models","logical_self_snapshot","parameters","indices","bounds","associated","members"]
   return {
     name := ← (← j.getObjVal? "name").getStr?
+    resource := ← (field j "resource" (.bool false)).getBool?
     logicalInterface := ← optional (fromJson? (α := ProofKernel.Term)) (field j "logical_interface")
+    resourceLocation := ← optional Json.getStr? (field j "resource_location")
     logicalModels := ← items Json.getStr? j "logical_models"
     logicalSelfSnapshot := ← (field j "logical_self_snapshot" (.bool false)).getBool?
     parameters := ← items typeParameter j "parameters"
@@ -354,6 +527,23 @@ private def genericEnum (j : Json) : Except String GenericEnumDecl := do
     linear := ← (field j "linear" (.bool false)).getBool?
     definition := ← enumDecl (← j.getObjVal? "definition")}
 
+private def permissionLayout (j : Json) : Except String PermissionRecordLayout := do
+  fields j ["indices","values","fields"]
+  return {
+    indices := ← items fromJson? j "indices"
+    values := ← items (pair Json.getStr? fromJson?) j "values"
+    fields := ← items (pair Json.getStr? tokenType) j "fields" }
+
+private def genericPermission (j : Json) : Except String GenericPermissionDecl := do
+  fields j ["name","parameters","indices","discard","bounds","layout"]
+  return {
+    name := ← (field j "name").getStr?
+    parameters := ← items typeParameter j "parameters"
+    indices := ← items Json.getStr? j "indices"
+    bounds := ← items application j "bounds"
+    layout := ← optional permissionLayout (field j "layout")
+    discard := ← (field j "discard" (.bool false)).getBool? }
+
 private def requireEmpty (j : Json) (names : List String) : Except String Unit := do
   for name in names do
     unless (← (field j name (.arr #[])).getArr?).isEmpty do
@@ -362,7 +552,7 @@ private def program (j : Json) : Except String Program := do
   fields j ["logical_definitions","generics","target","type_exports","structs","enums","perms","fns","scopes","statics"]
   requireEmpty j ["type_exports","statics"]
   let generic := field j "generics" (Json.mkObj [])
-  fields generic ["functions","structs","enums","traits","impls"]
+  fields generic ["functions","structs","enums","permissions","traits","impls"]
   let target := field j "target"
   let pointerBits ← if target.isNull then pure none else do
     fields target ["pointer_width","endian"]
@@ -380,6 +570,7 @@ private def program (j : Json) : Except String Program := do
     genericStructs := ← items genericStruct generic "structs"
     enums := ← items enumDecl j "enums"
     genericEnums := ← items genericEnum generic "enums"
+    genericPermissions := ← items genericPermission generic "permissions"
     logicalDefinitions := ← items (fromJson? (α := ProofKernel.Definition)) j "logical_definitions"
     fns := ← items function j "fns"
     genericFns := ← items genericFunction generic "functions"

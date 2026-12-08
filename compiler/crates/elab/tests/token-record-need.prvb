@@ -1,0 +1,5 @@
+logic fn checked_count<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
+    needs(value: &CapturedRight<R>(key))
+{
+    Token<R>::validate(&value.owned)
+}

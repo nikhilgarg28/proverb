@@ -39,6 +39,18 @@ Block-local function signatures use the declaration index produced during
 name resolution. Finding those declarations requires no additional walk of
 function bodies in this stage.
 
+For a direct call with unit entries in `needs`, a positional `#` list
+must supply every entry. A written unit argument is checked like an
+ordinary argument of type `()` in the declared borrow mode. A named
+unit entry also introduces a local of type `()` in the callee. For an
+omitted unit borrow, elaboration creates a distinct initialized place
+that lasts through the call. A sparse named list can supply any subset
+when all the function's `needs` entries are unit. Core checks the call
+before the backends omit the zero-sized arguments from the ABI. An
+omitted unit borrow can coexist with a typed proof requirement on a
+direct runtime call. Explicit lists mixing unit and proof arguments,
+and unit entries in erased resource-call signatures, still need support.
+
 ## Types
 
 | Type | Written |

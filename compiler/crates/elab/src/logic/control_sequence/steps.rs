@@ -13,6 +13,7 @@ pub(super) enum Steps<'a> {
 pub(super) enum Step<'a> {
     Point(&'a control::Boundary, &'a control::PointState),
     Intro(&'a control::Binder),
+    ResourceRequirement(&'a str, &'a Term),
     Split(Steps<'a>, Steps<'a>),
     Goal(&'a Term),
     Loop {
@@ -44,12 +45,18 @@ impl<'a> Iterator for Iter<'a> {
             Self::Plain(steps) => match steps.next()? {
                 control::Step::Point(at, state) => Step::Point(at, state),
                 control::Step::Intro(binder) => Step::Intro(binder),
+                control::Step::ResourceRequirement(site, goal) => {
+                    Step::ResourceRequirement(site, goal)
+                }
                 control::Step::Split(a, b) => Step::Split(Steps::Plain(a), Steps::Plain(b)),
                 control::Step::Goal(goal) => Step::Goal(goal),
             },
             Self::Loops(steps) => match steps.next()? {
                 trace::Step::Point(point) => Step::Point(&point.boundary, &point.state),
                 trace::Step::Intro(binder) => Step::Intro(binder),
+                trace::Step::ResourceRequirement(site, goal) => {
+                    Step::ResourceRequirement(site, goal)
+                }
                 trace::Step::Split(a, b) => Step::Split(Steps::Loops(a), Steps::Loops(b)),
                 trace::Step::Goal(goal) => Step::Goal(goal),
                 trace::Step::Loop {

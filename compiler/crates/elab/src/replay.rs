@@ -90,6 +90,18 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
     if let Some(markers) = &mut function.source_scopes {
         markers.relocate_locations(node, decl.index(), decl.end_index())?;
     }
+    for site in &mut function.resource_sites {
+        for source in std::iter::once(&mut site.source)
+            .chain(site.snapshots.iter_mut().map(|capture| &mut capture.source))
+            .chain(site.snapshot_binding.iter_mut())
+        {
+            let relative = source.checked_sub(node)?;
+            *source = decl
+                .index()
+                .checked_add(relative)
+                .filter(|i| *i < decl.end_index())?;
+        }
+    }
     Some((typed, function))
 }
 
@@ -108,6 +120,8 @@ pub(crate) struct ProofSnapshot {
     pub arity: Option<usize>,
     pub predicate: Option<TypedPostcondition>,
     pub postcondition: Option<TypedPostcondition>,
+    #[serde(default)]
+    pub resource_body: Option<proverb_core::Stmt>,
 }
 
 impl<'a> ProofCache<'a> {

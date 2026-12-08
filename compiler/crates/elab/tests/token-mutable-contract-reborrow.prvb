@@ -1,0 +1,15 @@
+use std::perm::{Loc, Token};
+logic fn from_contract<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
+    needs(token: &mut Token<R>(key, R::empty())) {
+    Token<R>::validate(&token)
+}
+logic fn pass_through<R: ?Discard + Resource, key: Loc<R>>() -> @(R::valid(R::empty()))
+    needs(&mut Token<R>(key, R::empty())) {
+    from_contract<R, key>()
+}
+fn main() -> u32 {
+    let (key, mut token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let validity = pass_through<Piece, key>();
+    let afterwards = Token<Piece>::validate(&token);
+    42
+}

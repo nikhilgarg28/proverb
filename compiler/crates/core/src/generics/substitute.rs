@@ -153,6 +153,11 @@ impl Substitution {
                 Box::new(self.statement(a)),
                 Box::new(self.statement(b)),
             ),
+            Stmt::LogicalIf(condition, yes, no) => Stmt::LogicalIf(
+                condition.clone(),
+                Box::new(self.statement(yes)),
+                Box::new(self.statement(no)),
+            ),
             Stmt::CaseE(o, arms) => Stmt::CaseE(self.operand(o), self.case_arms(arms)),
             Stmt::CasePlace(mode, p, arms) => {
                 Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms))
@@ -164,6 +169,37 @@ impl Substitution {
             Stmt::Let(n, t) => Stmt::Let(n.clone(), self.term(t)),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o), k.clone()),
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeReturn(value, logical, tokens) => Stmt::TokenStep(Box::new(
+                    TokenStep::RuntimeReturn(self.operand(value), logical.clone(), tokens.clone()),
+                )),
+                TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                        destination.clone(),
+                        name.clone(),
+                        args.iter().map(|arg| self.arg(arg)).collect(),
+                        logical.clone(),
+                        tokens.clone(),
+                        results.clone(),
+                    )))
+                }
+                TokenStep::RuntimeCallInstance(
+                    destination,
+                    target,
+                    args,
+                    logical,
+                    tokens,
+                    results,
+                ) => Stmt::TokenStep(Box::new(TokenStep::RuntimeCallInstance(
+                    destination.clone(),
+                    self.target(target),
+                    args.iter().map(|arg| self.arg(arg)).collect(),
+                    logical.clone(),
+                    tokens.clone(),
+                    results.clone(),
+                ))),
+                _ => s.clone(),
+            },
             Stmt::HoldCall(x, n, args, ls, bs) => Stmt::HoldCall(
                 x.clone(),
                 n.clone(),
@@ -178,6 +214,9 @@ impl Substitution {
                 needs.clone(),
                 gives.clone(),
             ),
+            Stmt::StepInstance(target, needs, gives) => {
+                Stmt::StepInstance(self.target(target), needs.clone(), gives.clone())
+            }
             Stmt::EnterInstance(value, enter, exit, place, binds) => Stmt::EnterInstance(
                 value.clone(),
                 self.target(enter),
@@ -200,6 +239,7 @@ impl Substitution {
             trusted: f.trusted.clone(),
             intrinsic: f.intrinsic,
             resource_step: f.resource_step,
+            token_contract: f.token_contract.clone(),
             linkage: f.linkage.clone(),
             params: f.params.iter().map(param).collect(),
             lparams: f.lparams.clone(),

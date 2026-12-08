@@ -36,6 +36,7 @@ def shiftEvidence (n : Nat) (evidence : LogicalWitness.Evidence) : LogicalWitnes
   evidence.map fun (application,term) => (application,shift n term)
 
 structure State where
+  tokenReturns : Bool := false
   sharedPayloads : List String := []
   types : List (String × Ty)
   locals : List (String × Option Term)
@@ -45,13 +46,15 @@ structure State where
   evidence : LogicalWitness.Evidence := []
   /-- Frozen function input captures, distinct from mutable current places. -/
   entryInputs : List (String × Term) := []
+  resourceSnapshots : TypedPostcondition.Snapshots := []
   deriving BEq, Inhabited
 
 def State.shift (state : State) (n : Nat) : State :=
   {state with
     locals := state.locals.map fun (name,value) => (name,value.map (ProofLoop.shift n))
     models := shiftModels n state.models,evidence := shiftEvidence n state.evidence
-    entryInputs := state.entryInputs.map fun (name,value) => (name,ProofLoop.shift n value)}
+    entryInputs := state.entryInputs.map fun (name,value) => (name,ProofLoop.shift n value)
+    resourceSnapshots := shiftModels n state.resourceSnapshots}
 
 def State.read (state : State) (operand : Operand) (program : Program := {}) : Except String Term :=
   TypedPostcondition.runtimeValue program state.models state.types state.locals operand
@@ -71,6 +74,32 @@ def State.operandType (state : State) (operand : Operand) (program : Program := 
   | .targetInteger bits signed _ => pure (.targetInt bits signed)
   | .unit => pure .unit
   | _ => throw "proof loop: this operand type is not represented"
+
+structure TokenTransition where
+  state : State
+  requirement : Option Term := none
+  binder : Option (Option String × Term) := none
+
+def State.tokenTransition (state : State) (context : Generics.Scope)
+    (action : TokenStep) : Except String TokenTransition := do
+  if let .captureSnapshot name ty capture := action then
+    let operand := Operand.copy (.loc name)
+    unless (← state.operandType operand) == ty do
+      throw "resource proof snapshot type differs from its place"
+    let (range,snapshot) ← TypedPostcondition.observedSnapshot ty (← state.read operand)
+    let next := if range.isSome then state.shift 1 else state
+    let resourceSnapshots ← TypedPostcondition.recordSnapshot next.resourceSnapshots capture snapshot
+    return {state := {next with resourceSnapshots},binder := range.map (none, ·)}
+  let predicate := TypedPostcondition.resourcePremise context state.models state.evidence state.resourceSnapshots
+  if let .exportValue name _ family := action then
+    let domain ← predicate family
+    let next := state.shift 1
+    let captures ← TypedPostcondition.recordSnapshot next.resourceSnapshots name (.bound 0)
+    return {state := {next with resourceSnapshots := captures}, binder := some (some name,domain)}
+  let requirement ← action.requiredProof.mapM (predicate ∘ Prod.snd)
+  if let some (name,proof) := action.exportedProof then
+    return {state := state.shift 1, requirement, binder := some (some name, ← predicate proof)}
+  return {state,requirement}
 
 def State.assign (state : State) (name : String) (value : Option Term) : State :=
   {state with locals := state.locals.map fun (other,old) => (other,if other == name then value else old)}
@@ -136,6 +165,12 @@ private def valueEffects : RVal → Except String (List String)
 
 mutual
 private def effects : Stmt → Except String Effects
+  | .tokenStep (.runtimeReturn ..) => pure [(.returned,[])]
+  | .tokenStep action =>
+    match (Stmt.tokenStep action).runtimeTokenAssignment? with
+    | some (.assign (.loc name) value) => do return [(.normal,name :: (← valueEffects value))]
+    | some _ => throw "proof loop: projected call destinations are not represented"
+    | none => pure [(.normal,[])]
   | .skip | .var _ _ => pure [(.normal,[])]
   | .assign (.loc name) value => return [(.normal,name :: (← valueEffects value))]
   | .drop (.loc name) | .end_ name | .release name => pure [(.normal,[name])]
@@ -411,6 +446,17 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     (frames : List Frame) : List Stmt → Except String Term
   | [] => throw "proof loop: a path does not return or jump"
   | .seq a b :: rest => body program context state inputs post frames (a::b::rest)
+  | .tokenStep action :: rest => do
+    let stmt := Stmt.tokenStep action
+    let runtime := TypedPostcondition.runtimeEffect state.tokenReturns stmt
+    if !(runtime matches .tokenStep _) then
+      return ← body program context state inputs post frames (runtime :: rest)
+    let transition ← state.tokenTransition context action
+    let count := if transition.binder.isSome then 1 else 0
+    let continuation ← body program context transition.state (inputs.map (shift count)) (shift count post)
+      (shiftFrames count frames) rest
+    let goal := transition.binder.elim continuation (fun (_,domain) => .pi domain continuation)
+    return transition.requirement.elim goal (fun required => conjunction required goal)
   | .skip :: rest => body program context state inputs post frames rest
   | .var name ty :: rest => do
     discard <| model state.models ty program
@@ -464,7 +510,9 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
       sharedPayloads := state.sharedPayloads.erase name
       types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
   | .eliminateFalse :: _ => pure (.constant "False" [])
-  | .ret operand [] :: _ => do
+  | .ret operand names :: _ => do
+    unless names.isEmpty || state.tokenReturns do
+      throw "proof loop: permission return is not represented"
     unless (← state.operandType operand program) == state.resultType do
       throw "proof loop: return has the wrong runtime type"
     TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand
@@ -538,6 +586,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let some code := f.body | throw "proof loop: missing runtime body"
   let inputs := (List.range domains.length).map fun index => ProofKernel.Term.bound (domains.length - 1 - index)
   let state : State := {
+    tokenReturns := f.tokenContract.isSome
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some)
     entryInputs := (f.params.map (·.name)).zip inputs

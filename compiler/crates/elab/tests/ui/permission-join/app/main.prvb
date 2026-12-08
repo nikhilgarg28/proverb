@@ -1,0 +1,12 @@
+use std::lifetime::{Alive, Lifetime};
+
+#[derive(!Discard)]
+struct Envelope<k: Lifetime> { permission: Alive(k) }
+
+fn choose<k: Lifetime>(take: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+    let saved: Envelope<k>;
+    if take {
+        saved = Envelope { permission: own };
+    }
+    42
+}

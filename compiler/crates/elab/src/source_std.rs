@@ -1,6 +1,6 @@
 //! Source declarations of `std` used by this compilation.
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
-use proverb_syntax::Kind as K;
+use proverb_syntax::{Kind as K, Node};
 use proverb_types::{Checked, FnId, ImplId};
 use std::collections::HashSet;
 
@@ -11,11 +11,13 @@ pub(crate) struct Selection {
     pub implementations: HashSet<ImplId>,
     pub logical_traits: HashSet<ItemId>,
     pub logical_props: HashSet<ItemId>,
+    pub opaque_representations: HashSet<ItemId>,
 }
 
 enum Dependency {
     Function(FnId),
     TypeDeclaration(ItemId),
+    OpaqueRepresentation(ItemId),
     Trait(ItemId),
     Implementation(ImplId),
 }
@@ -29,11 +31,25 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         implementations: HashSet::new(),
         logical_traits: HashSet::new(),
         logical_props: HashSet::new(),
+        opaque_representations: HashSet::new(),
     };
     if resolved.world.std.is_none() {
         return selected;
     }
     let w = &resolved.world;
+    let opaque_locations: Vec<_> = sigs
+        .adts
+        .iter()
+        .filter_map(|(&id, adt)| {
+            if !w.in_std(w.item(id).module) {
+                return None;
+            }
+            match crate::logic::opaque_type(resolved, sigs, adt) {
+                Some(crate::logic::OpaqueType::Location(_)) => Some((id, adt)),
+                _ => None,
+            }
+        })
+        .collect();
     let mut observe = |file: FileId, def: Def, out: &mut Vec<Dependency>| match def {
         Def::Item(id) | Def::Variant(id, _) if w.in_std(w.item(id).module) => {
             let first_use = match w.item(id).kind {
@@ -170,9 +186,36 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 )
             }
             Dependency::Trait(id) => {
+                if w.is_std_item(id, "perm", "Fungible") && selected.logical_traits.insert(id) {
+                    // Unit is a built-in instance, including in pure logical
+                    // bodies that have no ordinary method call metadata.
+                    pending.extend(sigs.impls.iter().enumerate().filter_map(|(index, implementation)| {
+                        let unit_receiver = matches!(
+                            sigs.interner.global_kind(implementation.self_ty),
+                            proverb_types::Kind::Tuple(items) if sigs.interner.global_list(items).is_empty()
+                        );
+                        (unit_receiver
+                            && w.in_std(w.file(implementation.file).module)
+                            && matches!(implementation.interface, Some((Def::Item(owner), _)) if owner == id))
+                            .then_some(Dependency::Implementation(ImplId(index as u32)))
+                    }));
+                }
                 if w.is_std_item(id, "perm", "Resource") {
-                    selected.logical_traits.insert(id);
-                    continue;
+                    if !selected.logical_traits.insert(id) {
+                        continue;
+                    }
+                    // Pure logical calls use the proof environment. Ordinary
+                    // and resource-step instances need the trait in Core to
+                    // check their generic bounds.
+                    if !sigs.fns.iter().any(|f| {
+                        (!f.logic || f.resource_step)
+                            && f.bounds.iter().any(|bound| bound.interface == id)
+                    }) && !sigs.adts.iter().any(|(item, declaration)| {
+                        declaration.bounds.iter().any(|bound| bound.interface == id)
+                            && sigs.erased_permission_head(resolved, *item)
+                    }) {
+                        continue;
+                    }
                 }
                 if !selected.traits.insert(id) {
                     continue;
@@ -184,6 +227,46 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 (item.file, w.file(item.file).parsed.tree.node(item.node))
             }
             Dependency::TypeDeclaration(id) => {
+                if opaque_locations.iter().any(|(opaque, _)| *opaque == id) {
+                    continue;
+                }
+                // Typed token contracts can depend on a concrete resource
+                // through their carrier type even without an ordinary method
+                // call that records the implementation in Body.
+                let implementations = sigs.impls_of.get(&id).map_or(&[][..], Vec::as_slice);
+                let mut checked_law = false;
+                for &implementation in implementations {
+                    if matches!(sigs.impls[implementation.0 as usize].interface,
+                        Some((Def::Item(interface), _))
+                            if w.is_std_item(interface, "perm", "Resource")
+                                || w.is_std_item(interface, "perm", "Fungible")
+                                    && sigs.erased_permission_record(resolved, id))
+                    {
+                        pending.push(Dependency::Implementation(implementation));
+                        checked_law = true;
+                    }
+                }
+                if checked_law {
+                    // Pure logical bodies defer member resolution to
+                    // elaboration. Keep the carrier's inherent proof helpers
+                    // with its laws so their declarations can be resolved.
+                    for &implementation in implementations {
+                        let implementation = &sigs.impls[implementation.0 as usize];
+                        if implementation.interface.is_none() {
+                            pending.extend(implementation.methods.iter().copied().filter_map(
+                                |id| {
+                                    sigs.fns[id.0 as usize]
+                                        .logic
+                                        .then_some(Dependency::Function(id))
+                                },
+                            ));
+                        }
+                    }
+                }
+                let item = w.item(id);
+                (item.file, w.file(item.file).parsed.tree.node(item.node))
+            }
+            Dependency::OpaqueRepresentation(id) => {
                 let item = w.item(id);
                 (item.file, w.file(item.file).parsed.tree.node(item.node))
             }
@@ -216,6 +299,18 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 (f.file, declaration)
             }
         };
+        let file = w.file(file_id);
+        for &(id, adt) in &opaque_locations {
+            let field = &adt.fields[0];
+            if !selected.opaque_representations.contains(&id)
+                && w.visibility_permits(field.vis, adt.file, file_id)
+                && uses_private_field(declaration, &file.text, &field.name)
+            {
+                observe(file_id, Def::Item(id), &mut pending);
+                selected.opaque_representations.insert(id);
+                pending.push(Dependency::OpaqueRepresentation(id));
+            }
+        }
         let uses = &resolved.files[file_id.0 as usize].uses;
         let start = uses.partition_point(|u| u.at < declaration.index());
         for use_ in uses[start..]
@@ -226,4 +321,20 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         }
     }
     selected
+}
+
+fn uses_private_field(node: Node<'_>, text: &str, field: &str) -> bool {
+    let label = match node.kind() {
+        K::FieldInit => node.child(K::Ident),
+        K::FieldExpr => node
+            .children()
+            .skip_while(|part| part.kind() != K::Dot)
+            .find(|part| part.kind() == K::Ident),
+        _ => None,
+    };
+    label.is_some_and(|name| name.text(text) == field)
+        || node
+            .children()
+            .filter(|part| !part.is_token())
+            .any(|part| uses_private_field(part, text, field))
 }

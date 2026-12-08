@@ -1,4 +1,4 @@
-//! Lower the explicit borrowed lifetime capability. The sealed Alive view
+//! Lower lifetime capability signatures. The sealed Alive view
 //! denotes the exclusive Token contribution at this lifetime's location.
 use crate::codes;
 use proverb_core::{Intrinsic, Mode, Param, Term};
@@ -7,6 +7,39 @@ use proverb_syntax::{Diagnostic, Kind as K, Node};
 use proverb_types::FnSig;
 
 pub(crate) use proverb_core::intrinsics::TOKEN;
+
+pub(crate) fn contract_labels<'a>(
+    list: Node<'a>,
+    text: &str,
+    declared: &[Option<&str>],
+) -> Result<Vec<Option<Node<'a>>>, Box<Diagnostic>> {
+    use proverb_types::items::ContractLabelError;
+    proverb_types::items::contract_labels(list, text, declared).map_err(|err| {
+        let (label, message, note) = match err {
+            ContractLabelError::Missing(entry) => (
+                entry,
+                "this contract entry has no name",
+                "write a contract entry name",
+            ),
+            ContractLabelError::Unknown(label) => (
+                label,
+                "the called function has no contract entry of this name",
+                "use a name from the matching contract clause",
+            ),
+            ContractLabelError::Repeated(label) => (
+                label,
+                "the same contract entry is supplied twice",
+                "remove one use of this entry name",
+            ),
+        };
+        Box::new(Diagnostic::new(
+            codes::PERMISSION_NOT_IN_SCOPE,
+            message,
+            label.span(),
+            note,
+        ))
+    })
+}
 
 fn last_token(path: Node<'_>) -> Option<Node<'_>> {
     path.children()
@@ -136,6 +169,8 @@ pub(crate) fn contract(
         let supported = match (clause, binding) {
             (K::Gives, Some(binding)) if binding.lifetime_entry() => mode == Mode::Val,
             (K::Needs, Some(binding)) if binding.lifetime_exit() => mode == Mode::Val,
+            (K::Gives, None) => mode == Mode::Val,
+            (K::Needs, None) => true,
             (K::Needs, _) => mode == Mode::Shr,
             _ => false,
         };

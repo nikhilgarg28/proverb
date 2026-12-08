@@ -359,14 +359,15 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
     (written : Option Nat) : B (Option (Array Ty)) := do
   let f ← file
   let given := (written.map f.nodes).getD #[]
-  let expected := (w.locate key).map
-    (fun (fi,decl) => (genericsIn w.files[fi]!.src decl).size) |>.getD 0
-  if given.size != expected then
+  let parameters := traitGenerics w key
+  if given.size != parameters.size then
     report "P0201" qualifier
     return none
   let mut arguments := #[]
-  for argument in given do
-    if !isType (f.kind argument) then
+  for (argument,parameter) in given.zip parameters do
+    if parameter.kind == .logical then
+      arguments := arguments.push (readTraitArgument w sc (some parameter) argument)
+    else if !isType (f.kind argument) then
       report "P0209" argument
       arguments := arguments.push .error
     else
@@ -1120,10 +1121,14 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       return .error
     let app : TraitApplication := {key,receiver,arguments}
     let explicit := (← read).sig.bounds.contains app
+    let parameters := traitGenerics w key
+    let ordinary (args : Array Ty) :=
+      (parameters.zip args).toList.filterMap fun (param, arg) =>
+        if param.kind == .logical then none else some arg
     let candidates := w.instances.filter fun inst =>
       inst.application.key == key && receiverMayMatch w
-        (.tuple (inst.application.receiver :: inst.application.arguments.toList))
-        (.tuple (receiver :: arguments.toList))
+        (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
+        (.tuple (receiver :: ordinary arguments))
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
     let inherited := !explicit && candidates.size != 1 && !(← read).sig.bounds.isEmpty &&
       Queries.inheritedBound w sc (← read).sig.bounds app
@@ -1712,6 +1717,10 @@ def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
 
 /-- A logical declaration with a permission contract has a statement body. -/
 private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
+  let isAlive : Ty → Bool := fun t => match t with
+    | .adt "Alive" [_] => true
+    | _ => false
+  if isAlive s.ret || s.params.any (fun p => isAlive p.ty) then return true
   let tf := w.files[s.file]!
   let f := tf.src
   for kind in ["Needs", "Gives"] do
@@ -1726,13 +1735,25 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
         if w.kinds[key]? == some "PermItem" then return true
   return false
 
+private def hasTypedTokenPort (s : FnSig) : Bool :=
+  let isToken : Ty → Bool := fun t => match t with
+    | .adt "Token" [_] => true
+    | _ => false
+  s.params.any (fun p => isToken p.ty) || match s.ret with
+    | .tuple parts => parts.any isToken
+    | ty => isToken ty
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
   let b ← f.child s.node "Block"
   if let some pos := externFunctionError w s then
     return .ok { errors := #[("P0221", f.line pos)] }
-  if (s.logic && !hasPermissionContract w s) || toCome f b then none
+  if toCome f b then none
+  if s.logic && !hasPermissionContract w s then
+    if hasTypedTokenPort s then
+      return .error "typed token bodies are checked by the Core reference"
+    else none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
@@ -1740,6 +1761,15 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     for p in s.params do
       let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut }
       modify fun st => { st with locals := st.locals.insert p.decl l }
+    if let some needs := f.child s.node "Needs" then
+      for item in f.nodes needs do
+        if f.kind item != "ContractItem" then continue
+        let some name := f.child item "Ident" | continue
+        let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
+        let (mode, ty) := modeTy w sc written
+        if (match ty with | .adt "Alive" [_] | .adt "Token" [_] => true | _ => false) then
+          let l : Local := { ty, mode, mutable := mode == .mut }
+          modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut }
       modify fun st => { st with locals := st.locals.insert tok l }

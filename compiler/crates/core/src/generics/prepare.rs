@@ -66,6 +66,9 @@ impl Builder<'_> {
     fn ty(&mut self, scope: &Scope, rename: &Substitution, t: &Ty) -> Result<Ty> {
         self.env.well_formed(scope, t)?;
         let t = self.env.normalize(scope, t)?;
+        if !self.env.program.generics.permissions.is_empty() {
+            self.env.check_runtime_type(&t)?;
+        }
         Ok(match &t {
             Ty::Param(_) => rename.ty(&t),
             Ty::Apply(n, _, _) => {
@@ -417,6 +420,11 @@ impl Builder<'_> {
                 Box::new(self.statement(scope, rename, a)?),
                 Box::new(self.statement(scope, rename, b)?),
             ),
+            Stmt::LogicalIf(condition, yes, no) => Stmt::LogicalIf(
+                condition.clone(),
+                Box::new(self.statement(scope, rename, yes)?),
+                Box::new(self.statement(scope, rename, no)?),
+            ),
             Stmt::CaseE(o, arms) => Stmt::CaseE(
                 self.operand(scope, rename, o)?,
                 self.case_arms(scope, rename, arms)?,
@@ -435,6 +443,55 @@ impl Builder<'_> {
                 self.import_ordinary(scope, rename, name)?;
                 s.clone()
             }
+            Stmt::StepInstance(target, needs, gives) => {
+                if !matches!(target, CallTarget::Function(..)) {
+                    return Err("a resource step requires a free declaration".into());
+                }
+                Stmt::Step(
+                    self.call(scope, rename, target)?,
+                    needs.clone(),
+                    gives.clone(),
+                )
+            }
+            Stmt::TokenStep(step) => match step.as_ref() {
+                TokenStep::RuntimeReturn(value, logical, tokens) => {
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeReturn(
+                        self.operand(scope, rename, value)?,
+                        logical.clone(),
+                        tokens.clone(),
+                    )))
+                }
+                TokenStep::RuntimeCall(destination, name, args, logical, tokens, results) => {
+                    self.import_ordinary(scope, rename, name)?;
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                        destination.clone(),
+                        name.clone(),
+                        self.args(scope, rename, args)?,
+                        logical.clone(),
+                        tokens.clone(),
+                        results.clone(),
+                    )))
+                }
+                TokenStep::RuntimeCallInstance(
+                    destination,
+                    target,
+                    args,
+                    logical,
+                    tokens,
+                    results,
+                ) => {
+                    let name = self.call(scope, rename, target)?;
+                    Stmt::TokenStep(Box::new(TokenStep::RuntimeCall(
+                        destination.clone(),
+                        name,
+                        self.args(scope, rename, args)?,
+                        logical.clone(),
+                        tokens.clone(),
+                        results.clone(),
+                    )))
+                }
+                _ => s.clone(),
+            },
             Stmt::HoldCall(x, n, args, ls, gs) => {
                 self.import_ordinary(scope, rename, n)?;
                 Stmt::HoldCall(

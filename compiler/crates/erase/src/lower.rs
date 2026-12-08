@@ -563,6 +563,19 @@ impl<'a, 'p> Lower<'a, 'p> {
         ))
     }
 
+    fn assignment(&mut self, place: &'p c::Place, value: Value, ty: TypeId) -> Result<Stmt> {
+        if let c::Place::Loc(name) = place
+            && matches!(self.env.get(name.as_str()), Some(Binding::Infer))
+        {
+            self.slot(name, ty);
+        }
+        let place = self.place(place)?;
+        if self.place_ty(place) != ty {
+            return Err(Error::new("assignment changes erased type"));
+        }
+        Ok(Stmt::Assign(place, value))
+    }
+
     /// The bool is fallthrough, so dead code (which the core checker does
     /// not inspect) never reaches code generation.
     fn stmt(&mut self, s: &'p c::Stmt) -> Result<(StmtId, bool)> {
@@ -580,6 +593,27 @@ impl<'a, 'p> Lower<'a, 'p> {
                     }
                     empty()
                 }
+            }
+            c::Stmt::TokenStep(step) => match step.as_ref() {
+                c::TokenStep::RuntimeReturn(value, ..) => {
+                    (Stmt::Return(self.operand(value)?), false)
+                }
+                c::TokenStep::RuntimeCall(destination, name, args, ..) => {
+                    let (value, ty) =
+                        self.value(&c::RVal::Call(name.clone(), args.clone(), vec![], vec![]))?;
+                    (self.assignment(destination, value, ty)?, true)
+                }
+                c::TokenStep::RuntimeCallInstance(..) => {
+                    return Err(Error::new(
+                        "a runtime token call instance needs generic lowering",
+                    ));
+                }
+                _ => empty(),
+            },
+            c::Stmt::LogicalIf(..) => {
+                return Err(Error::new(
+                    "an erased logical condition has no runtime lowering",
+                ));
             }
             c::Stmt::Skip
             | c::Stmt::Step(..)
@@ -621,16 +655,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::Assign(p, r) => {
                 let (v, ty) = self.value(r)?;
-                if let c::Place::Loc(name) = p
-                    && matches!(self.env.get(name.as_str()), Some(Binding::Infer))
-                {
-                    self.slot(name, ty);
-                }
-                let p = self.place(p)?;
-                if self.place_ty(p) != ty {
-                    return Err(Error::new("assignment changes erased type"));
-                }
-                (Stmt::Assign(p, v), true)
+                (self.assignment(p, v, ty)?, true)
             }
             c::Stmt::Ite(o, a, b) => {
                 let o = self.operand(o)?;
@@ -989,37 +1014,36 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown scope enter"))?;
-                if f.intrinsic.is_some_and(c::Intrinsic::lifetime_entry) {
-                    let place = self.place(&c::Place::Loc(held.clone()))?;
-                    let ty = self
-                        .checked
-                        .ty(&f.ret)?
-                        .ok_or_else(|| Error::new("missing shared reference layout"))?;
+                if f.body.is_some() || f.intrinsic.is_some_and(c::Intrinsic::lifetime_entry) {
+                    let (value, ty) = self.value(&c::RVal::Call(
+                        callee.clone(),
+                        vec![c::Arg::Shr(c::Place::Loc(held.clone()))],
+                        vec![],
+                        vec![],
+                    ))?;
                     let local = self.slot(name, ty);
-                    let callee = self.checked.functions[callee.as_str()];
-                    let statement = StmtId(self.statements.len());
-                    self.statements.push(Stmt::Assign(
-                        Place::Local(local),
-                        Value::Call(callee, vec![Arg::Shared(place)]),
-                    ));
-                    return Ok((statement, true));
-                }
-                if f.body.is_some()
-                    || !(callee.starts_with("Lending.enter.")
+                    (Stmt::Assign(Place::Local(local), value), true)
+                } else {
+                    if !(callee.starts_with("Lending.enter.")
                         || callee.starts_with("LendingMut.enter."))
-                {
-                    return Err(Error::new("no runtime scope binding was supplied"));
+                    {
+                        return Err(Error::new("no runtime scope binding was supplied"));
+                    }
+                    let p = self.place(&c::Place::Loc(held.clone()))?;
+                    let ty = self.pointer_type(self.place_ty(p));
+                    if self.checked.ty(&f.ret)? != Some(ty) {
+                        return Err(Error::new("model scope enter result has the wrong type"));
+                    }
+                    let id = self.slot(name, ty);
+                    (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
                 }
-                let p = self.place(&c::Place::Loc(held.clone()))?;
-                let ty = self.pointer_type(self.place_ty(p));
-                if self.checked.ty(&f.ret)? != Some(ty) {
-                    return Err(Error::new("model scope enter result has the wrong type"));
-                }
-                let id = self.slot(name, ty);
-                (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
             }
-            c::Stmt::EnterInstance(..) | c::Stmt::HoldCallInstance(..) => {
-                return Err(Error::new("a generic scope entry was not prepared"));
+            c::Stmt::EnterInstance(..)
+            | c::Stmt::HoldCallInstance(..)
+            | c::Stmt::StepInstance(..) => {
+                return Err(Error::new(
+                    "a statement's generic declaration instance was not prepared",
+                ));
             }
             c::Stmt::Lend(name, target, _, _) => {
                 let p = Place::Local(self.local(target)?);

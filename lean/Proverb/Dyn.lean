@@ -392,7 +392,15 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
   | 0, _, _ => .error .fuel
   | n + 1, s, st =>
     match s with
-    | .skip | .step _ _ _ | .take _ _ | .put _ _ | .unpack _ | .destruct _ | .pack _ | .let_ _ _ =>
+    | .tokenStep (.runtimeCall p name args _ _ _) =>
+        exec prog n (.assign p (.call name args [] [])) st
+    | .tokenStep (.runtimeCallInstance p target args _ _ _) =>
+        exec prog n (.assign p (.instance target args [] [])) st
+    | .tokenStep (.runtimeReturn value ..) => do
+        let v ← evalOperand st value
+        pure (.ret v, st)
+    | .logicalIf .. => stuck "an erased logical condition has no runtime execution"
+    | .skip | .step _ _ _ | .stepInstance .. | .tokenStep _ | .take _ _ | .put _ _ | .unpack _ | .destruct _ | .pack _ | .let_ _ _ =>
         pure (.next, st)
     | .seq a b => do
         match ← exec prog n a st with
@@ -479,9 +487,13 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
           | stuck "shared accessor did not return a place"
         pure (.next, st'.bind x (.ref addr))
     | .release x => pure (.next, st.unbind x)
-    | .enter v f x _ =>
+    | .enter v f x _ => do
         let args := [.shr (.loc x)]
-        let binding := (prog.fn? f).bind (·.intrinsic)
+        let definition := prog.fn? f
+        if definition.any (·.body.isSome) then do
+          let (value, st') ← callFn prog n f args st
+          return (.next, st'.bind v (.own value))
+        let binding := definition.bind (·.intrinsic)
         match (binding.map fun i => callIntrinsic i args st).orElse
             (fun _ => scopeTrusted f args st) with
         | some r => do let val ← r; pure (.next, st.bind v (.own val))

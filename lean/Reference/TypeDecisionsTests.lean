@@ -174,6 +174,18 @@ def run : IO Unit := do
         (logicalBound w (.item (keyOf f declarationNode)) (w.kinds.size + 1))
     let counterfeit := build #[named f marker .unresolved]
     assertThat s!"unresolved {marker} spelling grants no class" (!(hasClass counterfeit 0 declarationNode marker))
+  for hidden in [true, false] do
+    let vis := if hidden then [] else [node "Vis" [tok "Pub" "pub"]]
+    let declaration := node "StructItem" [deriveBounds "Logical", tok "Ident" "Key",
+      node "FieldList" [node "Field" (vis ++ [tok "Ident" "value", ty "Nat"])]]
+    let issue := node "FnItem" [tok "Logic" "logic", tok "Ident" "issue", node "Params" [],
+      node "Ret" [node "NamedRet" [node "Param" [tok "Ident" "key", ty "Key"]]]]
+    let f := named (sourceFile [declaration, issue]) "Logical" (.builtin "class" "Logical")
+    let w := build #[f]
+    let nodes := f.src.nodes 0
+    let sig := collectFn w 0 nodes[1]! #[] none
+    let expected := if hidden then Ty.adt (keyOf f nodes[0]!) [] else .unknown
+    assertThat "named results retain the type of an opaque logical value" (sig.ret == expected)
   checkExpr "32-bit usize maximum" "usize" (lit "4294967295") [] 32
   checkExpr "32-bit usize overflow" "usize" (lit "4294967296") ["P0207"] 32
   checkExpr "64-bit usize same literal" "usize" (lit "4294967296") [] 64

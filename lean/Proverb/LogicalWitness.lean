@@ -77,6 +77,7 @@ private structure WitnessState where
 
 private def shifted (n : Nat) (t : ProofKernel.Term) : ProofKernel.Term :=
   (List.range n).foldl (fun t _ => shift t) t
+def liftTerm := shifted
 private def useWitness (depth : Nat) : WitnessRef → ProofKernel.Term
   | .outer term => shifted depth term
   | .node index => .bound (depth-1-index)
@@ -126,8 +127,151 @@ def selected (p : Program) (context : Generics.Scope) (models : Models)
   let (result,state) ← selectWitness p context models evidence [] application {}
   return state.nodes.foldr (fun n body => .letE n.type n.value body) (useWitness state.nodes.length result)
 
+/-- The dependent layout a token rule can project from. The carrier comes
+first, followed by join, valid, empty, and the five laws of Resource. -/
+def resourceInterface : ProofKernel.Term :=
+  let b := ProofKernel.Term.bound
+  let pi := ProofKernel.Term.pi
+  let lam := ProofKernel.Term.lam
+  let app := ProofKernel.Term.app
+  let field (u v : Nat) (type rest : ProofKernel.Term) :=
+    app (app (.constant "PSigma" [u,v]) type) (lam type rest)
+  let join depth a z := app (app (b depth) a) z
+  let eq carrier lhs rhs := [carrier,lhs,rhs].foldl app (.constant "Eq" [1])
+  lam (.sort 1) <|
+    field 1 1 (pi (b 0) (pi (b 1) (b 2))) <|
+    field 1 1 (pi (b 1) (.sort 0)) <|
+    field 1 1 (b 2) <|
+    field 0 1 (pi (b 3) (pi (b 4) (eq (b 5) (join 4 (b 1) (b 0)) (join 4 (b 0) (b 1))))) <|
+    field 0 1 (pi (b 4) (pi (b 5) (pi (b 6)
+      (eq (b 7) (join 6 (join 6 (b 2) (b 1)) (b 0)) (join 6 (b 2) (join 6 (b 1) (b 0))))))) <|
+    field 0 1 (pi (b 5) (eq (b 6) (join 5 (b 0) (b 3)) (b 0))) <|
+    field 0 1 (pi (b 6) (pi (b 7) (pi (app (b 6) (join 7 (b 1) (b 0))) (app (b 7) (b 2))))) <|
+    field 0 0 (app (b 5) (b 4)) (.constant "True" [])
+
+private def resourceFields : ProofKernel.Term → Except String (ProofKernel.Term × ProofKernel.Term)
+  | .app (.app (.constant "PSigma" [1,1]) domain) tail => pure (domain,tail)
+  | _ => throw "invalid canonical Resource fields"
+
+private def resourceProjection (name : String) (domain tail pair : ProofKernel.Term) : ProofKernel.Term :=
+  [domain,tail,pair].foldl ProofKernel.Term.app (.constant name [1,1])
+
+/-- Project the predicate from the canonical witness and apply it to a
+contribution. The projection families retain their dependencies on join. -/
+private def resourceValidity : Except String ProofKernel.Term := do
+  let .lam carrierDomain witnessDomain := resourceInterface
+    | throw "invalid canonical Resource family"
+  let (joinDomain, joinTail) ← resourceFields (shifted 2 witnessDomain)
+  let .lam _ afterJoin := joinTail | throw "invalid canonical Resource join telescope"
+  let (validDomain, validTail) ← resourceFields afterJoin
+  let join := resourceProjection "PSigma.fst" joinDomain joinTail (.bound 1)
+  let rest := resourceProjection "PSigma.snd" joinDomain joinTail (.bound 1)
+  let withJoin domain := ProofKernel.Term.app (.lam joinDomain domain) join
+  let valid := resourceProjection "PSigma.fst" (withJoin validDomain) (withJoin validTail) rest
+  return .lam carrierDomain (.lam witnessDomain (.lam (.bound 1) (.app valid (.bound 0))))
+
+private def resourceScope (p : Program) (context : Generics.Scope)
+    (locals : List ProofKernel.Term) (carrier : Ty) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let [resource] := p.traits.filter (·.resource) | throw "token steps require one Resource interface"
+  let binders ← scope p context.parameters context.bounds
+  let models := binders.models.map fun (name, t) => (name, shifted locals.length t)
+  let evidence := binders.evidence.map fun (a, t) => (a, shifted locals.length t)
+  let carrierModel ← modelUsing models carrier p
+  let witness ← selected p context models evidence {name := resource.name, receiver := carrier}
+  return (binders.domains ++ locals, carrierModel, witness)
+
+/-- Build Create's exact obligation under the caller's ordinary type and
+logical binders. The predicate comes from the selected Resource witness. -/
+def createRequirement (p : Program) (context : Generics.Scope)
+    (locals : List ProofKernel.Term) (carrier : Ty) (value : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, carrierModel, witness) ← resourceScope p context locals carrier
+  let validity ← resourceValidity
+  return (domains, [carrierModel,witness,value].foldl ProofKernel.Term.app validity)
+
+private def locationType (p : Program) (model : ProofKernel.Term) : Except String ProofKernel.Term := do
+  let some resource := p.traits.find? (·.resource) | throw "missing Resource interface"
+  let some location := resource.resourceLocation | throw "a token needs a checked Loc family"
+  return .app (.constant location []) model
+
+def tokenDomains (p : Program) (context : Generics.Scope)
+    (locals : List ProofKernel.Term) (carrier : Ty) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, _) ← resourceScope p context locals carrier
+  return (domains, model, ← locationType p model)
+
+def createResult (p : Program) (context : Generics.Scope)
+    (locals : List ProofKernel.Term) (carrier : Ty) (value : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let required := [model,witness,value].foldl ProofKernel.Term.app (← resourceValidity)
+  let loc ← (locationType p model).mapError fun _ => "Create needs a checked Loc family"
+  return (domains, required, loc)
+
+private def resourceJoin : Except String ProofKernel.Term := do
+  let .lam carrierDomain witnessDomain := resourceInterface
+    | throw "invalid canonical Resource family"
+  let (joinDomain, joinTail) ← resourceFields (shifted 1 witnessDomain)
+  let join := resourceProjection "PSigma.fst" joinDomain joinTail (.bound 0)
+  return .lam carrierDomain (.lam witnessDomain join)
+
+def joinedContribution (p : Program) (context : Generics.Scope) (locals : List ProofKernel.Term)
+    (carrier : Ty) (left right : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let projection ← resourceJoin
+  return (domains, model, [model,witness,left,right].foldl ProofKernel.Term.app projection)
+
+def updateRequirement (p : Program) (context : Generics.Scope) (locals : List ProofKernel.Term)
+    (carrier : Ty) (old new : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let join := shifted 1 (.app (.app (← resourceJoin) model) witness)
+  let valid := shifted 1 (.app (.app (← resourceValidity) model) witness)
+  -- First bind the arbitrary frame. The codomain also sits under the proof
+  -- of old validity, so lift it past that binder as well.
+  let framed value := ProofKernel.Term.app valid (.app (.app join (shifted 1 value)) (.bound 0))
+  return (domains, .pi model (.pi (framed old) (shifted 1 (framed new))))
+
+def borrowedValidation (p : Program) (context : Generics.Scope) (locals : List ProofKernel.Term)
+    (carrier : Ty) (left right : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term × ProofKernel.Term) := do
+  let (domains, model, witness) ← resourceScope p context locals carrier
+  let equality := [model,left,right].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let joined := [model,witness,left,right].foldl ProofKernel.Term.app (← resourceJoin)
+  let conclusion := [model,witness,joined].foldl ProofKernel.Term.app (← resourceValidity)
+  return (domains, .pi equality (.constant "False" []), conclusion)
+
+private def checkResourceInterface (env : Lean.Environment) (p : Program) (t : TraitDecl) : Except String Unit := do
+  unless t.logicalModels == ["Self"] && !t.logicalSelfSnapshot &&
+      t.parameters.isEmpty && t.indices.isEmpty && t.bounds.isEmpty &&
+      t.associated.isEmpty && t.members.isEmpty do
+    throw "invalid Resource interface declaration"
+  let some actual := t.logicalInterface | throw "Resource declaration has no logical interface"
+  let family := ProofKernel.Term.pi (.sort 1) (.sort 1)
+  let term := [family,resourceInterface].foldl ProofKernel.Term.app (.constant "Eq.refl" [2])
+  let type := [family,resourceInterface,actual].foldl ProofKernel.Term.app (.constant "Eq" [2])
+  if let .error _ := ProofKernel.check env {definitions := p.logicalDefinitions,term,type} then
+    throw "Resource interface must declare join, valid, empty and their checked laws"
+  if let some name := t.resourceLocation then
+    let some location := p.logicalDefinitions.find? (·.name == name)
+      | throw "missing definition of the Resource location family"
+    let natural := ProofKernel.Term.lam (.sort 1) (.constant "Nat" [])
+    let integer := ProofKernel.Term.lam (.sort 1) (.constant "Int" [])
+    unless location.opaqueBody && location.type == family &&
+        (location.value == natural || location.value == integer) do
+      throw "invalid opaque Resource location family"
+
 def check (env : Lean.Environment) (p : Program) : Except String Unit := do
+  if (p.traits.filter (·.resource)).length > 1 then
+    throw "more than one Resource interface declaration"
   for t in p.traits do
+    if t.resource then
+      checkResourceInterface env p t
+      continue
+    if t.resourceLocation.isSome then
+      throw "only the Resource interface can designate its location family"
     if (!t.logicalModels.isEmpty || t.logicalSelfSnapshot) && t.logicalInterface.isNone then
       throw "logical model binders require a declared interface"
     if let some interface := t.logicalInterface then

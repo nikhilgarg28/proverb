@@ -1,0 +1,16 @@
+{
+  "question": "Is an explicit fraction taken from the one permission in scope that would fit?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{Frac, PointsTo};\n\nfn read_one<f: Frac>(p: Ptr<u8>) -> u8\n    needs(&PointsTo<u8>(p.addr, f))\n{ .. }\n\nfn only(p: Ptr<u8>) -> u8\n    needs(a: &PointsTo<u8>(p.addr, 1/2))\n{\n    read_one(p)                        // one permission would fit; f is still not taken from it\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "write the generic argument f"
+  }
+}

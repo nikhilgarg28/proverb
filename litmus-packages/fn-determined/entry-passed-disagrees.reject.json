@@ -1,0 +1,16 @@
+{
+  "question": "Is a call accepted when a written generic argument and a passed permission give an explicit parameter two values?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{Frac, PointsTo};\n\nfn read_one<f: Frac>(p: Ptr<u8>) -> u8\n    needs(c: &PointsTo<u8>(p.addr, f))\n{ .. }\n\nfn half(p: Ptr<u8>) -> u8\n    needs(a: &PointsTo<u8>(p.addr, 1/2))\n{\n    read_one<1>(p) # (&a)              // f is written as 1, and a has 1/2\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "f is written as 1"
+  }
+}

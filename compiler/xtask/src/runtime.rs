@@ -14,6 +14,7 @@ pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
         return false;
     }
     if !Command::new(exporter)
+        .current_dir(root.join("lean"))
         .args(["fuzz", &count.to_string()])
         .arg(&path)
         .status()

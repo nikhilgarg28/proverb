@@ -67,6 +67,8 @@ fn consumed(operand: &Operand, writes: &mut BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 fn effects(code: &Stmt) -> Result<Effects> {
+    let runtime_call = runtime_token_assignment(code);
+    let code = runtime_call.as_ref().unwrap_or(code);
     let mut writes = BTreeSet::new();
     match code {
         Stmt::Skip | Stmt::Var(..) => {}
@@ -113,6 +115,10 @@ fn effects(code: &Stmt) -> Result<Effects> {
         Stmt::EliminateFalse | Stmt::Ret(..) => {
             return Ok(BTreeMap::from([(Exit::Return, writes)]));
         }
+        Stmt::TokenStep(step) if matches!(step.as_ref(), TokenStep::RuntimeReturn(..)) => {
+            return Ok(BTreeMap::from([(Exit::Return, writes)]));
+        }
+        Stmt::TokenStep(_) => {}
         Stmt::Brk(label) => return Ok(BTreeMap::from([(Exit::Break(label.clone()), writes)])),
         Stmt::Cont(label) => return Ok(BTreeMap::from([(Exit::Continue(label.clone()), writes)])),
         Stmt::Block(code) => {
@@ -410,6 +416,40 @@ pub(super) fn body(
         &[code],
     )
 }
+fn walk_call<'a>(
+    d: &Derivation<'_>,
+    result_ty: &Ty,
+    mut state: State,
+    inputs: Vec<Term>,
+    frames: &[Frame<'a>],
+    rest: &[&'a Stmt],
+    (name, call): (&str, &crate::RVal),
+) -> Result<Term> {
+    let transition = state.call(d, name, call)?;
+    let count = transition.binders.len();
+    let inputs = inputs
+        .iter()
+        .map(|term| shifts(term, count))
+        .collect::<Result<Vec<_>>>()?;
+    let tail = walk(
+        &shift_derivation(d, count)?,
+        result_ty,
+        state,
+        inputs,
+        &shifted_frames(frames, count)?,
+        rest,
+    )?;
+    let goal = transition
+        .binders
+        .into_iter()
+        .rev()
+        .fold(tail, |g, (_, domain)| pi(domain, g));
+    Ok(match transition.requirement {
+        Some(premise) => conjunction(premise, goal),
+        None => goal,
+    })
+}
+
 fn walk<'a>(
     d: &Derivation<'_>,
     result_ty: &Ty,
@@ -435,6 +475,17 @@ fn walk<'a>(
                 .map(|t| shifts(t, n))
                 .collect::<Result<Vec<_>>>()
         };
+        if let Some(o) = d.return_operand(statement) {
+            let ty = if *o == Operand::Unit {
+                Ty::Unit
+            } else {
+                d.operand_type(&state.locals, o)?
+            };
+            if &ty != result_ty {
+                return Err("typed loop: return type mismatch".into());
+            }
+            return d.return_goal(&state.locals, &inputs, o);
+        }
         match statement {
             Stmt::Block(statements) => {
                 for statement in statements.iter().rev() {
@@ -443,6 +494,41 @@ fn walk<'a>(
                 continue;
             }
             Stmt::Skip => {}
+            Stmt::TokenStep(step) => {
+                if let Some(runtime_call) = runtime_token_assignment(statement) {
+                    let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
+                        return Err(
+                            "typed loop: projected call destinations are not represented".into(),
+                        );
+                    };
+                    return walk_call(d, result_ty, state, inputs, frames, rest, (&name, &call));
+                }
+                let transition = d.token_transition(&state.locals, step)?;
+                if transition.unchanged() {
+                    continue;
+                }
+                let next = transition.next.as_ref().unwrap_or(d);
+                let goal = if let Some((_, domain)) = transition.binder {
+                    let frames = shifted_frames(frames, 1)?;
+                    pi(
+                        domain,
+                        walk(
+                            next,
+                            result_ty,
+                            state.shifted(1)?,
+                            shift_inputs(1)?,
+                            &frames,
+                            rest,
+                        )?,
+                    )
+                } else {
+                    walk(next, result_ty, state, inputs, frames, rest)?
+                };
+                return Ok(match transition.required {
+                    Some((_, premise)) => conjunction(premise, goal),
+                    None => goal,
+                });
+            }
             Stmt::Var(name, ty) => {
                 d.declarations.model(&d.models, ty)?;
                 if state.locals.contains_key(name) {
@@ -516,25 +602,7 @@ fn walk<'a>(
                 return Ok(pi(c("Bool"), pi(fact, goal)));
             }
             Stmt::Assign(Place::Loc(name), call) => {
-                let transition = state.call(d, name, call)?;
-                let count = transition.binders.len();
-                let tail = walk(
-                    &shift_derivation(d, count)?,
-                    result_ty,
-                    state,
-                    shift_inputs(count)?,
-                    &shifted_frames(frames, count)?,
-                    rest,
-                )?;
-                let goal = transition
-                    .binders
-                    .into_iter()
-                    .rev()
-                    .fold(tail, |g, (_, domain)| pi(domain, g));
-                return Ok(match transition.requirement {
-                    Some(premise) => conjunction(premise, goal),
-                    None => goal,
-                });
+                return walk_call(d, result_ty, state, inputs, frames, rest, (name, call));
             }
             Stmt::Drop(Place::Loc(name)) => {
                 state
@@ -556,17 +624,6 @@ fn walk<'a>(
                 state.order.retain(|n| n != name);
             }
             Stmt::EliminateFalse => return Ok(c("False")),
-            Stmt::Ret(o, permissions) if permissions.is_empty() => {
-                let ty = if *o == Operand::Unit {
-                    Ty::Unit
-                } else {
-                    d.operand_type(&state.locals, o)?
-                };
-                if &ty != result_ty {
-                    return Err("typed loop: return type mismatch".into());
-                }
-                return d.return_goal(&state.locals, &inputs, o);
-            }
             Stmt::Ite(test, yes, no) => {
                 return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);
             }

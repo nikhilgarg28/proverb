@@ -15,14 +15,21 @@ def normalizeSignature (p : Program) (s : Scope) (f : FnDecl) : Except String Fn
   let params ← f.params.mapM fun a => do return {a with ty := ← normalize p s a.ty}
   let needs ← f.needs.mapM fun a => do return {a with ty := ← normalize p s a.ty}
   let gives ← f.gives.mapM fun (n,t) => do return (n,← normalize p s t)
-  return {f with params,needs,gives,ret := ← normalize p s f.ret}
+  let ret ← normalize p s f.ret
+  unless p.genericPermissions.isEmpty do
+    for ty in ret :: ((params ++ needs).map (·.ty) ++ gives.map (·.2)) do
+      checkRuntimeType p ty
+  return {f with params,needs,gives,ret}
 
 def instantiate (p : Program) (s : Scope) (f : GenericFnDecl)
     (args : List Ty) (indices : List Term) : Except String FnDecl := do
   let f := freshSignature f
     (s.parameters.map (·.name) ++ args.flatMap typeVariables)
     (indices.flatMap termVariables ++ args.flatMap indexVariables)
-  for t in args do wellFormed p s t
+  for t in args do
+    wellFormed p s t
+    unless p.genericPermissions.isEmpty || f.logical || f.definition.resourceStep do
+      checkRuntimeType p (← normalize p s t)
   let ts ← checkArguments p s f.parameters args
   if indices.length != f.definition.lparams.length then throw s!"{f.definition.name}: wrong logical argument count"
   let ls := f.definition.lparams.zip indices
@@ -51,6 +58,8 @@ def resolveCall (p : Program) (s : Scope) : CallTarget → Except String Resolve
     if app.indices.length != traitDecl.indices.length then throw s!"{app.name}: wrong logical argument count"
     let some member := traitDecl.members.find? (·.definition.name == name) |
       throw s!"trait {app.name} has no member {name}"
+    unless p.genericPermissions.isEmpty || member.logical || member.definition.resourceStep do
+      for ty in app.receiver :: app.types do checkRuntimeType p (← normalize p s ty)
     let ts := ("Self",app.receiver) :: traitArgs
     let ls := traitDecl.indices.zip app.indices
     let method := substituteParent ts ls member

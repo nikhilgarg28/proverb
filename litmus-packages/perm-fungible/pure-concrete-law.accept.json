@@ -1,0 +1,12 @@
+{
+  "question": "Can a concrete pure fungible law be used as an ordinary proof term?",
+  "spec": [
+    "perm.fungible.same.kind"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical, Copy)]\nstruct Pure {}\nimpl Fungible for Pure {\n    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\nlogic fn agrees(a: &Pure, b: &Pure) -> @(snap!(a) === snap!(b)) { <Pure as Fungible>::same(&a, &b) }\n"
+  }
+}

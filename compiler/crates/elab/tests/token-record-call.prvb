@@ -1,0 +1,43 @@
+use std::perm::{Loc, Token};
+
+#[derive(!Discard)]
+struct Wrapped {
+    value: Piece,
+    location: Loc<Piece>,
+    owned: Token<Piece>(location, value),
+    number: u32,
+}
+
+logic fn same_location(at: Loc<Piece>) -> @(at === at) { _ }
+
+fn use_record(location: Loc<Piece>, requested: Loc<Piece>, same: @(location === requested),
+              owned: Token<Piece>(location, Piece::empty()), number: u32) -> u32 {
+    let wrapped = Wrapped { value: Piece::empty(), location: requested, owned, number };
+    let forwarded = forward_record(wrapped);
+    let replaced = replace_record(forwarded, 42);
+    read_record(replaced)
+}
+
+fn read_record(record: Wrapped) -> u32 {
+    let Wrapped { value: saved_value, location: saved_location, owned: saved, number } = record;
+    let restored: Token<Piece>(saved_location, saved_value) = saved;
+    let valid = Token<Piece>::validate(&restored);
+    number
+}
+
+fn forward_record(record: Wrapped) -> Wrapped { relay_record(record) }
+
+fn relay_record(record: Wrapped) -> Wrapped { record }
+
+fn replace_record(record: Wrapped, replacement: u32) -> Wrapped {
+    let Wrapped { value: old_value, location: old_location, owned: old_token, number } = record;
+    let (fresh, new_token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let output = Wrapped { value: Piece::empty(), location: fresh, owned: new_token, number: replacement };
+    output
+}
+
+fn main() -> u32 {
+    let (location, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let result = use_record(location, location, same_location(location), owned, 12);
+    result
+}

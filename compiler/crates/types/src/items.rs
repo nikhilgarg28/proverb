@@ -164,6 +164,14 @@ pub struct FnSig {
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
     pub written_receiver: Option<Ty>,
     pub params: Vec<ParamSig>,
+    /// Unconditional unit entries in `needs`, in written contract order.
+    pub unit_needs: Vec<UnitNeed>,
+    /// Token record entries in `needs`, with types in this signature's scope.
+    #[serde(default)]
+    pub record_needs: Vec<RecordEntry>,
+    /// Token record outputs, with types in this signature's scope.
+    #[serde(default)]
+    pub record_gives: Vec<RecordEntry>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
     pub ret: Ty,
@@ -177,6 +185,72 @@ pub struct FnSig {
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
     pub bounds: Vec<TraitApplication>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct UnitNeed {
+    pub position: usize,
+    pub node: u32,
+    pub mode: Mode,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RecordEntry {
+    pub position: usize,
+    pub node: u32,
+    pub mode: Mode,
+    pub ty: Ty,
+}
+
+pub fn unit_need(entry: Node<'_>) -> Option<Mode> {
+    if entry.child(K::If).is_some() {
+        return None;
+    }
+    let reference = entry.child(K::RefType);
+    let tuple = reference.unwrap_or(entry).child(K::TupleType)?;
+    if tuple.children().any(|c| !c.is_token()) {
+        return None;
+    }
+    Some(match reference {
+        Some(reference) if reference.child(K::Mut).is_some() => Mode::Mut,
+        Some(_) => Mode::Shr,
+        None => Mode::Val,
+    })
+}
+
+pub fn contract_entries(declaration: Node<'_>, clause: K) -> impl Iterator<Item = Node<'_>> {
+    declaration
+        .child(clause)
+        .into_iter()
+        .flat_map(|clause| clause.children())
+        .filter(|entry| entry.kind() == K::ContractItem)
+}
+
+pub enum ContractLabelError<'a> {
+    Missing(Node<'a>),
+    Unknown(Node<'a>),
+    Repeated(Node<'a>),
+}
+
+pub fn contract_labels<'a>(
+    list: Node<'a>,
+    text: &str,
+    declared: &[Option<&str>],
+) -> Result<Vec<Option<Node<'a>>>, ContractLabelError<'a>> {
+    let mut slots = vec![None; declared.len()];
+    for entry in list.children().filter(|entry| entry.kind() == K::PermEntry) {
+        let label = entry
+            .child(K::Ident)
+            .ok_or(ContractLabelError::Missing(entry))?;
+        let index = declared
+            .iter()
+            .position(|slot| *slot == Some(label.text(text)))
+            .ok_or(ContractLabelError::Unknown(label))?;
+        if slots[index].replace(entry).is_some() {
+            return Err(ContractLabelError::Repeated(label));
+        }
+    }
+    Ok(slots)
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -256,6 +330,63 @@ pub struct Sigs {
     /// the errors found in declarations, with their files
     #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
+}
+
+impl Sigs {
+    /// An erased record whose nominal head can be used by type queries.
+    pub fn erased_permission_head(&self, resolved: &Resolved, id: ItemId) -> bool {
+        if !self.erased_permission_record(resolved, id) {
+            return false;
+        }
+        let item = resolved.world.item(id);
+        let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+        decl.child(K::Params).is_none()
+    }
+
+    /// A logical record with a Core permission layout. Indexed records
+    /// additionally need their checked source index terms at each use.
+    pub fn erased_permission_record(&self, resolved: &Resolved, id: ItemId) -> bool {
+        let Some(adt) = self.adts.get(&id) else {
+            return false;
+        };
+        if !(adt.kind == AdtKind::Struct
+            && adt.logical
+            && adt.not_discard
+            && !adt.copy
+            && !adt.foreign
+            && adt.generics.iter().all(|p| p.kind == GenericKind::Type)
+            && adt.fields.iter().all(|f| f.logical)
+            && adt
+                .fields
+                .iter()
+                .any(|f| matches!(self.interner.global_kind(f.ty), Kind::Std(Std::Token, _))))
+        {
+            return false;
+        }
+        let item = resolved.world.item(id);
+        let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+        decl.child(K::WhereClause).is_none()
+    }
+
+    /// The current token record schema binds only Resource models and witnesses.
+    pub fn resource_layout_models(&self, resolved: &Resolved, adt: &AdtSig) -> bool {
+        let mut parameters = std::collections::HashSet::new();
+        for bound in &adt.bounds {
+            let Kind::Param(parameter) = self.interner.global_kind(bound.receiver) else {
+                return false;
+            };
+            if !bound.arguments.is_empty()
+                || !resolved
+                    .world
+                    .is_std_item(bound.interface, "perm", "Resource")
+                || parameter as usize >= adt.generics.len()
+            {
+                return false;
+            }
+            parameters.insert(parameter);
+        }
+        parameters.len() == adt.generics.len()
+    }
 }
 
 mod local_functions {
@@ -350,6 +481,24 @@ pub(crate) fn last_args(path: Node<'_>) -> Option<Node<'_>> {
         .filter(|c| c.kind() == K::PathSeg)
         .last()
         .and_then(|seg| seg.child(K::GenericArgs))
+}
+
+pub(crate) fn index_binding(reader: &Reader<'_>, file: FileId, arg: Node<'_>) -> Option<u32> {
+    if !matches!(arg.kind(), K::PathType | K::PathExpr) || arg.child(K::ValueArgs).is_some() {
+        return None;
+    }
+    let mut segments = arg.children().filter(|node| node.kind() == K::PathSeg);
+    let segment = segments.next()?;
+    if segments.next().is_some() || segment.child(K::GenericArgs).is_some() {
+        return None;
+    }
+    let name = segment
+        .children()
+        .find(|node| matches!(node.kind(), K::Ident | K::SelfLower | K::SelfUpper))?;
+    match reader.def(file, name.index())? {
+        Def::Local(local) => Some(local.decl),
+        _ => None,
+    }
 }
 
 pub(crate) struct Lower<'a, 'r, S: Store> {
@@ -507,7 +656,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
-        match last_args(path) {
+        self.generic_arguments(last_args(path))
+    }
+
+    fn generic_arguments(&mut self, written: Option<Node<'r>>) -> Vec<Ty> {
+        match written {
             Some(args) => args
                 .children()
                 .filter(|c| !c.is_token())
@@ -530,22 +683,67 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
     }
 
+    pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
+        let item = self.reader.resolved.world.item(id);
+        let parameters = generics_of(self.reader, id);
+        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
+            written
+                .into_iter()
+                .flat_map(|l| l.children())
+                .filter(|c| !c.is_token())
+                .enumerate()
+                .map(|(i, arg)| {
+                    if let Some(expected) = parameters.get(i).and_then(|p| p.opaque_index) {
+                        self.index_argument(arg, expected)
+                    } else {
+                        self.ty(arg)
+                    }
+                })
+                .collect()
+        } else {
+            self.generic_arguments(written)
+        };
+        let wanted = parameters.len();
+        let mut args = args;
+        if args.len() != wanted && !args.is_empty() {
+            let d = Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "`{}` takes {wanted} generic argument{}, and {} {} given",
+                    item.name,
+                    if wanted == 1 { "" } else { "s" },
+                    args.len(),
+                    if args.len() == 1 { "is" } else { "are" }
+                ),
+                written.map_or(at, |a| a.span()),
+                format!("{} here", args.len()),
+            );
+            self.diags.push((self.file, d));
+        }
+        args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
+        args.truncate(wanted);
+        let l = self.interner.mk_list(&args);
+        self.mk(Kind::Adt(id, l))
+    }
+
     pub(crate) fn index_argument(&mut self, arg: Node<'r>, expected: ItemId) -> Ty {
-        if matches!(arg.kind(), K::PathType | K::PathExpr)
-            && arg.children().filter(|n| n.kind() == K::PathSeg).count() == 1
-            && last_args(arg).is_none()
-            && arg.child(K::ValueArgs).is_none()
-            && let Some(Def::Local(local)) =
-                last_segment(arg).and_then(|name| self.reader.def(self.file, name.index()))
-        {
-            if let Some(&(scope, opaque)) =
-                self.scoped_indices.and_then(|keys| keys.get(&local.decl))
+        self.index_argument_with_binding(arg, expected, index_binding(self.reader, self.file, arg))
+    }
+
+    pub(crate) fn index_argument_with_binding(
+        &mut self,
+        arg: Node<'r>,
+        expected: ItemId,
+        binding: Option<u32>,
+    ) -> Ty {
+        if let Some(decl) = binding {
+            if let Some(&(scope, opaque)) = self.scoped_indices.and_then(|keys| keys.get(&decl))
                 && opaque == expected
             {
                 return self.mk(Kind::ScopedIndex(scope, opaque));
             }
             if let Some((i, _)) = self.generics.iter().enumerate().find(|(_, parameter)| {
-                parameter.decl == local.decl && parameter.opaque_index == Some(expected)
+                parameter.decl == decl && parameter.opaque_index == Some(expected)
             }) {
                 return self.mk(Kind::Param(i as u32));
             }
@@ -597,7 +795,19 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if self.reader.resolved.world.item(interface).kind != ItemKind::Interface {
                 continue;
             }
-            let arguments = self.args(path);
+            let arguments = if let Some(written) = last_args(path)
+                && self.generics.iter().any(|p| p.kind == GenericKind::Logical)
+            {
+                let parameters = generics_of(self.reader, interface);
+                written
+                    .children()
+                    .filter(|argument| !argument.is_token())
+                    .enumerate()
+                    .map(|(i, argument)| self.trait_argument(argument, parameters.get(i)))
+                    .collect()
+            } else {
+                self.args(path)
+            };
             out.push(TraitApplication {
                 interface,
                 receiver,
@@ -605,6 +815,30 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             });
         }
         out
+    }
+
+    pub(crate) fn trait_argument(&mut self, node: Node<'r>, parameter: Option<&Generic>) -> Ty {
+        if parameter.is_some_and(|p| p.kind == GenericKind::Logical) {
+            if matches!(node.kind(), K::PathType | K::PathExpr)
+                && node.children().filter(|n| n.kind() == K::PathSeg).count() == 1
+                && last_args(node).is_none()
+                && node.child(K::ValueArgs).is_none()
+                && let Some(Def::Local(local)) =
+                    last_segment(node).and_then(|name| self.reader.def(self.file, name.index()))
+                && let Some(index) = self
+                    .generics
+                    .iter()
+                    .position(|p| p.kind == GenericKind::Logical && p.decl == local.decl)
+            {
+                return self.mk(Kind::Param(index as u32));
+            }
+            return self.unknown();
+        }
+        if is_type_node(node.kind()) {
+            self.ty(node)
+        } else {
+            self.unknown()
+        }
     }
     fn bounds(&mut self) -> Vec<TraitApplication> {
         let mut out = vec![];
@@ -834,15 +1068,107 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
     }
 
-    fn path(&mut self, n: Node<'r>) -> Ty {
-        // Logical indices must not collapse to an index-free source identity.
-        if n.child(K::ValueArgs).is_some() {
+    fn alive_type(&mut self, item: ItemId, use_site: Node<'r>) -> Ty {
+        let declaration = self.reader.resolved.world.item(item);
+        let tree = self.reader.tree(declaration.file);
+        let Some(parameter) = tree
+            .node(declaration.node)
+            .child(K::Params)
+            .and_then(|p| p.child(K::Param))
+            .and_then(|p| p.child(K::PathType))
+            .and_then(last_segment)
+        else {
+            return self.unknown();
+        };
+        let Some(Def::Item(lifetime)) = self.reader.def(declaration.file, parameter.index()) else {
+            return self.unknown();
+        };
+        if !self
+            .reader
+            .resolved
+            .world
+            .is_std_item(lifetime, "lifetime", "Lifetime")
+        {
             return self.unknown();
         }
+        let args: Vec<_> = use_site
+            .child(K::ValueArgs)
+            .into_iter()
+            .flat_map(|args| args.children())
+            .filter(|arg| !arg.is_token())
+            .collect();
+        let [key] = args.as_slice() else {
+            return self.error(Diagnostic::new(
+                codes::WRONG_COUNT,
+                "`Alive` takes exactly one lifetime key",
+                use_site.span(),
+                "one key is required",
+            ));
+        };
+        let key = self.index_argument(*key, lifetime);
+        let list = self.interner.mk_list(&[key]);
+        self.mk(Kind::Std(Std::Alive, list))
+    }
+
+    fn path(&mut self, n: Node<'r>) -> Ty {
         let Some(last) = last_segment(n) else {
             return self.unknown();
         };
         let def = self.reader.def(self.file, last.index());
+        if let Some(Def::Item(id)) = def
+            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
+            && self
+                .reader
+                .resolved
+                .world
+                .is_std_item(id, "lifetime", "Alive")
+        {
+            return self.alive_type(id, n);
+        }
+        if let Some(Def::Item(id)) = def
+            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
+            && self.reader.resolved.world.is_std_item(id, "perm", "Token")
+        {
+            let args = self.args(n);
+            if args.len() != 1
+                || n.child(K::ValueArgs)
+                    .is_none_or(|args| args.children().filter(|arg| !arg.is_token()).count() != 2)
+            {
+                return self.error(Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    "`Token` takes one resource type and two value indices",
+                    n.span(),
+                    "write `Token<R>(location, contribution)`",
+                ));
+            }
+            let args = self.interner.mk_list(&args);
+            return self.mk(Kind::Std(Std::Token, args));
+        }
+        if let Some(arguments) = n.child(K::ValueArgs) {
+            let Some(Def::Item(id)) = def else {
+                return self.unknown();
+            };
+            let item = self.reader.resolved.world.item(id);
+            let declaration = self.reader.tree(item.file).node(item.node);
+            let Some(indices) = declaration.child(K::Params) else {
+                return self.unknown();
+            };
+            if item.kind != ItemKind::Struct || !declared_class(self.reader, id).2 {
+                return self.unknown();
+            }
+            let required = indices.children().filter(|p| p.kind() == K::Param).count();
+            let provided = arguments.children().filter(|n| !n.is_token()).count();
+            if required != provided {
+                return self.error(Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!("wrong number of logical indices for `{}`", item.name),
+                    arguments.span(),
+                    format!("expected {required}, found {provided}"),
+                ));
+            }
+            // Keep the declaration and ordinary type arguments here. The
+            // resource ledger checks the actual terms at construction and transfer.
+        }
         let text = self.reader.text(self.file);
         match def {
             Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "prim" => {
@@ -876,47 +1202,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let item = self.reader.resolved.world.item(id);
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
-                        let parameters = generics_of(self.reader, id);
-                        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
-                            last_args(n)
-                                .into_iter()
-                                .flat_map(|l| l.children())
-                                .filter(|c| !c.is_token())
-                                .enumerate()
-                                .map(|(i, arg)| {
-                                    if let Some(expected) =
-                                        parameters.get(i).and_then(|p| p.opaque_index)
-                                    {
-                                        self.index_argument(arg, expected)
-                                    } else {
-                                        self.ty(arg)
-                                    }
-                                })
-                                .collect()
-                        } else {
-                            self.args(n)
-                        };
-                        let wanted = parameters.len();
-                        let mut args = args;
-                        if args.len() != wanted && !args.is_empty() {
-                            let d = Diagnostic::new(
-                                codes::WRONG_COUNT,
-                                format!(
-                                    "`{}` takes {wanted} generic argument{}, and {} {} given",
-                                    item.name,
-                                    if wanted == 1 { "" } else { "s" },
-                                    args.len(),
-                                    if args.len() == 1 { "is" } else { "are" }
-                                ),
-                                last_args(n).map_or(last.span(), |a| a.span()),
-                                format!("{} here", args.len()),
-                            );
-                            self.diags.push((self.file, d));
-                        }
-                        args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
-                        args.truncate(wanted);
-                        let l = self.interner.mk_list(&args);
-                        self.mk(Kind::Adt(id, l))
+                        self.applied_data(id, last_args(n), last.span())
                     }
                     ItemKind::Type => self.alias(id, n),
                     // permissions and propositions are logical
@@ -1232,6 +1518,24 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
     }
 }
 
+fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> bool {
+    if node.kind() != K::PathType {
+        return false;
+    }
+    let Some(Def::Item(id)) = last_segment(node).and_then(|name| reader.def(file, name.index()))
+    else {
+        return false;
+    };
+    if !matches!(
+        reader.resolved.world.item(id).kind,
+        ItemKind::Struct | ItemKind::Enum
+    ) {
+        return false;
+    }
+    let (_, linear, logical, _) = declared_class(reader, id);
+    linear && logical
+}
+
 /// Read the signatures of every declaration of the packages: each file's
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
@@ -1338,6 +1642,33 @@ pub(crate) fn collect_with_cache(
         };
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
+    }
+    // Classify after merging the signature shards. The logical record may
+    // be declared in a different file from the helper which borrows it.
+    let has_token_record = |ty| {
+        matches!(sigs.interner.global_kind(ty), Kind::Adt(item, _)
+            if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
+                matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Token, _)))))
+    };
+    for f in &mut sigs.fns {
+        f.record_needs.retain(|need| has_token_record(need.ty));
+        f.record_gives.retain(|given| has_token_record(given.ty));
+        if !f.logic || f.resource_step {
+            continue;
+        }
+        let returns_record = match sigs.interner.global_kind(f.ret) {
+            Kind::Tuple(items) => sigs
+                .interner
+                .global_list(items)
+                .iter()
+                .copied()
+                .any(has_token_record),
+            _ => has_token_record(f.ret),
+        };
+        f.resource_step = returns_record
+            || !f.record_needs.is_empty()
+            || !f.record_gives.is_empty()
+            || f.params.iter().any(|p| has_token_record(p.ty));
     }
     (sigs, reuse)
 }
@@ -1715,6 +2046,9 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
             for p in &mut f.params {
                 p.ty = mv(p.ty);
             }
+            for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
+                entry.ty = mv(entry.ty);
+            }
             f.ret = mv(f.ret);
             f.self_ty = f.self_ty.map(&mut mv);
             f.written_receiver = f.written_receiver.map(&mut mv);
@@ -1801,9 +2135,22 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
     }
     for (i, imp) in out.impls.iter().enumerate() {
         let head = out.interner.global_kind(imp.self_ty);
+        // Associated operations on the Token family dispatch by the
+        // declaration; inference still checks the member's full signature.
+        let head = if matches!(head, Kind::Std(Std::Token, _)) {
+            Kind::Std(Std::Token, out.interner.mk_list(&[]))
+        } else {
+            head
+        };
         let primitive = matches!(
             head,
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
+            Kind::Int(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Std(Std::Token, _)
         ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
         if primitive || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);
@@ -2103,6 +2450,7 @@ fn function(
             }
         }
     }
+    let mut returns_named_token = false;
     let (ret, ret_mode, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
@@ -2110,8 +2458,9 @@ fn function(
         }
         Some(r) => match r.child(K::NamedRet) {
             Some(named) => {
-                // a logical result is a part of the tuple, of no type this
-                // stage knows (`fn.result.logical`)
+                // Retain token carriers and opaque logical result types for
+                // ordinary inference. Resource telescopes check their indices
+                // and contributions.
                 let mut tys = Vec::new();
                 let mut mode = Mode::Val;
                 for p in named.children().filter(|c| c.kind() == K::Param) {
@@ -2123,7 +2472,21 @@ fn function(
                     {
                         continue;
                     }
-                    if logical_type_node(lower.reader, file, tnode) {
+                    let declaration = if tnode.kind() == K::PathType {
+                        last_segment(tnode).and_then(|name| reader.def(file, name.index()))
+                    } else {
+                        None
+                    };
+                    let token = matches!(declaration, Some(Def::Item(id))
+                        if reader.resolved.world.is_std_item(id, "perm", "Token"));
+                    returns_named_token |= logic && token;
+                    if logical_type_node(lower.reader, file, tnode)
+                        && !token
+                        && !linear_logical_result(lower.reader, file, tnode)
+                        && !(logic
+                            && declaration
+                                .is_some_and(|def| opaque_index_type(reader, def).is_some()))
+                    {
                         tys.push(lower.interner.mk(Kind::Unknown));
                         continue;
                     }
@@ -2155,7 +2518,59 @@ fn function(
             },
         },
     };
+    let resource_step = resource_step
+        || logic
+            && (matches!(
+                lower.interner.global_kind(ret),
+                Kind::Std(Std::Alive | Std::Token, _)
+            ) || returns_named_token
+                || params.iter().any(|p| {
+                    matches!(
+                        lower.interner.global_kind(p.ty),
+                        Kind::Std(Std::Alive | Std::Token, _)
+                    )
+                }));
     let bounds = lower.bounds();
+    let mut record_entries = |clause| {
+        contract_entries(n, clause)
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let annotation = entry
+                    .child(K::RefType)
+                    .or_else(|| entry.child(K::PathType))?;
+                let (mode, path) = mode_of(annotation);
+                let path = path?;
+                let name = last_segment(path)?;
+                let Def::Item(item) = reader.def(file, name.index())? else {
+                    return None;
+                };
+                if !matches!(
+                    reader.resolved.world.item(item).kind,
+                    ItemKind::Struct | ItemKind::Type
+                ) {
+                    return None;
+                }
+                Some(RecordEntry {
+                    position,
+                    node: entry.index(),
+                    mode,
+                    ty: lower.ty(path),
+                })
+            })
+            .collect()
+    };
+    let record_needs = record_entries(K::Needs);
+    let record_gives = record_entries(K::Gives);
+    let unit_needs = contract_entries(n, K::Needs)
+        .enumerate()
+        .filter_map(|(position, entry)| {
+            Some(UnitNeed {
+                position,
+                node: entry.index(),
+                mode: unit_need(entry)?,
+            })
+        })
+        .collect();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
@@ -2169,6 +2584,9 @@ fn function(
         receiver,
         written_receiver,
         params,
+        unit_needs,
+        record_needs,
+        record_gives,
         ret,
         ret_mode,
         ret_span,

@@ -45,6 +45,7 @@ pub struct Jump {
 pub enum Step {
     Point(Arc<Point>),
     Intro(Binder),
+    ResourceRequirement(String, Term),
     Split(VecDeque<Step>, VecDeque<Step>),
     Loop {
         cutpoint: Box<Cutpoint>,
@@ -63,6 +64,9 @@ pub fn erase(steps: &VecDeque<Step>) -> Result<Term> {
         result = Some(match (step, result.take()) {
             (Step::Point(_), Some(goal)) => goal,
             (Step::Intro(b), Some(goal)) => pi(b.domain.clone(), goal),
+            (Step::ResourceRequirement(_, premise), Some(goal)) => {
+                conjunction(premise.clone(), goal)
+            }
             (Step::Goal(goal), None) => goal.clone(),
             (Step::Split(a, b), None) => conjunction(erase(a)?, erase(b)?),
             (
@@ -277,6 +281,47 @@ impl Engine<'_> {
                 },
                 before.clone(),
             ));
+            if let Some(o) = d.return_operand(code) {
+                let ty = if *o == Operand::Unit {
+                    Ty::Unit
+                } else {
+                    d.operand_type(&state.locals, o)?
+                };
+                if &ty != self.result_type {
+                    return Err("proof loop trace: return type mismatch".into());
+                }
+                break Report::terminal(d.return_goal(&state.locals, &inputs, o)?);
+            }
+            let replay_call =
+                |mut state: State, name: &str, call: &crate::RVal| -> Result<Report> {
+                    let transition = state.call(d, name, call)?;
+                    let count = transition.binders.len();
+                    let mut bs = binders.to_vec();
+                    bs.extend(
+                        transition
+                            .binders
+                            .into_iter()
+                            .map(|(origin, domain)| Binder {
+                                path: path.clone(),
+                                origin,
+                                domain,
+                            }),
+                    );
+                    let continuation = self
+                        .analyze(
+                            &shift_derivation(d, count)?,
+                            state,
+                            shifted_inputs(count)?,
+                            &shift_frames(frames, count)?,
+                            &bs,
+                            &after,
+                        )?
+                        .introduce(&bs[binders.len()..]);
+                    Ok(match transition.requirement {
+                        Some(premise) => Report::together(Report::terminal(premise), continuation),
+                        None => continuation,
+                    })
+                };
             let result = match code {
                 Stmt::Block(code) => {
                     pending = continuation(
@@ -291,6 +336,49 @@ impl Engine<'_> {
                 Stmt::Skip => {
                     pending = after.into();
                     continue;
+                }
+                Stmt::TokenStep(step) => {
+                    if let Some(runtime_call) = runtime_token_assignment(code) {
+                        let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
+                            return Err(
+                                "proof loop trace: projected call destinations are not represented"
+                                    .into(),
+                            );
+                        };
+                        break replay_call(state, &name, &call)?;
+                    }
+                    let transition = d.token_transition(&state.locals, step)?;
+                    if transition.unchanged() {
+                        pending = after.into();
+                        continue;
+                    }
+                    let next = transition.next.as_ref().unwrap_or(d);
+                    let mut report = if let Some((origin, domain)) = transition.binder {
+                        let mut bs = binders.to_vec();
+                        bs.push(Binder {
+                            path: path.clone(),
+                            origin,
+                            domain,
+                        });
+                        self.analyze(
+                            next,
+                            state.shifted(1)?,
+                            shifted_inputs(1)?,
+                            &shift_frames(frames, 1)?,
+                            &bs,
+                            &after,
+                        )?
+                        .introduce(&bs[binders.len()..])
+                    } else {
+                        self.analyze(next, state, inputs, frames, binders, &after)?
+                    };
+                    if let Some((site, goal)) = transition.required {
+                        report.goal = conjunction(goal.clone(), report.goal);
+                        report
+                            .steps
+                            .push_front(Step::ResourceRequirement(site.to_owned(), goal));
+                    }
+                    report
                 }
                 Stmt::Var(name, ty) => {
                     d.declarations.model(&d.models, ty)?;
@@ -390,35 +478,7 @@ impl Engine<'_> {
                     )?
                     .introduce(&bs[binders.len()..])
                 }
-                Stmt::Assign(Place::Loc(name), call) => {
-                    let transition = state.call(d, name, call)?;
-                    let count = transition.binders.len();
-                    let mut bs = binders.to_vec();
-                    bs.extend(
-                        transition
-                            .binders
-                            .into_iter()
-                            .map(|(origin, domain)| Binder {
-                                path: path.clone(),
-                                origin,
-                                domain,
-                            }),
-                    );
-                    let continuation = self
-                        .analyze(
-                            &shift_derivation(d, count)?,
-                            state,
-                            shifted_inputs(count)?,
-                            &shift_frames(frames, count)?,
-                            &bs,
-                            &after,
-                        )?
-                        .introduce(&bs[binders.len()..]);
-                    match transition.requirement {
-                        Some(premise) => Report::together(Report::terminal(premise), continuation),
-                        None => continuation,
-                    }
-                }
+                Stmt::Assign(Place::Loc(name), call) => replay_call(state, name, call)?,
                 Stmt::Drop(Place::Loc(name)) => {
                     state
                         .locals
@@ -447,17 +507,6 @@ impl Engine<'_> {
                     }
                 }
                 Stmt::EliminateFalse => Report::terminal(c("False")),
-                Stmt::Ret(o, permissions) if permissions.is_empty() => {
-                    let ty = if *o == Operand::Unit {
-                        Ty::Unit
-                    } else {
-                        d.operand_type(&state.locals, o)?
-                    };
-                    if &ty != self.result_type {
-                        return Err("proof loop trace: return type mismatch".into());
-                    }
-                    Report::terminal(d.return_goal(&state.locals, &inputs, o)?)
-                }
                 Stmt::Ite(test, yes, no) => self.branch(
                     d,
                     state,
@@ -869,11 +918,13 @@ pub fn derive(
     }
     let mut d = Derivation {
         function_params: &function.params,
+        token_returns: function.token_contract.is_some(),
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
         models,
         evidence,
+        resource_snapshots: Models::new(),
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;

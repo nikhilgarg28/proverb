@@ -1,6 +1,8 @@
 //! Explicit body access and local proof transport. Equation construction lives
 //! in the untrusted core helper; only checked equalities enter this scope.
 use super::*;
+use search::spine;
+use std::collections::HashSet;
 use traits::shifted;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -13,50 +15,128 @@ pub(super) struct Rewrite {
     pub(super) parameters: usize,
 }
 
-fn spine(term: &Term) -> (&Term, Vec<Term>) {
-    let mut head = term;
-    let mut args = vec![];
-    while let Term::App { r#fn, arg } = head {
-        args.push((**arg).clone());
-        head = r#fn;
-    }
-    args.reverse();
-    (head, args)
-}
 fn eq(level: u32, ty: Term, left: Term, right: Term) -> Term {
     apps(cu("Eq", vec![level]), [ty, left, right])
 }
 
+fn callee_name(target: Node<'_>) -> Option<Node<'_>> {
+    match target.kind() {
+        K::QualifiedExpr => target.child(K::Ident),
+        K::PathExpr => target
+            .children()
+            .filter(|node| node.kind() == K::PathSeg)
+            .last()
+            .and_then(|segment| segment.child(K::Ident)),
+        _ => None,
+    }
+}
+
+/// Proof-valued bodies already have checked opaque definitions. Generate
+/// their explicit unfolding equations only when an opening can name them.
+/// Deferred member resolution conservatively retains every matching member.
+pub(super) fn requested_equations(resolved: &Resolved, checked: &Checked) -> HashSet<FnId> {
+    let mut requests = HashSet::new();
+    let mut members = BTreeSet::new();
+    for (index, file) in resolved.world.files.iter().enumerate() {
+        if !file.text.contains("unfold") {
+            continue;
+        }
+        let file_id = FileId(index as u32);
+        for opening in file
+            .parsed
+            .tree
+            .all()
+            .filter(|node| node.kind() == K::UnfoldExpr)
+        {
+            let Ok(call) = one(opening) else { continue };
+            if call.kind() != K::CallExpr {
+                continue;
+            }
+            let Some(name) = children(call)
+                .into_iter()
+                .find(|node| node.kind() != K::Args)
+                .and_then(callee_name)
+            else {
+                continue;
+            };
+            if let Some(Def::Item(item)) = resolved_at(resolved, file_id, name.index())
+                && let Some(&function) = checked.sigs.fn_of_item.get(&item)
+            {
+                requests.insert(function);
+            } else {
+                members.insert(name.text(&file.text));
+            }
+        }
+    }
+    if !members.is_empty() {
+        requests.extend(checked.sigs.fns.iter().enumerate().filter_map(|(i, f)| {
+            (f.logic && members.contains(f.name.as_str())).then_some(FnId(i as u32))
+        }));
+    }
+    requests
+}
+
+/// A rewrite compares the same needle at every expression at a given binder
+/// depth. Borrow the original and lift it only once per deeper scope.
+struct LiftedNeedle<'a> {
+    original: &'a Term,
+    lifted: Vec<Term>,
+}
+
+impl<'a> LiftedNeedle<'a> {
+    fn new(original: &'a Term) -> Self {
+        Self {
+            original,
+            lifted: Vec::new(),
+        }
+    }
+
+    fn at(&mut self, depth: u32) -> &Term {
+        if depth == 0 {
+            return self.original;
+        }
+        while self.lifted.len() < depth as usize {
+            self.lifted
+                .push(shifted(self.original, self.lifted.len() as u32 + 1, 0));
+        }
+        &self.lifted[depth as usize - 1]
+    }
+}
+
 /// Exact captured applications, lifted under every intervening binder. This
 /// does not normalize or open other source names while looking for a match.
-fn replace(term: &Term, needle: &Term, value: &Term, depth: u32) -> Term {
-    if *term == shifted(needle, depth, 0) {
-        return shifted(value, depth, 0);
+fn replace(term: &Term, needle: &Term, value: &Term) -> Term {
+    fn visit(term: &Term, needle: &mut LiftedNeedle<'_>, value: &Term, depth: u32) -> Term {
+        if term == needle.at(depth) {
+            return shifted(value, depth, 0);
+        }
+        match term {
+            Term::App { r#fn, arg } => app(
+                visit(r#fn, needle, value, depth),
+                visit(arg, needle, value, depth),
+            ),
+            Term::Lam { domain, body } => lam(
+                visit(domain, needle, value, depth),
+                visit(body, needle, value, depth + 1),
+            ),
+            Term::Pi { domain, body } => pi(
+                visit(domain, needle, value, depth),
+                visit(body, needle, value, depth + 1),
+            ),
+            Term::LetE {
+                r#type,
+                value: v,
+                body,
+            } => Term::LetE {
+                r#type: Box::new(visit(r#type, needle, value, depth)),
+                value: Box::new(visit(v, needle, value, depth)),
+                body: Box::new(visit(body, needle, value, depth + 1)),
+            },
+            _ => term.clone(),
+        }
     }
-    match term {
-        Term::App { r#fn, arg } => app(
-            replace(r#fn, needle, value, depth),
-            replace(arg, needle, value, depth),
-        ),
-        Term::Lam { domain, body } => lam(
-            replace(domain, needle, value, depth),
-            replace(body, needle, value, depth + 1),
-        ),
-        Term::Pi { domain, body } => pi(
-            replace(domain, needle, value, depth),
-            replace(body, needle, value, depth + 1),
-        ),
-        Term::LetE {
-            r#type,
-            value: v,
-            body,
-        } => Term::LetE {
-            r#type: Box::new(replace(r#type, needle, value, depth)),
-            value: Box::new(replace(v, needle, value, depth)),
-            body: Box::new(replace(body, needle, value, depth + 1)),
-        },
-        _ => term.clone(),
-    }
+
+    visit(term, &mut LiftedNeedle::new(needle), value, 0)
 }
 
 /// Most source comparison terms are already compact applications of opaque
@@ -96,25 +176,59 @@ fn needs_computation(term: &Term) -> bool {
     }
 }
 
-fn contains(term: &Term, needle: &Term, depth: u32) -> bool {
-    if *term == shifted(needle, depth, 0) {
-        return true;
+fn contains(term: &Term, needle: &Term) -> bool {
+    fn visit(term: &Term, needle: &mut LiftedNeedle<'_>, depth: u32) -> bool {
+        if term == needle.at(depth) {
+            return true;
+        }
+        match term {
+            Term::App { r#fn, arg } => visit(r#fn, needle, depth) || visit(arg, needle, depth),
+            Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                visit(domain, needle, depth) || visit(body, needle, depth + 1)
+            }
+            Term::LetE {
+                r#type,
+                value,
+                body,
+            } => {
+                visit(r#type, needle, depth)
+                    || visit(value, needle, depth)
+                    || visit(body, needle, depth + 1)
+            }
+            _ => false,
+        }
     }
-    match term {
-        Term::App { r#fn, arg } => contains(r#fn, needle, depth) || contains(arg, needle, depth),
-        Term::Lam { domain, body } | Term::Pi { domain, body } => {
-            contains(domain, needle, depth) || contains(body, needle, depth + 1)
-        }
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => {
-            contains(r#type, needle, depth)
-                || contains(value, needle, depth)
-                || contains(body, needle, depth + 1)
-        }
-        _ => false,
+
+    visit(term, &mut LiftedNeedle::new(needle), 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrite_only_matches_the_captured_application_under_a_let() {
+        let outer = Term::Bound { index: 0 };
+        let outer_under_let = Term::Bound { index: 1 };
+        let needle = app(c("Nat.succ"), outer.clone());
+        let local = needle.clone();
+        let opened = Term::LetE {
+            r#type: Box::new(c("Nat")),
+            value: Box::new(needle.clone()),
+            body: Box::new(apps(
+                c("Nat.add"),
+                [local.clone(), app(c("Nat.succ"), outer_under_let.clone())],
+            )),
+        };
+        let expected = Term::LetE {
+            r#type: Box::new(c("Nat")),
+            value: Box::new(outer.clone()),
+            body: Box::new(apps(c("Nat.add"), [local, outer_under_let])),
+        };
+
+        assert!(contains(&opened, &needle));
+        assert_eq!(replace(&opened, &needle, &outer), expected);
+        assert!(!contains(&expected, &needle));
     }
 }
 
@@ -134,9 +248,24 @@ impl Rewrite {
     /// a result of the opened type back to its original opaque type. Its base
     /// case is identity; no equality is assumed by the transport builder.
     fn fold(&self, goal: &Term, proof: Term, sort: u32) -> Term {
+        self.fold_generalized(goal, goal, &[], proof, sort)
+    }
+
+    fn fold_generalized(
+        &self,
+        goal: &Term,
+        generalized: &Term,
+        arguments: &[Term],
+        proof: Term,
+        sort: u32,
+    ) -> Term {
         let variable = Term::Bound { index: 1 };
         let original = shifted(goal, 2, 0);
-        let changed = replace(&original, &shifted(&self.left, 2, 0), &variable, 0);
+        let changed = replace(
+            &shifted(generalized, 2, 0),
+            &shifted(&self.left, 2, 0),
+            &variable,
+        );
         let motive = lam(
             self.ty.clone(),
             lam(
@@ -156,7 +285,13 @@ impl Rewrite {
                     self.ty.clone(),
                     self.left.clone(),
                     motive,
-                    lam(goal.clone(), Term::Bound { index: 0 }),
+                    lam(
+                        generalized.clone(),
+                        apps(
+                            Term::Bound { index: 0 },
+                            arguments.iter().map(|term| shifted(term, 1, 0)),
+                        ),
+                    ),
                     self.right.clone(),
                     self.equation.clone(),
                 ],
@@ -178,7 +313,6 @@ impl Rewrite {
                     &shifted(ty, 2, 0),
                     &shifted(&self.left, 2, 0),
                     &Term::Bound { index: 1 },
-                    0,
                 ),
             ),
         );
@@ -194,6 +328,24 @@ impl Rewrite {
             ],
         )
     }
+}
+
+fn generalize_proofs(goal: &Term, proofs: &[(Term, Term)]) -> Term {
+    let bind = |term: &Term, count: usize| {
+        let mut body = shifted(term, count as u32, 0);
+        for (position, (proof, _)) in proofs.iter().take(count).enumerate() {
+            let variable = Term::Bound {
+                index: (count - 1 - position) as u32,
+            };
+            body = replace(&body, &shifted(proof, count as u32, 0), &variable);
+        }
+        body
+    };
+    let mut result = bind(goal, proofs.len());
+    for (position, (_, proposition)) in proofs.iter().enumerate().rev() {
+        result = pi(bind(proposition, position), result);
+    }
+    result
 }
 
 impl Context<'_> {
@@ -259,15 +411,7 @@ impl Context<'_> {
             return Err(self.denied(at, "an opening must name one logical declaration", None));
         }
         let target = target.unwrap();
-        let token = if target.kind() == K::QualifiedExpr {
-            target.child(K::Ident)
-        } else {
-            target
-                .children()
-                .filter(|n| n.kind() == K::PathSeg)
-                .last()
-                .and_then(|n| n.child(K::Ident))
-        };
+        let token = callee_name(target);
         if token.is_some_and(|t| {
             matches!(
                 resolved_at(self.resolved, self.file, t.index()),
@@ -351,7 +495,10 @@ impl Context<'_> {
                 Some(id),
             ));
         }
-        let equation = apps(c(&unfold::equation_name(name)), arguments);
+        let equation = apps(
+            c(&unfold::equation_name(name)),
+            arguments.into_iter().cloned(),
+        );
         let equation_type = self.infer(equation.clone(), at).map_err(|_| {
             self.denied(
                 at,
@@ -363,7 +510,7 @@ impl Context<'_> {
         let (Term::Constant { name, levels }, [_, left, _]) = (head, parts.as_slice()) else {
             return Err(self.denied(at, "supply all arguments of the logical call", Some(id)));
         };
-        if name != "Eq" || levels.len() != 1 || *left != call {
+        if name != "Eq" || levels.len() != 1 || **left != call {
             return Err(self.denied(
                 at,
                 "the checked equation does not match this exact application",
@@ -377,18 +524,9 @@ impl Context<'_> {
         if !needs_computation(&compact) {
             return Some(compact);
         }
-        let term = self
-            .environment
-            .normalize_opaque(self.close(compact, true))
-            .ok()?;
-        let mut body = &term;
-        for _ in &self.parameters {
-            let Term::Lam { body: inner, .. } = body else {
-                return None;
-            };
-            body = inner;
-        }
-        Some(body.clone())
+        self.environment
+            .normalize_opaque_in_context(self.parameters.iter().map(|(_, ty)| ty), &compact)
+            .ok()
     }
     pub(super) fn add_rewrite(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
         let parts = children(statement);
@@ -419,7 +557,7 @@ impl Context<'_> {
         let right_term = self
             .comparison_form(&right_term)
             .ok_or_else(|| self.mismatch(*right))?;
-        if contains(&right_term, &left_term, 0) {
+        if contains(&right_term, &left_term) {
             return Err(Box::new(
                 Diagnostic::new(
                     codes::PROOF_NOT_FOUND,
@@ -468,7 +606,7 @@ impl Context<'_> {
             .chain(self.join_rewrites.iter().filter(|_| include_join))
         {
             let rewrite = rewrite.lift(self.parameters.len());
-            let next = replace(&rewritten, &rewrite.left, &rewrite.right, 0);
+            let next = replace(&rewritten, &rewrite.left, &rewrite.right);
             if next != rewritten {
                 steps.push((rewrite, rewritten));
                 rewritten = next;
@@ -485,7 +623,7 @@ impl Context<'_> {
         let (head, args) = spine(&ty);
         if self.join_rewrites.is_empty()
             || head != &cu("Eq", vec![1])
-            || !args.first().is_some_and(|model| model == &c("Bool"))
+            || !args.first().is_some_and(|&model| model == &c("Bool"))
         {
             return Some((value, ty));
         }
@@ -510,7 +648,7 @@ impl Context<'_> {
     pub(super) fn snapshot_branch_fact(&mut self, proof: Term, rule: &Rewrite) -> Option<Term> {
         let ty = self.fact_type(&proof)?;
         let ty = self.comparison_form(&ty)?;
-        let changed = replace(&ty, &rule.left, &rule.right, 0);
+        let changed = replace(&ty, &rule.left, &rule.right);
         if ty == changed || !self.check(ty.clone(), Term::Sort { level: 0 }) {
             return None;
         }
@@ -525,6 +663,101 @@ impl Context<'_> {
                 .then(|| self.proof_rewritten_with_join(goal, true))
                 .flatten()
         })
+    }
+
+    /// An exact source rewrite of a snapshot field may change the type of
+    /// a proof stored beside it. Generalize that proof while changing the
+    /// field, then reapply the original witness in the reflexive case.
+    pub(super) fn rewrite_snapshot_proof(&mut self, goal: &Term) -> Option<Term> {
+        if self.rewrites.is_empty() {
+            return None;
+        }
+        let (head, arguments) = spine(goal);
+        let [model, left, right] = arguments.as_slice() else {
+            return None;
+        };
+        if !matches!(head, Term::Constant { name, .. } if name == "Eq")
+            || left == right
+            || !matches!(spine(model).0, Term::Constant { name, .. } if name == "PSigma")
+        {
+            return None;
+        }
+        let mut rewritten = self.comparison_form(goal)?;
+        let visible = self.visible_proof_parameters();
+        let mut steps = Vec::new();
+        for entry in self.rewrites.clone() {
+            let rule = entry.lift(self.parameters.len());
+            let replaced = replace(&rewritten, &rule.left, &rule.right);
+            if replaced == rewritten {
+                continue;
+            }
+            let mut proofs = Vec::<(Term, Term)>::new();
+            for position in 0..self.parameters.len() {
+                let index = (self.parameters.len() - 1 - position) as u32;
+                let local = Term::Bound { index };
+                if !visible.contains(&local) || !contains(&rewritten, &local) {
+                    continue;
+                }
+                let proposition =
+                    self.comparison_form(&shifted(&self.parameters[position].1, index + 1, 0))?;
+                if (contains(&proposition, &rule.left)
+                    || proofs
+                        .iter()
+                        .any(|(other, _)| contains(&proposition, other)))
+                    && self.check(proposition.clone(), Term::Sort { level: 0 })
+                {
+                    proofs.push((local, proposition));
+                }
+            }
+            let (generalized, arguments, next) = if proofs.is_empty() {
+                (rewritten.clone(), Vec::new(), replaced)
+            } else {
+                let generalized = generalize_proofs(&rewritten, &proofs);
+                let next = replace(&generalized, &rule.left, &rule.right);
+                (
+                    generalized,
+                    proofs.into_iter().map(|(value, _)| value).collect(),
+                    next,
+                )
+            };
+            steps.push((rule, rewritten, generalized, arguments));
+            rewritten = next;
+        }
+        if steps
+            .iter()
+            .all(|(_, _, _, arguments)| arguments.is_empty())
+        {
+            return None;
+        }
+        let mut domains = Vec::new();
+        let mut conclusion = &rewritten;
+        while let Term::Pi { domain, body } = conclusion {
+            domains.push((**domain).clone());
+            conclusion = body;
+        }
+        let (Term::Constant { name, levels }, parts) = spine(conclusion) else {
+            return None;
+        };
+        let [model, left, _] = parts.as_slice() else {
+            return None;
+        };
+        if name != "Eq" {
+            return None;
+        }
+        let mut proof = apps(
+            cu("Eq.refl", levels.clone()),
+            [(*model).clone(), (*left).clone()],
+        );
+        for domain in domains.into_iter().rev() {
+            proof = lam(domain, proof);
+        }
+        if !self.check(proof.clone(), rewritten) {
+            return None;
+        }
+        for (rule, goal, generalized, arguments) in steps.into_iter().rev() {
+            proof = rule.fold_generalized(&goal, &generalized, &arguments, proof, 0);
+        }
+        self.check(proof.clone(), goal.clone()).then_some(proof)
     }
     fn proof_rewritten_with_join(&mut self, goal: &Term, include_join: bool) -> Option<Term> {
         let (rewritten, steps) = self.rewrite_steps_with_join(goal, include_join)?;

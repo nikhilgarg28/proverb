@@ -8,8 +8,8 @@
 
 use crate::codes;
 use crate::items::{
-    AdtKind, AdtSig, FnId, FnSig, GenericKind, ImplId, Lower, Mode, Reader, Sigs, TraitApplication,
-    is_type_node, last_args, last_segment, segments, std_name,
+    AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
+    TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
 use proverb_resolve::names::Standing;
@@ -695,6 +695,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(i as usize)
                 .map_or_else(|| "_".to_string(), |g| g.name.clone()),
             Kind::ScopedIndex(..) => "the scope's lifetime".into(),
+            Kind::LocalIndex(decl, _) => self
+                .locals
+                .get(&decl)
+                .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -880,7 +884,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
             );
         }
-        let _ = decl;
         for p in &f.params {
             let span = self.cx.reader.tree(self.file).node(p.decl).span();
             self.locals.insert(
@@ -891,6 +894,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mutable: p.mutable || p.mode == Mode::Mut,
                     mode: p.mode,
                     span,
+                    deferred: false,
+                    origin: Origin::Param,
+                },
+            );
+        }
+        for entry in decl.child(K::Needs).into_iter().flat_map(|n| n.children()) {
+            let Some(name) = entry.child(K::Ident) else {
+                continue;
+            };
+            let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
+                (mode, self.common.unit)
+            } else if let Some(need) = f
+                .record_needs
+                .iter()
+                .find(|need| need.node == entry.index())
+            {
+                (need.mode, need.ty)
+            } else {
+                let Some(path) = entry
+                    .child(K::PathType)
+                    .or_else(|| entry.child(K::RefType)?.child(K::PathType))
+                else {
+                    continue;
+                };
+                let represented_permission = last_segment(path)
+                    .and_then(|token| self.cx.reader.def(self.file, token.index()))
+                    .is_some_and(|def| {
+                        matches!(def, Def::Item(id)
+                        if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive")
+                            || self.cx.reader.resolved.world.is_std_item(id, "perm", "Token"))
+                    });
+                if !represented_permission {
+                    continue;
+                }
+                let mode = match entry.child(K::RefType) {
+                    Some(reference) if reference.child(K::Mut).is_some() => Mode::Mut,
+                    Some(_) => Mode::Shr,
+                    None => Mode::Val,
+                };
+                (mode, self.lower(path))
+            };
+            self.locals.insert(
+                name.index(),
+                Local {
+                    name: name.text(self.text).to_owned(),
+                    ty,
+                    mutable: mode == Mode::Mut,
+                    mode,
+                    span: name.span(),
                     deferred: false,
                     origin: Origin::Param,
                 },
@@ -1558,7 +1610,69 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 local.deferred = true;
             }
         }
+        if let Some(list) = s.child(K::PermBinds)
+            && let Some(init) = init
+        {
+            self.bind_given_records(list, init);
+        }
         if diverges { self.never() } else { self.unit() }
+    }
+
+    fn bind_given_records(&mut self, list: Node<'r>, init: Node<'r>) {
+        let call = if init.kind() == K::WithPerms {
+            first_expr(init).unwrap_or(init)
+        } else {
+            init
+        };
+        let Some((_, target, types)) = self
+            .calls
+            .iter()
+            .rev()
+            .find(|call_info| call_info.0 == call.index())
+        else {
+            return;
+        };
+        let function = &self.cx.sigs.fns[target.0 as usize];
+        if function.record_gives.is_empty() {
+            return;
+        }
+        let declaration = self.cx.reader.tree(function.file).node(function.node);
+        let text = self.cx.reader.text(function.file);
+        let bindings = if let Some(named) = list.child(K::NamedPerms) {
+            let labels = crate::items::contract_entries(declaration, K::Gives)
+                .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
+                .collect::<Vec<_>>();
+            let Ok(slots) = crate::items::contract_labels(named, self.text, &labels) else {
+                return;
+            };
+            slots
+                .into_iter()
+                .map(|entry| {
+                    entry?
+                        .children()
+                        .filter(|node| node.kind() == K::Ident)
+                        .nth(1)
+                })
+                .collect::<Vec<_>>()
+        } else {
+            list.children()
+                .filter(|node| matches!(node.kind(), K::Ident | K::Underscore))
+                .map(|node| (node.kind() == K::Ident).then_some(node))
+                .collect()
+        };
+        let locals = function
+            .record_gives
+            .iter()
+            .filter_map(|entry| {
+                Some((
+                    bindings.get(entry.position).copied().flatten()?,
+                    self.tys.subst(entry.ty, types),
+                ))
+            })
+            .collect::<Vec<_>>();
+        for (name, ty) in locals {
+            self.bind(name, ty, false, Mode::Val);
+        }
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
@@ -2105,6 +2219,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
                     let t = self.check(e, None);
+                    if n.kind() == K::WithPerms
+                        && let Some((_, target, types)) =
+                            self.calls.last().filter(|c| c.0 == e.index())
+                    {
+                        let signature = &self.cx.sigs.fns[target.0 as usize];
+                        if !signature.unit_needs.is_empty() || !signature.record_needs.is_empty() {
+                            let types = types.clone();
+                            self.check_contract_arguments(n, *target, &types);
+                        }
+                    }
                     if n.kind() != K::TryExpr {
                         return t;
                     }
@@ -2354,7 +2478,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         for (i, given) in given.into_iter().take(own).enumerate() {
             if let Some(expected) = f.generics[offset + i].opaque_index {
-                arguments[offset + i] = self.type_lowerer().index_argument(given, expected);
+                let binding = index_binding(&self.cx.reader, self.file, given);
+                // Preserve the local value's declaration for type inference.
+                // Elaboration must supply the checked value at the call.
+                arguments[offset + i] = if let Some(decl) = binding
+                    && self.locals.get(&decl).is_some_and(|local| {
+                        !local.mutable
+                            && !local.deferred
+                            && matches!(self.kind(local.ty), Kind::Adt(item, _) if item == expected)
+                    }) {
+                    self.mk(Kind::LocalIndex(decl, expected))
+                } else {
+                    self.type_lowerer()
+                        .index_argument_with_binding(given, expected, binding)
+                };
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
                     self.lower(given)
@@ -2614,13 +2751,66 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     };
                 }
+                if let Some(Def::Item(id)) = base
+                    && self
+                        .cx
+                        .reader
+                        .resolved
+                        .world
+                        .is_std_item(id, "perm", "Token")
+                {
+                    let qualifier = callee
+                        .children()
+                        .filter(|n| n.kind() == K::PathSeg)
+                        .nth(names.len() - 2)
+                        .unwrap();
+                    let owner_type = if let Some(written) = qualifier.child(K::GenericArgs) {
+                        let types: Vec<_> = written.children().filter(|n| !n.is_token()).collect();
+                        let [resource] = types.as_slice() else {
+                            self.report(Diagnostic::new(
+                                codes::WRONG_COUNT,
+                                "`Token` takes one resource type",
+                                written.span(),
+                                "write one resource type here",
+                            ));
+                            self.unchecked_args(&args);
+                            return self.error_ty();
+                        };
+                        let resource = self.lower(*resource);
+                        let arguments = self.tys.mk_list(&[resource]);
+                        Some(self.mk(Kind::Std(Std::Token, arguments)))
+                    } else {
+                        None
+                    };
+                    let head = Kind::Std(Std::Token, self.tys.mk_list(&[]));
+                    return match self.find_primitive_method(head, "Token", &name, last) {
+                        Method::Fn(fid, owner) => {
+                            self.call_selected_on(n, fid, owner, last, &args, None, owner_type)
+                        }
+                        Method::Unknown => self.unchecked_args(&args),
+                        Method::Missing => {
+                            self.unchecked_args(&args);
+                            self.error_ty()
+                        }
+                    };
+                }
                 if names.len() >= 2
                     && let Some(Def::Item(id)) = base
                     && self.cx.sigs.adts.contains_key(&id)
                 {
-                    match self.find_method(id, &name, last, true, None) {
+                    let owner_type = callee
+                        .children()
+                        .filter(|n| n.kind() == K::PathSeg)
+                        .nth(names.len() - 2)
+                        .and_then(|path| path.child(K::GenericArgs))
+                        .map(|written| {
+                            self.type_lowerer()
+                                .applied_data(id, Some(written), written.span())
+                        });
+                    match self.find_method(id, &name, last, true, owner_type) {
                         Method::Fn(fid, owner) => {
-                            return self.call_selected(n, fid, owner, last, &args, None);
+                            return self
+                                .call_selected_on(n, fid, owner, last, &args, None, owner_type);
                         }
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -2675,11 +2865,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unchecked_args(args);
             return self.error_ty();
         }
-        let Some(arguments) = self.trait_arguments(
-            qualifier,
-            qualifier.child(K::GenericArgs),
-            tr.generics.len(),
-        ) else {
+        let Some(arguments) =
+            self.trait_arguments(qualifier, qualifier.child(K::GenericArgs), &tr.generics)
+        else {
             self.unchecked_args(args);
             return self.error_ty();
         };
@@ -2726,7 +2914,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let receiver = self.lower(*receiver);
         let Some(arguments) =
-            self.trait_arguments(*trait_path, last_args(*trait_path), tr.generics.len())
+            self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)
         else {
             self.unchecked_args(args);
             return self.error_ty();
@@ -2737,9 +2925,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let actual = std::iter::once(receiver)
             .chain(arguments.iter().copied())
             .collect::<Vec<_>>();
-        let list = self.tys.mk_list(&actual);
+        let list = if tr.generics.iter().all(|p| p.kind == GenericKind::Type) {
+            self.tys.mk_list(&actual)
+        } else {
+            let ordinary = std::iter::once(receiver)
+                .chain(
+                    tr.generics
+                        .iter()
+                        .zip(&arguments)
+                        .filter_map(|(param, arg)| {
+                            (param.kind == GenericKind::Type).then_some(*arg)
+                        }),
+                )
+                .collect::<Vec<_>>();
+            self.tys.mk_list(&ordinary)
+        };
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
+        let mut selected = None;
         for id in self
             .cx
             .sigs
@@ -2759,6 +2962,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let head = self.mk(Kind::Tuple(list));
             if crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual_tuple) {
                 candidates += 1;
+                selected = Some(*id);
             }
         }
         let member = tr
@@ -2801,21 +3005,61 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unchecked_args(args);
             return self.error_ty();
         }
-        self.call_trait_member(n, name, member.unwrap(), args, &actual)
+        let member = member.unwrap();
+        if candidates == 1
+            && !explicit
+            && !inherited
+            && matches!(self.kind(receiver), Kind::Adt(..))
+            && let Some(owner) = selected
+            && self.concrete_fungible_method(owner, member).is_some()
+        {
+            return self.call_selected_on(n, member, Some(owner), name, args, None, Some(receiver));
+        }
+        self.call_trait_member(n, name, member, args, &actual)
+    }
+
+    fn concrete_fungible_method(&self, owner: ImplId, declaration: FnId) -> Option<FnId> {
+        let sigs = self.cx.sigs;
+        let member = &sigs.fns[declaration.0 as usize];
+        if member.name != "same" {
+            return None;
+        }
+        let trait_id = member.trait_owner?;
+        if !self
+            .cx
+            .reader
+            .resolved
+            .world
+            .is_std_item(trait_id, "perm", "Fungible")
+        {
+            return None;
+        }
+        sigs.impls[owner.0 as usize]
+            .methods
+            .iter()
+            .copied()
+            .find(|id| {
+                let provided = &sigs.fns[id.0 as usize];
+                provided.name == member.name && provided.resource_step
+            })
     }
 
     fn trait_arguments(
         &mut self,
         qualifier: Node<'r>,
         written: Option<Node<'r>>,
-        expected: usize,
+        parameters: &[Generic],
     ) -> Option<Vec<Ty>> {
         let arguments = written
             .into_iter()
             .flat_map(|a| a.children())
             .filter(|a| !a.is_token())
-            .map(|a| {
-                if is_type_node(a.kind()) {
+            .enumerate()
+            .map(|(i, a)| {
+                let parameter = parameters.get(i);
+                if parameter.is_some_and(|p| p.kind == GenericKind::Logical) {
+                    self.type_lowerer().trait_argument(a, parameter)
+                } else if is_type_node(a.kind()) {
                     self.lower(a)
                 } else {
                     self.report(Diagnostic::new(
@@ -2828,6 +3072,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             })
             .collect::<Vec<_>>();
+        let expected = parameters.len();
         if arguments.len() == expected {
             return Some(arguments);
         }
@@ -3008,6 +3253,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(actual) = receiver.map(|r| r.0).or(owner_type) {
             self.unify(self_ty, actual);
         }
+        if let Some(concrete) = self.concrete_fungible_method(owner, fid) {
+            return self.call_signature(n, concrete, at, args, receiver, Some(&substitutions));
+        }
         let application = std::iter::once(self_ty)
             .chain(
                 implementation
@@ -3088,50 +3336,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, f.file, f.name_span, "declared here".to_string());
             self.report(d);
         }
-        for (a, (pname, mode, ty, span, file)) in args.iter().zip(&params) {
-            let is_ref = a.kind() == K::RefExpr;
-            let is_mut = is_ref && a.child(K::Mut).is_some();
-            // a string literal is passed by `&` with no `&` (`text.lit.bare`)
-            let bare = a.kind() == K::Lit && a.child(K::Str).is_some();
-            let written = match (is_ref, is_mut) {
-                (false, _) if bare && *mode == Mode::Shr => Mode::Shr,
-                (false, _) => Mode::Val,
-                (true, false) => Mode::Shr,
-                (true, true) => Mode::Mut,
-            };
-            let inner = if is_ref {
-                exprs(*a).first().copied()
-            } else {
-                Some(*a)
-            };
-            let exp = Exp {
-                ty: *ty,
-                why: Some(Why {
-                    file: *file,
-                    span: *span,
-                    reason: Reason::Param(pname),
-                }),
-            };
-            if written != *mode {
-                self.wrong_mode(*a, inner, &f.name, pname, *mode, written, *file, *span);
-            }
-            if let Some(e) = inner {
-                if is_ref && !self.is_place(e) {
-                    self.report(
-                        Diagnostic::new(
-                            codes::NOT_A_PLACE,
-                            "only a place can be borrowed",
-                            e.span(),
-                            "a value, not a place",
-                        )
-                        .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
-                    );
-                }
-                self.check(e, Some(&exp));
-                if written == Mode::Mut && *mode == Mode::Mut {
-                    self.require_mutable(e, "borrowed by `&mut`");
-                }
-            }
+        for (&argument, &(name, mode, ty, span, file)) in args.iter().zip(&params) {
+            self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         if self.cx.locals {
@@ -3146,10 +3352,148 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
-        if self.cx.locals || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
+        if self.cx.locals
+            || !f.generics.is_empty()
+            || self.f.ret_mode != Mode::Val
+            || !f.unit_needs.is_empty()
+            || !f.record_needs.is_empty()
+            || !f.record_gives.is_empty()
+        {
             self.calls.push((n.index(), fid, targs.clone()));
         }
         self.tys.subst(f.ret, &targs)
+    }
+
+    fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
+        let f = &self.cx.sigs.fns[target.0 as usize];
+        let tree = self.cx.reader.tree(f.file);
+        let entries = crate::items::contract_entries(tree.node(f.node), K::Needs);
+        let declaration_text = self.cx.reader.text(f.file);
+        let arguments = if let Some(list) = call.child(K::Args) {
+            let expected = entries.count();
+            let arguments = exprs(list);
+            if arguments.len() != expected {
+                let count = if expected == 2 {
+                    "two".to_owned()
+                } else {
+                    expected.to_string()
+                };
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("`{}` expects {count} contract arguments", f.name),
+                        list.span(),
+                        format!(
+                            "expected {count} contract arguments, got {}",
+                            arguments.len()
+                        ),
+                    )
+                    .help("supply every entry in declaration order in a positional list"),
+                );
+                return;
+            }
+            arguments.into_iter().map(Some).collect::<Vec<_>>()
+        } else if let Some(list) = call.child(K::NamedPerms) {
+            let labels = entries
+                .map(|entry| {
+                    entry
+                        .child(K::Ident)
+                        .map(|name| name.text(declaration_text))
+                })
+                .collect::<Vec<_>>();
+            let Ok(slots) = crate::items::contract_labels(list, self.text, &labels) else {
+                // The common contract elaborator reports the invalid label.
+                return;
+            };
+            slots
+                .into_iter()
+                .map(|slot| slot.and_then(first_expr))
+                .collect()
+        } else {
+            return;
+        };
+        for need in &f.unit_needs {
+            let Some(arg) = arguments[need.position] else {
+                continue;
+            };
+            let entry = tree.node(need.node);
+            let label = entry
+                .child(K::Ident)
+                .map(|n| n.text(declaration_text))
+                .unwrap_or("()");
+            self.check_parameter_argument(
+                arg,
+                &f.name,
+                (label, need.mode, self.common.unit, entry.span(), f.file),
+            );
+        }
+        for need in &f.record_needs {
+            let Some(arg) = arguments[need.position] else {
+                continue;
+            };
+            let entry = tree.node(need.node);
+            let label = entry
+                .child(K::Ident)
+                .map(|name| name.text(declaration_text))
+                .unwrap_or("permission");
+            let ty = self.tys.subst(need.ty, types);
+            self.check_parameter_argument(
+                arg,
+                &f.name,
+                (label, need.mode, ty, entry.span(), f.file),
+            );
+        }
+    }
+
+    fn check_parameter_argument(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
+    ) {
+        let is_ref = a.kind() == K::RefExpr;
+        let is_mut = is_ref && a.child(K::Mut).is_some();
+        // a string literal is passed by `&` with no `&` (`text.lit.bare`)
+        let bare = a.kind() == K::Lit && a.child(K::Str).is_some();
+        let written = match (is_ref, is_mut) {
+            (false, _) if bare && mode == Mode::Shr => Mode::Shr,
+            (false, _) => Mode::Val,
+            (true, false) => Mode::Shr,
+            (true, true) => Mode::Mut,
+        };
+        let inner = if is_ref {
+            exprs(a).first().copied()
+        } else {
+            Some(a)
+        };
+        let exp = Exp {
+            ty,
+            why: Some(Why {
+                file,
+                span,
+                reason: Reason::Param(pname),
+            }),
+        };
+        if written != mode {
+            self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
+        }
+        if let Some(e) = inner {
+            if is_ref && !self.is_place(e) {
+                self.report(
+                    Diagnostic::new(
+                        codes::NOT_A_PLACE,
+                        "only a place can be borrowed",
+                        e.span(),
+                        "a value, not a place",
+                    )
+                    .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
+                );
+            }
+            self.check(e, Some(&exp));
+            if written == Mode::Mut && mode == Mode::Mut {
+                self.require_mutable(e, "borrowed by `&mut`");
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3472,7 +3816,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 codes::NO_MEMBER,
                 format!("`{}` has no method `{name}`", shown),
                 at.span(),
-                "no such integer method",
+                if matches!(kind, Kind::Std(Std::Token, _)) {
+                    "no such token operation"
+                } else {
+                    "no such integer method"
+                },
             ));
             return Method::Missing;
         };
@@ -3866,7 +4214,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.field_not_visible(name_tok, adt, i);
                         }
                         let args = self.tys.list(l).to_vec();
-                        if adt.fields[i].logical {
+                        if adt.fields[i].logical
+                            && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
+                        {
                             return self.unknown();
                         }
                         self.tys.subst(adt.fields[i].ty, &args)
@@ -4172,6 +4522,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
+            Kind::Std(Std::Alive | Std::Token, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;
@@ -4181,7 +4532,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .any(|n| world.is_std_item(b.interface, "cmp", n))
                 })
             }
-            Kind::ScopedIndex(..) => false,
+            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
             Kind::Tuple(l) => (0..self.tys.list(l).len())
                 .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
             Kind::Adt(id, args) => self
@@ -4651,7 +5002,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.visible(adt.fields[i].vis, adt.file) {
                         self.field_not_visible(name_tok, adt, i);
                     }
-                    if adt.fields[i].logical {
+                    if adt.fields[i].logical
+                        && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
+                    {
                         self.field_init(*init, None);
                         continue;
                     }
@@ -5135,7 +5488,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.visible(adt.fields[i].vis, adt.file) {
                         self.field_not_visible(name_tok, adt, i);
                     }
-                    let t = if adt.fields[i].logical {
+                    let t = if adt.fields[i].logical
+                        && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
+                    {
                         self.unknown()
                     } else {
                         self.tys.subst(adt.fields[i].ty, &args)

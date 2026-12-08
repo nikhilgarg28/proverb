@@ -4,7 +4,10 @@
 //! It complements normal ownership/type checks; unsupported bodies fail closed.
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
-use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
+use crate::syntax::{
+    FnDecl, Mode, Operand, Place, Stmt, TokenProof, TokenStep, Ty, TypeParameter,
+    TypedPostcondition,
+};
 use std::collections::HashMap;
 mod calls;
 pub mod control;
@@ -351,15 +354,172 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
 #[derive(Clone)]
 struct Derivation<'a> {
     function_params: &'a [crate::Param],
+    token_returns: bool,
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
     post: Term,
     models: Models,
     evidence: Evidence,
+    resource_snapshots: Models,
     declarations: Declarations<'a>,
 }
 
-impl Derivation<'_> {
+/// Replay the ordinary call and assignment while the resource ledger
+/// independently checks the logical operands and token transfer.
+fn runtime_token_assignment(statement: &Stmt) -> Option<Stmt> {
+    use crate::RVal;
+    let Stmt::TokenStep(step) = statement else {
+        return None;
+    };
+    let (place, call) = match step.as_ref() {
+        TokenStep::RuntimeCall(place, name, args, ..) => (
+            place,
+            RVal::Call(name.clone(), args.clone(), vec![], vec![]),
+        ),
+        TokenStep::RuntimeCallInstance(place, target, args, ..) => (
+            place,
+            RVal::Instance(target.clone(), args.clone(), vec![], vec![]),
+        ),
+        _ => return None,
+    };
+    Some(Stmt::Assign(place.clone(), call))
+}
+
+struct TokenTransition<'a, 'site> {
+    next: Option<Derivation<'a>>,
+    binder: Option<(control::Origin, Term)>,
+    required: Option<(&'site str, Term)>,
+}
+
+impl TokenTransition<'_, '_> {
+    fn unchanged(&self) -> bool {
+        self.next.is_none() && self.required.is_none()
+    }
+}
+
+impl<'a> Derivation<'a> {
+    fn resource_premise(&self, proof: &TokenProof) -> Result<Term> {
+        let (predicate, captures) = proof.parts();
+        let applied =
+            self.declarations
+                .parameters
+                .iter()
+                .try_fold(predicate.clone(), |term, p| {
+                    let model = self
+                        .models
+                        .get(&p.name)
+                        .ok_or("resource proof is missing a generic model")?;
+                    Ok::<_, String>(app(term, model.clone()))
+                })?;
+        let applied = self
+            .evidence
+            .iter()
+            .fold(applied, |term, (_, witness)| app(term, witness.clone()));
+        captures.iter().try_fold(applied, |term, name| {
+            let value = self
+                .resource_snapshots
+                .get(name)
+                .ok_or("resource proof snapshot is unavailable")?;
+            Ok(app(term, value.clone()))
+        })
+    }
+
+    /// An integer snapshot carries the range justified by the read's
+    /// checked place type. The proof is local to the capture continuation.
+    fn observe_snapshot(ty: &Ty, value: Term) -> Result<(Option<Term>, Term)> {
+        let (width, signed) = match ty {
+            Ty::Bool | Ty::Unit => return Ok((None, value)),
+            Ty::Int(width) => (*width, false),
+            Ty::SInt(width) => (*width, true),
+            Ty::TargetInt(width @ (32 | 64), signed) => (*width, *signed),
+            _ => return Err("this runtime snapshot type is not represented".into()),
+        };
+        let (domain, range) = crate::runtime_model::integer_snapshot(width, signed)?;
+        let premise = app(range.clone(), value.clone());
+        let constructor = Term::Constant {
+            name: "PSigma.mk".into(),
+            levels: vec![1, 0],
+        };
+        let snapshot = [domain, range, shift(&value, 0)?, Term::Bound { index: 0 }]
+            .into_iter()
+            .fold(constructor, app);
+        Ok((Some(premise), snapshot))
+    }
+
+    fn token_transition<'site>(
+        &self,
+        locals: &Locals,
+        action: &'site TokenStep,
+    ) -> Result<TokenTransition<'a, 'site>> {
+        if let TokenStep::CaptureSnapshot(place, ty, name) = action {
+            if self.resource_snapshots.contains_key(name) {
+                return Err("resource proof snapshot is already recorded".into());
+            }
+            let operand = Operand::Copy(Place::Loc(place.clone()));
+            if self.operand_type(locals, &operand)? != *ty {
+                return Err("resource proof snapshot type differs from its place".into());
+            }
+            let (range, snapshot) = Self::observe_snapshot(ty, self.value(locals, &operand)?)?;
+            let mut next = if range.is_some() {
+                self.shifted()?
+            } else {
+                self.clone()
+            };
+            next.resource_snapshots.insert(name.clone(), snapshot);
+            return Ok(TokenTransition {
+                next: Some(next),
+                binder: range.map(|range| (control::Origin::ResourceSnapshotRange, range)),
+                required: None,
+            });
+        }
+        if let TokenStep::ExportValue(name, _, family) = action {
+            if self.resource_snapshots.contains_key(name) {
+                return Err("resource proof snapshot is already recorded".into());
+            }
+            let domain = self.resource_premise(family)?;
+            let mut next = self.shifted()?;
+            next.resource_snapshots
+                .insert(name.clone(), Term::Bound { index: 0 });
+            return Ok(TokenTransition {
+                next: Some(next),
+                binder: Some((control::Origin::ResourceValue(name.clone()), domain)),
+                required: None,
+            });
+        }
+        let required = action
+            .required_proof()
+            .map(|(site, proof)| self.resource_premise(proof).map(|goal| (site, goal)))
+            .transpose()?;
+        let (next, binder) = match action.exported_proof() {
+            Some((name, proof)) => {
+                let domain = self.resource_premise(proof)?;
+                (
+                    Some(self.shifted()?),
+                    Some((control::Origin::ResourceProof(name.to_owned()), domain)),
+                )
+            }
+            None => (None, None),
+        };
+        Ok(TokenTransition {
+            next,
+            binder,
+            required,
+        })
+    }
+
+    // Resource results are checked in the ledger. The ordinary certificate
+    // uses the exact data operand from either return form.
+    fn return_operand<'s>(&self, statement: &'s Stmt) -> Option<&'s Operand> {
+        match statement {
+            Stmt::Ret(operand, names) if names.is_empty() || self.token_returns => Some(operand),
+            Stmt::TokenStep(step) if self.token_returns => match step.as_ref() {
+                TokenStep::RuntimeReturn(operand, ..) => Some(operand),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn return_goal(&self, locals: &Locals, inputs: &[Term], operand: &Operand) -> Result<Term> {
         let mut predicate = inputs.iter().cloned().fold(self.post.clone(), app);
         for parameter in self.function_params.iter().filter(|p| p.mode == Mode::Mut) {
@@ -580,11 +740,13 @@ impl Derivation<'_> {
     fn shifted(&self) -> Result<Self> {
         Ok(Self {
             function_params: self.function_params,
+            token_returns: self.token_returns,
             functions: self.functions,
             generic_functions: self.generic_functions,
             post: shift(&self.post, 0)?,
             models: shift_models(&self.models)?,
             evidence: shift_evidence(&self.evidence)?,
+            resource_snapshots: shift_models(&self.resource_snapshots)?,
             declarations: self.declarations,
         })
     }
@@ -650,16 +812,58 @@ impl Derivation<'_> {
                 return Err("typed postcondition: the body does not return a value".into());
             };
             position += 1;
-            edit = edit.filter(|record| record.continues(statement));
+            let runtime_call = runtime_token_assignment(statement);
+            let effect = runtime_call.as_ref().unwrap_or(statement);
+            edit = edit.filter(|record| record.continues(effect));
             if TRACE {
                 trace.as_mut().expect("trace enabled").point(
                     locals,
-                    statement,
+                    effect,
                     &self.models,
                     &self.evidence,
                     inputs,
                     edit.as_ref().map(|r| r.parent.as_str()),
                 )?;
+            }
+            if let Stmt::TokenStep(step) = statement {
+                let transition = self.token_transition(locals, step)?;
+                if !transition.unchanged() {
+                    if TRACE && let Some((site, goal)) = &transition.required {
+                        trace
+                            .as_mut()
+                            .expect("trace enabled")
+                            .resource_requirement(site, goal.clone());
+                    }
+                    let next = transition.next.as_ref().unwrap_or(self);
+                    let continuation = if let Some((origin, domain)) = transition.binder {
+                        if TRACE {
+                            trace
+                                .as_mut()
+                                .expect("trace enabled")
+                                .intro(domain.clone(), origin);
+                        }
+                        let inputs = inputs
+                            .iter()
+                            .map(|term| shift(term, 0))
+                            .collect::<Result<Vec<_>>>()?;
+                        let goal = next.body_with_edit::<TRACE>(
+                            &mut shifted(locals)?,
+                            &inputs,
+                            rest,
+                            trace,
+                            edit.as_ref()
+                                .map(|record| record.under_binders(1))
+                                .transpose()?,
+                        )?;
+                        pi(domain, goal)
+                    } else {
+                        next.body_with_edit::<TRACE>(locals, inputs, rest, trace, edit)?
+                    };
+                    return Ok(match transition.required {
+                        Some((_, goal)) => conjunction(goal, continuation),
+                        None => continuation,
+                    });
+                }
             }
             let boolean_case = edit.is_some()
                 && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
@@ -669,7 +873,7 @@ impl Derivation<'_> {
             ) && !boolean_case
             {
                 if let Some(record) = edit.take() {
-                    edit = record.step(self, locals, statement)?;
+                    edit = record.step(self, locals, effect)?;
                     continue;
                 }
                 if let Stmt::Unpack(name) | Stmt::Destruct(name) = statement {
@@ -683,8 +887,25 @@ impl Derivation<'_> {
                     continue;
                 }
             }
+            if let Some(runtime_call) = runtime_call {
+                let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
+                    return Err(
+                        "typed postcondition: projected call destinations are not represented"
+                            .into(),
+                    );
+                };
+                return self.check_call::<TRACE>(locals, inputs, &name, &call, rest, trace);
+            }
+            if let Some(operand) = self.return_operand(statement) {
+                let goal = self.return_goal(locals, inputs, operand)?;
+                if TRACE {
+                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                }
+                return Ok(goal);
+            }
             match statement {
-                Stmt::Skip => {}
+                // The ledger checks the resource action separately.
+                Stmt::Skip | Stmt::TokenStep(_) => {}
                 Stmt::Block(statements) => {
                     if TRACE {
                         trace
@@ -886,13 +1107,6 @@ impl Derivation<'_> {
                 }
                 Stmt::ReturnPlace(place, permissions) if permissions.is_empty() => {
                     let goal = self.place_goal(locals, inputs, place)?;
-                    if TRACE {
-                        trace.as_mut().expect("trace enabled").goal(goal.clone());
-                    }
-                    return Ok(goal);
-                }
-                Stmt::Ret(operand, permissions) if permissions.is_empty() => {
-                    let goal = self.return_goal(locals, inputs, operand)?;
                     if TRACE {
                         trace.as_mut().expect("trace enabled").goal(goal.clone());
                     }
@@ -1562,11 +1776,13 @@ fn obligation_scoped(
     }
     let mut derivation = Derivation {
         function_params: &function.params,
+        token_returns: function.token_contract.is_some(),
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
         models,
         evidence,
+        resource_snapshots: Models::new(),
         declarations,
     };
     let entry_range = entry_range_premise(
