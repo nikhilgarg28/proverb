@@ -74,3 +74,24 @@ state.
 
 The RFC is marked `proposed`. The review read the first draft; the
 answers above have not themselves been reviewed by a fresh session.
+
+### 2026-12-08, the owner takes the recommended options
+
+Asked for the choices in this table, the owner answered "Okay with all
+your recommendations", and confirmed that this covered RFC 0020. So:
+
+- S1: `Seq` is a logical struct of `std::logical` with a private field,
+  its functions defined and its lemmas proved.
+- S2: an index is partial, and `==>`, `&&` and `||` are dependent where
+  their right side indexes.
+- S3: the RFC's nine functions and twenty-one lemmas.
+- S4: decided with the build, in the model first.
+- C1: `logic const NAME: T = term;`, always with a value.
+- C2: constant type arguments are equal by declaration.
+- V1: the RFC's method table.
+- V2: `Ptr::dangling`, in an RFC of its own.
+- V3: deferred to the build of zero-sized cells.
+
+The RFC's status stays `proposed`. The owner has not asked for its
+acceptance to be recorded, and the answers to the fresh-session review
+have not themselves been reviewed.
