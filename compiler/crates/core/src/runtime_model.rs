@@ -1,10 +1,10 @@
 //! Models derived from actual runtime declarations. Nominal markers and phantom
 //! arguments are ordinary checked terms; no axiom or runtime storage is added.
-use crate::generics::substitute::Substitution;
+use crate::generics::substitute::{Substitution, index_variables};
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::{ModelOrigin, Program, Ty};
 use num_bigint::BigUint;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 pub mod enum_elimination;
 
 type Result<T> = std::result::Result<T, String>;
@@ -328,18 +328,37 @@ fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
                 vec![],
             ))
         }
-        Ty::Apply(name, arguments, indices) if indices.is_empty() => {
+        Ty::Apply(name, arguments, indices) => {
             let declaration = program
                 .generics
                 .structs
                 .iter()
                 .find(|d| &d.definition.name == name)
                 .ok_or("runtime model: this aggregate is not represented")?;
-            if !declaration.indices.is_empty()
+            if declaration.indices.len() != indices.len()
                 || declaration.parameters.len() != arguments.len()
                 || declaration.definition.model_origin.is_some()
             {
-                return Err("runtime model: indexed or malformed struct application".into());
+                return Err("runtime model: malformed struct application".into());
+            }
+            let complete = declaration.definition.representation
+                == crate::syntax::StructRepresentation::Ordinary
+                && declaration.definition.invariants.is_empty();
+            if !indices.is_empty() {
+                let mut field_indices = BTreeSet::new();
+                for (_, ty) in &declaration.definition.fields {
+                    index_variables(ty, &mut field_indices);
+                }
+                if !complete
+                    || declaration
+                        .indices
+                        .iter()
+                        .any(|key| field_indices.contains(key))
+                {
+                    return Err(
+                        "runtime model: this indexed field layout is not represented".into(),
+                    );
+                }
             }
             let substitution = Substitution {
                 types: declaration
@@ -362,9 +381,7 @@ fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
                         .iter()
                         .map(|(name, ty)| (name.clone(), substitution.ty(ty)))
                         .collect(),
-                    snapshot_complete: declaration.definition.representation
-                        == crate::syntax::StructRepresentation::Ordinary
-                        && declaration.definition.invariants.is_empty(),
+                    snapshot_complete: complete && indices.is_empty(),
                 },
                 arguments.clone(),
             ))

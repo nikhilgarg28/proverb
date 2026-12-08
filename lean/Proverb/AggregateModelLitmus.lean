@@ -73,11 +73,53 @@ private def extractedField (field : String) : Program :=
        condition := .lam (c "Nat") (eq (c "Nat") (.bound 0) (.nat "42")),
        proof := refl (c "Nat") (.nat "42")}}]}
 
+private def indexedRecord : GenericStructDecl := {
+  parameters := [{name := "T"}]
+  indices := ["key"]
+  definition := {name := "Parcel",fields := [("value",.param "T")],plain := true}}
+
+private def indexedProjection (value : Nat) (wrongBody wrongKey : Bool) : Program := Id.run do
+  let p : Program := {genericStructs := [indexedRecord]}
+  let ghost := Ty.apply "Parcel" [u32] [.var "key"]
+  let actual := Ty.apply "Parcel" [u32] [.const "issued"]
+  let .ok (shape, fields) := RuntimeModel.structModel p [] ghost | return p
+  let .ok model := RuntimeModel.type p [] ghost | return p
+  let (tail, _) := RuntimeModel.marker shape.origin
+  let .ok field := RuntimeModel.project fields tail (.bound 0) 0 | return p
+  let read : GenericFnDecl := { definition := {
+    name := "read", lparams := ["key"], ret := u32
+    params := [{name := "parcel",ty := ghost,mode := .val}]
+    body := some (.ret (if wrongBody then .nat (value+1) else .copy (.field "parcel" "value")) [])
+    typedPostcondition := some {
+      condition := .lam model (.lam (c "Nat") (eq (c "Nat") (.bound 0) (RuntimeModel.shift 1 field)))
+      proof := .lam model (refl (c "Nat") field)}}}
+  let main : FnDecl := {
+    name := "main", ret := u32
+    body := some (blk [
+      letv "parcel" actual (.construct actual [("value",.nat value)]),
+      letv "answer" u32 (.instance (.function "read" [] [.const (if wrongKey then "other" else "issued")])
+        [.val (mv "parcel")] [] []),
+      .ret (mv "answer") []])}
+  return {p with genericFns := [read], fns := [main]}
+
+#guard let p : Program := {genericStructs := [indexedRecord]}
+  let first := Ty.apply "Parcel" [u32] [.var "first"]
+  let second := Ty.apply "Parcel" [u32] [.var "second"]
+  first != second && (RuntimeModel.type p [] first).isOk &&
+    (RuntimeModel.type p [] first).toOption == (RuntimeModel.type p [] second).toOption &&
+    !(RuntimeModel.snapshotType p first).isOk
+
 def tests : List Test := [
   {name := "a consuming record pattern proves the selected field value",rule := "values.open.move",
    accept := true,prog := extractedField "seat",run := some (.returned "42")},
   {name := "a consuming record pattern cannot prove the sibling field value",rule := "values.open.move",
-   accept := false,prog := extractedField "row"}] ++ (List.range 4).flatMap fun seed => (List.range 6).map fun fault => {
+   accept := false,prog := extractedField "row"},
+  {name := "an indexed runtime record has a structural field model",rule := "types.logical.model.structural",
+   accept := true,prog := indexedProjection 42 false false,run := some (.returned "42")},
+  {name := "an indexed field model cannot certify a different value",rule := "logic.theory",
+   accept := false,prog := indexedProjection 40 true false},
+  {name := "a common runtime model cannot replace a different logical index",rule := "types.logical.model.structural",
+   accept := false,prog := indexedProjection 42 false true}] ++ (List.range 4).flatMap fun seed => (List.range 6).map fun fault => {
   name := s!"aggregate model {seed} certificate fault {fault}"
   rule := if fault == 0 then "types.logical.model.structural" else "logic.theory"
   accept := fault == 0,prog := sample seed fault
@@ -88,4 +130,12 @@ def generatedChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let (p,expected) := generated seed
     (checkProgram p (some env)).isOk == expected
+
+def generatedIndexedChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let fault := seed % 3
+    let value := seed*137%65536
+    let p := indexedProjection value (fault == 1) (fault == 2)
+    (checkProgram p (some env)).isOk == (fault == 0) &&
+      (fault != 0 || runMain p == .returned (toString value))
 end Proverb.AggregateModelLitmus
