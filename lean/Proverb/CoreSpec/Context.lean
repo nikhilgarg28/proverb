@@ -1,0 +1,575 @@
+import Proverb.CoreSpec.Syntax
+
+/-!
+# Chapter 13 core, as specified: the logic, the declarations and the contexts
+
+What the checking rules of `CoreSpec.Rules` stand on:
+
+- `Logic`: what the core takes from the kernel (`core.syntax.terms`);
+- `Decls`: the declarations `D` (`core.syntax.decls`);
+- `State`: the contexts `G` and `L` with the holds in force (`core.ctx`);
+- how a place is read and written (`core.ctx.content`,
+  `core.check.call.part`) and when two places are apart
+  (`core.check.apart`).
+-/
+namespace Proverb.CoreSpec
+
+variable {Tm LT : Type}
+
+/-- Two lists of one length whose elements are related in order. -/
+inductive Forall₂ {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  | nil : Forall₂ R [] []
+  | cons {a b as bs} : R a b → Forall₂ R as bs → Forall₂ R (a :: as) (b :: bs)
+
+/-! ## Resolved places -/
+
+/-- One step of a place's path, with each index evaluated: a path is fixed
+where it is used (`core.check.hold`). -/
+inductive RProj (Tm : Type) where
+  | field (f : String)
+  | elem (i : Tm)
+  | range (lo hi : Tm)
+  | payload (v : String)
+  deriving DecidableEq
+
+inductive Root where
+  | loc (x : String)
+  | stat (x : String)
+  deriving DecidableEq, Repr
+
+/-- A place with its indices evaluated. -/
+structure RPlace (Tm : Type) where
+  root : Root
+  path : List (RProj Tm) := []
+  deriving DecidableEq
+
+def RPlace.push (p : RPlace Tm) (j : RProj Tm) : RPlace Tm := { p with path := p.path ++ [j] }
+
+/-- `a` is `b` or a place that `b` is a part of. -/
+def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
+  a.root = b.root && a.path.isPrefixOf b.path
+
+/-! ## The logic and the declarations -/
+
+/-- Type and term arguments for the parameters of a signature. -/
+structure Inst (Tm LT : Type) where
+  types : List (String × CTy Tm LT) := []
+  terms : List (String × Tm) := []
+
+def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
+  { σ with terms := (x, t) :: σ.terms }
+
+mutual
+/-- A runtime type with type parameters replaced, and with `tm` and `lt`
+applied to the terms and logical types in it. -/
+def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
+    CTy Tm LT → CTy Tm LT
+  | .ptr t => .ptr (subst types tm lt t)
+  | .array t n => .array (subst types tm lt t) n
+  | .slice t => .slice (subst types tm lt t)
+  | .tuple ts => .tuple (substAll types tm lt ts)
+  | .named n ts is => .named n (substAll types tm lt ts) (is.map tm)
+  | .fnPtr ms ps r => .fnPtr ms (substAll types tm lt ps) (subst types tm lt r)
+  | .externFn ps r => .externFn (substAll types tm lt ps) (subst types tm lt r)
+  | .assoc i n ts is => .assoc i n (substAll types tm lt ts) (is.map tm)
+  | .param a => (types.lookup a).getD (.param a)
+  | .logical A => .logical (lt A)
+  | t => t
+termination_by structural t => t
+def CTy.substAll (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
+    List (CTy Tm LT) → List (CTy Tm LT)
+  | [] => []
+  | t :: ts => CTy.subst types tm lt t :: substAll types tm lt ts
+termination_by structural ts => ts
+end
+
+/-- `core.ctx.unsized`. -/
+def CTy.unsized : CTy Tm LT → Bool
+  | .slice _ | .str => true
+  | _ => false
+
+def CTy.isLogical : CTy Tm LT → Bool
+  | .logical _ => true
+  | _ => false
+
+/-- What the core takes from the logic (`core.syntax.terms`): the kernel
+judgement, the types and terms that describe runtime values, and the
+propositions the rules ask proofs of. The core defines none of them. -/
+structure Logic (Tm LT : Type) where
+  /-- A logical variable as a term. -/
+  var : String → Tm
+  /-- The kernel judgement `L |- t : A`. -/
+  hasType : List (String × LT) → Tm → LT → Prop
+  /-- `Snap T`, the type of a runtime value's description. -/
+  snap : CTy Tm LT → LT
+  /-- A permission type, or a logical type that contains one. -/
+  isPerm : LT → Bool
+  /-- A permission that must be used exactly once (`core.ctx`). -/
+  isLinear : LT → Bool
+  /-- The type of a permission's snapshot. -/
+  permSnap : LT → LT
+  subst : Inst Tm LT → LT → LT
+  substTm : Inst Tm LT → Tm → Tm
+  /-- The type mentions `final x` for some `x`. -/
+  mentionsFinal : LT → Bool
+  /-- Two logical types are equal given the proofs in scope and the proofs
+  written (`core.check.call`, `core.check.step`). -/
+  conv : List (String × LT) → List Tm → LT → LT → Prop
+  /-- Two runtime types are equal up to their indices, likewise
+  (`core.check.pack`). -/
+  convTy : List (String × LT) → List Tm → CTy Tm LT → CTy Tm LT → Prop
+  /-- The value of a constant. -/
+  const : Const → Tm
+  /-- The content of a function pointer: it grants nothing and no
+  proposition examines it (`core.check.fn-address`). -/
+  fnAddr : String → Tm
+  /-- The part of a value at one step of a path. -/
+  part : Tm → RProj Tm → Tm
+  /-- A value with one part replaced: `t{f := v}`, `t.update(i, v)`,
+  `t.splice(lo, hi, v)` (`core.check.call.part`). -/
+  withPart : Tm → RProj Tm → Tm → Tm
+  /-- The length of a sequence (`core.check.len`). -/
+  len : Tm → Tm
+  /-- The length an array type gives. -/
+  lenOf : Len → Tm
+  struct : CTy Tm LT → List (String × Tm) → Tm
+  variant : CTy Tm LT → String → List Tm → Tm
+  tuple : List Tm → Tm
+  array : List Tm → Tm
+  repeated : Tm → Nat → Tm
+  /-- `@(t === V(..))` -/
+  isVariant : Tm → String → LT
+  /-- `@(i < len)` (`core.check.element`). -/
+  inBounds : Tm → Tm → LT
+  /-- `@(lo <= hi && hi <= len)` -/
+  rangeIn : Tm → Tm → Tm → LT
+  /-- `@(i !== j)` (`core.check.apart`). -/
+  ne : Tm → Tm → LT
+  /-- `@(i < lo || hi <= i)` -/
+  outside : Tm → Tm → Tm → LT
+  /-- `@(hi1 <= lo2 || hi2 <= lo1)` -/
+  rangesApart : Tm → Tm → Tm → Tm → LT
+
+namespace Logic
+
+variable (K : Logic Tm LT)
+
+def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
+  T.subst σ.types (K.substTm σ) (K.subst σ)
+
+/-- `t` with the part at a path replaced, composed along the path
+(`core.check.call.part`). -/
+def withPath (t : Tm) : List (RProj Tm) → Tm → Tm
+  | [], v => v
+  | j :: π, v => K.withPart t j (withPath (K.part t j) π v)
+
+/-- The fields of a struct value as arguments for the sibling names its
+field types mention (`core.check.unpack`). -/
+def siblings (t : Tm) (fields : List (String × CTy Tm LT)) : Inst Tm LT :=
+  { terms := fields.map fun f => (f.1, K.part t (.field f.1)) }
+
+/-- The element type and the length of an array or a slice whose content is
+`t` (`core.check.element`). -/
+def elems : CTy Tm LT → Tm → Option (CTy Tm LT × Tm)
+  | .array U n, _ => some (U, K.lenOf n)
+  | .slice U, t => some (U, K.len t)
+  | _, _ => none
+
+end Logic
+
+/-- A permission step `g` (`core.syntax.steps`): its generic parameters, its
+arguments and what it gives. -/
+structure StepSig (LT : Type) where
+  typeParams : List TyParam := []
+  generic : List (String × LT) := []
+  args : List (NeedsParam LT)
+  gives : List (String × LT) := []
+
+/-- The declarations the rules consult (`core.syntax.decls`). For the body of
+a generic function, `D` is the program's declarations with the bounds of
+that function's type parameters: `implements`, `copy` and `plain` answer for
+a type parameter by its bounds, and `sig` selects a trait member by the
+receiver's bound or by its one implementation (`core.check.trait`). -/
+structure Decls (Tm LT : Type) where
+  /-- The signature of a function, a primitive operation or a trait member;
+  a member's has Self and the trait's arguments replaced. -/
+  sig : Callee Tm LT → Option (FnSig Tm LT)
+  steps : Callee Tm LT → Option (StepSig LT)
+  implements : CTy Tm LT → String → Prop
+  copy : CTy Tm LT → Prop
+  /-- `core.ctx.own.cell`: discarded with no action. -/
+  plain : CTy Tm LT → Prop
+  /-- `drop` exists for the type (`core.ctx.drop`). -/
+  droppable : CTy Tm LT → Prop
+  /-- The fields of a struct type. A field's type mentions a sibling by its
+  name. -/
+  fields : CTy Tm LT → Option (List (String × CTy Tm LT))
+  /-- The field is mentioned by the type of a sibling
+  (`values.open.dependent`). -/
+  dependedOn : CTy Tm LT → String → Prop
+  /-- The fields may be taken apart here (`core.check.destruct`). -/
+  destructible : CTy Tm LT → Prop
+  /-- The variants of an enum type with their payloads; `true` and `false`
+  for `bool`. -/
+  variants : CTy Tm LT → Option (List (String × List (CTy Tm LT)))
+  /-- The variants of a union type. -/
+  union : CTy Tm LT → Option (List (String × List (CTy Tm LT)))
+  /-- A static that is not `static mut`: its type and the term of its
+  initializer (`core.check.static`). -/
+  statics : String → Option (CTy Tm LT × Tm)
+  /-- For a function implementing `Scope::enter`, the function the same
+  implementation names for `exit` (`core.check.enter.deed`). -/
+  exitOf : Target Tm LT → Option (Target Tm LT)
+  /-- The width of `usize` on the target (`core.syntax.types`). -/
+  usize : Nat
+  /-- A complete type for the C ABI (`core.check.foreign`). -/
+  complete : CTy Tm LT → Prop
+
+/-- The fields of a struct type, or the components of a tuple by position. -/
+def Decls.fieldsOf (D : Decls Tm LT) : CTy Tm LT → Option (List (String × CTy Tm LT))
+  | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
+  | T => D.fields T
+
+/-! ## Contexts (`core.ctx`) -/
+
+/-- `core.ctx.content`. An open place records each field's type, which for a
+permission field is the type of what was put there (`core.check.put`), and
+whether its enclosing obligation is outstanding (`core.ctx.own`,
+`core.check.destruct`). -/
+inductive Content (Tm LT : Type) where
+  | whole (t : Tm)
+  | opened (fields : List (String × CTy Tm LT × Content Tm LT)) (obligation : Bool)
+  | moved
+
+/-- How a name of `G` is held: an owned local; a parameter held by `&` or
+`&mut` or a name bound by a hold, which is `lent(M)` of
+`core.ctx.content`; or the name of a tuple of places an accessor yields,
+with each component's mode (`core.check.accessor`). -/
+inductive Access where
+  | owned
+  | lent (exclusive : Bool)
+  | yielded (exclusive : List Bool)
+  deriving DecidableEq, Repr
+
+/-- An entry of `G`. -/
+structure Local (Tm LT : Type) where
+  ty : CTy Tm LT
+  access : Access := .owned
+  content : Content Tm LT
+
+/-- A permission variable of `L`: its type, the term that is its snapshot
+now, and the mode it is borrowed by when it is a parameter of the `needs`
+block taken by `&` or `&mut`. -/
+structure PermVar (Tm LT : Type) where
+  ty : LT
+  snap : Tm
+  lent : Option Bool := none
+
+/-- What a hold needs at its release. A hold of a path gives its content
+back (`core.check.release`). A hold of an accessor call keeps the
+substitution of the call, the `gives` entries that mention `final`, and the
+final-content variable of each argument passed by `&mut`
+(`core.check.accessor`). -/
+inductive HoldKind (Tm LT : Type) where
+  | path
+  | accessor (σ : Inst Tm LT) (finals : List (String × LT)) (writes : List (RPlace Tm × Tm))
+      (result : String)
+
+/-- A hold in force (`core.check.hold`): the places and the permission
+variables it keeps held, each with its mode, and what `enter` recorded on it
+(`core.check.enter`, `core.check.enter.deed`). -/
+structure Hold (Tm LT : Type) where
+  name : String
+  held : List (RPlace Tm × Mode)
+  perms : List (String × Mode) := []
+  kind : HoldKind Tm LT := .path
+  entered : Bool := false
+  /-- The deed pinned to this hold, until `exit` takes it. -/
+  deed : Option String := none
+  exitFn : Option (Target Tm LT) := none
+  exited : Bool := false
+
+/-- `G` with its holds, and `L`: the pure logical variables, and the
+permission variables, each there until it is used. `known` lists the places
+whose variant a `case` arm or a `select` has fixed (`core.check.case`,
+`core.check.select`). -/
+structure State (Tm LT : Type) where
+  locals : List (String × Local Tm LT) := []
+  holds : List (Hold Tm LT) := []
+  logic : List (String × LT) := []
+  perms : List (String × PermVar Tm LT) := []
+  known : List (RPlace Tm × String) := []
+
+/-- A join point's or loop's signature, with the state at its statement and
+the plain locals that merge as unavailable (`core.check.join`,
+`core.check.loop`). -/
+structure JoinSig (Tm LT : Type) where
+  listed : List (String × String)
+  params : List (String × LT)
+  base : State Tm LT
+  unavailable : List String := []
+
+/-- `J`. A loop contributes its head under its name and its exit under the
+name with `.exit` appended. -/
+abbrev Joins (Tm LT : Type) := List (String × JoinSig Tm LT)
+
+namespace State
+
+def lookup (S : State Tm LT) (x : String) : Option (Local Tm LT) := S.locals.lookup x
+
+def setContent (S : State Tm LT) (x : String) (c : Content Tm LT) : State Tm LT :=
+  { S with locals := S.locals.map fun e => if e.1 = x then (e.1, { e.2 with content := c }) else e }
+
+def names (S : State Tm LT) : List String :=
+  S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst ++ S.perms.map Prod.fst
+
+def fresh (S : State Tm LT) (x : String) : Prop := x ∉ S.names
+
+def addLogic (S : State Tm LT) (xs : List (String × LT)) : State Tm LT :=
+  { S with logic := S.logic ++ xs }
+
+def addLocal (S : State Tm LT) (x : String) (l : Local Tm LT) : State Tm LT :=
+  { S with locals := S.locals ++ [(x, l)] }
+
+def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
+  { S with locals := S.locals.filter (·.1 ≠ x) }
+
+def removePerm (S : State Tm LT) (k : String) : State Tm LT :=
+  { S with perms := S.perms.filter (·.1 ≠ k) }
+
+def setPerm (S : State Tm LT) (k : String) (v : PermVar Tm LT) : State Tm LT :=
+  { S with perms := S.perms.map fun e => if e.1 = k then (k, v) else e }
+
+/-- A permission pinned to a hold by `enter` (`core.check.enter.deed`). -/
+def pinned (S : State Tm LT) (k : String) : Prop := ∃ h ∈ S.holds, h.deed = some k
+
+/-- A hold in force keeps the permission `k` held (`core.check.accessor`). -/
+def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Prop :=
+  ∃ h ∈ S.holds, ∃ e ∈ h.perms, e.1 = k ∧ (exclusiveOnly = true → e.2 = .mut)
+
+/-- Every place a hold in force keeps held, with its mode. -/
+def held (S : State Tm LT) : List (RPlace Tm × Mode) := S.holds.flatMap Hold.held
+
+/-- The place may be changed through its root: an owned local, a parameter
+or hold name of mode `&mut`, or an exclusive component of a yielded tuple.
+A static never (`core.check.static`). -/
+def exclusive (S : State Tm LT) (p : RPlace Tm) : Prop :=
+  match p.root with
+  | .stat _ => False
+  | .loc x =>
+    match S.lookup x with
+    | none => False
+    | some l =>
+      match l.access with
+      | .owned => True
+      | .lent e => e = true
+      | .yielded es => ∃ i : Nat, p.path.head? = some (.field (toString i)) ∧ es[i]? = some true
+
+/-- The place is in an owned local (`core.check.destruct`). -/
+def owned (S : State Tm LT) (p : RPlace Tm) : Prop :=
+  ∃ x l, p.root = .loc x ∧ S.lookup x = some l ∧ l.access = .owned
+
+/-- The variant facts that survive a change of the place `p`: those about
+places `p` is no part of. -/
+def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
+  { S with known := S.known.filter fun e => !p.prefixOf e.1 }
+
+end State
+
+/-! ## Places apart (`core.check.apart`) -/
+
+/-- How two places stand: they do not overlap, they overlap, or they overlap
+unless the proposition holds. -/
+inductive Sep (LT : Type) where
+  | disjoint
+  | overlap
+  | given (P : LT)
+
+variable (K : Logic Tm LT) (D : Decls Tm LT)
+
+/-- `core.check.apart` on two paths from one root. They overlap when one is
+a prefix of the other. Where they first differ at two fields they do not
+overlap. Where they first differ at an element or range of one array or
+slice, they are apart given the proposition the rule names. -/
+inductive PathSep : List (RProj Tm) → List (RProj Tm) → Sep LT → Prop
+  | left {q} : PathSep [] q .overlap
+  | right {p} : PathSep p [] .overlap
+  | same {a p q s} : PathSep p q s → PathSep (a :: p) (a :: q) s
+  | fields {f g p q} : f ≠ g → PathSep (.field f :: p) (.field g :: q) .disjoint
+  | elems {i j p q} : i ≠ j → PathSep (.elem i :: p) (.elem j :: q) (.given (K.ne i j))
+  | elemRange {i lo hi p q} :
+      PathSep (.elem i :: p) (.range lo hi :: q) (.given (K.outside i lo hi))
+  | rangeElem {i lo hi p q} :
+      PathSep (.range lo hi :: p) (.elem i :: q) (.given (K.outside i lo hi))
+  | ranges {lo1 hi1 lo2 hi2 p q} : (lo1, hi1) ≠ (lo2, hi2) →
+      PathSep (.range lo1 hi1 :: p) (.range lo2 hi2 :: q)
+        (.given (K.rangesApart lo1 hi1 lo2 hi2))
+
+inductive PlaceSep : RPlace Tm → RPlace Tm → Sep LT → Prop
+  | roots {a b} : a.root ≠ b.root → PlaceSep a b .disjoint
+  | paths {a b s} : a.root = b.root → PathSep K a.path b.path s → PlaceSep a b s
+
+/-- Two places overlap unless the rule shows they do not. -/
+def Overlaps (a b : RPlace Tm) : Prop := ¬ PlaceSep K a b .disjoint
+
+/-- One use against the uses after it. A pair that overlaps and is not both
+`&` takes the next proof of `apart` (`core.check.apart`). -/
+inductive ApartFrom (L : List (String × LT)) :
+    RPlace Tm × Mode → List (RPlace Tm × Mode) → List Tm → List Tm → Prop
+  | nil {a us} : ApartFrom L a [] us us
+  | shared {a b rest us us'} : a.2 = .shr → b.2 = .shr →
+      ApartFrom L a rest us us' → ApartFrom L a (b :: rest) us us'
+  | disjoint {a b rest us us'} : PlaceSep K a.1 b.1 .disjoint →
+      ApartFrom L a rest us us' → ApartFrom L a (b :: rest) us us'
+  | proved {a b rest P u us us'} : ¬ (a.2 = .shr ∧ b.2 = .shr) →
+      PlaceSep K a.1 b.1 (.given P) → K.hasType L u P →
+      ApartFrom L a rest us us' → ApartFrom L a (b :: rest) (u :: us) us'
+
+/-- The uses of one call are apart, by the proofs `us` in the order of the
+pairs. -/
+inductive ApartAll (L : List (String × LT)) : List (RPlace Tm × Mode) → List Tm → Prop
+  | nil : ApartAll L [] []
+  | cons {a rest us us'} : ApartFrom K L a rest us us' → ApartAll L rest us' →
+      ApartAll L (a :: rest) us
+
+namespace State
+
+/-- A read of `p` is not a use against a hold in force: every hold of a
+place that overlaps it is of mode `&` (`core.check.hold`). -/
+def canRead (S : State Tm LT) (p : RPlace Tm) : Prop :=
+  ∀ e ∈ S.held, Overlaps K e.1 p → e.2 = .shr
+
+/-- Any other use of `p` is not a use against a hold in force: no hold is
+of a place that overlaps it, and its root allows the change. -/
+def canWrite (S : State Tm LT) (p : RPlace Tm) : Prop :=
+  (∀ e ∈ S.held, ¬ Overlaps K e.1 p) ∧ S.exclusive p
+
+end State
+
+/-! ## Reading and writing a place -/
+
+/-- The path stays inside one whole value, and at no level goes through a
+field that a sibling's type mentions (`core.check.call.part`). -/
+inductive Through : CTy Tm LT → List (RProj Tm) → Prop
+  | nil {T} : Through T []
+  | field {T fs f U π} : D.fieldsOf T = some fs → fs.lookup f = some U → ¬ D.dependedOn T f →
+      Through U π → Through T (.field f :: π)
+  | elem {T t U n i π} : K.elems T t = some (U, n) → Through U π → Through T (.elem i :: π)
+  | range {T t U n lo hi π} : K.elems T t = some (U, n) → Through (.slice U) π →
+      Through T (.range lo hi :: π)
+  | payload {T vs V Us π} : (D.variants T = some vs ∨ D.union T = some vs) →
+      vs.lookup V = some Us → Through (.tuple Us) π → Through T (.payload V :: π)
+
+/-- `Replace T c π c' c1`: `c1` is the content `c` of a place of type `T`
+with the content at the path `π` replaced by `c'`. The path goes down
+through open places field by field. Inside a whole value only a whole part
+is replaced, and the value becomes its old content with the part replaced
+(`core.check.call.part`). -/
+inductive Replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT →
+    Content Tm LT → Prop
+  | here {T c c'} : Replace T c [] c' c'
+  | opened {T fs ob f U c π c' c1} : fs.lookup f = some (U, c) → Replace U c π c' c1 →
+      Replace T (.opened fs ob) (.field f :: π) c'
+        (.opened (fs.map fun e => if e.1 = f then (f, U, c1) else e) ob)
+  | part {T t j π v} : Through K D T (j :: π) →
+      Replace T (.whole t) (j :: π) (.whole v) (.whole (K.withPath t (j :: π) v))
+
+variable [DecidableEq Tm]
+
+/-- `G[p -> c]`. Only a place rooted in a local is written
+(`core.check.static`). -/
+def Writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
+  ∃ x l c1, p.root = .loc x ∧ S.lookup x = some l ∧ Replace K D l.ty l.content p.path c c1 ∧
+    S' = (S.setContent x c1).forget p
+
+inductive WritesAll : State Tm LT → List (RPlace Tm × Tm) → State Tm LT → Prop
+  | nil {S} : WritesAll S [] S
+  | cons {S S1 S2 p t rest} : Writes K D S p (.whole t) S1 → WritesAll S1 rest S2 →
+      WritesAll S ((p, t) :: rest) S2
+
+/-- `core.check.literal`: a constant has its type, and an integer is in its
+type's range. -/
+inductive ConstOk : Const → CTy Tm LT → Prop
+  | unsigned {n w} : 0 ≤ n → n < 2 ^ w → ConstOk (.int n w false) (.int w false)
+  | signed {n w} : 0 < w → -(2 ^ (w - 1)) ≤ n → n < 2 ^ (w - 1) →
+      ConstOk (.int n w true) (.int w true)
+  | bool {b} : ConstOk (.bool b) .bool
+  | char {c} : (c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000)) → ConstOk (.char c) .char
+
+/-- The generic arguments of a target against a signature's parameters
+(`core.check.call`, `core.check.trait`): each type argument meets its
+bounds, and each logical index is checked by the kernel against its
+declared type with the earlier arguments replaced. -/
+inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List (String × LT) →
+    Inst Tm LT → Prop
+  | nil {σ} : IndicesOk L σ [] [] σ
+  | cons {σ σ' t ts y A ps} : K.hasType L t (K.subst σ A) →
+      IndicesOk L (σ.bind y t) ts ps σ' → IndicesOk L σ (t :: ts) ((y, A) :: ps) σ'
+
+def Instantiates (L : List (String × LT)) (typeParams : List TyParam) (generic : List (String × LT))
+    (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
+  f.types.length = typeParams.length ∧
+  (∀ e ∈ typeParams.zip f.types, ∀ I ∈ e.1.bounds, D.implements e.2 I) ∧
+  IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types } f.indices generic σ
+
+mutual
+/-- `p` names the resolved place `rp`, of type `T` with content `c`
+(`core.syntax.places`, `core.check.element`, `core.check.static`,
+`core.check.select`). A field of a whole struct is read at the struct's
+content; its type has each sibling replaced by the sibling's value. -/
+inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → Content Tm LT → Prop
+  | loc {S x T a c} : S.lookup x = some { ty := T, access := a, content := c } →
+      PlaceOk S (.loc x) ⟨.loc x, []⟩ T c
+  | stat {S x T t} : D.statics x = some (T, t) → PlaceOk S (.stat x) ⟨.stat x, []⟩ T (.whole t)
+  | openField {S p rp T fs ob f U c} :
+      PlaceOk S p rp T (.opened fs ob) → fs.lookup f = some (U, c) →
+      PlaceOk S (.field p f) (rp.push (.field f)) U c
+  | wholeField {S p rp T t fs f U} :
+      PlaceOk S p rp T (.whole t) → D.fieldsOf T = some fs → fs.lookup f = some U →
+      PlaceOk S (.field p f) (rp.push (.field f)) (K.substTy (K.siblings t fs) U)
+        (.whole (K.part t (.field f)))
+  /-- `core.check.element`. -/
+  | elem {S p rp T t U n o w sg i pr} :
+      PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
+      OperandOk S o (.int w sg) i S → K.hasType S.logic pr (K.inBounds i n) →
+      PlaceOk S (.elem p o pr) (rp.push (.elem i)) U (.whole (K.part t (.elem i)))
+  | range {S p rp T t U n o1 o2 w sg lo hi pr} :
+      PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
+      OperandOk S o1 (.int w sg) lo S → OperandOk S o2 (.int w sg) hi S →
+      K.hasType S.logic pr (K.rangeIn lo hi n) →
+      PlaceOk S (.range p o1 o2 pr) (rp.push (.range lo hi)) (.slice U)
+        (.whole (K.part t (.range lo hi)))
+  /-- `p@V`, valid where the variant is known. -/
+  | payload {S p rp T t vs V Us} :
+      PlaceOk S p rp T (.whole t) → (rp, V) ∈ S.known →
+      (D.variants T = some vs ∨ D.union T = some vs) → vs.lookup V = some Us →
+      PlaceOk S (.payload p V) (rp.push (.payload V)) (.tuple Us)
+        (.whole (K.part t (.payload V)))
+
+/-- `core.check.move`, `core.check.copy`, `core.check.literal`,
+`core.check.fn-address`: `o` has type `T` and value `t`, and leaves `S'`. A
+place whose type is a permission type is never moved, and a place inside a
+whole value is not either: `Writes` moves out only a local or a field of an
+open place. -/
+inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
+  | copy {S p rp T t} :
+      PlaceOk S p rp T (.whole t) → D.copy T → T.unsized = false → S.canRead K rp →
+      OperandOk S (.copy p) T t S
+  | move {S S' p rp T t} :
+      PlaceOk S p rp T (.whole t) → ¬ D.copy T → T.unsized = false → T.isLogical = false →
+      S.canWrite K rp → Writes K D S rp .moved S' →
+      OperandOk S (.move p) T t S'
+  | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S
+  | fnAddr {S g types indices sig R σ} :
+      D.sig (.fn g) = some sig → sig.needs = [] → sig.gives = [] → sig.ret = .owned R →
+      Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices⟩ σ →
+      OperandOk S (.fnAddr g types indices)
+        (if sig.cAbi then
+          .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)
+        else
+          .fnPtr (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
+            (K.substTy σ R))
+        (K.fnAddr g) S
+end
+
+end Proverb.CoreSpec
