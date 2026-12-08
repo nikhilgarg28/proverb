@@ -6,7 +6,7 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::perm::{Loc, Resource, Token};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Resource for Credits { .. }\n\n#[derive(Logical)]\nstruct Budget(pool: Loc<Credits>) {\n    left: Nat,\n    tok: Token<Credits>(pool, Credits { n: left }),\n}\n\nlogic fn grant(pool: Loc<Credits>, k: Nat)\n    gives(b: Budget(pool), @(b.left === k))\n{ .. }\n",
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Charter for Credits { .. }\n\nperm Budget(pool: Asset<Credits>) {\n    left: Nat,\n    deed: Deed<Credits>(pool, Credits { n: left }),\n}\n\nlogic fn grant(pool: Asset<Credits>, k: Nat)\n    gives(b: Budget(pool), @(b.left === k))\n{ .. }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   },
   "error": {

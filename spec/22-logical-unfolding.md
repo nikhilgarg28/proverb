@@ -112,7 +112,7 @@ body opening is introduced by `compute`, `linear`, proof holes or conversion.
 
 r[logic.unfold.checked]
 Only a supplied, already checked pure logical definition can be opened. Runtime
-functions, resource steps, bodyless trusted declarations and incomplete bodies
+functions, permission steps, bodyless trusted declarations and incomplete bodies
 cannot be opened. Definition typing, existing logical totality and all evidence
 dependencies are checked before its equation is available; neither a law nor a
 witness may assume itself through an opening, helper or dependency cycle. An
@@ -131,7 +131,7 @@ certificate erase, introducing no runtime storage, branch or dictionary slot.
 
 r[logic.unfold.diagnostic]
 An unauthorized opening is diagnosed at `unfold!`, with the named callee, the
-opening's context, the definition's owner/location and the failed requirement:
+opening's context, the definition's owner/asset and the failed requirement:
 ordinary visibility, mismatched receiver or module ancestry, abstract dispatch, inherited
 default, non-pure/non-logical body or unavailable checked definition. Where
 appropriate the diagnostic suggests using a declared lemma, supplying an

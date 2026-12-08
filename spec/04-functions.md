@@ -66,8 +66,8 @@ in scope by exact type. If none or more than one matches, the call is
 rejected and the permission must be passed explicitly.
 
 r[fn.contract.explicit]
-`f(x) # (h, tok)` passes `needs` entries explicitly, in order.
-`f(x) # {own: tok}` passes them by name. `let y # tok = f(x);` binds `gives`
+`f(x) # (h, deed)` passes `needs` entries explicitly, in order.
+`f(x) # {own: deed}` passes them by name. `let y # deed = f(x);` binds `gives`
 entries; `let y # (a, b) = f(x);` binds several. Entries not bound by name
 enter the scope unnamed: proofs become known facts, and permissions become
 available for later calls to find.

@@ -52,10 +52,10 @@ literal directly before the `{` is parenthesized, as in the head of an `if`.
 trait Scope {
     type Key: Logical;                 // what names one entry
     type Inside<k: Key>;               // what the name is bound to
-    type Token<k: Key>;                // the permission held while inside
+    type Deed<k: Key>;                // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Token<k>);
-    fn exit<k: Key>(&self) needs(Token<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Deed<k>);
+    fn exit<k: Key>(&self) needs(Deed<k>);
 }
 ```
 
@@ -74,7 +74,7 @@ trait Lend { fn lend(&self) -> &Lending<Self>; }       // with its one implement
 impl<T> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
-    type Token<k> = Alive(k);
+    type Deed<k> = Alive(k);
 
     fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k)) { .. }
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
@@ -114,8 +114,8 @@ Wherever a copy of the reference went, it is useless afterwards.
 given a type outside it, so it cannot be returned or put in a collection
 declared outside.
 
-**The token cannot be taken elsewhere.** If the program moves `Alive(k)`
-away, or ends it by hand, the inserted `exit` has no token and the block
+**The deed cannot be taken elsewhere.** If the program moves `Alive(k)`
+away, or ends it by hand, the inserted `exit` has no deed and the block
 fails to check. So enter and exit cannot be separated.
 
 **The place cannot change underneath.** It is held for the block: readable
@@ -140,7 +140,7 @@ let keep;
 
 ```
 using r = set.lend();
-end(alive);                         // the token is gone; the exit at the end of the block cannot run
+end(alive);                         // the deed is gone; the exit at the end of the block cannot run
 ```
 
 ```

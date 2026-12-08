@@ -51,7 +51,7 @@ r[elab.table]
 | `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
 | `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
-| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; tok)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
+| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; deed)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
 | A call with a `needs` block | Each proof entry becomes a hole, resolved to a term; each permission entry is found by exact type among the permissions in scope |
 | `f(x) # (h, t)` | The same call with those entries given |
 | `let y # t = f(x);` | The call's logical results bound to the given names |
@@ -152,12 +152,12 @@ An alias and a `using` are holds from the statement that binds them to the
 end of the enclosing block. Each is released at the end of the block and
 before every `return`, `break`, `continue` and `?` that leaves it, after
 the locals declared since have been dropped and ended. For `using`, the
-call of the scope's `exit` with the token comes just before the release.
+call of the scope's `exit` with the deed comes just before the release.
 Holds are released in the reverse of the order in which they began, and
 interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
 in the order of [ops.using.order](06-operations.md). A program that
-moves away or consumes the token is an error of [ops.using.token](06-operations.md);
-its core program would fail [core.check.enter.token](13-core.md).
+moves away or consumes the deed is an error of [ops.using.deed](06-operations.md);
+its core program would fail [core.check.enter.deed](13-core.md).
 
 r[elab.element]
 On a built-in array or slice, `v[i]` is the element place `v[i; t]` and
@@ -227,7 +227,7 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
     case copy c of {
         true  => () := grow<T>(&mut self; ) -> (g1, g2);    // self -> s1; g1 : model(s1) === model(s0)
                  jump J(g2, g1)
-      | false => step b := range_bounds(&self.spare);   // len <= cap, from the token's validity
+      | false => step b := range_bounds(&self.spare);   // len <= cap, from the deed's validity
                  jump J(lt_of_le_ne(b, h_ne), eq::refl(model(s0)))
     }
 }
