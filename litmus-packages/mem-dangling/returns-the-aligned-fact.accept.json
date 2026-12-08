@@ -1,0 +1,13 @@
+{
+  "question": "Does a caller of Ptr::dangling learn that the address is aligned for T and not null?",
+  "spec": [
+    "mem.ptr.dangling",
+    "mod.std.trusted"
+  ],
+  "rfc": "0021",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn empty<T: ?Discard>() -> (p: Ptr<T>)\n    gives(@(aligned(p.addr, align_of<T>())), @(p.addr !== Addr::NULL))\n{\n    Ptr::dangling()\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

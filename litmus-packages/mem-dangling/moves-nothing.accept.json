@@ -1,0 +1,13 @@
+{
+  "question": "May zero cells be moved out of a dangling pointer?",
+  "spec": [
+    "mem.trusted",
+    "mem.ptr.dangling"
+  ],
+  "rfc": "0021",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{move_range, Range, UninitRange};\n\n// Growing from no capacity: nothing is moved, and no memory at `src` is touched.\nfn fill_from_nothing(dst: Ptr<u32>)\n    needs(to: UninitRange<u32>(dst.addr, 0, 0))\n    gives(Range<u32>(dst.addr, 0, 0, 1))\n{\n    let src: Ptr<u32> = Ptr::dangling();\n    let from: Range<u32>(src.addr, 0, 0, 1) = Range::empty(src.addr, 0);\n    let _ # (old, moved) = move_range(src, dst, 0);\n    UninitRange::discard_empty(old);\n    moved\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}
