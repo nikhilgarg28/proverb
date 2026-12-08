@@ -104,6 +104,7 @@ pub(crate) struct Names {
     token_steps: std::collections::BTreeSet<u32>,
     token_records: std::collections::HashSet<ItemId>,
     erased_permission_heads: std::collections::HashSet<ItemId>,
+    permission_layouts: HashMap<ItemId, Vec<String>>,
     has_permission_fields: bool,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
@@ -352,6 +353,7 @@ fn run(
         token_steps: Default::default(),
         token_records: Default::default(),
         erased_permission_heads: Default::default(),
+        permission_layouts: Default::default(),
         has_permission_fields: false,
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
@@ -408,8 +410,22 @@ fn run(
             })
         {
             names.token_records.insert(**id);
-            if sigs.erased_permission_head(resolved, **id) {
-                names.erased_permission_heads.insert(**id);
+            if sigs.erased_permission_record(resolved, **id) {
+                let file = resolved.world.file(adt.file);
+                let decl = file.parsed.tree.node(resolved.world.item(**id).node);
+                let params = decl.child(proverb_syntax::Kind::Params);
+                if params.is_none() {
+                    names.erased_permission_heads.insert(**id);
+                }
+                if sigs.resource_layout_models(resolved, adt) {
+                    let indices = params
+                        .into_iter()
+                        .flat_map(|list| list.children())
+                        .filter_map(|param| param.child(proverb_syntax::Kind::Ident))
+                        .map(|name| name.text(&file.text).to_owned())
+                        .collect();
+                    names.permission_layouts.insert(**id, indices);
+                }
             }
         }
     }
@@ -655,7 +671,8 @@ fn run(
             local: None,
             parameters: &adt.generics,
         };
-        if names.erased_permission_heads.contains(id) {
+        let permission_indices = names.permission_layouts.get(id);
+        if names.erased_permission_heads.contains(id) || permission_indices.is_some() {
             let Some(bounds) = adt
                 .bounds
                 .iter()
@@ -678,7 +695,7 @@ fn run(
                 .push(proverb_core::GenericPermissionDecl {
                     name: names.items[id].clone(),
                     parameters: generic_parameters(&adt.generics),
-                    indices: vec![],
+                    indices: permission_indices.cloned().unwrap_or_default(),
                     discard: false,
                     bounds,
                     layout: None,

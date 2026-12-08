@@ -750,40 +750,11 @@ impl<'a> State<'a> {
         }
     }
 
-    fn check_domain(
-        &mut self,
-        env: &mut CheckedLogicEnv,
-        witness_domains: &[Term],
-        domain: &Term,
-    ) -> Result<()> {
-        let body = |name: &str| {
-            Box::new(Term::Constant {
-                name: name.into(),
-                levels: vec![],
-            })
-        };
-        let inhabitant = Term::Lam {
-            domain: Box::new(domain.clone()),
-            body: body("True.intro"),
-        };
-        let ty = Term::Pi {
-            domain: Box::new(domain.clone()),
-            body: body("True"),
-        };
-        env.check_in_context(
-            self.with_witnesses(witness_domains).iter(),
-            &inhabitant,
-            &ty,
-        )?;
-        self.domains.push(domain.clone());
-        Ok(())
-    }
-
     fn seed(&mut self, cx: &mut Context<'a, '_>, signature: &'a TokenContract) -> Result<()> {
         let witness = cx.witnesses()?;
-        for domain in &signature.domains {
-            self.check_domain(cx.env, &witness.domains, domain)?;
-        }
+        self.domains.extend_from_slice(&signature.domains);
+        cx.env
+            .check_telescope(&self.with_witnesses(&witness.domains))?;
         if signature.index_inputs.len() > signature.domains.len() {
             return Err("typed token signature lacks index input domains".into());
         }
@@ -809,8 +780,10 @@ impl<'a> State<'a> {
             );
         }
         let entry_depth = self.domains.len();
-        for result in &signature.results {
-            self.check_domain(cx.env, &witness.domains, result)?;
+        if !signature.results.is_empty() {
+            self.domains.extend_from_slice(&signature.results);
+            cx.env
+                .check_telescope(&self.with_witnesses(&witness.domains))?;
         }
         for ty in &signature.gives {
             self.check_type(cx, ty)?;

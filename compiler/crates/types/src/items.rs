@@ -321,6 +321,17 @@ pub struct Sigs {
 impl Sigs {
     /// An erased record whose nominal head can be used by type queries.
     pub fn erased_permission_head(&self, resolved: &Resolved, id: ItemId) -> bool {
+        if !self.erased_permission_record(resolved, id) {
+            return false;
+        }
+        let item = resolved.world.item(id);
+        let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+        decl.child(K::Params).is_none()
+    }
+
+    /// A logical record with a Core permission layout. Indexed records
+    /// additionally need their checked source index terms at each use.
+    pub fn erased_permission_record(&self, resolved: &Resolved, id: ItemId) -> bool {
         let Some(adt) = self.adts.get(&id) else {
             return false;
         };
@@ -340,7 +351,27 @@ impl Sigs {
         }
         let item = resolved.world.item(id);
         let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
-        decl.child(K::Params).is_none() && decl.child(K::WhereClause).is_none()
+        decl.child(K::WhereClause).is_none()
+    }
+
+    /// The current token record schema binds only Resource models and witnesses.
+    pub fn resource_layout_models(&self, resolved: &Resolved, adt: &AdtSig) -> bool {
+        let mut parameters = std::collections::HashSet::new();
+        for bound in &adt.bounds {
+            let Kind::Param(parameter) = self.interner.global_kind(bound.receiver) else {
+                return false;
+            };
+            if !bound.arguments.is_empty()
+                || !resolved
+                    .world
+                    .is_std_item(bound.interface, "perm", "Resource")
+                || parameter as usize >= adt.generics.len()
+            {
+                return false;
+            }
+            parameters.insert(parameter);
+        }
+        parameters.len() == adt.generics.len()
     }
 }
 

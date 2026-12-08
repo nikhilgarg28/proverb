@@ -3543,6 +3543,74 @@ fn a_shared_permission_argument_relays_its_actual_record_and_proof() {
 }
 
 #[test]
+fn shared_generic_permission_arguments_retain_the_carrier_type() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-generic-permission-port.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let shared = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .filter_map(|function| {
+            let contract = function.definition.token_contract.as_ref()?;
+            (!contract.shared_records.is_empty()).then_some(contract)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(shared.len(), 2);
+    let expected = proverb_core::Ty::Apply(
+        "PackedRight".into(),
+        vec![proverb_core::Ty::Param("R".into())],
+        vec![],
+    );
+    for contract in shared {
+        let [(_, permission)] = contract.shared_records.as_slice() else {
+            panic!("one checked shared permission argument")
+        };
+        assert_eq!(permission, &expected);
+    }
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn indexed_permission_construction_uses_the_exact_live_key() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-fungible-record.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let permission = core
+        .program
+        .generics
+        .permissions
+        .iter()
+        .find(|permission| permission.name == "CapturedRight")
+        .unwrap();
+    assert_eq!(permission.indices, ["key"]);
+    assert_eq!(permission.layout.as_ref().unwrap().indices.len(), 1);
+    let emitted = serde_json::to_string(&core.program).unwrap();
+    assert_eq!(emitted.matches("\"PackAs\"").count(), 2);
+    assert!(
+        emitted.contains("\"CapturedRight\",[{\"Named\":\"Piece\"}],[{\"Var\":\"$resource result")
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong = source.replace(
+        "    let value: CapturedRight<Piece>(key)",
+        "    let (different, owned) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let value: CapturedRight<Piece>(key)",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("cannot prove the token location required here"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

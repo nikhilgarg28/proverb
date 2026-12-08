@@ -3603,6 +3603,77 @@ private def sharedPermissionPortCases : List Test :=
    test .wrongIndex "a grouped permission input rejects a different live index" false,
    test .exclusiveCallee "a shared permission input cannot lend an exclusive field" false]
 
+private inductive GenericSharedPermissionPortCase where
+  | checked | missingWitness | wrongCarrier | indexed | wrongKey
+  deriving BEq
+
+private def genericSharedPermissionPort (which : GenericSharedPermissionPortCase) : Except String Program := do
+  let base ← erasedRecordBorrow false
+  let [resource] := base.traits | throw "expected the Resource interface"
+  let [entry] := base.fns | throw "expected a record caller"
+  let [inspect] := base.genericFns | throw "expected a generic resource signature"
+  let some contract := inspect.definition.tokenContract | throw "expected a typed signature"
+  let [keyType,valueType] := contract.domains | throw "expected a location and contribution"
+  let [input] := contract.needs | throw "expected a typed token input"
+  let some (.seq (.tokenStep (.create carrier value validity location token)) _) := entry.body
+    | throw "expected a token creation"
+  let indexed := which == .indexed || which == .wrongKey
+  let domain := if indexed then [keyType] else []
+  let keys := if indexed then ["key"] else []
+  let declaration : GenericPermissionDecl := {
+    name := "GenericRight", parameters := inspect.parameters, bounds := inspect.bounds
+    indices := keys
+    layout := some {
+      indices := domain
+      values := (if indexed then [] else [("key",keyType)]) ++ [("part",valueType)]
+      fields := [("held",input.ty)]}}
+  let applied ty key := Ty.apply declaration.name [ty] (if indexed then [.var key] else [])
+  let record (s : TokenRecordStep) := Stmt.tokenStep (.record s)
+  let generic := applied input.ty.carrier "key"
+  let read := {inspect with
+    bounds := if which == .missingWitness then [] else inspect.bounds
+    definition := {inspect.definition with
+      lparams := keys
+      tokenContract := some {
+        domains := domain, indexInputs := keys, needs := [], sharedRecords := [("view",generic)], gives := []}
+      body := some (blk [record (.borrowAs "view" generic "held" "loan" .shr),
+        .tokenStep (.validate "loan" "valid"),record (.release "loan"),.tokenStep (.return_ [] [])])}}
+  let chosen := if which == .wrongCarrier then Ty.bool else carrier
+  let actual := if which == .wrongKey then "other key" else location
+  let extra := if which == .wrongKey then [.tokenStep (.create carrier value validity actual "other token")] else []
+  let logical := (if indexed then [] else [.bound 0]) ++ [value]
+  let body := blk ([
+    .tokenStep (.create carrier value validity location token),
+    record (.declare "right" [("held",{carrier,location := .bound 0,contribution := value})]),
+    record (.put "right" "held" token),record (.packAs "right" (applied carrier location) logical [])] ++ extra ++ [
+    .tokenStep (.callInstance (.function read.definition.name [chosen] (if indexed then [.var actual] else []))
+      [] [.shr "right"] []),
+    record (.unpack "right"),record (.take "right" "held" "recovered"),
+    .ret (.nat 42) []])
+  let extraImpls ← if which == .wrongCarrier then do
+      let witness ← boolResourceWitness
+      pure [{
+        name := "boolean resource for grouped input"
+        application := {name := resource.name, receiver := .bool}
+        logicalWitness := some witness}]
+    else pure []
+  return {base with
+    genericPermissions := [declaration], genericFns := [read], fns := [{entry with body := some body}]
+    impls := base.impls ++ extraImpls}
+
+private def genericSharedPermissionPortCases : List Test :=
+  let check which name accept : Test := {
+      name, rule := "core.check.generic-logic", accept,
+      prog := match genericSharedPermissionPort which with
+        | .ok program => program
+        | .error message => panic! message,
+      run := if accept then some (.returned "42") else none}
+  [check .checked "a shared generic permission port retains its checked Resource witness" true,
+   check .missingWitness "a shared generic permission port needs the declared Resource witness" false,
+   check .wrongCarrier "a shared generic permission port rejects another lawful Resource carrier" false,
+   check .indexed "a shared indexed generic permission port carries its carrier and key" true,
+   check .wrongKey "a shared indexed generic permission port rejects another live key" false]
+
 private def erasedLogicalBinding (forged : Bool) : Except String Program := do
   let base ← erasedRecordState false
   let [inspect] := base.genericFns | throw "expected the record reader"
@@ -3822,7 +3893,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ sharedPermissionPortCases ++ genericSharedPermissionPortCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

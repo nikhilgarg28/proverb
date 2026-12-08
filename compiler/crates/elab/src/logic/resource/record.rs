@@ -671,20 +671,49 @@ impl Schemas {
         }
     }
 
-    pub fn nominal_item(checked: &Checked, names: &Names, id: ItemId) -> bool {
-        names.erased_permission_heads.contains(&id) && checked.sigs.adts[&id].generics.is_empty()
+    pub fn nominal_item(names: &Names, id: ItemId) -> bool {
+        names.erased_permission_heads.contains(&id) && names.permission_layouts.contains_key(&id)
     }
 
     pub fn has_nominal_layout(&self, cx: &Context<'_>, item: ItemId) -> bool {
-        self.nominal.is_some() && Self::nominal_item(cx.checked, cx.names, item)
+        self.nominal.is_some() && Self::nominal_item(cx.names, item)
     }
 
-    fn permission(&self, cx: &Context<'_>, item: ItemId) -> Option<Ty> {
-        if !self.has_nominal_layout(cx, item) {
+    fn permission(
+        &self,
+        cx: &Context<'_>,
+        view: proverb_types::View<'_>,
+        ty: proverb_types::Ty,
+        schema: &Schema,
+    ) -> Option<Ty> {
+        let Kind::Adt(item, arguments) = view.kind(ty) else {
             return None;
-        }
-        self.nominal.as_ref().unwrap().borrow_mut().insert(item.0);
-        Some(Ty::Apply(cx.names.items[&item].clone(), vec![], vec![]))
+        };
+        let nominal = self.nominal.as_ref()?;
+        cx.names.permission_layouts.get(&item)?;
+        let indices = schema
+            .stable_indices(cx.parameters.len())
+            .map(|term| {
+                let Term::Bound { index } = term else {
+                    return None;
+                };
+                let position = cx.parameters.len().checked_sub(index as usize + 1)?;
+                let (binding, _) = &cx.parameters[position];
+                let name = cx.resource_index_sources.get(binding)?;
+                Some(proverb_core::Term::Var(name.clone()))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let (parameters, _) = cx.generic_signature();
+        let types = view
+            .list(arguments)
+            .iter()
+            .map(|ty| {
+                let receiver = Receiver::from_view(view, *ty, parameters)?;
+                carrier(cx, &receiver)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        nominal.borrow_mut().insert(item.0);
+        Some(Ty::Apply(cx.names.items[&item].clone(), types, indices))
     }
 
     pub(super) fn attach_layouts(&self, program: &mut Program, names: &Names) {
@@ -714,7 +743,11 @@ impl Schemas {
                 }
             }
             declaration.layout = Some(PermissionRecordLayout {
-                indices: vec![],
+                indices: schema
+                    .index_domains
+                    .iter()
+                    .map(|(domain, _)| domain.clone())
+                    .collect(),
                 values,
                 fields,
             });
@@ -775,6 +808,20 @@ impl Schemas {
     ) -> Result<(LocalRecord, Rc<Schema>)> {
         let indices = at.child(K::ValueArgs).or_else(|| self_indices(cx, at, ty));
         let schema = self.for_type(cx, at, ty, false, indices)?;
+        let permission = if nominal && schema.snapshot_indices.is_empty() {
+            let global = &cx.checked.sigs.interner;
+            self.permission(
+                cx,
+                proverb_types::View {
+                    global,
+                    local: global,
+                },
+                ty,
+                &schema,
+            )
+        } else {
+            None
+        };
         cx.parameters.extend(
             schema
                 .domains
@@ -826,11 +873,7 @@ impl Schemas {
                 depth,
                 mode,
                 linear_logical: schema.linear_logical,
-                permission: if nominal {
-                    item(cx.checked, cx.names, ty).and_then(|item| self.permission(cx, item))
-                } else {
-                    None
-                },
+                permission,
             },
             schema,
         ))
@@ -1097,6 +1140,8 @@ impl LocalRecord {
         binding: u32,
         types: TokenCallResults,
         trailing_logical: usize,
+        parameters: &[proverb_core::TypeParameter],
+        arguments: &[Ty],
     ) -> (Vec<String>, LocalRecord) {
         let logical_count = types.logical.len();
         let scope_size = logical_count + trailing_logical;
@@ -1145,7 +1190,17 @@ impl LocalRecord {
                 depth,
                 mode: Mode::Val,
                 linear_logical: self.linear_logical,
-                permission: self.permission.clone(),
+                permission: self.permission.as_ref().map(|permission| {
+                    let substitution = Substitution {
+                        types: parameters
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .zip(arguments.iter().cloned())
+                            .collect(),
+                        ..Substitution::default()
+                    };
+                    substitution.ty(permission)
+                }),
             },
         )
     }
@@ -1365,10 +1420,7 @@ pub(super) fn construct(
         global: &cx.checked.sigs.interner,
         local: &body.local,
     };
-    let permission = match view.kind(ty) {
-        Kind::Adt(item, _) => schemas.permission(cx, item),
-        _ => None,
-    };
+    let permission = schemas.permission(cx, view, ty, &schema);
     let mut fields = Vec::with_capacity(schema.fields.len());
     // Preserve the caller's models and evidence while replacing the sibling binders.
     let mut arguments = schema.field_arguments();
