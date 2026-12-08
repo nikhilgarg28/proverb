@@ -2980,7 +2980,7 @@ def deedRecordProgram (which : DeedRecordCase) : Program := Id.run do
     body := some body }
   return {base with fns := [main]}
 
-private def exclusiveRecordFieldCases : List Test := Id.run do
+def exclusiveRecordFieldCases : List Test := Id.run do
   let base := deedPairProgram .pair
   let field (op : DeedRecordStep) := Stmt.deedStep (.record op)
   let first : DeedType := {carrier := .bool, asset := .bound 1, stake := deedTrue}
