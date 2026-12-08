@@ -4,8 +4,8 @@ import Proverb.GenericLitmus
 /-!
 # Deed litmus programs in chapter 13 form
 
-`GenericLitmus.deedStepProgram`, `deedPairProgram`, `deedCallProgram` and
-`runtimeDeedProgram` build the model's litmus programs for the deed rules in the model's own
+`GenericLitmus.deedStepProgram`, `deedPairProgram`, `deedCallProgram`,
+`runtimeDeedProgram` and `deedResultProgram` build the model's litmus programs for the deed rules in the model's own
 syntax, with a `deedStep` form for each rule and a `deedContract` on a
 step that has a body. These are the same programs, case for
 case and statement for statement, as steps of `CoreSpec.Syntax` over the
@@ -18,7 +18,7 @@ the same verdict.
 -/
 namespace Proverb.CoreSpec.Kernel.DeedLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.Deeds
-open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase)
+open Proverb.GenericLitmus (DeedStepCase DeedPairCase DeedCallCase RuntimeDeedCase DeedResultCase)
 
 abbrev S := Stmt KTm KTy
 
@@ -43,7 +43,7 @@ private structure At where
   W : KTm
 
 private def At.rule (c : At) (name : String) (rest : List KTm) : Target KTm KTy :=
-  { callee := .fn name, indices := [c.C, c.W] ++ rest }
+  { callee := .fn ("Deed::" ++ name), indices := [c.C, c.W] ++ rest }
 /-- A step the program declares, called at its own generic arguments. -/
 private def At.declared (_ : At) (name : String) (indices : List KTm) : Target KTm KTy :=
   { callee := .fn name, indices }
@@ -234,6 +234,64 @@ def runtimeCases : List (String × RuntimeDeedCase) :=
   [("correct", .correct), ("wrongAsset", .wrongAsset), ("useAfterMove", .useAfterMove),
    ("untyped", .untyped), ("erased", .erased), ("address", .address),
    ("wrongRuntimeArgument", .wrongRuntimeArgument)]
+
+/-- `GenericLitmus.deedResultProgram`: the steps `make` and `validate`
+give logical values with their deeds and proofs.
+
+`untypedReturn` is not here: it plants the model's erased return form in
+`main`, and chapter 13 has one `return`. -/
+def resultProgram (base : Program) (which : DeedResultCase) : Program :=
+  let c : At := { C := boolTy, W := witness GenericLitmus.boolCharterWitness }
+  let yes := Kernel.c "Bool.true"
+  let no := Kernel.c "Bool.false"
+  let ret (gs : List (LArg KTm KTy)) : S := .ret (.const .unit) gs
+  let createsProof :=
+    [DeedResultCase.validate, .wrongProof, .missingProof, .malformedDomain].contains which
+  let wrong := which == .wrongAsset
+  -- `make<; s, h: @valid(s)>() -> (at: Asset, out: Deed(at, s))`
+  let make : StepSig KTy :=
+    { generic := [("s", .ty boolTy), ("h", .ty (eq boolTy (v "s") (v "s")))]
+      args := []
+      gives := [("at", .ty (asset c.C)), ("out", deed c.C c.W (v "at") (v "s"))] }
+  let makeBody : S :=
+    c.create (v "s") (v "h") "asset" "deed"
+      ((if wrong then c.create (v "s") (v "h") "other asset" "other deed" else id)
+        (ret [.term (v (if wrong then "other asset" else "asset")), own "deed"]))
+  -- `validate<; x, s>(&borrowed: Deed(x, s)) -> (value: bool, proof: @valid(value))`
+  let validate : StepSig KTy :=
+    { generic := [("x", .ty (asset c.C)), ("s", .ty boolTy)]
+      args := [{ name := "borrowed", mode := .shr, ty := deed c.C c.W (v "x") (v "s"), perm := true }]
+      gives := [("value", .ty boolTy),
+        ("proof", .ty (if which == .malformedDomain then .bound 100
+                       else eq boolTy (v "value") (v "value")))] }
+  let validateBody : S :=
+    c.validate "x" (v "s") "borrowed" "valid"
+      (if which == .missingProof then ret []
+       else ret [.term (if which == .wrongProof then no else v "s"), .term (v "valid")])
+  let callMake (asset deed : String) : S → S :=
+    .step [asset, deed] (c.declared "make" [yes, refl boolTy yes]) []
+  let makeFirst := callMake "first asset" (if which == .reusedName then "first asset" else "first")
+  let run : List (S → S) :=
+    if createsProof then
+      [makeFirst,
+       .step ["value", "its proof"] (c.declared "validate" [v "first asset", yes]) [borrow "first"],
+       c.create (v "value") (v "its proof") "second asset" "second",
+       c.validate "first asset" yes "first" "still live"]
+    else if which == .separateAssets then
+      [makeFirst, callMake "second asset" "second",
+       c.join "first asset" yes yes "first" "second" "merged"]
+    else [makeFirst, c.validate "first asset" yes "first" "valid"]
+  { base with
+    fns := [("main", mainSig)]
+    bodies := [("main", seq run)]
+    stepDefs := [("make", make, some makeBody)] ++
+      if createsProof then [("validate", validate, some validateBody)] else [] }
+
+def resultCases : List (String × DeedResultCase) :=
+  [("create", .create), ("validate", .validate), ("wrongAsset", .wrongAsset),
+   ("separateAssets", .separateAssets), ("wrongProof", .wrongProof),
+   ("missingProof", .missingProof), ("reusedName", .reusedName),
+   ("malformedDomain", .malformedDomain)]
 
 def callCases : List (String × DeedCallCase) :=
   [("forward", .forward), ("borrow", .borrow), ("borrowedAlias", .borrowedAlias),
