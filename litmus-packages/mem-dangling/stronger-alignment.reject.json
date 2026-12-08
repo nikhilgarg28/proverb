@@ -1,0 +1,18 @@
+{
+  "question": "Does a caller of Ptr::dangling learn more than the alignment of T?",
+  "spec": [
+    "mem.ptr.dangling",
+    "mem.trusted",
+    "mod.std.trusted"
+  ],
+  "rfc": "0021",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "// The contract gives `aligned(p.addr, align_of<u8>())` and nothing stronger.\nfn wide() -> (p: Ptr<u8>)\n    gives(@(aligned(p.addr, 8)))\n{\n    Ptr::dangling()\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

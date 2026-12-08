@@ -3,6 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-08
+
+### A pointer to no memory (proposed RFC 0021)
+
+- Propose `Ptr::dangling<T>()`, a trusted function whose result is aligned
+  and not null and reaches no byte of memory, so that a container that has
+  not allocated has a pointer to hold. Zero-sized cells may be made at it,
+  and a zero-length `move_range` touches no memory.
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

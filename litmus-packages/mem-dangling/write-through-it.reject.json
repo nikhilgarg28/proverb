@@ -1,0 +1,17 @@
+{
+  "question": "Can a value be written through a dangling pointer?",
+  "spec": [
+    "mem.ptr.dangling",
+    "mem.model"
+  ],
+  "rfc": "0021",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{init, PointsTo};\n\n// The lookup finds no permission for the cell (perm.find): `dangling` gives none.\n// The function hands back what `init` would give, so the missing `Uninit` is the\n// only thing wrong with it.\nfn write(x: u32) -> (p: Ptr<u32>)\n    gives(PointsTo<u32>(p.addr, 1))\n{\n    let p: Ptr<u32> = Ptr::dangling();\n    init(p, x);\n    p\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no permission of type Uninit"
+  }
+}
