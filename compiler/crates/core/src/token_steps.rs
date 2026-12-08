@@ -1487,6 +1487,10 @@ pub(crate) fn check_selected(
     program: &Program,
     helpers_only: bool,
 ) -> std::result::Result<(), TokenCheckError> {
+    records::check_layouts(env, program).map_err(|message| TokenCheckError {
+        declaration: None,
+        message,
+    })?;
     members::check_contracts(program).map_err(|message| TokenCheckError {
         declaration: None,
         message,

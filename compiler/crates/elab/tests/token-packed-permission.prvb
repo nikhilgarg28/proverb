@@ -1,0 +1,20 @@
+use std::perm::{Loc, Token};
+
+#[derive(Logical, !Discard)]
+struct PackedRight {
+    key: Loc<Piece>,
+    count: Nat,
+    check: @(count === 42),
+    token: Token<Piece>(key, Piece::empty()),
+}
+
+logic fn count_is_42() -> @(42 === 42) { _ }
+
+fn main() -> u32 {
+    let (key, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right = PackedRight { key, count: 42, check: count_is_42(), token };
+    let valid = Token<Piece>::validate(&right.token);
+    let PackedRight { key, count, check, token } = right;
+    let still_valid = Token<Piece>::validate(&token);
+    42
+}

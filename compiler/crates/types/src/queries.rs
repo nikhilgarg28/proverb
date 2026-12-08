@@ -455,6 +455,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     indices: vec![],
                     discard: false,
                     bounds,
+                    layout: None,
                 });
             return Ok(());
         }

@@ -41,6 +41,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         "an erased permission head determines its associated output",
         "a permission law proves equality of two independently borrowed states",
         "erased permission evidence checks the declared carrier bound",
+        "a packed nominal permission lends its checked field at the declared key",
     ]
     .into_iter()
     .map(|name| {
@@ -79,6 +80,10 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-bounded-permission.prvb"),
     );
+    let packed_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-packed-permission.prvb"),
+    );
     let sources = [
         text,
         relay,
@@ -87,6 +92,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         nominal_permission,
         fungible,
         bounded_permission,
+        packed_permission,
     ]
     .map(|text| {
         let resolved =

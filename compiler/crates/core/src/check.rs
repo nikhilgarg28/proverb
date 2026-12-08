@@ -3905,6 +3905,15 @@ fn check_program_impl(
     .then(|| crate::proof_kernel::CheckedLogicEnv::new(prog.logical_definitions.clone()))
     .transpose()?;
     let check_ledger = prog.generics.traits.iter().any(|t| t.resource);
+    if !check_ledger
+        && prog
+            .generics
+            .permissions
+            .iter()
+            .any(|decl| decl.layout.is_some())
+    {
+        return Err("permission record layouts require the checked Resource interface".into());
+    }
     let resource_checks = if check_ledger {
         ResourceChecks::Ledger
     } else if specialized_resource_proofs {

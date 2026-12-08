@@ -159,6 +159,11 @@ private def tokenIndex (index : TokenIndex) : String :=
 private def tokenType (t : TokenType) : String := jobj [("carrier",ty t.carrier),
   ("location",(Lean.toJson t.location).compress), ("contribution",(Lean.toJson t.contribution).compress)]
 
+private def packProofs (proofs : List (String × TokenEquality)) : String :=
+  jarr (proofs.map fun (field,p) => jarr [jstr field,
+    jobj [("location",jopt (p.location.map fun e => (Lean.toJson e).compress)),
+      ("contribution",jopt (p.contribution.map fun e => (Lean.toJson e).compress))]])
+
 private def tokenRecord : TokenRecordStep → String
   | .declare name fields => con "Declare" [jstr name,
       jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
@@ -167,13 +172,15 @@ private def tokenRecord : TokenRecordStep → String
   | .end_ name => con "End" [jstr name]
   | .put name field token => con "Put" [jstr name,jstr field,jstr token]
   | .take name field token => con "Take" [jstr name,jstr field,jstr token]
-  | .pack name proofs => con "Pack" [jstr name,jarr (proofs.map fun (field,p) => jarr [jstr field,
-      jobj [("location",jopt (p.location.map fun e => (Lean.toJson e).compress)),
-        ("contribution",jopt (p.contribution.map fun e => (Lean.toJson e).compress))]])]
+  | .pack name proofs => con "Pack" [jstr name,packProofs proofs]
+  | .packAs name permission values proofs => con "PackAs"
+      [jstr name,ty permission,jarr (values.map fun value => (Lean.toJson value).compress),packProofs proofs]
   | .unpack name => con "Unpack" [jstr name]
   | .move source destination => con "Move" [jstr source, jstr destination]
   | .borrow name field destination => con "Borrow" [jstr name, jstr field, jstr destination]
   | .borrowMut name field destination => con "BorrowMut" [jstr name, jstr field, jstr destination]
+  | .borrowAs name permission field destination m => con "BorrowAs"
+      [jstr name,ty permission,jstr field,jstr destination,mode m]
   | .release loan => con "Release" [jstr loan]
 
 mutual
@@ -379,10 +386,16 @@ def implDecl (d : ImplDecl) : String := jobj (
   ("associated",jarr (d.associated.map fun a => jobj [
     ("name",jstr a.name),("indices",strs a.indices),("value",ty a.value)]))])
 
+private def permissionLayout (layout : PermissionRecordLayout) : String := jobj [
+  ("indices",jarr (layout.indices.map fun ty => (Lean.toJson ty).compress)),
+  ("values",jarr (layout.values.map fun (name,ty) => jarr [jstr name,(Lean.toJson ty).compress])),
+  ("fields",jarr (layout.fields.map fun (name,ty) => jarr [jstr name,tokenType ty]))]
+
 private def genericPermission (d : GenericPermissionDecl) : String := jobj ([
   ("name",jstr d.name), ("parameters",jarr (d.parameters.map typeParameter)),
   ("indices",strs d.indices), ("discard",jbool d.discard)] ++
-  (if d.bounds.isEmpty then [] else [("bounds",jarr (d.bounds.map application))]))
+  (if d.bounds.isEmpty then [] else [("bounds",jarr (d.bounds.map application))]) ++
+  (d.layout.toList.map fun layout => ("layout",permissionLayout layout)))
 
 def generics (p : Program) : String := jobj ([
   ("functions",jarr (p.genericFns.map genericFn)),("structs",jarr (p.genericStructs.map genericStruct)),

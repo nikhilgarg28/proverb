@@ -3444,6 +3444,80 @@ def generatedPermissionLawChecks (env : Lean.Environment) (count : Nat) : Bool :
       (checkProgram program (some env)).isOk == accept &&
         (!accept || runMain program == .returned "42")
 
+private inductive PackedPermissionCase where
+  | checked | wrongKey | wrongType | wrongField | wrongValue | repacked | abandoned
+  | invalidLayout | missingResource
+  deriving BEq, Inhabited
+
+private def packedPermissionProgram (which : PackedPermissionCase) (number := 42) : Except String Program := do
+  let base ← erasedRecordState false
+  let [entry] := base.fns | throw "expected a record caller"
+  let some (.seq (.tokenStep (.create carrier value validity location token)) _) := entry.body
+    | throw "expected a token creation"
+  let (_,_,locationType) ← LogicalWitness.tokenDomains base {} [] carrier
+  let nat : LT := .constant "Nat" []
+  let schema : TokenType := {carrier,location := .bound 1,contribution := value}
+  let layout : PermissionRecordLayout := {
+    indices := [locationType],values := [("count",nat)]
+    fields := [("held",if which == .invalidLayout then {schema with location := .nat "0"} else schema)]}
+  let declaration : GenericPermissionDecl := {name := "Right",indices := ["key"],layout := some layout}
+  let applied ty key := Ty.apply ty [] [.var key]
+  let creates := [Stmt.tokenStep (.create carrier value validity location token)]
+  let creates := creates ++ (if which == .wrongKey then
+    [.tokenStep (.create carrier value validity "other key" "other token")] else [])
+  let depth := if which == .wrongKey then 1 else 0
+  let field := if which == .wrongField then "other field" else "held"
+  let count : LT := if which == .wrongValue then .constant "Bool.true" [] else .nat (toString number)
+  let borrowType := if which == .wrongType then "AnotherRight" else declaration.name
+  let borrowKey := if which == .wrongKey then "other key" else location
+  let write (s : TokenRecordStep) := Stmt.tokenStep (.record s)
+  let steps := creates ++ [
+    write (.declare "right" [(field,{schema with location := .bound depth})]),
+    write (.put "right" field token),
+    write (.packAs "right" (applied declaration.name location) [count] [])]
+  let steps := steps ++ (if which == .repacked then [write (.unpack "right"),write (.pack "right" [])] else [])
+  let steps := steps ++ [
+    write (.borrowAs "right" (applied borrowType borrowKey) field "loan" .shr),
+    .tokenStep (.validate "loan" "proof"),
+    write (.release "loan")]
+  let steps := steps ++ (if which == .abandoned then [] else
+    [write (.unpack "right"),write (.take "right" field "recovered")])
+  let body := if which == .invalidLayout || which == .missingResource then .ret (.nat 42) []
+    else blk (steps ++ [.ret (.nat number) []])
+  let base := if which == .missingResource then {base with traits := [],impls := []} else base
+  return {base with
+    genericFns := []
+    genericPermissions := [declaration,{declaration with name := "AnotherRight"}]
+    fns := [{entry with body := some body}]}
+
+private def packedPermissionCases : List Test :=
+  let test which name accept : Test := {
+    name,rule := "perm.fields",accept,
+    prog := match packedPermissionProgram which with
+      | .ok prog => prog
+      | .error message => panic! message,
+    run := if accept then some (.returned "42") else none}
+  [test .checked "a packed nominal permission lends its checked field at the declared key" true,
+   test .wrongKey "a packed nominal permission cannot be borrowed at a different live key" false,
+   test .wrongType "a packed nominal permission retains its declaration through a field loan" false,
+   test .wrongField "packing a nominal permission checks the declared token fields" false,
+   test .wrongValue "packing a nominal permission checks the pure logical fields" false,
+   test .repacked "ordinary packing cannot restore a nominal permission type" false,
+   test .abandoned "a packed nominal permission retains its linear obligation" false,
+   test .invalidLayout "an unused permission layout cannot claim an ill-typed key" false,
+   test .missingResource "an unused permission layout requires the checked Resource interface" false]
+
+def generatedPackedPermissionChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let sample := ((seed + 1) * 1103515245 + 12345) % 2^31
+    let which := #[PackedPermissionCase.checked,.wrongKey,.wrongType,.wrongValue,.repacked][sample % 5]!
+    match packedPermissionProgram which sample with
+    | .error _ => false
+    | .ok program =>
+      let accept := which == .checked
+      (checkProgram program (some env)).isOk == accept &&
+        (!accept || runMain program == .returned (toString sample))
+
 private def erasedLogicalBinding (forged : Bool) : Except String Program := do
   let base ← erasedRecordState false
   let [inspect] := base.genericFns | throw "expected the record reader"
@@ -3663,7 +3737,7 @@ private def memberSignaturesAgree (declared provided : Bool) : Bool :=
 example : memberSignaturesAgree false true = false := by decide
 example : memberSignaturesAgree true false = false := by decide
 
-def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
+def tests : List Test := resourceInterfaceCases ++ tokenStepCases ++ runtimeTokenCases ++ runtimeExclusiveTokenCases ++ tokenContractOutputCases ++ erasedTokenContractCases ++ primitivePermissionSnapshotCases ++ erasedProofRequirementCases ++ erasedContractProofResultCases ++ pureSharedViewCases ++ erasedTokenWrapperCases ++ indexedWrapperTests ++ separateIndexEvidenceTests ++ runtimeTokenInstanceCases ++ runtimeTokenCertificateCases ++ mixedTokenContractCases ++ tokenPairCases ++ tokenSnapshotCases ++ tokenProofCases ++ runtimeTokenProofExportCases ++ runtimeTokenValueExportCases ++ runtimeTokenProofImportCases ++ tokenCapturedProofCases ++ tokenRequiredProofCases ++ tokenLoopProofCases ++ tokenPairProofCases ++ tokenFlowCases ++ tokenLocationCases ++ tokenCallCases ++ typedTokenMemberCases ++ indexedResourceRelayCases ++ nominalPermissionCases ++ boundedPermissionCases ++ resourceCallChainCases ++ runtimeTypedMemberCases ++ exclusiveTokenCases ++ tokenResultCases ++ runtimeTokenResultCases ++ tokenTransferCases ++ tokenRecordCases ++ exclusiveRecordFieldCases ++ recordCallCases ++ recordCarrierCases ++ sharedRecordCases ++ erasedRecordBorrowCases ++ erasedRecordRoundTripCases ++ erasedRecordStateCases ++ erasedRecordSnapshotCases ++ permissionLawCases ++ packedPermissionCases ++ erasedLogicalBindingCases ++ associatedResourceCallCases ++ logicalResourceCases ++ genericTokenRecordFactoryCases ++ genericTokenCallCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

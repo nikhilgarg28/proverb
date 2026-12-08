@@ -728,6 +728,15 @@ structure TokenType where
   contribution : ProofKernel.Term
   deriving Repr, BEq, Inhabited
 
+/-- Layout of an erased nominal permission. The telescope starts with
+the declared indices and continues with the pure logical field types.
+Token fields are scoped over the whole telescope. -/
+structure PermissionRecordLayout where
+  indices : List ProofKernel.Term
+  values : List (String × ProofKernel.Term)
+  fields : List (String × TokenType)
+  deriving Inhabited
+
 structure TokenEquality where
   location : Option ProofKernel.Term := none
   contribution : Option ProofKernel.Term := none
@@ -740,10 +749,13 @@ inductive TokenRecordStep where
   | put (record field source : String)
   | take (record field destination : String)
   | pack (record : String) (proofs : List (String × TokenEquality))
+  | packAs (record : String) (permission : Ty) (values : List ProofKernel.Term)
+      (proofs : List (String × TokenEquality))
   | unpack (record : String)
   | move (source destination : String)
   | borrow (record field destination : String)
   | borrowMut (record field destination : String)
+  | borrowAs (record : String) (permission : Ty) (field destination : String) (mode : Mode)
   | release (loan : String)
   deriving Repr, BEq, Inhabited
 
@@ -1014,6 +1026,7 @@ structure GenericPermissionDecl where
   indices : List String := []
   discard : Bool := false
   bounds : List TraitApplication := []
+  layout : Option PermissionRecordLayout := none
   deriving Inhabited
 
 structure AssociatedDecl where

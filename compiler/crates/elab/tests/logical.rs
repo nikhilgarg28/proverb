@@ -3454,6 +3454,36 @@ fn a_concrete_fungible_law_proves_equality_of_borrowed_records() {
 }
 
 #[test]
+fn a_constructed_nominal_permission_is_packed_and_borrowed_at_its_checked_layout() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-packed-permission.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let layout = core.program.generics.permissions[0]
+        .layout
+        .as_ref()
+        .unwrap();
+    assert_eq!(layout.values.len(), 3);
+    assert_eq!(layout.fields.len(), 1);
+    let emitted = serde_json::to_string(&core.program).unwrap();
+    assert!(emitted.contains("\"PackAs\""));
+    assert!(emitted.contains("\"BorrowAs\""));
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong = source.replace(
+        "    let right = PackedRight",
+        "    let (other, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let right = PackedRight",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("cannot prove the token location required here"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

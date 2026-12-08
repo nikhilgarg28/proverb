@@ -681,6 +681,7 @@ fn run(
                     indices: vec![],
                     discard: false,
                     bounds,
+                    layout: None,
                 });
             continue;
         }

@@ -405,12 +405,21 @@ pub enum TokenRecordStep {
     Put(String, String, String),
     Take(String, String, String),
     Pack(String, Vec<(String, TokenEquality)>),
+    /// Check a record against its declared erased fields and retain its type.
+    PackAs(
+        String,
+        Ty,
+        Vec<crate::proof_kernel::Term>,
+        Vec<(String, TokenEquality)>,
+    ),
     Unpack(String),
     Move(String, String),
     /// Share a packed field without moving its token out of the record.
     Borrow(String, String, String),
     /// Exclusively borrow a packed field without changing its token type.
     BorrowMut(String, String, String),
+    /// Borrow a field of a packed record at an exact nominal permission type.
+    BorrowAs(String, Ty, String, String, Mode),
     /// End a borrowed field binding before leaving its lexical scope.
     Release(String),
 }
@@ -420,6 +429,13 @@ pub struct TokenType {
     pub carrier: Ty,
     pub location: crate::proof_kernel::Term,
     pub contribution: crate::proof_kernel::Term,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRecordLayout {
+    pub indices: Vec<crate::proof_kernel::Term>,
+    pub values: Vec<(String, crate::proof_kernel::Term)>,
+    pub fields: Vec<(String, TokenType)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -775,6 +791,8 @@ pub struct GenericPermissionDecl {
     pub discard: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bounds: Vec<TraitApplication>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<PermissionRecordLayout>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

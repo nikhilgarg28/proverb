@@ -19,12 +19,18 @@ private structure Field where
   declared : TokenType
   held : Option Owned := none
 
+private structure PermissionInstance where
+  head : Ty
+  indices : List ProofKernel.Term
+  depth : Nat
+
 private structure Record where
   fields : List (String × Field)
   depth : Nat
   region : Nat
   packed : Bool := false
   linear : Bool := false
+  permission : Option PermissionInstance := none
 
 private structure RecordLoan where
   record : String
@@ -68,9 +74,9 @@ private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKe
 
 private def equality (env : Lean.Environment) (p : Program)
     (domains : List ProofKernel.Term) (ty a b : ProofKernel.Term)
-    (evidence : Option ProofKernel.Term := none) : Except String Unit :=
-  let eq := [ty,a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
-  let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+    (evidence : Option ProofKernel.Term := none) (level := 1) : Except String Unit :=
+  let eq := [ty,a,b].foldl ProofKernel.Term.app (.constant "Eq" [level])
+  let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [level])
   prove env p domains (evidence.getD refl) eq
 
 private def closed (depth : Nat) : ProofKernel.Term → Bool
@@ -240,7 +246,7 @@ private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.
     let record ← recordAt s name
     unless record.packed do throw "unpack needs a packed token record"
     requireUnborrowed s name
-    return updateRecord s name {record with packed := false}
+    return updateRecord s name {record with packed := false,permission := none}
   | .move source destination => do
     let record ← recordAt s source
     unless record.packed do throw "move needs a packed token record"
@@ -249,6 +255,7 @@ private def recordStep (env : Lean.Environment) (p : Program) (scope : Generics.
     return {s with records := (destination, record) :: s.records.filter (·.1 != source)}
   | .borrow name fieldName destination => borrowField s name fieldName destination .shr
   | .borrowMut name fieldName destination => borrowField s name fieldName destination .mut
+  | .packAs .. | .borrowAs .. => throw "a typed record operation needs its checked declaration"
   | .release name => do
     unless (s.loans.lookup name).isSome do throw "release needs a live token record loan"
     unless (s.tokens.lookup name).isSome do throw "release needs a live token record loan"
@@ -357,6 +364,94 @@ private def indexValue (s : State) : Term → Except String ProofKernel.Term
     pure (.bound (s.domains.length - position - 1))
   | _ => throw "typed resource trait index needs a live logical binder"
 
+private structure AppliedPermission where
+  head : Ty
+  declaration : GenericPermissionDecl
+  layout : PermissionRecordLayout
+  types : Generics.Types
+  keys : Generics.Indices
+  arguments : List (ProofKernel.Term × ProofKernel.Term)
+  images : List ProofKernel.Term
+  domains : List ProofKernel.Term
+
+private def permissionApplication (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (permission : Ty) : Except String AppliedPermission := do
+  Generics.wellFormed p scope permission
+  let .apply name ordinary keys ← Generics.normalize p scope permission
+    | throw "a record operation requires a nominal permission application"
+  let some declaration := p.genericPermissions.find? (·.name == name)
+    | throw "a record operation requires a declared nominal permission"
+  let some layout := declaration.layout | throw "the permission has no checked record layout"
+  let types := (declaration.parameters.map (·.name)).zip ordinary
+  let indices := declaration.indices.zip keys
+  let witnesses ← witnessImages p scope
+    {parameters := declaration.parameters,bounds := declaration.bounds} types indices
+  let mut images := witnesses.map (LogicalWitness.liftTerm s.domains.length)
+  let caller ← LogicalWitness.scope p scope.parameters scope.bounds
+  let domains := caller.domains ++ s.domains
+  let mut arguments := []
+  for (domain,key) in layout.indices.zip keys do
+    let expected ← RuntimeModel.substitute images domain
+    let value ← indexValue s key
+    prove env p domains value expected
+    images := images ++ [value]
+    arguments := arguments ++ [(expected,value)]
+  return {
+    head := .apply name ordinary []
+    declaration, layout, types
+    keys := indices
+    arguments, images, domains }
+
+private def packPermission (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (name : String) (permission : Ty) (values : List ProofKernel.Term)
+    (proofs : List (String × TokenEquality)) :
+    Except String State := do
+  let application ← permissionApplication env p scope s permission
+  let s ← recordStep env p scope s (.pack name proofs)
+  let record ← recordAt s name
+  unless record.fields.map Prod.fst == application.layout.fields.map Prod.fst do
+    throw "packed permission fields do not match its declaration"
+  unless values.length == application.layout.values.length do
+    throw "packed permission has the wrong number of logical fields"
+  let mut images := application.images
+  for ((_,domain),value) in application.layout.values.zip values do
+    let expected ← RuntimeModel.substitute images domain
+    prove env p application.domains value expected
+    images := images ++ [value]
+  for ((_,field),(_,schema)) in record.fields.zip application.layout.fields do
+    let some held := field.held | throw "pack needs every token field to be occupied"
+    let expected ← substitute images schema
+    let carrier ← Generics.normalize p scope (Generics.subst application.types application.keys expected.carrier)
+    matchType env p scope s (typeIn s held) {expected with carrier}
+  let identity : PermissionInstance := {
+    head := application.head,indices := application.arguments.map Prod.snd,depth := s.domains.length}
+  return updateRecord s name {record with
+    permission := some identity,linear := record.linear || !application.declaration.discard}
+
+private def resultSort (term : ProofKernel.Term) (binders : Nat) : Except String Nat :=
+  match binders,term with
+  | 0,.sort level => pure level
+  | n+1,.pi _ body => resultSort body n
+  | _,_ => throw "a permission index must have a checked logical type"
+
+private def borrowPermission (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
+    (s : State) (name : String) (expected : Ty) (field destination : String) (mode : Mode) :
+    Except String State := do
+  unless mode == .shr || mode == .mut do throw "a field loan must borrow the permission"
+  let some record := s.records.lookup name | throw "unknown token record"
+  let some actual := record.permission | throw "typed borrow needs a packed nominal permission"
+  let application ← permissionApplication env p scope s expected
+  unless actual.head == application.head do throw "borrowed permission has a different nominal type"
+  let lift := LogicalWitness.liftTerm (s.domains.length - actual.depth)
+  for (given,(domain,want)) in actual.indices.zip application.arguments do
+    let given := lift given
+    unless given == want do
+      let level ← resultSort
+        (← ProofKernel.infer env p.logicalDefinitions (application.domains.foldr .lam domain))
+        application.domains.length
+      equality env p application.domains domain given want none level
+  borrowField s name field destination mode
+
 private def callInstance (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (runtime : Bool) (target : CallTarget) (args : List ProofKernel.Term) (tokens : List LArg)
     (results : List String) : Except String State := do
@@ -443,6 +538,10 @@ private def step (env : Option Lean.Environment) (p : Program) (scope : Generics
         pure {current with location := location.value, contribution := contribution.value}
     let s ← declare s [destination]
     return bindToken {s with tokens := s.tokens.filter (·.1 != source)} destination next
+  | .record (.packAs name permission values proofs) =>
+    packPermission env p scope s name permission values proofs
+  | .record (.borrowAs name permission field destination mode) =>
+    borrowPermission env p scope s name permission field destination mode
   | .record operation => recordStep env p scope s operation
   | .validate token proof => validate env p scope s token proof none
   | .validateProof token proof predicate => validate env p scope s token proof (some predicate)
@@ -648,6 +747,20 @@ private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
 /-- An implementation sees the declared contract in its own witness telescope.
 The logical type binders described by each token must still match. -/
 def checkMembers (env : Option Lean.Environment) (p : Program) : Except String Unit := do
+  for declaration in p.genericPermissions do
+    if let some layout := declaration.layout then
+      let some checked := env | throw "permission layouts require the proof kernel environment"
+      unless p.traits.any (·.resource) do
+        throw "permission record layouts require the checked Resource interface"
+      unless layout.indices.length == declaration.indices.length && !layout.fields.isEmpty do
+        throw "a permission record layout must describe its declared indices and token fields"
+      let fields := layout.values.map Prod.fst ++ layout.fields.map Prod.fst
+      unless fields.eraseDups.length == fields.length do throw "duplicate permission record field"
+      let scope : Generics.Scope := {parameters := declaration.parameters,bounds := declaration.bounds}
+      discard <| seed checked p scope {
+        indexInputs := declaration.indices,domains := layout.indices ++ layout.values.map Prod.snd,
+        needs := layout.fields.map fun (name,ty) => {name,ty,mode := .val}
+        gives := []} false
   for interface in p.traits do
     let parent := Generics.traitScope interface
     for member in interface.members do
