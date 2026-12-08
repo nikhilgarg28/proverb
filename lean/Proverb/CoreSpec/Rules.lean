@@ -736,6 +736,14 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
                             | .mut => some true) })
         else none } body
 
+/-- A permission step that has a body, as a function: no runtime parameters,
+the result `()`, its arguments as the `needs` block. The chapter gives no
+rule for the body of a step; this is the reading taken
+(`issues/core-relations-readings.md`, 11). -/
+def StepSig.asFn (ss : StepSig LT) : FnSig Tm LT :=
+  { typeParams := ss.typeParams, generic := ss.generic, params := [], needs := ss.args
+    ret := .owned (.tuple []), gives := ss.gives }
+
 /-- `core.check.foreign`: the conservative entry rules for a defined C-ABI
 function. Its types are complete, every parameter is by value, it has no
 logical parameters and no `needs`, and its `gives` holds only pure

@@ -495,6 +495,7 @@ inductive ConstOk : Const → CTy Tm LT → Prop
       ConstOk (.int n w true) (.int w true)
   | bool {b} : ConstOk (.bool b) .bool
   | char {c} : (c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000)) → ConstOk (.char c) .char
+  | unit : ConstOk .unit (.tuple [])
 
 /-- The generic arguments of a target against a signature's parameters
 (`core.check.call`, `core.check.trait`): each type argument meets its

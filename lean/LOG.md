@@ -1246,16 +1246,21 @@ scope"); an equality that needs a proof is a `cast`. Over the one-point
 charter this makes every stake equal to every other, so the deed examples
 use the charter of `bool`.
 
-`CoreSpec.DeedLitmus` writes two of the model's litmus generators for the
-deed rules, `deedStepProgram` and `deedPairProgram`, in chapter 13 form,
-case for case and statement for statement. `CoreSpecKernelTests.lean` runs
-the model's checker on the model's programs and `CoreSpec.Kernel.checkFn`
-on these: all 24 get the same verdict, and each rejection is for the same
-cause (a consumed deed, another asset, a name already bound, a proof or an
-index the kernel rejects). This is the agreement step 1 of
-`issues/core-conformance.md` asks for, on the first programs to be
-converted; the rest of the corpus follows as each stage converts its
-generators.
+`CoreSpec.DeedLitmus` writes three of the model's litmus generators for
+deeds, `deedStepProgram`, `deedPairProgram` and `deedCallProgram`, in
+chapter 13 form, case for case and statement for statement. In the third a
+permission step has a body and a `deedContract`; here that contract is the
+step's one signature, and the body is checked as a function with no
+runtime parameters and the result `()` (reading 11 of
+`issues/core-relations-readings.md`), against the steps declared before
+it. `CoreSpecKernelTests.lean` runs the model's checker on the model's
+programs and `CoreSpec.Kernel` on these: all 43 get the same verdict, and
+each rejection has the same cause (a consumed deed, a borrowed deed passed
+by value, another asset or stake, a name already bound, a proof or an index
+the kernel rejects, a step that calls itself, a step with no body, the
+address of a step). This is the agreement step 1 of
+`issues/core-conformance.md` asks for, on the first programs converted;
+the rest of the corpus follows as each stage converts its generators.
 
 This is stage A of `issues/core-conformance-stages.md`. Still to come:
 enums, sequences, pointers, a permission field whose type depends on a
