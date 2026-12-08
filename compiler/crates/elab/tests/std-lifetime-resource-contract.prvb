@@ -27,6 +27,6 @@ logic fn end_checked<key: Lifetime>() -> @Dead(key)
 
 pub fn exercise_checked_lifetime(value: u32) -> u32 {
     let key # {held: alive} = issue_checked();
-    let death = end_checked() # {held: alive};
+    let death = end_checked<key>() # {held: alive};
     value
 }

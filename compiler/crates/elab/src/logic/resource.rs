@@ -1809,6 +1809,29 @@ fn call(
                     logical.push(cx.expr(value)?);
                 }
             }
+            if !signature.index_inputs.is_empty()
+                && let Some((records, _)) = &record_ports
+            {
+                let types = proverb_types::View {
+                    global: &cx.checked.sigs.interner,
+                    local: &body.local,
+                };
+                if target
+                    .arguments
+                    .iter()
+                    .any(|&ty| matches!(types.kind(ty), proverb_types::Kind::LocalIndex(..)))
+                {
+                    let mut values = logical.iter().cloned().map(Some).collect::<Vec<_>>();
+                    record::infer_record_indices(
+                        cx,
+                        header,
+                        arguments,
+                        &explicit,
+                        records,
+                        &mut values,
+                    )?;
+                }
+            }
         } else {
             let parameters: Vec<_> = callee
                 .generics

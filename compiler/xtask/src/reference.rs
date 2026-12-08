@@ -426,6 +426,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         }
         Kind::Param(p) => format!("param {p}"),
         Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
+        Kind::LocalIndex(decl, _) => format!("logical binder {decl}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
         Kind::Unknown => "unknown".to_string(),

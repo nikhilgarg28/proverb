@@ -604,6 +604,19 @@ impl Body<'_, '_> {
                             *stmt = Stmt::Skip;
                             return Ok(true);
                         }
+                        Some(RuntimeTokenSite::LogicalAlias(binding)) => {
+                            let statement = self.tree.node(site.source);
+                            let value = statement
+                                .children()
+                                .find(|node| node.kind() == K::PathExpr)
+                                .ok_or_else(|| self.lost_position())?;
+                            let term = self.cx.expr(value)?;
+                            self.cx
+                                .local_values
+                                .push((binding, term, self.cx.parameters.len()));
+                            *stmt = Stmt::Skip;
+                            return Ok(true);
+                        }
                         Some(RuntimeTokenSite::TokenFieldAlias(binding)) => {
                             let (token, start) = record::field_alias(
                                 self.cx,

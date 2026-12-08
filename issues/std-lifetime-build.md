@@ -1801,3 +1801,33 @@ previous and new standard relay sources, three interleaved runs put
 median elaboration at 1,560 and 1,590 ms and Core checking plus erasure
 preparation at 834 and 794 ms. These timings include the private resource
 proofs and have overlapping samples.
+
+### 2026-12-08, name a returned lifetime in an erased call
+
+An erased resource call can use an immutable local of its declared opaque
+index type as an explicit generic argument. Named logical results retain
+their opaque nominal type in the frontend. Copyable logical aliases retain
+the same checked value and erase with it. Passing a capability for another
+live key of the same type rejects at the supplied permission.
+
+The Rust logical-source suite passed all 448 tests. The focused source
+test passed again after consolidating index-name lookup. Lean checked and
+ran the exact standard-lifetime Core at 32 and 64 bits. Changing the
+emitted target to another live key rejects. The Lean frontend compares
+the signatures and records three typed-token bodies as outside its
+runtime checking coverage per width. The filtered comparison covered
+eight programs at each width with no disagreements within that coverage.
+C, Cranelift and LLVM in development and release return 42 with the same
+instructions as the inferred-key control.
+
+Against `d8c2d4bc`, the 800-helper control uses 0.12% more type-checking
+instructions and 0.014% more elaboration instructions. The existing scoped
+shared-reference client uses 0.068% more elaboration instructions.
+Profiling identified a repeated index-path lookup. Resolving that path
+once reduced the type-checking increase from 1.10% to 0.12%.
+
+Ordinary runtime type arguments referring to returned local logical
+values remain open. The `Lent` probe also needs typed contracts to model
+an indexed runtime aggregate and carry its lifetime through the proof
+telescope. The probe reaches those compiler boundaries with a private
+backing field and an explicit `Dead` requirement.

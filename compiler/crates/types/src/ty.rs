@@ -198,6 +198,8 @@ pub enum Kind {
     /// A type that could not be found; an error has been reported. It
     /// agrees with every type, so that one mistake is reported once.
     Error,
+    /// A local immutable logical binder used by an erased resource call.
+    LocalIndex(u32, ItemId),
 }
 
 /// A hash for the compiler's own tables: a multiply and a rotate a word,

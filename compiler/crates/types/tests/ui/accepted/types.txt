@@ -40,7 +40,16 @@ app/main.prvb:
   83:9 neg: i8
 std/lifetime/lifetime.prvb:
   26:16 self: Ref<k, T>
-  563:35 live: Token<State>
+  560:10 location: _
+  560:20 token: Token<State>
+  561:9 key: Lifetime
+  562:9 projection: _
+  564:9 live: Token<State>
+  568:19 key: Lifetime
+  568:34 live: Token<State>
+  578:25 key: Lifetime
+  578:40 live: Token<State>
+  581:9 ended: Token<State>
 std/ops/ops.prvb:
   6:20 p: _
 std/option/option.prvb:
