@@ -32,10 +32,12 @@ already be represented by a checked eliminator.
 
 Conversion includes beta, let and transparent-definition reduction, the modeled
 constructor/recursor equations, function/record eta and proof irrelevance at the same
-proposition. Context-dependent equality transport reductions are not cached
-across different binder telescopes. Interning, normalization and successful inference caches are private to an environment.
-Inference keys contain the complete binder telescope, term and reduction mode;
-no result from another scope or source-comparison mode can authorize a check.
+proposition. Inference and context-dependent normalization keys identify the
+complete interned binder telescope, term and reduction mode. Interning each
+telescope prefix reuses the identity of scopes with identical binder types.
+Context-independent normalization can reuse a result across telescopes.
+All caches are private to an environment. The required binder count of each
+interned term also lets lifting and substitution skip unaffected subterms.
 Changing a declaration requires another environment. Natural literals serialize
 as decimal strings, avoiding a machine-width limit on the logical domain.
 

@@ -71,6 +71,21 @@ pub struct Request {
 type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Id(usize);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct ContextId(usize);
+
+#[derive(Default)]
+struct Context(Vec<(Id, ContextId)>);
+
+impl Context {
+    fn id(&self) -> ContextId {
+        self.0.last().map_or(ContextId::default(), |&(_, id)| id)
+    }
+    fn pop(&mut self) {
+        self.0.pop();
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Node {
     Sort(u32),
@@ -95,22 +110,32 @@ struct Admitted {
 struct Kernel {
     nodes: Vec<Node>,
     contextual: Vec<bool>,
+    // The number of outer binders needed by each term. An index of u32::MAX
+    // still needs one more binder than can be represented by an index.
+    required_binders: Vec<u64>,
     interned: HashMap<Node, Id>,
     definitions: HashMap<String, Admitted>,
     primitive_types: HashMap<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
-    inferred: HashMap<(Vec<Id>, Id, bool), Id>,
-    normalized: HashMap<Id, Id>,
+    contexts: HashMap<(ContextId, Id), ContextId>,
+    inferred: HashMap<(ContextId, Id, bool), Id>,
+    normalized: HashMap<(ContextId, Id), Id>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
-    comparison_normalized: HashMap<Id, Id>,
+    comparison_normalized: HashMap<(ContextId, Id), Id>,
     preserve_definitions: bool,
     shifted: HashMap<(Id, u32, u32), Id>,
     substituted: HashMap<(Id, Id, u32), Id>,
 }
 impl Kernel {
+    fn bind(&mut self, context: &mut Context, domain: Id) {
+        let next = ContextId(self.contexts.len() + 1);
+        let id = *self.contexts.entry((context.id(), domain)).or_insert(next);
+        context.0.push((domain, id));
+    }
+
     fn node(&self, id: Id) -> &Node {
         &self.nodes[id.0]
     }
@@ -119,6 +144,18 @@ impl Kernel {
             return i;
         }
         let i = Id(self.nodes.len());
+        let binders = |id: Id| self.required_binders[id.0];
+        let required = match &n {
+            Node::Bound(index) => u64::from(*index) + 1,
+            Node::App(function, argument) => binders(*function).max(binders(*argument)),
+            Node::Lam(domain, body) | Node::Pi(domain, body) => {
+                binders(*domain).max(binders(*body).saturating_sub(1))
+            }
+            Node::Let(ty, value, body) => binders(*ty)
+                .max(binders(*value))
+                .max(binders(*body).saturating_sub(1)),
+            Node::Sort(_) | Node::Constant(..) | Node::Nat(_) => 0,
+        };
         let contextual = match &n {
             Node::Constant(name, _) => {
                 name == "Eq.rec"
@@ -136,6 +173,7 @@ impl Kernel {
             _ => false,
         };
         self.contextual.push(contextual);
+        self.required_binders.push(required);
         self.nodes.push(n.clone());
         self.interned.insert(n, i);
         i
@@ -208,7 +246,7 @@ impl Kernel {
         }
     }
     fn shift(&mut self, e: Id, amount: u32, cutoff: u32) -> Result<Id> {
-        if amount == 0 {
+        if amount == 0 || u64::from(cutoff) >= self.required_binders[e.0] {
             return Ok(e);
         }
         if let Some(&v) = self.shifted.get(&(e, amount, cutoff)) {
@@ -244,6 +282,9 @@ impl Kernel {
     /// Instantiate one binder, preserving binders introduced under it and
     /// lowering indices of the outer context by one.
     fn subst(&mut self, e: Id, value: Id, depth: u32) -> Result<Id> {
+        if u64::from(depth) >= self.required_binders[e.0] {
+            return Ok(e);
+        }
         if let Some(&v) = self.substituted.get(&(e, value, depth)) {
             return Ok(v);
         }
@@ -293,14 +334,19 @@ impl Kernel {
         args.reverse();
         (e, args)
     }
-    fn whnf(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Id> {
-        let cacheable = !self.contextual[e.0] || context.is_empty();
+    fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        let scope = if self.contextual[e.0] {
+            context.id()
+        } else {
+            ContextId::default()
+        };
+        let key = (scope, e);
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
             &self.normalized
         };
-        if cacheable && let Some(&v) = cache.get(&e) {
+        if let Some(&v) = cache.get(&key) {
             return Ok(v);
         }
         let mut value = e;
@@ -339,20 +385,18 @@ impl Kernel {
                 _ => break,
             }
         }
-        if cacheable {
-            let cache = if self.preserve_definitions {
-                &mut self.comparison_normalized
-            } else {
-                &mut self.normalized
-            };
-            cache.insert(e, value);
-        }
+        let cache = if self.preserve_definitions {
+            &mut self.comparison_normalized
+        } else {
+            &mut self.normalized
+        };
+        cache.insert(key, value);
         Ok(value)
     }
     /// Constructor view of a well-typed natural, including open successors.
     fn natural_constructor(
         &mut self,
-        context: &mut Vec<Id>,
+        context: &mut Context,
         value: Id,
     ) -> Result<Option<Option<Id>>> {
         let value = self.whnf(context, value)?;
@@ -365,7 +409,7 @@ impl Kernel {
             _ => Ok(None),
         }
     }
-    fn reduce_primitive(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Option<Id>> {
+    fn reduce_primitive(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(e);
         let Node::Constant(name, levels) = self.node(head).clone() else {
             return Ok(None);
@@ -531,8 +575,8 @@ impl Kernel {
         self.primitive_types.insert(key, ty);
         Ok(ty)
     }
-    fn infer(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Id> {
-        let key = (context.clone(), e, self.preserve_definitions);
+    fn infer(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        let key = (context.id(), e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
         }
@@ -540,13 +584,14 @@ impl Kernel {
         self.inferred.insert(key, ty);
         Ok(ty)
     }
-    fn infer_uncached(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Id> {
+    fn infer_uncached(&mut self, context: &mut Context, e: Id) -> Result<Id> {
         let out = match self.node(e).clone() {
             Node::Sort(u) => self.intern(Node::Sort(
                 u.checked_add(1).ok_or("universe level overflow")?,
             )),
             Node::Bound(i) => {
-                let ty = *context
+                let (ty, _) = *context
+                    .0
                     .iter()
                     .rev()
                     .nth(i as usize)
@@ -575,14 +620,14 @@ impl Kernel {
             }
             Node::Lam(domain, body) => {
                 self.sort_of(context, domain)?;
-                context.push(domain);
+                self.bind(context, domain);
                 let bt = self.infer(context, body)?;
                 context.pop();
                 self.intern(Node::Pi(domain, bt))
             }
             Node::Pi(domain, body) => {
                 let u = self.sort_of(context, domain)?;
-                context.push(domain);
+                self.bind(context, domain);
                 let v = self.sort_of(context, body)?;
                 context.pop();
                 self.intern(Node::Sort(if v == 0 { 0 } else { u.max(v) }))
@@ -602,7 +647,7 @@ impl Kernel {
         };
         Ok(out)
     }
-    fn sort_of(&mut self, context: &mut Vec<Id>, e: Id) -> Result<u32> {
+    fn sort_of(&mut self, context: &mut Context, e: Id) -> Result<u32> {
         let ty = self.infer(context, e)?;
         let ty = self.whnf(context, ty)?;
         match self.node(ty) {
@@ -610,7 +655,7 @@ impl Kernel {
             _ => Err("expected a logical type".into()),
         }
     }
-    fn equal(&mut self, context: &mut Vec<Id>, a: Id, b: Id) -> Result<bool> {
+    fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         if a == b {
             return Ok(true);
         }
@@ -637,7 +682,7 @@ impl Kernel {
                 if !self.equal(context, *d, *e)? {
                     return Ok(false);
                 }
-                context.push(*d);
+                self.bind(context, *d);
                 let same = self.equal(context, *b, *c)?;
                 context.pop();
                 if same {
@@ -697,7 +742,7 @@ impl Kernel {
                 let shifted = self.shift(b, 1, 0)?;
                 let var = self.intern(Node::Bound(0));
                 let applied = self.app(shifted, var);
-                context.push(domain);
+                self.bind(context, domain);
                 let same = self.equal(context, body, applied)?;
                 context.pop();
                 return Ok(same);
@@ -708,7 +753,7 @@ impl Kernel {
         Ok(false)
     }
     fn check(&mut self, term: Id, ty: Id) -> Result<()> {
-        let context = &mut vec![];
+        let context = &mut Context::default();
         self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
@@ -802,7 +847,7 @@ impl CheckedLogicEnv {
     /// independent of any judgement retained by the elaborator.
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
         let input = self.kernel.input(&term)?;
-        let ty = self.kernel.infer(&mut vec![], input)?;
+        let ty = self.kernel.infer(&mut Context::default(), input)?;
         Ok(CheckedTerm {
             definitions: self.definitions.clone(),
             term,
@@ -824,7 +869,7 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
         term: &Term,
     ) -> Result<Term> {
-        fn go(k: &mut Kernel, context: &mut Vec<Id>, term: Id) -> Result<Id> {
+        fn go(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
             let term = k.whnf(context, term)?;
             let node = k.node(term).clone();
             let result = match node {
@@ -845,7 +890,7 @@ impl CheckedLogicEnv {
                 Node::Lam(domain, body) | Node::Pi(domain, body) => {
                     let lambda = matches!(node, Node::Lam(..));
                     let domain = go(k, context, domain)?;
-                    context.push(domain);
+                    k.bind(context, domain);
                     let body = go(k, context, body)?;
                     context.pop();
                     k.intern(if lambda {
@@ -870,10 +915,10 @@ impl CheckedLogicEnv {
     /// This is a proof-search convenience, not a certificate: consumers must
     /// still check the candidate against the original obligation.
     pub fn reduce_type(&mut self, ty: Term) -> Result<Term> {
-        fn go(k: &mut Kernel, context: &mut Vec<Id>, term: Id) -> Result<Id> {
+        fn go(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
             let term = k.whnf(context, term)?;
             if let Node::Pi(domain, body) = *k.node(term) {
-                context.push(domain);
+                k.bind(context, domain);
                 let body = go(k, context, body)?;
                 context.pop();
                 Ok(k.intern(Node::Pi(domain, body)))
@@ -882,8 +927,8 @@ impl CheckedLogicEnv {
             }
         }
         let ty = self.kernel.input(&ty)?;
-        self.kernel.sort_of(&mut vec![], ty)?;
-        let reduced = go(&mut self.kernel, &mut vec![], ty)?;
+        self.kernel.sort_of(&mut Context::default(), ty)?;
+        let reduced = go(&mut self.kernel, &mut Context::default(), ty)?;
         Ok(self.kernel.output(reduced))
     }
     /// Check an open judgement under a fully validated dependent telescope.
@@ -941,20 +986,20 @@ impl CheckedLogicEnv {
     fn checked_context<'a>(
         &mut self,
         domains: impl IntoIterator<Item = &'a Term>,
-    ) -> Result<Vec<Id>> {
+    ) -> Result<Context> {
         let domains = domains.into_iter();
-        let mut context = Vec::with_capacity(domains.size_hint().0);
+        let mut context = Context(Vec::with_capacity(domains.size_hint().0));
         for domain in domains {
             let domain = self.kernel.input(domain)?;
             self.kernel.sort_of(&mut context, domain)?;
-            context.push(domain);
+            self.kernel.bind(&mut context, domain);
         }
         Ok(context)
     }
 
     pub fn check_proof(&mut self, term: Term, proposition: Term) -> Result<CheckedProof> {
         let ty = self.kernel.input(&proposition)?;
-        if self.kernel.sort_of(&mut vec![], ty)? != 0 {
+        if self.kernel.sort_of(&mut Context::default(), ty)? != 0 {
             return Err("the expected proposition does not have type Prop".into());
         }
         self.check(term, proposition).map(CheckedProof)
@@ -996,6 +1041,32 @@ mod context_tests {
             value: value.into(),
         }
     }
+    #[test]
+    fn skipping_closed_subterms_still_rebases_dependent_binders() {
+        let mut k = Kernel::default();
+        let nat = k.input(&c("Nat")).unwrap();
+        let bound = k.intern(Node::Bound(0));
+        let identity = k.intern(Node::Lam(nat, bound));
+        let five = k.input(&n("5")).unwrap();
+
+        assert_eq!(k.subst(identity, five, 0).unwrap(), identity);
+        assert_eq!(k.shift(identity, 2, 0).unwrap(), identity);
+        assert!(k.substituted.is_empty());
+        assert!(k.shifted.is_empty());
+
+        // The first variable refers to the binder being substituted. The
+        // second refers to the context beyond it, through both a let and Pi.
+        let replaced = k.intern(Node::Bound(2));
+        let outer = k.intern(Node::Bound(3));
+        let body = k.intern(Node::App(replaced, outer));
+        let quantified = k.intern(Node::Pi(bound, body));
+        let open = k.intern(Node::Let(nat, bound, quantified));
+        let rebased_body = k.intern(Node::App(five, replaced));
+        let rebased_quantified = k.intern(Node::Pi(bound, rebased_body));
+        let expected = k.intern(Node::Let(nat, five, rebased_quantified));
+        assert_eq!(k.subst(open, five, 0).unwrap(), expected);
+    }
+
     #[test]
     fn open_contexts_check_dependent_and_unused_domains() {
         let cases = [

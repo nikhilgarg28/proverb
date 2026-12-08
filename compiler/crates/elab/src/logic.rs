@@ -1645,14 +1645,11 @@ impl<'a> Context<'a> {
             }
             checks.push(self.logical_statement(statement)?);
         }
-        let mut value = match destructured {
+        let value = match destructured {
             Some(value) => value,
             None => self.logical_value(tail, goal, result)?,
         };
-        for (ty, checked) in checks.into_iter().rev() {
-            value = sequence::checked_let(ty, checked, value);
-        }
-        Ok(value)
+        Ok(sequence::checked_lets(checks, value))
     }
     fn logical_statement(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
         if let Some(checked) = self.assign_kept(statement)? {
