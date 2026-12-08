@@ -252,6 +252,99 @@ programs, inline spec snippets and multi-package fixtures. Those belong in
 the implementation/design reconciliation inventory; the counts above are
 not a repository-wide migration total.
 
+## F23 audit of decided examples
+
+Baseline: `origin/main` at `715732c2`, with 364 decided source examples
+and 1,450 tracked Core cases. Each source candidate of the 2026-12-06
+inventory was read by hand against the chapter 18 rules of RFC 0003 part
+two. Core cases were traversed for runtime `Prim` arithmetic and for
+`abort`. This is still a reading, not a run of the new checker. Classes:
+
+- **Keep:** the verdict and reason stand as written.
+- **Bound:** an accepted example needs a precondition, a result contract
+  or a changed literal to prove its arithmetic; or a rejected example
+  would gain a second, arithmetic error and needs the same change to stay
+  rejected by its cited rule alone.
+- **Abort:** the example calls `abort` or `assert` and needs `&Abort`
+  (`ops.abort.authority`), so its `main` lists `Abort` (`fn.entry.roots`)
+  and the permission is passed down.
+- **Alloc:** the example allocates through a container or `Box` and needs
+  `&A::Needs` at the call (`mem.alloc.heap`); under F16 `VecIn<a, T>` is
+  spelled `Vec<a, T>`, and a `Vec<T>` user takes an allocator and ends the
+  container by a call that takes it.
+- **Globals:** the example acquires a `static mut` and needs `&Globals`
+  (`static.mut.globals`).
+- **Reason:** the verdict and code stand but the message changes.
+
+No decided `main` has parameters or a `needs` block today, so
+`fn.entry.roots` changes no example except by the roots the Abort, Alloc
+and Globals examples now list.
+
+### Source, accepted
+
+| Class | Examples |
+|---|---|
+| Keep | conservative-extern/explicit-guard, nested-extern, plain-public, plain-struct, private-callback, publication, restricted-visibility, standalone-type; gen-impl/identity-matches; gen-instance/index-tied-to-logical-parameter; logic-facts/short-circuit-fact, negated-condition-no-break; logic-kept/kept-fact-in-while; mod-std/interface-for-primitive; name-binding/let-initializer-outer; ops-int/le-load, shift-by-u32; ops-precedence/arithmetic-groups; type-numeric/remainder-min, remainder-assignment, signed-division, signed-divisor, signed-shift, target-proof, target-type-identity, unsigned-negation; types-primitive/unfixed-number-is-i32; values-element/fact-about-old-version-kept, part-updates-whole; values-exclusive/two-mut-slice-elements; values-hold/nested-alias-writes-through; values-open/dependent-fields-reassigned |
+| Bound | fn-closure/move-closure-stored, for-filter-captures-ref (`User` is undefined); fn-pointer/fn-pointer-table (a function pointer cannot carry a `needs` block, so the table's operations become `/ 2` and `% 3`); mod-prelude/prelude-name-hidden; name-binding/module-and-member, module-value-coexist, pattern-unique; type-numeric/arithmetic-copies; types-param/linear-elements-consumed; values-alias/alias-per-iteration (`Cell` is undefined), alias-read-keeps-root-readable, alias-root-after-block; values-exclusive/alias-disjoint-fields; ops-for/for-consume, for-lend, for-range-fact; ops-using/using-in-loop |
+| Abort | ops-assert/assert-gives-fact, assert-is-ordinary-code; life-lend/using-lend-mut (also Bound; `*r` has no model) |
+| Alloc | fn-accessor/accessor-write-updates-model; mem-cell/nested-ownership (spelling); mod-prelude/prelude-names-need-no-import; ops-for/for-consume, for-lend; ops-using/using-block-value; trust-conditional/conditional-result-perm (`aligned_alloc` needs `Heap`); types-logical/model-of-opaque-element; values-alias/alias-returned-final, alias-slice; values-exclusive/access-ends-with-expression; values-modes/modes-at-call-site; values-open/open-and-restore |
+| Globals | static-mut/static-mut-acquire |
+
+### Source, rejected
+
+| Class | Examples |
+|---|---|
+| Keep | conservative-extern (all eleven rejects); fn-contract/perm-ambiguous; fn-pointer/fn-pointer-contract; gen-* rejects; logic-kept/kept-fact-not-reassigned; mem-alloc/free-with-empty-block; mem-frac/write-with-half; ops-int/shift-by-usize, shift-on-bool; ops-split/divide-without-fact; static-mut/static-mut-no-permission; trust-abi/extern-fn-call-untrusted; type-numeric/cast-domain and the remainder and signed rejects; types-float/float-arithmetic-fact; types-primitive/unfixed-number-out-of-i32; values-element/fact-about-old-version |
+| Bound | fn-closure/move-closure-captures-borrow; fn-pointer/fn-pointer-compare, fn-pointer-result-fact (also Abort); mod-method/method-outside-not-imported; mod-std/impl-on-primitive-outside-std; mod-use/import-keyword; ops-try/try-past-linear; values-open/nested-stale-field, stale-field |
+| Abort | fn-pointer/fn-pointer-result-fact |
+| Alloc | fn-accessor/accessor-no-yield-fact; mem-alloc/free-with-wrong-allocator; mem-cell/cell-freed-with-value-inside (spelling); mem-containers/container-not-released, deinit-nonempty; ops-for/for-lend-holds; types-param/linear-in-unmarked-param; trust-conditional/conditional-result-perm-unmatched; values-alias/alias-root-read-in-proof, alias-root-used; values-exclusive/two-mut-one-place, two-mut-vec-elements; values-open/open-at-end-of-borrow, states-differ-at-join |
+| Globals | static-mut/static-mut-initial-value (also Abort), static-mut-not-released |
+| Reason | ops-int/as-narrowing-fact: `as` is now proved, so the error stays P0312 but states the bound `x <= 255` |
+
+### Core
+
+The Core cases are exported from the model, so they change with the
+model's export and are not edited by hand.
+
+- **The shared `assert`.** 540 Core cases, 342 accepted and 198 rejected,
+  declare the same `assert` whose `false` arm is a bare `abort`; only 6
+  call it. Under `ops.abort.authority` that body is rejected. The general
+  change is in the exporter: `assert` takes `&Abort`, and a case declares
+  only the `std` items it uses. That second half is the per-package
+  checking of `std` the owner chose on 2026-12-08.
+- **Other `abort`s.** Accepted: explicit-abort,
+  process-abort-does-not-consume-a-linear-logical-wrapper,
+  process-abort-needs-no-token-field-loan-cleanup,
+  a-selected-enum-arm-transfers-its-linear-payload,
+  two-borrowed-enum-tag-reads-preserve-a-linear-payload and
+  unreachable-statements-have-no-runtime-effect need `&Abort` from
+  `main`. Rejected: eleven cases (seven in `main`, two in `check`, two in
+  `foreign_identity`) would gain a second error.
+- **Arithmetic, accepted.** 31 cases declare unbounded `bump`, `double` or
+  `tick` (Bound; the same few helpers, so one change to the exporter's
+  helpers). function-and-implementation-member-retain-distinct-declaration-identities
+  adds two results with no contract (Bound). overflow-aborts,
+  multiplication-overflow-aborts and subtraction-underflow-aborts overflow
+  on purpose: each splits into a rejected proved operation and an accepted
+  `add<Asserted>` that aborts. counting-loop,
+  continue-to-an-outer-loop-from-an-inner-one, plain-values and
+  division-by-a-difference-known-to-be-positive are Keep.
+- **Arithmetic, rejected.** 38 cases declare the same unbounded helpers
+  and would gain a second error; the helper change above covers them.
+  a-float-is-not-an-integer-arithmetic-operand,
+  arithmetic-on-bool-is-not-a-primitive,
+  a-loop-keeps-a-fact-about-a-local-it-changes and
+  division-by-a-difference-that-may-be-zero are Keep.
+
+### What acceptance changes
+
+Source: 18 Bound, 3 Abort, 13 Alloc and 1 Globals accepted examples;
+on the rejected side 9 Bound, 1 Abort, 14 Alloc, 2 Globals and 1 Reason.
+Core: two exporter changes (the shared `assert` and the arithmetic
+helpers), three overflow cases split, and the accepted `abort` cases
+given `&Abort`. Each rewrite is proposed with the acceptance PR as an
+expectation change, for the owner to approve file by file.
+
 ## Log
 
 ### 2026-12-01, owner, assurance arithmetic proposal during T13a
@@ -307,3 +400,12 @@ A candidate can retain its verdict as written, need an explicit proof or
 authority, or already fail for a different reason. Before switching
 operators, rerun against the checked proof and authority path, classify
 these outcomes and preserve the reason of each unrelated rejection.
+
+### 2026-12-08, F23 reading
+
+Read each candidate of the 2026-12-06 inventory and the Core corpus at
+`715732c2` and recorded the classes under "F23 audit of decided
+examples". New since the 2026-12-02 audit: 540 Core cases carry one
+shared `assert` with a bare `abort`, so the Core change is one change to
+the exporter rather than one per case. The owner chose on 2026-12-08 to
+finish this audit and a fresh review before RFC 0003 is accepted.

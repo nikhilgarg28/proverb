@@ -75,7 +75,7 @@ run time; `ops.checked.elide`, `compile.overflow` and `mem.containers.sys`
 are withdrawn; `abort`, `assert` and `acquire` gain a root in their
 contracts; an entry may have a `needs` block; and the checked primitives
 leave the core. The decided examples the second part touches have been
-counted and not yet read one by one (F23).
+read one by one, and what changes in each is listed (F23).
 
 Accepting the RFC authorizes those revisions and the build work: in the
 type checker and elaboration for the first part, and for the second also
@@ -1051,9 +1051,14 @@ The second part touches a wider set of decided examples. The refreshed
 [static audit](../../issues/assurance-arithmetic.md) covers the 364 decided
 source examples and 1,024 tracked Core cases at `06b8361a`. It identified
 93 candidate source files and flags the 13 files with existing parser
-errors for manual review. These are candidate counts. F23 still requires
-checking the exact effects on verdicts against the new proof and
-authority path before proposing to switch bare operators.
+errors for manual review. The F23 reading of 2026-12-08, at `715732c2`
+with 1,450 tracked Core cases, classifies each of them in the same issue,
+under "F23 audit of decided examples": per example, whether it keeps its
+verdict, needs a bound, needs `&Abort`, an allocator's `Needs` or
+`&Globals`, or keeps its code with a new message. In Core the change is
+two changes to the model's exporter (the shared `assert` and the
+arithmetic helpers) and the split of three overflow cases. The reading is
+static; the verdicts are confirmed when the checker runs them.
 
 ## Interactions
 
@@ -1266,7 +1271,7 @@ build work. In short, with the recommendation:
 | F20 | A trusted import lists the root of each operation it performs | Yes |
 | F21 | `debug` stays ambient | Yes, as a named diagnostic exception |
 | F22 | C callbacks | Existing eligibility and entry rules apply |
-| F23 | The decided examples the second part changes | Read each of those counted under Rules and list what changes, before the RFC is proposed |
+| F23 | The decided examples the second part changes | Read and classified on 2026-12-08 in [assurance-arithmetic](../../issues/assurance-arithmetic.md); the rewrites are proposed with acceptance as expectation changes |
 | F24 | A test inside a function generic in its assurance, in a development build | Kept: one copy with a dictionary, and a test that cannot fire when given `Proved` |
 | F25 | `()` as an entry's type and as the `Token` of `Proved` | `()` is both a logical and a runtime type. Its contract position is retained. An omitted unit argument is supplied by the call, including for [generated calls](../../issues/contract-unit-at-generated-calls.md) |
 
