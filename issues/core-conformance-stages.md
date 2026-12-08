@@ -99,9 +99,9 @@ with the Lean model first, and keeps every decided litmus outcome.
 Stages B to F. Stage A needs no answer and is in progress: the checker
 runs over the proof kernel and the six deed rules are stated as steps
 (`lean/Proverb/CoreSpec/Kernel.lean`, `Deeds.lean`,
-`lean/CoreSpecKernelTests.lean`). Thirteen of the model's litmus generators
+`lean/CoreSpecKernelTests.lean`). Fourteen of the model's litmus generators
 for deeds are rewritten in chapter 13 form (`DeedLitmus.lean`), and the
-model's checker and the chapter 13 checker give the same verdict on all 115
+model's checker and the chapter 13 checker give the same verdict on all 122
 programs.
 
 ## Log
