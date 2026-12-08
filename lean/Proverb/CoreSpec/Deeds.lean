@@ -94,10 +94,11 @@ def validateTwo : StepSig KTy :=
       { name := "ne", ty := .ty (.pi (eq C (v "a") (v "b")) (c "False")) }]
     gives := [("h", .ty (valid C w (join C w (v "a") (v "b"))))] }
 
-/-- The whole trusted interface to deeds (`perm.rules`). -/
+/-- The whole trusted interface to deeds (`perm.rules`), under the names
+`std` gives them. -/
 def rules : List (String × StepSig KTy) :=
-  [("create", create), ("split", split), ("join", joinRule), ("validate", validate),
-   ("update", update), ("validate_two", validateTwo)]
+  [("Deed::create", create), ("Deed::split", split), ("Deed::join", joinRule),
+   ("Deed::validate", validate), ("Deed::update", update), ("Deed::validate_two", validateTwo)]
 
 /-- A program with the deed rules. `Deed` is not declared `!Discard`, so a
 deed is move-only and may be dropped (`perm.value`); `valid_part` is the

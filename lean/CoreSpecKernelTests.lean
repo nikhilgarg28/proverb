@@ -89,7 +89,7 @@ def deedOf (x a : KTm) : KTy := deed U W x a
 /-- The generic arguments every rule starts with: the carrier and its
 witness. -/
 def rule (name : String) (rest : List KTm) : Target KTm KTy :=
-  { callee := .fn name, indices := [U, W] ++ rest }
+  { callee := .fn ("Deed::" ++ name), indices := [U, W] ++ rest }
 def k (name : String) : LArg KTm KTy := .perm name .val
 
 /-- `fn round<; x, a, b>(; k: Deed(x, join(a, b))) -> (bool; k2: Deed(x, join(a, b)))` -/
@@ -322,7 +322,12 @@ def main : IO UInt32 := do
         (Proverb.checkProgram (Proverb.GenericLitmus.runtimeDeedProgram t) (some env))
         (DeedLitmus.runtimeProgram base t).check do
       differ := differ + 1
+  for (name, t) in DeedLitmus.resultCases do
+    unless ← agree s!"deed results, {name}"
+        (Proverb.checkProgram (Proverb.GenericLitmus.deedResultProgram t) (some env))
+        (DeedLitmus.resultProgram base t).check do
+      differ := differ + 1
   let total := DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
-    DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length
+    DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length + DeedLitmus.resultCases.length
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   pure (if bad == 0 && differ == 0 then 0 else 1)
