@@ -3,48 +3,26 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
-## 2026-12-09
-
-### Copy in the core (owner decision)
-
-- Define *Copy* in chapter 13: primitives, pointers, function pointers,
-  tuples and arrays of Copy types, a type parameter bounded `Copy`, and a
-  struct or enum declared `Copy` whose fields are Copy at its arguments.
-  Before, the core treated only primitives and pointers as Copy, so a
-  `T: Copy` value could be neither moved nor returned.
-- A type parameter bounded `Copy` is plain. A Copy type has no cleanup:
-  declaring a type `Copy` together with `!Discard` or `Drop`, or a
-  parameter `Copy` together with `?Discard`, is an error.
-  `types.class.copy` states the same for source types.
-
-### Moves on some paths only (owner decisions)
-
-- `values.match.move`: a by-value `match` on a value that is not plain
-  moves it in every arm once one arm does; an arm drops the payload it does
-  not bind when the arm ends (K2 of RFC 0034's issue, decided 2026-12-09).
-- `values.open.join`: an owned local that is not plain, moved on some paths
-  and whole on others, is dropped at the end of each path that has it
-  whole, instead of being rejected. There are still no run-time drop flags;
-  a value is dropped at the end of the branch rather than of the scope.
-
 ## 2026-12-08
 
-### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)
+### Contracts, fungibility and capabilities ([RFC 0003](design/rfcs/0003-fungible-contracts.md))
 
-- Rename the permission algebra: `Resource` is `Charter`, `Loc<R>` is
-  `Asset<C>`, `Token<R>(loc, v)` is `Deed<C>(asset, stake)`, and a
-  contribution is a stake. The token rules are the deed rules. A resource
-  step is a permission step. `Scope::Token<k>` and `Assurance::Token` are
-  `Scope::Deed<k>` and `Assurance::Deed`.
-- Rename rule identifiers: `perm.resource`, `perm.resource.empty`,
-  `perm.loc`, `perm.token`, `logic.kept.token`, `ops.using.token`,
-  `mem.tokens` and `core.check.enter.token` become `perm.charter`,
-  `perm.charter.empty`, `perm.asset`, `perm.deed`, `logic.kept.deed`,
-  `ops.using.deed`, `mem.deeds` and `core.check.enter.pinned`.
-- Add `perm.record`: a record with indices is declared
-  `perm Name(indices) { fields }` and is always `Logical`. It was written
-  `#[derive(Logical)] struct Name(indices) { fields }`, which is now
-  rejected.
+- Accepted, not yet in force: every `needs` and `gives` entry is
+  `Fungible`, and its type is determined by what a call writes, never by
+  what is in scope; `#` passes a permission explicitly.
+- Root permissions `Abort`, `Heap` and `Globals` exist only because an
+  entry (`main` or a generated test entry) was granted them. `abort` and
+  `assert` need `&Abort`, allocation needs the allocator's `Needs`
+  (`Heap` for `System`), and acquiring a `static mut` needs `&Globals`. A
+  trusted import names the root of each effect and may not give a root it
+  does not take.
+- No built-in operation tests at run time: arithmetic, narrowing `as` and
+  signed `MIN / -1` are proved; a test is written with `assert` or an
+  `Asserted` assurance. The checked column of `ops.split` is withdrawn.
+- One container family: `VecIn<a, T>` becomes `Vec<a, T>`, there is no
+  `Vec<T>` bound to `System`, and no container implements `Drop`.
+- The decided examples change as the F23 audit in
+  `issues/assurance-arithmetic.md` lists, when the build lands.
 
 ## 2026-12-05
 
