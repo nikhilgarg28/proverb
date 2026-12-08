@@ -49,6 +49,7 @@ private structure State where
   domains : List ProofKernel.Term := []
   inputDepth : Nat := 0
   indexValues : List (String × Nat) := []
+  recordResultIndices : List (String × ProofKernel.Term) := []
   captures : List (String × Nat) := []
   certified : Bool := false
 
@@ -326,6 +327,7 @@ private def tokenInputShape (input : TokenParam) : Mode × TokenType :=
 
 private def indexValue (s : State) : Term → Except String ProofKernel.Term
   | .var name => do
+    if let some value := s.recordResultIndices.lookup name then return value
     let some position := s.indexValues.lookup name
       | throw "typed resource trait index needs a live logical value"
     pure (.bound (s.domains.length - position - 1))
@@ -473,6 +475,16 @@ private def callArgument : LArg → String × Mode
   | .shr name => (name, .shr)
   | .mut name => (name, .mut)
 
+private def resultIndices (contract : TokenContract) (values : List α) :
+    Except String (List (String × α)) := do
+  let names := contract.recordResultIndices.map Prod.fst ++ contract.indexInputs
+  let positions := contract.recordResultIndices.map Prod.snd
+  unless names.eraseDups.length == names.length && positions.eraseDups.length == positions.length do
+    throw "logical result index declarations must be distinct"
+  contract.recordResultIndices.mapM fun (name,position) => do
+    let some value := values[position]? | throw "logical result index needs a declared result"
+    return (name,value)
+
 private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     (s : State) (contract : TokenContract) (types : Generics.Types) (indices : Generics.Indices)
     (witnessArguments : List ProofKernel.Term)
@@ -531,8 +543,9 @@ private def call (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
   let outputs := resultImages images contract.results.length
   for (name,ty) in (results.drop contract.results.length).zip contract.gives do
     out := bindToken out name (← instantiate outputs ty)
+  let resultKeys ← resultIndices contract ((results.take contract.results.length).map Term.var)
   for (name,ty) in (results.drop tokenEnd).zip contract.recordGives do
-    out ← seedPermission env p scope out name (Generics.subst types indices ty) .val
+    out ← seedPermission env p scope out name (Generics.subst types (resultKeys ++ indices) ty) .val
   return out
 
 private def callInstance (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
@@ -698,6 +711,7 @@ private def returnTokens (env : Option Lean.Environment) (p : Program) (scope : 
     if binding.borrowed then throw "return cannot transfer a borrowed token"
     matchType env p scope s (typeIn s binding) (← substitute images expected)
   let returned := names.drop contract.gives.length
+  let s := {s with recordResultIndices := ← resultIndices contract values}
   for (name,ty) in returned.zip contract.recordGives do
     discard <| permissionValues env p scope s name ty .val
   let remaining := s.records.filter fun (name,_) => !returned.contains name
@@ -843,8 +857,10 @@ private def seed (env : Lean.Environment) (p : Program) (scope : Generics.Scope)
     output := {output with domains := output.domains ++ [type]}
   for ty in signature.gives do
     checkType env p scope output ty
+  let indexed := (List.range signature.results.length).reverse.map ProofKernel.Term.bound
+  output := {output with recordResultIndices := ← resultIndices signature indexed}
   for ty in signature.recordGives do
-    discard <| permissionApplication env p scope entry ty
+    discard <| permissionApplication env p scope output ty
   return entry
 
 /-- An implementation sees the declared contract in its own witness telescope.

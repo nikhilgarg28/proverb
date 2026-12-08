@@ -353,7 +353,7 @@ impl Body<'_, '_> {
                 names,
             )?;
             self.records
-                .append_outputs(self.cx, at, entry, &self.tokens, names)?;
+                .append_outputs(self.cx, at, entry, &self.tokens, logical, names)?;
         }
         Ok(())
     }

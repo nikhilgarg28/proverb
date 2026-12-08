@@ -318,6 +318,8 @@ def fnDecl (f : FnDecl) : String := jobj ([
       (if c.postRecordDomains.isEmpty then [] else [("post_record_domains",jarr (c.postRecordDomains.map fun t => (Lean.toJson t).compress))]) ++
       (if c.results.isEmpty then [] else [("results",jarr (c.results.map fun t => (Lean.toJson t).compress))]) ++
       (if c.recordGives.isEmpty then [] else [("record_gives",jarr (c.recordGives.map ty))]) ++
+      (if c.recordResultIndices.isEmpty then [] else [("record_result_indices",
+        jarr (c.recordResultIndices.map fun (name,i) => jarr [jstr name,toString i]))]) ++
       (if c.indexInputs.isEmpty then [] else [("index_inputs",strs c.indexInputs)])))) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++

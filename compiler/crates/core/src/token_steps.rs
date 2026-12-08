@@ -38,6 +38,30 @@ fn call_argument(argument: &LArg) -> (&str, Mode) {
     }
 }
 
+fn result_indices<T>(
+    contract: &TokenContract,
+    value: impl Fn(usize) -> Result<T>,
+) -> Result<Vec<(&str, T)>> {
+    if contract.record_result_indices.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut names: HashSet<_> = contract.index_inputs.iter().map(String::as_str).collect();
+    let mut positions = HashSet::new();
+    contract
+        .record_result_indices
+        .iter()
+        .map(|(name, position)| {
+            if !names.insert(name.as_str()) || !positions.insert(*position) {
+                return Err("logical result index declarations must be distinct".into());
+            }
+            if *position >= contract.results.len() {
+                return Err("logical result index needs a declared result".into());
+            }
+            Ok((name.as_str(), value(*position)?))
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 struct Token<'a> {
     carrier: Carrier<'a>,
@@ -854,8 +878,11 @@ impl<'a> State<'a> {
         for ty in &signature.gives {
             self.check_type(cx, ty)?;
         }
+        let indices = result_indices(signature, |position| {
+            bound(signature.results.len() - position - 1)
+        })?;
+        self.check_record_outputs(cx, &signature.record_gives, &indices)?;
         self.domains.truncate(entry_depth);
-        self.check_record_outputs(cx, &signature.record_gives)?;
         Ok(())
     }
 
@@ -933,7 +960,7 @@ impl<'a> State<'a> {
                 .map_or(Cow::Borrowed(permission), |subst| {
                     Cow::Owned(subst.ty(permission))
                 });
-            let values = self.permission_values(cx, name, &permission, mode)?;
+            let values = self.permission_values(cx, name, &permission, mode, &[])?;
             inputs.to_mut().extend(values);
         }
         for (argument, domain) in after.iter().zip(&signature.post_record_domains) {
@@ -1009,10 +1036,24 @@ impl<'a> State<'a> {
             self.declare(name)?;
             self.bind(name, instantiate_type(ty, images)?, Mode::Val);
         }
+        let indices = result_indices(signature, |position| {
+            Ok(crate::Term::Var(logical[position].clone()))
+        })?;
+        let combined;
+        let substitution = if indices.is_empty() {
+            callee.substitution
+        } else {
+            let mut output = callee.substitution.cloned().unwrap_or_default();
+            output.indices.extend(
+                indices
+                    .into_iter()
+                    .map(|(name, term)| (name.to_owned(), term)),
+            );
+            combined = output;
+            Some(&combined)
+        };
         for (name, ty) in records.iter().zip(&signature.record_gives) {
-            let ty = callee
-                .substitution
-                .map_or(Cow::Borrowed(ty), |subst| Cow::Owned(subst.ty(ty)));
+            let ty = substitution.map_or(Cow::Borrowed(ty), |subst| Cow::Owned(subst.ty(ty)));
             self.seed_permission(cx, name, &ty, Mode::Val)?;
         }
         Ok(())
@@ -1141,11 +1182,12 @@ impl<'a> State<'a> {
             self.match_type(cx, self.type_in(binding)?, expected)?;
         }
         let returned = &names[signature.gives.len()..];
+        let indices = result_indices(signature, |position| Ok(values[position].clone()))?;
         for (name, expected) in returned.iter().zip(&signature.record_gives) {
             if !used.insert(name) {
                 return Err("typed resource return needs distinct owned permissions".into());
             }
-            self.permission_values(cx, name, expected, Mode::Val)?;
+            self.permission_values(cx, name, expected, Mode::Val, &indices)?;
         }
         self.require_consumed_except(0, returned)
     }

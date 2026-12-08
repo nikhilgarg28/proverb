@@ -1,0 +1,9 @@
+logic fn make_right<R: ?Discard + Resource>() -> (key: Loc<R>)
+    gives(returned: CapturedRight<R>(key))
+{
+    let (location, token) = Token<R>::create(R::empty(), R::valid_empty());
+    let right: CapturedRight<R>(location) = CapturedRight {
+        count: 42, owned: token, evidence: count_is_42(),
+    };
+    location
+}

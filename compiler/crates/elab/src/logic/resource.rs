@@ -1412,6 +1412,15 @@ fn index_argument(
     at: Node<'_>,
     value: &Term,
 ) -> Result<proverb_core::Term> {
+    resource_index_argument(calls.headers.get(&cx.function_id().0), cx, at, value)
+}
+
+fn resource_index_argument(
+    header: Option<&Header>,
+    cx: &Context<'_>,
+    at: Node<'_>,
+    value: &Term,
+) -> Result<proverb_core::Term> {
     let Term::Bound { index } = value else {
         return Err(unsupported(
             at,
@@ -1428,11 +1437,11 @@ fn index_argument(
         .resource_index_sources
         .get(binding)
         .or_else(|| {
-            let header = calls.headers.get(&cx.function_id().0)?;
+            let header = header?;
             let signature = header.declaration.definition.token_contract.as_ref()?;
             signature
                 .index_inputs
-                .get(position.checked_sub(calls.witness_depth)?)
+                .get(position.checked_sub(header.witness_depth)?)
         })
         .ok_or_else(|| unsupported(at, "an index without a checked resource binder"))?;
     Ok(proverb_core::Term::Var(name.clone()))
@@ -2315,16 +2324,45 @@ fn call(
         let after_fields = signature.results.len() - proof_gives;
         results.splice(after_fields..after_fields, proof_names);
     }
+    let result_substitution = (!signature.record_result_indices.is_empty()).then(|| Substitution {
+        types: declaration
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .zip(ordinary.iter().cloned())
+            .collect(),
+        indices: signature
+            .index_inputs
+            .iter()
+            .cloned()
+            .zip(indices.iter().cloned())
+            .chain(
+                signature
+                    .record_result_indices
+                    .iter()
+                    .map(|(name, position)| {
+                        (
+                            name.clone(),
+                            proverb_core::Term::Var(results[*position].clone()),
+                        )
+                    }),
+            )
+            .collect(),
+    });
     let before_records = cx.parameters.len();
-    for ((layout, result), binding) in header
+    for (index, ((layout, mut result), binding)) in header
         .record_output_layouts
         .iter()
         .zip(record_outputs)
         .zip(record_bindings)
+        .enumerate()
     {
         let Some((records, _)) = &mut record_ports else {
             return Err(unsupported(call, "a whole record output in this call"));
         };
+        if let Some(substitution) = &result_substitution {
+            result.permission = substitution.ty(&signature.record_gives[index]);
+        }
         let record = records.bind_output(cx, call, binding, layout, result)?;
         let name = record::name(record);
         if binding.is_none() {
@@ -2999,6 +3037,7 @@ fn header(
     let mut gives = vec![];
     let mut outputs = vec![];
     let mut record_result = None;
+    let mut possible_result_indices = Vec::new();
     let result_base = cx.parameters.len();
     if runtime.map_or_else(|| !unit(cx.checked, f.ret), |shape| shape.count != 0) {
         let result = one(decl
@@ -3041,6 +3080,12 @@ fn header(
                 let domain = cx.ty(ty)?;
                 if let Some(binding) = binding {
                     cx.remember_model(binding.index(), Some(ty), None);
+                    if !f.record_gives.is_empty() {
+                        let name = format!("$record output index {}", binding.index());
+                        cx.resource_index_sources
+                            .insert(binding.index(), name.clone());
+                        possible_result_indices.push((name, results.len()));
+                    }
                 }
                 cx.parameters.push((
                     binding.map_or(u32::MAX, |name| name.index()),
@@ -3179,6 +3224,17 @@ fn header(
         });
         record_output_layouts.push(layout);
     }
+    let record_result_indices = possible_result_indices
+        .into_iter()
+        .filter(|(name, _)| {
+            record_gives.iter().any(|permission| match permission {
+                Ty::Apply(_, _, indices) => indices
+                    .iter()
+                    .any(|term| matches!(term, proverb_core::Term::Var(index) if index == name)),
+                _ => false,
+            })
+        })
+        .collect();
     cx.parameters.truncate(result_base);
     if concrete_fungible_law(cx.resolved, cx.checked, f) {
         check_fungible_contract(cx, f, decl, &results)?;
@@ -3227,6 +3283,7 @@ fn header(
                 results,
                 gives,
                 record_gives,
+                record_result_indices,
             }),
             ..erased_declaration(cx.names.fns[&cx.function_id()].clone())
         },
@@ -3780,7 +3837,7 @@ fn erased_block(
         let result = tail.unwrap_or(body);
         prove_contract_outputs(cx, header, result, entry, &mut logical)?;
         bound.append_contract_outputs(cx, result, header, entry, &logical, &mut names)?;
-        records.append_outputs(cx, result, header, &bound, &mut names)?;
+        records.append_outputs(cx, result, header, &bound, &logical, &mut names)?;
         if logical.is_empty() {
             steps.push(Stmt::Ret(Operand::Unit, names));
         } else {
@@ -3835,7 +3892,7 @@ fn erased_block(
     }
     prove_contract_outputs(cx, header, value, entry, &mut logical)?;
     bound.append_contract_outputs(cx, value, header, entry, &logical, &mut tokens)?;
-    records.append_outputs(cx, value, header, &bound, &mut tokens)?;
+    records.append_outputs(cx, value, header, &bound, &logical, &mut tokens)?;
     steps.push(Stmt::TokenStep(Box::new(TokenStep::Return(
         logical, tokens,
     ))));

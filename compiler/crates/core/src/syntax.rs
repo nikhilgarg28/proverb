@@ -471,6 +471,9 @@ pub struct TokenContract {
     /// Packed permissions transferred to the caller after primitive results.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub record_gives: Vec<Ty>,
+    /// Names of logical result binders used by the returned records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_result_indices: Vec<(String, usize)>,
 }
 
 impl TokenContract {
