@@ -615,6 +615,27 @@ fn a_runtime_contract_checks_a_proof_for_its_lifetime_index() {
 }
 
 #[test]
+fn a_runtime_backing_uses_a_returned_logical_index() {
+    let app = "use std::lifetime::exercise_checked_lifetime;
+        fn main() -> u32 { exercise_checked_lifetime(42) }";
+    let source = include_str!("std-lifetime-resource-contract.prvb").replace(
+        "    value\n}",
+        "    recover<key, u32>(ProofBacking { stored: value }) # {death: death}\n}",
+    ) + "
+        #[derive(!Discard)]
+        struct ProofBacking<key: Lifetime, B: ?Discard> { stored: B }
+
+        fn recover<key: Lifetime, B: ?Discard>(loan: ProofBacking<key, B>) -> (out: B)
+            needs(death: @Dead(key))
+            gives(@(model!(out) === model!(loan).stored))
+        { let ProofBacking { stored } = loan; stored }
+    ";
+    let (core, diagnostics) = elaborate_lifetime_extension(app, &source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core).unwrap();
+}
+
+#[test]
 fn exclusive_token_record_arguments_give_temporary_access_to_their_fields() {
     let source = include_str!("resource-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

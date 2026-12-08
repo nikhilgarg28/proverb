@@ -359,6 +359,9 @@ impl Types<'_> {
                     Kind::ScopedIndex(scope, opaque) if parameter.opaque_index == Some(opaque) => {
                         crate::permissions::scope_key(scope)
                     }
+                    Kind::LocalIndex(decl, opaque) if parameter.opaque_index == Some(opaque) => {
+                        resource::local_index_name(decl)
+                    }
                     _ => return None,
                 };
                 indices.push(Term::Var(key));
