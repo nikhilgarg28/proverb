@@ -1,4 +1,4 @@
-# 24. Proposed: trait values in the core calculus (RFC 0021)
+# 25. Proposed: trait values in the core calculus (RFC 0021)
 
 **Every rule in this chapter is proposed by
 [RFC 0021](../design/rfcs/0021-trait-values-in-core.md). None is accepted and
@@ -157,7 +157,7 @@ value whose body contains a permission (core.any.construct)".
 
 **`core.syntax.none`**: the paragraph added by RFC 0012 becomes "The core
 has trait value types, constructed with their witnesses written out and
-opened by `open` ([core.any.open](24-proposed-core-trait-values.md)); it has
+opened by `open` ([core.any.open](25-proposed-core-trait-values.md)); it has
 no other trait values."
 
 **`core.dyn.erasure`** adds the construction step and `open` of a logical

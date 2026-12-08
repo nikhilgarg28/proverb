@@ -19,7 +19,7 @@ binders need no further forms.
 It revises `core.syntax.types`, `core.syntax.places`,
 `core.syntax.statements`, `core.syntax.steps`, `core.syntax.none`,
 `core.dyn.erasure` and `core.dyn.steps`, and adds the rules of
-[spec/24-proposed-core-trait-values.md](../../spec/24-proposed-core-trait-values.md).
+[spec/25-proposed-core-trait-values.md](../../spec/25-proposed-core-trait-values.md).
 Writing the core rules exposed one gap in an accepted source rule:
 `gen.any.keys` does not count a generic function's lifetime parameters as
 keys, so a key can be hidden by constructing the trait value behind a
