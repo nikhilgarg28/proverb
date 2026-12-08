@@ -3269,6 +3269,44 @@ fn runtime_token_methods_preserve_ordinary_receiver_modes() {
 }
 
 #[test]
+fn inherent_resource_member_retains_its_owner_index() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-indexed-owner.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+
+    let tagged = source
+        .replace(
+            "struct Packet(key: Loc<Piece>)",
+            "struct Packet(key: Loc<Piece>, tag: Loc<Piece>)",
+        )
+        .replace(
+            "impl<key: Loc<Piece>> Packet(key)",
+            "impl<key: Loc<Piece>, tag: Loc<Piece>> Packet(key, tag)",
+        )
+        .replace("&Packet(key)", "&Packet(key, tag)")
+        .replace(": Packet(key) =", ": Packet(key, key) =")
+        .replace(": Packet(different) =", ": Packet(different, different) =");
+    let (core, diagnostics) = elaborate(&tagged);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let different = source.replace(
+        "Packet::inspect(&record, &record)",
+        "Packet::inspect(&record, &peer)",
+    );
+    let (_, diagnostics) = elaborate(&different);
+    assert!(
+        diagnostics.contains("written token arguments disagree on a logical parameter"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

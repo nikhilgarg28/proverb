@@ -1226,30 +1226,41 @@ fn infer_direct_token_indices<'s>(
             (&formal.location, actual.location),
             (&formal.contribution, actual.contribution),
         ] {
-            let Term::Bound { index } = pattern else {
-                continue;
-            };
-            // Logical generics are the first formals in the domain
-            // telescope, even when model and witness binders precede it.
-            let Some(position) = signature.domains.len().checked_sub(*index as usize + 1) else {
-                continue;
-            };
-            let Some(value) = values.get_mut(position) else {
-                continue;
-            };
-            if let Some(previous) = value {
-                if !exact_index(cx, at, previous, &evidence) {
-                    return Err(Box::new(Diagnostic::new(
-                        codes::PERMISSION_NOT_IN_SCOPE,
-                        "the written token arguments disagree on a logical parameter",
-                        at.span(),
-                        "this token supplies a different index",
-                    )));
-                }
-            } else {
-                *value = Some(evidence);
-            }
+            infer_argument_index(cx, at, signature.domains.len(), pattern, evidence, values)?;
         }
+    }
+    Ok(())
+}
+
+fn infer_argument_index(
+    cx: &mut Context<'_>,
+    site: Node<'_>,
+    depth: usize,
+    pattern: &Term,
+    evidence: Term,
+    values: &mut [Option<Term>],
+) -> Result<()> {
+    let Term::Bound { index } = pattern else {
+        return Ok(());
+    };
+    // Logical generics are the first entries after the model and witness telescope.
+    let Some(position) = depth.checked_sub(*index as usize + 1) else {
+        return Ok(());
+    };
+    let Some(value) = values.get_mut(position) else {
+        return Ok(());
+    };
+    if let Some(previous) = value {
+        if !exact_index(cx, site, previous, &evidence) {
+            return Err(Box::new(Diagnostic::new(
+                codes::PERMISSION_NOT_IN_SCOPE,
+                "the written token arguments disagree on a logical parameter",
+                site.span(),
+                "this argument supplies a different index",
+            )));
+        }
+    } else {
+        *value = Some(evidence);
     }
     Ok(())
 }
@@ -1435,7 +1446,11 @@ fn call(
             })
             .map(children)
             .unwrap_or_default();
-        if written.len() == method_generics.len() {
+        if written.len() == method_generics.len()
+            && callee.generics[..owner_generics]
+                .iter()
+                .all(|generic| generic.kind == GenericKind::Type)
+        {
             for (value, parameter) in written.into_iter().zip(method_generics) {
                 if parameter.kind == GenericKind::Logical {
                     logical.push(cx.expr(value)?);
@@ -1472,6 +1487,9 @@ fn call(
                     |(slot, (value, mode))| value.map(|value| (first_need + slot, value, mode)),
                 ));
                 infer_direct_token_indices(cx, signature, fixed_by_tokens, bound, &mut values)?;
+                if let Some((records, _)) = &record_ports {
+                    record::infer_record_indices(cx, header, arguments, records, &mut values)?;
+                }
             }
             logical = parameters
                 .into_iter()
@@ -2056,7 +2074,12 @@ fn header(
     let supported_owner = f.owner.is_none_or(|id| {
         let owner = &cx.checked.sigs.impls[id.0 as usize];
         (f.resource_step || owner.interface.is_some())
-            && owner.generics.iter().all(|p| p.kind == GenericKind::Type)
+            && owner.generics.iter().all(|p| {
+                p.kind == GenericKind::Type
+                    || (f.resource_step
+                        && owner.interface.is_none()
+                        && p.kind == GenericKind::Logical)
+            })
     });
     let supported_receiver = f.receiver.is_none()
         || (!f.resource_step
@@ -2089,7 +2112,21 @@ fn header(
     let bounds = bind_signature_witnesses(cx, f, decl)?;
     let entry = cx.parameters.len();
     if f.generics.iter().any(|p| p.kind == GenericKind::Logical) {
-        for generic in decl.child(K::Generics).into_iter().flat_map(children) {
+        let owner = f.owner.and_then(|id| {
+            let owner = &cx.checked.sigs.impls[id.0 as usize];
+            cx.resolved
+                .world
+                .file(owner.file)
+                .parsed
+                .tree
+                .node(owner.node)
+                .child(K::Generics)
+        });
+        for generic in owner
+            .into_iter()
+            .chain(decl.child(K::Generics))
+            .flat_map(children)
+        {
             let token = generic
                 .child(K::Ident)
                 .ok_or_else(|| unsupported(generic, "this logical generic parameter"))?;

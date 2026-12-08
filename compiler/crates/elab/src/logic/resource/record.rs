@@ -1003,6 +1003,61 @@ fn shared_record_move(at: Node<'_>) -> Box<Diagnostic> {
     )
 }
 
+pub(super) fn infer_record_indices(
+    cx: &mut Context<'_>,
+    header: &super::Header,
+    arguments: &[Node<'_>],
+    records: &Records,
+    values: &mut [Option<Term>],
+) -> Result<()> {
+    for parameter in &header.record_parameters {
+        let argument = arguments[parameter.position];
+        let place = if argument.kind() == K::RefExpr {
+            one(argument)?
+        } else {
+            argument
+        };
+        let binding = local_binding(cx, place)?;
+        let (_, actual) = records.read(binding).ok_or_else(|| cx.mismatch(argument))?;
+        let depth = parameter.layout.depth - header.witness_depth;
+        for (formal, evidence) in parameter
+            .layout
+            .indices
+            .iter()
+            .zip(actual.indices_at(cx.parameters.len()))
+        {
+            super::infer_argument_index(cx, argument, depth, formal, evidence, values)?;
+        }
+        // Direct locations already have a token port, so they need no extra equality port.
+        for ((name, formal), (actual_name, evidence)) in parameter
+            .layout
+            .types(parameter.layout.depth)
+            .zip(actual.types(cx.parameters.len()))
+        {
+            if name != actual_name {
+                return Err(cx.mismatch(argument));
+            }
+            super::infer_argument_index(
+                cx,
+                argument,
+                depth,
+                &formal.location,
+                evidence.location,
+                values,
+            )?;
+            super::infer_argument_index(
+                cx,
+                argument,
+                depth,
+                &formal.contribution,
+                evidence.contribution,
+                values,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn ports(parameter: &Parameter, depth: usize) -> impl Iterator<Item = TokenParam> {
     parameter.layout.types(depth).map(|(label, ty)| TokenParam {
         name: token_name(parameter.binding, label),
