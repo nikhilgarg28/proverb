@@ -317,7 +317,7 @@ Answered without change: `extern-cannot-request-root` cites
 `trust.import.roots` counts only the operation the import performs; what
 it does inside the host is part of that operation (`perm.root`).
 `perm.fungible.same.kind`'s purity branch stays untestable until purity
-is designed, as F-notes already say.
+is designed, as the RFC's open questions say.
 
 Put to the owner: whether a trusted import may give a root it was not
 given; whether `Abort` covers every ending other than returning from the
@@ -325,3 +325,17 @@ entry, `exit` included; whether a generated test entry is a grant point;
 how `Termination::report` obtains `Abort`; that an operator lowers to a
 proved core primitive with the meaning of `add<Proved>`; and whether
 agreement of indices in `fn.contract.determined` is a proof obligation.
+
+### 2026-12-08, owner, answers to the review
+
+The owner agreed with the recommendations on five of the six questions:
+`Abort` covers every ending other than returning from the entry, C
+`exit` and `_exit` and an ending signal included; a generated test entry
+is a grant point as `main` is; `Termination::report` needs `&Abort`, which
+the harness passes; an operator means what its `Proved` method means but
+lowers to a proved core primitive with no dictionary and no branch; and
+agreement of indices in `fn.contract.determined` is an obligation
+discharged as a hole. The revisions of `test.permissions`,
+`test.termination` and `builtin.assert` (its fatal diagnostic is part of
+`abort`) are added to the table. Still open: whether a trusted import may
+give a root it was not given.

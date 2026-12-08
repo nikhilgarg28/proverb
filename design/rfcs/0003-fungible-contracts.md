@@ -285,7 +285,9 @@ A call fixes an explicit parameter by writing it, or by passing with `#`
 an entry whose type shows it: the caller has then said which permission
 it means, and the parameter is read back from that permission's type as
 it would be from an ordinary argument's. If a call does both, or passes
-two entries that show the parameter, they must agree. A call that does
+two entries that show the parameter, that they agree is an obligation at
+the call, discharged as a hole as `perm.index-eq` discharges the indices
+of a passed permission. A call that does
 neither, with no default to take, is rejected whatever is in scope.
 
 ```
@@ -555,7 +557,7 @@ inside the host is part of it and needs no second root.
 
 | Authority | Operation | Carried by |
 |---|---|---|
-| `Abort` | Ending the process abnormally | The core's `abort`, and a trusted import that may end the process |
+| `Abort` | Ending the process in any way other than returning from the entry (`abort`, C `exit` or `_exit`, a signal that ends it) | The core's `abort`, and a trusted import that may end the process |
 | `Heap` | Obtaining a block from the system allocator | The trusted import of the allocating function |
 | The block token `Block(SYS, a, n)` | Returning that block | The trusted import of `free`. No root: giving back what is owned needs no new authority |
 | `Globals` | Acquiring a `static mut` | `acquire` |
@@ -567,7 +569,10 @@ independent effects needs both.
 
 ### Entries
 
-The launcher grants the roots listed by the selected executable `main`.
+The launcher grants the roots listed by the selected executable `main`,
+and the test harness those listed by a generated test entry
+(`test.permissions`). `Termination::report` needs `&Abort`, and the
+harness passes it the `Abort` it granted the test.
 Each root is listed by value at most once. The checked entry declares no
 other requirements. An ordinary Proverb call of `main` supplies its
 requirements like any other call. The source contract remains checked
@@ -719,8 +724,10 @@ the interface bounds and a proof, so both are `Fungible`.
 | `a.add<Asserted>(b)` | `&Abort`, and `Asserted::exempt() \|\| p` | The fact `Asserted::exempt()`, stated once in the function with the lemma `Asserted::exempted` |
 | `a.add<A>(b)`, in a function with its own `A` | `&A::Token`, and `A::exempt() \|\| p` | `linear`, from the function's own bound `A::exempt() \|\| q` and what relates `q` to `p` |
 
-`a + b` is `a.add<Proved>(b)`, and each operator likewise. The language
-knows which method each operator names. It knows nothing else of
+`a + b` means what `a.add<Proved>(b)` means, and each operator likewise,
+but it lowers to a primitive of the core with the bound as a proof
+operand, so no dictionary is passed and no branch is compiled in any
+build. The language knows which method each operator names. It knows nothing else of
 `Assurance`, `Proved` or `Asserted`, which are ordinary library
 declarations, and a program may write another implementation.
 
@@ -1261,7 +1268,7 @@ build work. In short, with the recommendation:
 | F7 | How each memory primitive has its indices written | Decided by the owner: the declarations stand, and a call writes a generic argument or passes the permission |
 | F8 | A generic parameter, logical or type, that no ordinary parameter determines, in an entry's type | Allowed as an explicit parameter: the call fixes it with a generic argument or a passed entry, or it takes a declared default; nothing in scope fixes it |
 | F9 | An entry whose type mentions an earlier entry, and a `gives` entry that mentions the `needs` entries | Allowed, entries taken in order (`fn.contract.determined.gives`) |
-| F10 | Where roots are granted | The selected executable `main`. A designated foreign entry is deferred |
+| F10 | Where roots are granted | The selected executable `main` and a generated test entry. A designated foreign entry is deferred |
 | F11 | How the roots are defined | `Abort`, `Heap` and `Globals` are built-in permissions |
 | F12 | `abort` takes `&Abort`, in the core as in the library, and `assert` with it | Yes |
 | F13 | No built-in operation tests at run time: arithmetic, a narrowing `as` and signed `MIN / -1` are proved | Yes. Reverses the checked column of `ops.split` |
