@@ -48,9 +48,8 @@ Accepting this RFC authorizes:
   `mod.std.trusted` says a trusted declaration of `std` names its rule by a
   language item.
 
-It depends on the macros RFC for `attr` and the class `Literal`. If that
-RFC is not accepted first, this one adds `attr` with only the parts it uses
-(see Unresolved questions). It changes no existing program's meaning.
+It depends on the macros RFC for `attr` and the class `Literal`, and lands
+after that RFC is accepted. It changes no existing program's meaning.
 Nothing in it has been run; the examples are paper examples.
 
 ## Motivation
@@ -268,9 +267,10 @@ The questions are in [std-lang-items](../../issues/std-lang-items.md):
 
 - `item` names in RFC 0017's vocabulary;
 - whether the operator traits are added now;
-- the order relative to the macros RFC. The recommendation is that this
-  RFC lands after it. If it must land first, it adds `attr` limited to
-  `Literal` struct literals, which the macros RFC then generalizes.
+
+Settled by the owner on 2026-12-08: the field is named `item`, `attr` may
+be written on every declaration and member, and this RFC lands after the
+macros RFC.
 
 Implementation sequence after acceptance:
 

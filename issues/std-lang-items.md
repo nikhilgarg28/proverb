@@ -36,11 +36,13 @@ conformance work that remove name matching from elaboration and erasure.
 Sub-questions, each with a recommendation:
 
 - The field name of `Lang` (`item`, or `area` as first suggested)?
-  *Recommended: `item`, since the value names one declaration.*
+  *Decided by the owner: `item`.*
 - `item` names in RFC 0017's vocabulary (`charter`, `asset`, `deed`)?
   *Recommended: yes, landing after 0017.*
-- Order relative to the macros RFC? *Recommended: after it. Otherwise 0018
-  adds `attr` limited to `Literal` struct literals.*
+- Order relative to the macros RFC? *Decided by the owner: 0018 lands
+  after it.*
+- `attr` on every declaration and member? *Decided by the owner: yes,
+  through the revision of `macro.attr` in RFC 0018.*
 - Add the operator traits to the table now? *Recommended: yes, if chapter 6
   names them as the operators' meaning.*
 
@@ -66,3 +68,11 @@ and suggested `#[attr(Lang{area: "deed"})]` or a version of it. RFC 0018 now
 uses `#[attr(Lang { item: "deed" })]`. The `lang` attribute and the rule
 `mod.attr.std` are withdrawn, and visibility of `Lang`'s field keeps the
 mark in `std`.
+
+### 2026-12-08, owner, project thread
+
+The owner confirmed three points of RFC 0018: the field of `Lang` is named
+`item`; `macro.attr` is revised so that `attr` may be written on every
+declaration and member; and RFC 0018 lands after the macros RFC, so it does
+not add a limited `attr` of its own. Still open: `item` names in RFC 0017's
+vocabulary, and whether the operator traits join the table now.
