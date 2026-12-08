@@ -6,7 +6,7 @@ const UNCONSUMED: &str =
     "a linear token record must be consumed before leaving its control-flow region";
 
 struct Field<'a> {
-    declared: &'a TokenType,
+    declared: Option<&'a TokenType>,
     held: Option<Owned<'a>>,
     loans: usize,
     exclusively_borrowed: bool,
@@ -15,6 +15,7 @@ struct Field<'a> {
 struct PermissionInstance {
     head: Ty,
     indices: Vec<Term>,
+    values: Vec<Term>,
     depth: usize,
 }
 
@@ -24,6 +25,7 @@ pub(super) struct Record<'a> {
     region: usize,
     packed: bool,
     linear: bool,
+    shared: bool,
     loans: usize,
     permission: Option<PermissionInstance>,
 }
@@ -220,7 +222,9 @@ impl<'a> State<'a> {
     }
 
     fn declared_type(&self, field: &Field<'a>, shift: usize) -> Result<Token<'a>> {
-        let declared = field.declared;
+        let declared = field
+            .declared
+            .ok_or("cannot open a shared permission field")?;
         Ok(Token {
             carrier: Carrier::Declared(&declared.carrier),
             location: shifted_by(&declared.location, shift)?,
@@ -238,6 +242,9 @@ impl<'a> State<'a> {
         let record = self.records.get(name).ok_or("unknown token record")?;
         if !record.packed {
             return Err("borrow needs a packed token record".into());
+        }
+        if record.shared && mode != Mode::Shr {
+            return Err("a shared permission only lends shared fields".into());
         }
         let field = record.field(label)?;
         let storage = &record.fields[field].1;
@@ -378,6 +385,7 @@ impl<'a> State<'a> {
         let identity = PermissionInstance {
             head: application.head,
             indices: application.arguments,
+            values: values.to_vec(),
             depth: self.domains.len(),
         };
         let linear = !application.discard;
@@ -406,6 +414,16 @@ impl<'a> State<'a> {
             .permission
             .as_ref()
             .ok_or("typed borrow needs a packed nominal permission")?;
+        self.match_permission(cx, actual, expected)?;
+        self.borrow_field(name, label, destination, mode)
+    }
+
+    fn match_permission(
+        &self,
+        cx: &mut Context<'a, '_>,
+        actual: &PermissionInstance,
+        expected: &Ty,
+    ) -> Result<()> {
         let application = self.permission_application(cx, expected)?;
         if actual.head != application.head {
             return Err("borrowed permission has a different nominal type".into());
@@ -421,7 +439,119 @@ impl<'a> State<'a> {
                 return Err("borrowed permission has a different logical index".into());
             }
         }
-        self.borrow_field(name, label, destination, mode)
+        Ok(())
+    }
+
+    pub(super) fn shared_permission_values(
+        &self,
+        cx: &mut Context<'a, '_>,
+        name: &str,
+        expected: &Ty,
+    ) -> Result<Vec<Term>> {
+        let record = self
+            .records
+            .get(name)
+            .ok_or("unknown shared permission argument")?;
+        let actual = record
+            .permission
+            .as_ref()
+            .ok_or("a shared permission port needs a packed nominal permission")?;
+        self.match_permission(cx, actual, expected)?;
+        if record
+            .fields
+            .iter()
+            .any(|(_, field)| field.exclusively_borrowed)
+        {
+            return Err("cannot share a permission with an exclusive field loan".into());
+        }
+        let shift = self.domains.len() - actual.depth;
+        actual
+            .values
+            .iter()
+            .map(|value| shifted_by(value, shift))
+            .collect()
+    }
+
+    pub(super) fn seed_shared_permission(
+        &mut self,
+        cx: &mut Context<'a, '_>,
+        name: &'a str,
+        ty: &Ty,
+    ) -> Result<()> {
+        let AppliedPermission {
+            head,
+            layout,
+            substitution,
+            arguments,
+            images,
+            ..
+        } = self.permission_application(cx, ty)?;
+        let witness = cx.witnesses()?;
+        self.declare(name)?;
+        for (index, (_, domain)) in layout.values.iter().enumerate() {
+            let domain = result_domain(&images, index, domain)?;
+            self.check_domain(cx.env, &witness.domains, &domain)?;
+        }
+        let count = layout.values.len();
+        let values = (0..count).rev().map(bound).collect::<Result<_>>()?;
+        let indices = arguments
+            .iter()
+            .map(|index| shifted_by(index, count))
+            .collect::<Result<_>>()?;
+        let images = result_images(&images, count)?;
+        let depth = self.domains.len();
+        let mut environment = Environment::new(cx.program);
+        let fields = layout
+            .fields
+            .iter()
+            .map(|(field, schema)| {
+                let ty = Token::instantiate_in(
+                    schema,
+                    &images,
+                    &mut environment,
+                    cx.scope,
+                    Some(&substitution),
+                )?;
+                let (domains, model, loc) =
+                    token_domains(cx.program, cx.scope, &self.domains, ty.carrier.as_ref())?;
+                cx.env.check_in_context(&domains, &ty.location, &loc)?;
+                cx.env
+                    .check_in_context(&domains, &ty.contribution, &model)?;
+                Ok((
+                    field.as_str(),
+                    Field {
+                        declared: None,
+                        held: Some(Owned {
+                            ty,
+                            mode: Mode::Shr,
+                            binder_depth: depth,
+                            introduced_at: 0,
+                        }),
+                        loans: 0,
+                        exclusively_borrowed: false,
+                    },
+                ))
+            })
+            .collect::<Result<_>>()?;
+        self.records.insert(
+            name,
+            Record {
+                fields,
+                depth,
+                region: self.region,
+                packed: true,
+                linear: false,
+                shared: true,
+                loans: 0,
+                permission: Some(PermissionInstance {
+                    head,
+                    indices,
+                    values,
+                    depth,
+                }),
+            },
+        );
+        Ok(())
     }
 
     pub(super) fn record_step(
@@ -449,7 +579,7 @@ impl<'a> State<'a> {
                             (
                                 field.as_str(),
                                 Field {
-                                    declared: ty,
+                                    declared: Some(ty),
                                     held: None,
                                     loans: 0,
                                     exclusively_borrowed: false,
@@ -461,6 +591,7 @@ impl<'a> State<'a> {
                     region: self.region,
                     packed: false,
                     linear,
+                    shared: false,
                     loans: 0,
                     permission: None,
                 };
@@ -525,6 +656,9 @@ impl<'a> State<'a> {
                 if !record.packed {
                     return Err("unpack needs a packed token record".into());
                 }
+                if record.shared {
+                    return Err("cannot unpack a shared permission".into());
+                }
                 record.require_unborrowed()?;
                 let record = self.records.get_mut(name.as_str()).unwrap();
                 record.packed = false;
@@ -534,6 +668,9 @@ impl<'a> State<'a> {
                 let record = self.record(source)?;
                 if !record.packed {
                     return Err("move needs a packed token record".into());
+                }
+                if record.shared {
+                    return Err("cannot move a shared permission".into());
                 }
                 record.require_unborrowed()?;
                 self.declare(destination)?;
@@ -602,6 +739,7 @@ pub(super) fn check_layouts(env: &mut CheckedLogicEnv, program: &Program) -> Res
         };
         let signature = TokenContract {
             index_inputs: declaration.indices.clone(),
+            shared_records: vec![],
             domains: layout
                 .indices
                 .iter()

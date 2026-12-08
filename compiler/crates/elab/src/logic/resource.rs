@@ -1735,6 +1735,7 @@ fn call(
                         types: &ordinary,
                         indices: &indices,
                         logical: &logical,
+                        record_fields: &[],
                         depth,
                     },
                 )
@@ -1768,6 +1769,8 @@ fn call(
     let mut explicit_tokens = token_needs()
         .map(|(value, mode)| value.map(|value| supply(cx, value, mode)).transpose())
         .collect::<Result<Vec<_>>>()?;
+    let mut record_fields = Vec::new();
+    let mut record_arguments = Vec::new();
     if let Some((records, loans)) = &mut record_ports {
         for parameter in &header.record_parameters {
             let value = arguments[parameter.position];
@@ -1777,6 +1780,13 @@ fn call(
                 value
             };
             let binding = record::local_binding(cx, place)?;
+            if parameter.layout.shared_permission().is_some() {
+                let (root, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
+                let (arg, fields) = local.shared_arguments(root, cx.parameters.len());
+                record_arguments.push(arg);
+                record_fields.extend(fields);
+                continue;
+            }
             let local = if parameter.layout.mode != Mode::Val {
                 let (binding, local) = records.read(binding).ok_or_else(|| cx.mismatch(value))?;
                 local.borrow(
@@ -1806,6 +1816,7 @@ fn call(
                         types: &ordinary,
                         indices: &indices,
                         logical: &logical,
+                        record_fields: &[],
                         depth: cx.parameters.len() - calls.witness_depth,
                     },
                 )
@@ -1826,6 +1837,7 @@ fn call(
                 types: &ordinary,
                 indices: &indices,
                 logical: &logical,
+                record_fields: &[],
                 depth: cx.parameters.len() - calls.witness_depth,
             },
         )
@@ -1855,6 +1867,7 @@ fn call(
                 types: &ordinary,
                 indices: &indices,
                 logical: &logical,
+                record_fields: &record_fields,
                 depth: cx.parameters.len() - calls.witness_depth,
             },
             contract_start..contract_start + explicit_tokens.len(),
@@ -1885,6 +1898,7 @@ fn call(
             explicit_tokens.into_iter().flatten(),
         );
     }
+    tokens.extend(record_arguments);
     let token_gives = header.token_give_count();
     let proof_gives = header.contract_gives.len() - token_gives;
     let bind_tokens = token_gives != 0
@@ -1914,6 +1928,7 @@ fn call(
                 types: &ordinary,
                 indices: &indices,
                 logical: &logical,
+                record_fields: &record_fields,
                 depth: cx.parameters.len() - calls.witness_depth,
             },
             bind_tokens,
@@ -2552,6 +2567,18 @@ fn header(
         pending.push((name, binding.map(|b| b.index()), mode, path));
     }
     let mut record_parameters = Vec::new();
+    let shared_records = schemas.shared_ports
+        && runtime.is_none()
+        && f.owner.is_none()
+        && f.trait_owner.is_none()
+        && proof_needs.is_empty()
+        && !pending_records.is_empty()
+        && pending_records.iter().all(|(_, p, _)| {
+            p.mode == proverb_types::Mode::Shr
+                && record_item(cx.checked, cx.names, p.ty)
+                    .is_some_and(|item| schemas.has_nominal_layout(cx, item))
+        });
+    let before_records = cx.parameters.len();
     for (position, p, annotation) in pending_records {
         if mode(p.mode) == Mode::Mut && runtime_parameter(cx.resolved, cx.checked, f, p.ty) {
             return Err(unsupported(
@@ -2564,7 +2591,13 @@ fn header(
         } else {
             annotation
         };
-        let (layout, schema) = schemas.signature(cx, annotation, p.ty, mode(p.mode))?;
+        let (layout, schema) = schemas.signature(
+            cx,
+            annotation,
+            p.ty,
+            mode(p.mode),
+            shared_records || mode(p.mode) == Mode::Val,
+        )?;
         if runtime.is_none()
             && layout.mode != Mode::Val
             && let Some(item) = record_item(cx.checked, cx.names, p.ty)
@@ -2606,9 +2639,15 @@ fn header(
     needs.extend(
         record_parameters
             .iter()
+            .filter(|parameter| parameter.layout.shared_permission().is_none())
             .flat_map(|p| record::ports(p, input_depth)),
     );
-    let domains = cx.parameters[entry..]
+    let explicit_depth = if shared_records {
+        before_records
+    } else {
+        input_depth
+    };
+    let domains = cx.parameters[entry..explicit_depth]
         .iter()
         .map(|(_, ty)| ty.clone())
         .collect();
@@ -2686,7 +2725,7 @@ fn header(
             let logical_prefix = results.len();
             let token_prefix = gives.len();
             let prefix_depth = cx.parameters.len();
-            let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val)?;
+            let (layout, _) = schemas.signature(cx, annotation, ty, Mode::Val, true)?;
             let added = cx.parameters.len() - prefix_depth;
             results.extend(
                 cx.parameters[prefix_depth..]
@@ -2764,6 +2803,15 @@ fn header(
                 domains,
                 index_inputs,
                 needs,
+                shared_records: record_parameters
+                    .iter()
+                    .filter_map(|parameter| {
+                        Some((
+                            record::name(parameter.binding),
+                            parameter.layout.shared_permission()?.clone(),
+                        ))
+                    })
+                    .collect(),
                 results,
                 gives,
             }),
@@ -3368,6 +3416,50 @@ fn erased_block(
     Ok(steps)
 }
 
+fn share_record_ports(
+    resolved: &Resolved,
+    checked: &Checked,
+    names: &Names,
+    prepared: &BTreeSet<u32>,
+) -> bool {
+    let nominal = |ty| {
+        record_item(checked, names, ty)
+            .is_some_and(|id| record::Schemas::nominal_item(checked, names, id))
+    };
+    let borrows_nominal = |f: &FnSig| {
+        f.params
+            .iter()
+            .any(|p| mode(p.mode) != Mode::Val && nominal(p.ty))
+    };
+
+    // A grouped port must get its whole record from every caller. A shared
+    // formal from a field-wise signature cannot be repacked as a nominal
+    // record. A prepared proof body also retains its field-wise calls.
+    names.token_steps.iter().all(|&id| {
+        let f = &checked.sigs.fns[id as usize];
+        if !borrows_nominal(f) {
+            return true;
+        }
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        f.resource_step
+            && f.owner.is_none()
+            && f.trait_owner.is_none()
+            && !needs(decl)
+                .into_iter()
+                .any(|item| item.child(K::ProofType).is_some())
+            && f.params
+                .iter()
+                .filter(|p| record_item(checked, names, p.ty).is_some())
+                .all(|p| mode(p.mode) == Mode::Shr && nominal(p.ty))
+    }) && prepared.iter().all(|&id| {
+        checked.bodies[id as usize].as_ref().is_none_or(|body| {
+            body.calls
+                .values()
+                .all(|call| !borrows_nominal(&checked.sigs.fns[call.function.0 as usize]))
+        })
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn elaborate(
     resolved: &Resolved,
@@ -3384,7 +3476,12 @@ pub(super) fn elaborate(
     let generic = program.generics.functions.len();
     let start = diags.len();
     let mut headers = BTreeMap::new();
-    let schemas = record::Schemas::for_bodies();
+    let schemas = record::Schemas::for_bodies(share_record_ports(
+        resolved,
+        checked,
+        names,
+        prepared_exports,
+    ));
     for id in names.token_steps.iter().copied().map(FnId) {
         let f = &checked.sigs.fns[id.0 as usize];
         if Primitive::of(resolved, checked, f).is_some() {

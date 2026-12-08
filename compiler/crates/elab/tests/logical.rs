@@ -3484,6 +3484,65 @@ fn a_constructed_nominal_permission_is_packed_and_borrowed_at_its_checked_layout
 }
 
 #[test]
+fn a_shared_permission_argument_relays_its_actual_record_and_proof() {
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("token-shared-permission-port.prvb"),
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let shared = core
+        .program
+        .fns
+        .iter()
+        .filter_map(|function| {
+            let contract = function.token_contract.as_ref()?;
+            (!contract.shared_records.is_empty()).then_some(contract)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(shared.len(), 2);
+    for contract in shared {
+        assert!(contract.domains.is_empty());
+        assert!(contract.needs.is_empty());
+        assert_eq!(contract.shared_records.len(), 1);
+        assert_eq!(contract.results.len(), 1);
+    }
+    proverb_core::check_program(&core.program).unwrap();
+
+    let runtime_view = source
+        .replace(
+            "fn main() -> u32 {",
+            "fn from_shared(view: &PackedRight) -> u32 { let proof = relay(&view); 42 }\n\nfn main() -> u32 {",
+        )
+        .replace("let witnessed = relay(&right);", "let witnessed = from_shared(&right);");
+    let (core, diagnostics) = elaborate(&runtime_view);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_proof = source.replace(
+        "logic fn inspect(view: &PackedRight) -> @(view.count === 42)",
+        "logic fn inspect(view: &PackedRight) -> @(view.count === 43)",
+    );
+    let (_, diagnostics) = elaborate(&wrong_proof);
+    assert!(
+        diagnostics.contains("this logical expression does not have the required type"),
+        "{diagnostics}"
+    );
+
+    let wrong_mode = source
+        .replace("let right = PackedRight", "let mut right = PackedRight")
+        .replace("relay(&right)", "relay(&mut right)");
+    let resolved = resolve(PackageSource::from_example(&wrong_mode));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(
+        diagnostics.contains("the argument is passed by `&mut`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn create_checks_inputs_against_the_selected_source_resource() {
     use proverb_core::{
         Stmt, TokenStep, Ty, generics::environment::Scope, logical_witness::check_create_inputs,

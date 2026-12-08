@@ -926,6 +926,9 @@ structure TokenContract where
   Each name binds that exact value inside the body. -/
   indexInputs : List String := []
   needs : List TokenParam
+  /-- Whole shared permissions, after the primitive inputs in the call operands.
+  Their checked logical fields extend the input telescope in declaration order. -/
+  sharedRecords : List (String × Ty) := []
   results : List ProofKernel.Term := []
   gives : List TokenType
   deriving Repr, Inhabited

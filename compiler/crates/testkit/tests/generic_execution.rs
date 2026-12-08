@@ -42,6 +42,8 @@ fn typed_resource_members_erase_in_both_profiles() {
         "a permission law proves equality of two independently borrowed states",
         "erased permission evidence checks the declared carrier bound",
         "a packed nominal permission lends its checked field at the declared key",
+        "a shared permission port carries one record and its dependent proof",
+        "a grouped permission input keeps its checked logical index",
     ]
     .into_iter()
     .map(|name| {
@@ -84,6 +86,10 @@ fn typed_resource_members_erase_in_both_profiles() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/token-packed-permission.prvb"),
     );
+    let shared_permission = include_str!("../../elab/tests/resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/token-shared-permission-port.prvb"),
+    );
     let sources = [
         text,
         relay,
@@ -93,6 +99,7 @@ fn typed_resource_members_erase_in_both_profiles() {
         fungible,
         bounded_permission,
         packed_permission,
+        shared_permission,
     ]
     .map(|text| {
         let resolved =

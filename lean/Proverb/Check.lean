@@ -1549,6 +1549,8 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {})
   for p in f.params do
     if p.ty.isUnsized && p.mode == .val then err s!"parameter {p.name}: a value of an unsized type is not passed by value"
   if prog.isEnter f.name && prog.isExit f.name then err s!"{f.name} implements both enter and exit"
+  if !f.resourceStep && (f.tokenContract.any fun c => !c.sharedRecords.isEmpty) then
+    err "shared record ports require a checked erased resource body"
   match f.body with
   | none => pure ()
   | some body => do
@@ -1825,7 +1827,8 @@ private def checkResourceSteps (prog : Program) : Chk Unit := do
             (f.resourceStep && prog.genericFns.any (·.definition.name == f.name))) &&
           f.needs.isEmpty && f.gives.isEmpty && f.needsP.isEmpty && f.givesP.isEmpty &&
           f.lparams == signature.indexInputs && f.lresults.isEmpty &&
-          !(signature.needs.isEmpty && signature.results.isEmpty && signature.gives.isEmpty) do
+          !(signature.needs.isEmpty && signature.sharedRecords.isEmpty &&
+            signature.results.isEmpty && signature.gives.isEmpty) do
         err s!"{f.name}: invalid typed token signature"
       unless f.resourceStep || (f.name != "main" &&
           f.linkage == .internal && f.retMode == .val &&

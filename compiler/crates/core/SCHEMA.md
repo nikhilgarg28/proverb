@@ -74,7 +74,7 @@ layouts.
 
 `PackAs` is `[record, permission_type, logical_values, field_equalities]`.
 It checks the packed fields against the instantiated layout and retains
-the nominal type and checked index values. `BorrowAs` is
+the nominal type, checked indices and logical field values. `BorrowAs` is
 `[record, permission_type, field, loan, mode]`. It checks that type and
 its indices before creating the shared or exclusive field loan. Unpacking
 ends the association with the nominal layout. Moving a packed record
@@ -89,6 +89,16 @@ token types. Each token type records the ordinary `carrier` and typed
 `location` and `contribution` terms. Needs refer to logical inputs. Each
 logical result type can refer to inputs and earlier logical results. Gives
 can refer to the full input and output telescope.
+
+An erased free resource step may list `shared_records` as pairs
+`[name, permission_type]`. The call supplies one shared record operand
+per pair after the primitive token operands. The checker reads the
+logical fields from each actual checked record and appends them to the
+input telescope in declaration order, after the explicit `domains`.
+The callee receives a shared record with those exact indices and fields.
+It can share or forward the record and may share its fields. The checker
+rejects moving or unpacking it, an exclusive borrow of its fields, and
+sharing an owner with an outstanding exclusive field loan.
 
 `TokenStep.CallInstance` has the same arguments and results, with a free
 `CallTarget.Function` in place of the name. Its ordinary type arguments
