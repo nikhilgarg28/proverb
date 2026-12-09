@@ -2139,7 +2139,8 @@ impl<'w> R<'w> {
                 match names.iter().find(|(n, _)| n == name) {
                     Some((_, same)) => self.used(at, Def::Local(*same)),
                     None if problem.is_none() => {
-                        problem = Some((name, at.span(), "not bound by the first alternative".into()));
+                        problem =
+                            Some((name, at.span(), "not bound by the first alternative".into()));
                     }
                     None => {}
                 }
