@@ -53,6 +53,9 @@ pub(crate) struct P<'a> {
     /// whether a `{` after a path opens a block and not a struct literal:
     /// in the head of `if`, `while`, `for`, `match` and `using`
     pub(crate) no_struct: bool,
+    /// whether an `as` ends the expression and is not a cast: in the head
+    /// of a `using` block, where it begins the pattern (`ops.using.as`)
+    pub(crate) no_cast: bool,
     pub(crate) explicit_modules: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
@@ -77,9 +80,24 @@ impl<'a> P<'a> {
             diags,
             last_error: usize::MAX,
             no_struct: false,
+            no_cast: false,
             explicit_modules: false,
             trouble: 0,
         }
+    }
+
+    /// Inside brackets of their own, a `{` after a path is a struct literal
+    /// and `as` is a cast again. What was in force before, for
+    /// `leave_brackets`.
+    pub(crate) fn enter_brackets(&mut self) -> (bool, bool) {
+        let before = (self.no_struct, self.no_cast);
+        self.no_struct = false;
+        self.no_cast = false;
+        before
+    }
+
+    pub(crate) fn leave_brackets(&mut self, before: (bool, bool)) {
+        (self.no_struct, self.no_cast) = before;
     }
 
     // Reading.

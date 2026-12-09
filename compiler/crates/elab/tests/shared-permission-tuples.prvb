@@ -4,6 +4,6 @@ fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive(k), (Alive(j), ()))) {}
 fn witnessed<k: Lifetime>(x: u32) -> (r: u32)
     needs(&(Alive(k), ()), @(x === 42)) gives(@(r === x)) { x }
 fn gather<k: Lifetime>() needs(&Alive(k)) { pair<k, k>(); }
-fn example(n: u32) { using (key, reference) = n.lend(); gather<key>(); }
+fn example(n: u32) { using<key> n.lend() as reference { gather<key>(); } }
 fn identity(x: u32) -> (r: u32) needs(&(), @(x === 42)) gives(@(r === x)) { x }
 fn main() -> u32 { example(42); identity(42) }

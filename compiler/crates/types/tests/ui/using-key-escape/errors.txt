@@ -1,7 +1,7 @@
 error[P0234]: this value carries a scope's lifetime outside that scope
- --> app/main.prvb:5:19
+ --> app/main.prvb:5:23
   |
-5 |         outside = r;
-  |                   ^ the lifetime ends before this value can be used here
+5 |             outside = r;
+  |                       ^ the lifetime ends before this value can be used here
 help: read through the reference inside the `using` scope and carry out the value you read
 

@@ -411,7 +411,7 @@ fn capture_forms_are_bare_bang_expressions_with_one_operand() {
 
 #[test]
 fn using_block_retains_its_statement_and_terminator() {
-    let text = "fn f() { using x = { a } { x }; using y = b; using z = c { z } }";
+    let text = "fn f() { using { a } as x { x }; using b { 1 } using c as z { z } }";
     let parsed = parse(text);
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
     check(text, &parsed);
@@ -420,17 +420,102 @@ fn using_block_retains_its_statement_and_terminator() {
         .all()
         .filter(|n| n.kind() == Kind::ExprStmt && n.child(Kind::UsingExpr).is_some())
         .collect();
-    assert_eq!(statements.len(), 2);
+    assert_eq!(statements.len(), 3);
     assert!(statements[0].child(Kind::Semi).is_some());
     assert!(statements[1].child(Kind::Semi).is_none());
-    assert_eq!(
-        parsed
+}
+
+/// `ops.using`, `ops.using.as`, `ops.using.key`: the head ends at a
+/// top-level `as`, which begins the pattern; `<K>` names the key.
+#[test]
+fn using_head_ends_at_its_as_and_the_key_comes_first() {
+    let cases = [
+        ("using s as r { r }", "s", Some("r"), None),
+        (
+            "using (x as T).lend() as r { r }",
+            "(x as T).lend()",
+            Some("r"),
+            None,
+        ),
+        (
+            "using<k> s.lend() as r { r }",
+            "s.lend()",
+            Some("r"),
+            Some("<k>"),
+        ),
+        (
+            "using<(j, k)> (a, b) as (x, y) { x }",
+            "(a, b)",
+            Some("(x, y)"),
+            Some("<(j, k)>"),
+        ),
+        (
+            "using <T as Scope>::global() as g { g }",
+            "<T as Scope>::global()",
+            Some("g"),
+            None,
+        ),
+        (
+            "using s as Point::Origin { 0 }",
+            "s",
+            Some("Point::Origin"),
+            None,
+        ),
+        ("using s { 0 }", "s", None, None),
+    ];
+    for (form, head, pattern, key) in cases {
+        let text = format!("fn f() {{ {form} }}");
+        let parsed = parse(&text);
+        assert!(parsed.diags.is_empty(), "{text}: {:?}", parsed.diags);
+        check(&text, &parsed);
+        let using = parsed
             .tree
             .all()
-            .filter(|n| n.kind() == Kind::UsingStmt)
-            .count(),
-        1
-    );
+            .find(|n| n.kind() == Kind::UsingExpr)
+            .unwrap();
+        let mut nodes = using.children().filter(|n| !n.is_token());
+        let mut first = nodes.next().unwrap();
+        if first.kind() == Kind::UsingKey {
+            assert_eq!(Some(first.text(&text)), key, "{text}");
+            first = nodes.next().unwrap();
+        } else {
+            assert_eq!(key, None, "{text}");
+        }
+        assert_eq!(first.text(&text), head, "{text}");
+        let rest: Vec<_> = nodes.map(|n| n.text(&text)).collect();
+        match pattern {
+            Some(p) => assert_eq!(rest[0], p, "{text}"),
+            None => assert_eq!(rest.len(), 1, "{text}"),
+        }
+        assert_eq!(
+            using.children().last().unwrap().kind(),
+            Kind::Block,
+            "{text}"
+        );
+    }
+}
+
+/// `ops.using`: there is no statement form, and the old binding with `=`
+/// is reported with the block form.
+#[test]
+fn using_has_a_body_and_binds_with_as() {
+    for (form, says) in [
+        ("using r = s.lend();", "names what it enters with `as`"),
+        ("using r = s.lend() { r }", "names what it enters with `as`"),
+        ("using s.lend() as r;", "has a body"),
+    ] {
+        let text = format!("fn f() {{ {form} }}");
+        let parsed = parse(&text);
+        assert!(
+            parsed
+                .diags
+                .first()
+                .is_some_and(|d| d.message.contains(says)),
+            "{text}: {:?}",
+            parsed.diags
+        );
+        check(&text, &parsed);
+    }
 }
 
 #[test]
