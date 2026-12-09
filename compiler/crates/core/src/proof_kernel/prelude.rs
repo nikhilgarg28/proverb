@@ -12,8 +12,9 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
         | "Nat.div" | "Nat.mod" | "Nat.pow" | "Nat.land" | "Nat.lor" | "Nat.xor" | "Nat.beq"
-        | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False" | "And"
-        | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
+        | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False"
+        | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
+        | "Or.elim" => 0,
         _ => return None,
     })
 }
