@@ -204,12 +204,13 @@ fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<It
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Lending {
     pub place: u32,
     pub mode: Mode,
 }
 
+#[derive(Debug)]
 pub struct BodyCall {
     pub function: FnId,
     pub arguments: Vec<Ty>,
