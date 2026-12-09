@@ -21,6 +21,7 @@ pub const OLD_SPELLING: Code = Code(17);
 pub const BAD_CONFIGURATION: Code = Code(18);
 pub const CHAINED_RANGE: Code = Code(19);
 pub const UNKNOWN_ATTRIBUTE: Code = Code(20);
+pub const PROOF_ENDS: Code = Code(21);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -43,4 +44,5 @@ pub const ALL: &[Code] = &[
     BAD_CONFIGURATION,
     CHAINED_RANGE,
     UNKNOWN_ATTRIBUTE,
+    PROOF_ENDS,
 ];

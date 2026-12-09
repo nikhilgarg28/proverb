@@ -94,6 +94,7 @@ def TURBOFISH := 15
 def RUST_WORD := 16
 def OLD_SPELLING := 17
 def BAD_CONFIGURATION := 18
+def PROOF_ENDS := 21
 def BAD_FORMAT := 7
 
 -- Reading.
@@ -1270,13 +1271,37 @@ partial def exprBp (min : Nat) : P Nat := do
     if op.cls == "Compare" then
       lhs ← comparisons m op min
       continue
+    let plainAssign := op.cls == "Assign" && (← at_ "Eq")
     bumpN op.tokens
     modify fun s => { s with link := link && and_ }
-    discard <| exprBp op.right
+    let rhs ← exprBp op.right
     hasLet := hasLet || (and_ && (← get).hadLet)
-    lhs ← close m (if op.cls == "Assign" then "AssignExpr" else "BinExpr")
+    if op.cls == "Assign" then
+      -- `x = e by p` proves `e`; `x += e by p` proves the `+=` (`ops.by.target`)
+      if plainAssign && (← atWord 0 "by") then discard <| bySuffix rhs true
+      lhs ← close m "AssignExpr"
+      if ← atWord 0 "by" then lhs ← bySuffix lhs true
+      continue
+    lhs ← close m "BinExpr"
+  -- `e by p` where an expression ends (`ops.by.where`)
+  if min == 0 && (← atWord 0 "by") then
+    let head ← noStruct
+    if head then fail PROOF_ENDS (← tok 0).start
+    lhs ← bySuffix lhs true
   modify fun s => { s with hadLet := hasLet }
   return lhs
+
+/-- `by p` after `target`: `p` a postfix expression; then `;`, `,` or a
+closing bracket, where `ends` (`ops.by`). -/
+partial def bySuffix (target : Nat) (ends : Bool) : P Nat := do
+  let m ← openBefore target
+  bump
+  if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
+  else discard postfixExpr
+  let done ← close m "ByExpr"
+  if ends && !(← atAny ["Semi", "Comma", "RParen", "RBracket", "RBrace", "Eof"]) then
+    fail PROOF_ENDS (← tok 0).start
+  return done
 
 /-- The direction of the comparison at the current token: 0 up, 1 down,
 2 equal, 3 unequal (`ops.compare.chain`). -/

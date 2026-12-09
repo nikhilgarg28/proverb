@@ -313,6 +313,8 @@ kinds! {
         RefExpr,
         BinExpr,
         ChainExpr,
+        // `e by p`: the proof of `e`'s outermost operation
+        ByExpr,
         // `let p = e`, a link of the condition of `if` or `while`
         LetExpr,
         AssignExpr,
