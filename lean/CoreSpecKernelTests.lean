@@ -16,19 +16,16 @@ def main : IO UInt32 := do
   let P := withDecls base
   let mut bad := 0
   for t in cases do
-    let got := match checkFn P t.sig t.body with
-      | .ok _ => "ok"
-      | .error e => e
-    let rule := (got.splitOn ":").head!
+    let (got, rule) := match checkFn P t.sig t.body with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
   for t in traitCases do
-    let got := match (traitProgram P t).check with
-      | .ok _ => "ok"
-      | .error e => e
-    let rule := if got == "ok" then "ok" else
-      ((got.splitOn ": ").find? fun p => p.startsWith "core." || p.startsWith "fn.").getD got
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
@@ -36,11 +33,11 @@ def main : IO UInt32 := do
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
-  let verdict (e : Except String Unit) : String := match e with
+  let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
     | .error e => s!"reject ({e})"
-  let agree (name : String) (old new : Except String Unit) : IO Bool := do
-    let same := accepted old == accepted new
+  let agree (name : String) (old : Except String Unit) (new : Except CoreError Unit) : IO Bool := do
+    let same := accepted old == (new matches .ok _)
     IO.println s!"{if same then "ok  " else "FAIL"} {name}\n       model:      {verdict old}\n       chapter 13: {verdict new}"
     pure same
   let mut differ := 0

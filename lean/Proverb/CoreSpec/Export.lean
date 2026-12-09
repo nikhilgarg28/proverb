@@ -185,12 +185,14 @@ def Program.reread (prelude : Exported) (P : Program) : Except String Program :=
   let json ← Json.parse (toJson (← P.exported.own prelude)).compress
   return ((← (fromJson? json : Except String Exported)).after prelude).program P.env
 
+deriving instance ToJson, FromJson for CoreError
+
 /-- One litmus program in the chapter 13 form, with this checker's verdict
-and, for a rejection, its message. -/
+and, for a rejection, its error. -/
 structure Fixture where
   name : String
   accept : Bool
-  error : Option String := none
+  error : Option CoreError := none
   program : Exported
   deriving ToJson, FromJson
 
