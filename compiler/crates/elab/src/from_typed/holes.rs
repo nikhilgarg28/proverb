@@ -87,6 +87,21 @@ pub(super) fn shift(t: &c::Tm, by: u32) -> c::Tm {
     map_free(t, 0, &|j, d| c::Tm::Bound { i: j + by + d })
 }
 
+/// `t`, found under `by` binders, outside them: none where it names one
+/// of them.
+pub(super) fn unshift(t: &c::Tm, by: u32) -> Option<c::Tm> {
+    let inner = std::cell::Cell::new(false);
+    let out = map_free(t, 0, &|j, d| {
+        if j < by {
+            inner.set(true);
+        }
+        c::Tm::Bound {
+            i: j.saturating_sub(by) + d,
+        }
+    });
+    (!inner.get()).then_some(out)
+}
+
 /// The body `t` of a binder with its variable replaced by `v`.
 pub(super) fn instantiate(t: &c::Tm, v: &c::Tm) -> c::Tm {
     map_free(t, 0, &|j, d| match j {
