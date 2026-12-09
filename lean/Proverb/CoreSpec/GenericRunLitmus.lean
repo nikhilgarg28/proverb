@@ -153,6 +153,16 @@ def bothBody : S :=
       (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
         (.ret (.copy (loc "r")) []))))))
 
+/-- `struct Guard { n: u32 }` with a `Drop` implementation whose `drop`
+does nothing, and `struct Outer { g: Guard, x: u32 }`, which has none but
+holds a field that does: a value of either has cleanup (`core.ctx.drop`). -/
+def guard : Ty := .named "Guard" [] []
+def outer : Ty := .named "Outer" [] []
+def guardDecl : StructDecl := { name := "Guard", fields := [("n", u32)], drop := some "guard_drop" }
+def outerDecl : StructDecl := { name := "Outer", fields := [("g", guard), ("x", u32)], plain := true }
+def guardDropSig : Sg :=
+  { params := [("self", .mut, guard)], ret := .owned (.tuple []), dropDef := true }
+
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
   [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
@@ -163,14 +173,15 @@ def withGenerics (P : Program) : Program :=
   let (u8Sig, u8Body) := valFn (.int 8 false) 10
   let (u64Sig, u64Body) := valFn u64 20
   { P with
-    structs := P.structs ++ [gpairDecl]
+    structs := P.structs ++ [gpairDecl, guardDecl, outerDecl]
     enums := P.enums ++ [goptDecl]
     traits := P.traits ++ [valTrait, bigTrait]
     impls := P.impls ++ [valImpl (.int 8 false) "u8_val", valImpl u64 "u64_val", pairValImpl] ++ bigImpls
     fns := P.fns ++ [("drop", dropSig), ("add", addSig), ("u8_val", u8Sig), ("u64_val", u64Sig),
-      ("u8_big", (valFn (.int 8 false) 100).1)]
+      ("u8_big", (valFn (.int 8 false) 100).1), ("guard_drop", guardDropSig)]
       ++ generics.map (fun (n, s, _) => (n, s))
-    bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body), ("u8_big", (valFn (.int 8 false) 100).2)]
+    bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body), ("u8_big", (valFn (.int 8 false) 100).2),
+      ("guard_drop", .ret (.const .unit) [])]
       ++ generics.map (fun (n, _, b) => (n, b)) }
 
 /-- A program whose `main` returns `R` and runs `body`. -/
@@ -208,6 +219,17 @@ def cases : List (String × Ty × S) := [
     .var "p" (gpair u64) (.assign (loc "p") (call "mk" [u64] [.val (int 1 64 false), .val (int 2 64 false)])
       (.var "x" u32 (.assign (loc "x") (call "sum" [gpair u64] [.shr (loc "p"), .shr (loc "p")])
         (.ret (.copy (loc "x")) []))))),
+  ("a struct whose field's type implements Drop, dropped", u32,
+    .var "g" guard (.assign (loc "g") (.struct guard [("n", int 3 32 false)] [])
+      (.var "o" outer (.assign (loc "o") (.struct outer [("g", .move (loc "g")), ("x", int 5 32 false)] [])
+        (.var "r" u32 (.assign (loc "r") (.use (.copy (.field (loc "o") "x")))
+          (.var "u" (.tuple []) (.assign (loc "u") (call "drop" [outer] [.val (.move (loc "o"))])
+            (.ret (.copy (loc "r")) []))))))))),
+  ("an enum whose payload's type implements Drop, dropped", u32,
+    .var "g" guard (.assign (loc "g") (.struct guard [("n", int 4 32 false)] [])
+      (.var "o" (gopt guard) (.assign (loc "o") (.variant (gopt guard) "Some" [.move (loc "g")] [])
+        (.var "u" (.tuple []) (.assign (loc "u") (call "drop" [gopt guard] [.val (.move (loc "o"))])
+          (.ret (int 7 32 false) []))))))),
   ("a generic enum with a payload", i64,
     .var "o" (gopt i64) (.assign (loc "o") (.variant (gopt i64) "Some" [int 9 64 true] [])
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
