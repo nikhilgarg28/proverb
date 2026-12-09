@@ -1,9 +1,10 @@
 # What a loop's exits prove
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0040 on 2026-12-09, recorded on PR #148
 - **Blocks:** RFC 0040; named loop conditions and loop `gives` in the parser, type checking and elaboration
-- **Rules:** `ops.loop.named`, `ops.loop.gives`, `logic.facts.loop-exit`, `syntax.expr`
+- **Rules:** `ops.loop.named`, `ops.loop.gives`, `ops.for.place`, `logic.facts.loop-exit`, `syntax.expr`
 
 ## Scope
 
@@ -85,3 +86,11 @@ The owner asked whether the step fact entering implicitly is enough, and
 for an explicit form. It is enough for the worked loops; L9 adds the name
 form `for x # (s) in &mut it`, by his rule that every implicit proof can
 be captured.
+
+### 2026-12-09, acceptance
+
+The owner accepted RFC 0040 with every recommendation: L1 (a), L2 (a),
+L3 (a), L4 (a), L5 (b), L6 (c), L7 (a), L8 (a), L9 (a). He confirmed the
+full `else` block, `Iterator::step` tied to `next`, iterating a named
+iterator in place, and `for x # (st) in ..`. The std side (`step`,
+`Range<T>`, the slice iterator) goes to a std design PR.
