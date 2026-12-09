@@ -145,6 +145,7 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
         }
     };
     let mut programs = std::collections::BTreeMap::new();
+    let mut expected = std::collections::BTreeMap::new();
     for entry in fs::read_dir(&corpus).into_iter().flatten().flatten() {
         let path = entry.path();
         if !path.to_string_lossy().ends_with(".accept.json") {
@@ -154,6 +155,11 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
             .and_then(|v| serde_json::from_value::<Fixture>(v).map_err(|e| e.to_string()))
         {
             Ok(f) => {
+                // The outcome a program must have, beside it, if any
+                // (`cargo xtask pipeline` writes one for each `run` line).
+                if let Ok(want) = fs::read_to_string(path.with_extension("expect")) {
+                    expected.insert(f.name.clone(), want.trim().to_string());
+                }
                 programs.insert(f.name.clone(), f.whole(&prelude));
             }
             Err(e) => {
@@ -179,6 +185,12 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
             println!("skipped {name}: the model {want}");
             skipped += 1;
             continue;
+        }
+        if let Some(must) = expected.get(name)
+            && must != want
+        {
+            eprintln!("{name}: Lean {want}, but its run line wants {must}");
+            bad += 1;
         }
         // The Lean model's own erasure, run by the Lean IR interpreter.
         for (key, what) in [

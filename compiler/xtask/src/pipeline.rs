@@ -4,7 +4,10 @@
 //! each specialization policy), counting how far each gets and why it stops there.
 //!
 //! The programs that erase and have a `main` with no parameters are written
-//! as a chapter 13 corpus (`target/pipeline-corpus/`), so that
+//! as a chapter 13 corpus (`target/pipeline-corpus/`), and so is each
+//! `//~ run:` line of a program with no `main`, as an entry that returns
+//! whether the call gives the line's value (`<name>.expect` holds the
+//! outcome it must have), so that
 //! `diff-run --core --corpus target/pipeline-corpus` runs them on the Lean
 //! model and every backend.
 
@@ -106,6 +109,82 @@ fn shape(why: &str) -> String {
     why.chars().take(100).collect()
 }
 
+/// The program elaborated, checked with its holes filled and erased under
+/// every policy, or the stage it stops at and why. The program returned holds
+/// its bodies as checked.
+fn erase_source(text: &str, prelude: &c::Program) -> Result<c::Program, (&'static str, String)> {
+    let mut p = elaborate_source(text)?;
+    let mut joined = p.clone().after(prelude);
+    let checked = Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
+        .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
+    for (policy, _, _, _) in compared_policies() {
+        erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
+    }
+    for b in &mut p.bodies {
+        if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {
+            b.1 = f.1.clone();
+        }
+    }
+    Ok(p)
+}
+
+/// The `//~ run: <call> => <value>` lines of a litmus program
+/// ([litmus/README.md](../../litmus/README.md)), each as the source of an
+/// entry that returns whether the call produces the value. A call that
+/// aborts needs the `Abort` root, which no generated entry is given, so
+/// those lines are left out.
+fn run_entries(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("//~ run:"))
+        .filter_map(|run| run.rsplit_once("=>"))
+        .map(|(call, value)| (call.trim(), value.trim()))
+        .filter(|(_, value)| *value != "abort")
+        .map(|(call, value)| {
+            if value == "()" {
+                format!("fn main() -> bool {{ {call}; true }}")
+            } else {
+                format!("fn main() -> bool {{ ({call}) == ({value}) }}")
+            }
+        })
+        .collect()
+}
+
+/// The program as a corpus fixture whose entry is `entry`, renamed `main`.
+fn fixture(name: String, mut p: c::Program, entry: &str) -> c::Fixture {
+    for f in &mut p.fns {
+        if f.0 == entry {
+            f.0 = "main".into();
+        }
+    }
+    for b in &mut p.bodies {
+        if b.0 == entry {
+            b.0 = "main".into();
+        }
+    }
+    c::Fixture {
+        name,
+        accept: true,
+        error: None,
+        program: p,
+        fills: None,
+    }
+}
+
+/// The entry point: `main` in the package's root module, with no parameters.
+fn entry_of(p: &c::Program) -> Result<String, &'static str> {
+    let entry = p
+        .fns
+        .iter()
+        .map(|f| f.0.clone())
+        .find(|n| n.ends_with("::main"))
+        .ok_or("no main")?;
+    let sig = &p.fns.iter().find(|f| f.0 == entry).unwrap().1;
+    if !sig.params.is_empty() || !sig.type_params.is_empty() {
+        return Err("main takes parameters");
+    }
+    Ok(entry)
+}
+
 pub fn pipeline(root: &Path) -> bool {
     let mut programs = vec![];
     walk(&root.join("litmus"), &mut programs);
@@ -146,21 +225,7 @@ pub fn pipeline(root: &Path) -> bool {
             .unwrap_or(path)
             .to_string_lossy()
             .to_string();
-        let result = elaborate_source(&text).and_then(|mut p| {
-            let mut joined = p.clone().after(&prelude);
-            let checked = Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
-                .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
-            for (policy, _, _, _) in compared_policies() {
-                erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
-            }
-            // The corpus holds the program as checked: its holes filled.
-            for b in &mut p.bodies {
-                if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {
-                    b.1 = f.1.clone();
-                }
-            }
-            Ok(p)
-        });
+        let result = erase_source(&text, &prelude);
         match result {
             Err((stage, why)) => {
                 // The programs written for this pipeline are expected to
@@ -172,49 +237,55 @@ pub fn pipeline(root: &Path) -> bool {
                 }
                 *stops.entry((stage, shape(&why))).or_default() += 1
             }
-            Ok(mut p) => {
+            Ok(p) => {
                 erased += 1;
-                // The entry point is `main` in the package's root module.
-                let Some(entry) = p
-                    .fns
-                    .iter()
-                    .map(|f| f.0.clone())
-                    .find(|n| n.ends_with("::main"))
-                else {
-                    if std::env::var_os("PIPELINE_VERBOSE").is_some() {
-                        println!("{rel}: erases, no main");
+                let verbose = std::env::var_os("PIPELINE_VERBOSE").is_some();
+                // A program with no entry of its own runs through its `run`
+                // lines, each an entry that must return true.
+                let runs: Vec<(String, c::Fixture, Option<&str>)> = match entry_of(&p) {
+                    Ok(entry) => vec![(rel.clone(), fixture(rel.clone(), p, &entry), None)],
+                    Err(why) => {
+                        let entries = run_entries(&text);
+                        if entries.is_empty() && verbose {
+                            println!("{rel}: erases, {why}");
+                        }
+                        let mut out = vec![];
+                        for (i, main) in entries.iter().enumerate() {
+                            let name = format!("{rel} run {}", i + 1);
+                            let ran = erase_source(&format!("{text}\n{main}\n"), &prelude)
+                                .map_err(|(stage, why)| format!("{stage}: {why}"))
+                                .and_then(|p| {
+                                    let entry = entry_of(&p).map_err(str::to_string)?;
+                                    Ok(fixture(name.clone(), p, &entry))
+                                });
+                            match ran {
+                                Ok(f) => out.push((name, f, Some("returns true"))),
+                                Err(why) if verbose => {
+                                    println!("{name}: its entry stops at {why}")
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                        out
                     }
-                    continue;
                 };
-                let sig = &p.fns.iter().find(|f| f.0 == entry).unwrap().1;
-                if !sig.params.is_empty() || !sig.type_params.is_empty() {
-                    if std::env::var_os("PIPELINE_VERBOSE").is_some() {
-                        println!("{rel}: erases, main takes parameters");
-                    }
-                    continue;
+                if !runs.is_empty() {
+                    runnable += 1;
                 }
-                for f in &mut p.fns {
-                    if f.0 == entry {
-                        f.0 = "main".into();
+                for (name, fixture, expect) in runs {
+                    let file = out_dir.join(format!(
+                        "{}.accept.json",
+                        name.replace(['/', '.', ' '], "-")
+                    ));
+                    let written = fs::write(&file, serde_json::to_string(&fixture).unwrap())
+                        .and_then(|_| match expect {
+                            Some(want) => fs::write(file.with_extension("expect"), want),
+                            None => Ok(()),
+                        });
+                    if let Err(e) = written {
+                        eprintln!("error: {}: {e}", file.display());
+                        return false;
                     }
-                }
-                for b in &mut p.bodies {
-                    if b.0 == entry {
-                        b.0 = "main".into();
-                    }
-                }
-                runnable += 1;
-                let fixture = c::Fixture {
-                    name: rel.clone(),
-                    accept: true,
-                    error: None,
-                    program: p,
-                    fills: None,
-                };
-                let file = out_dir.join(format!("{}.accept.json", rel.replace(['/', '.'], "-")));
-                if let Err(e) = fs::write(&file, serde_json::to_string(&fixture).unwrap()) {
-                    eprintln!("error: {}: {e}", file.display());
-                    return false;
                 }
             }
         }
