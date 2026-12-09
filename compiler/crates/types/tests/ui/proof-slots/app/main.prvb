@@ -1,0 +1,20 @@
+// `e by p` (RFC 0036): what owes a proof, and what a proof term may be about
+use std::logical::{pow2};
+fn sum(a: u32, b: u32, fits: @(a + b < pow2(32))) -> u32 { a + b by fits }
+fn hole(a: u32, b: u32) -> u32 { a + b by _ }
+fn cmp(a: u32, b: u32, h: @(a < b)) -> bool { (a < b by h) }
+fn mask(a: u32, b: u32, h: @(a < 10)) -> u32 { a & b by h }
+fn seven() -> u32 { 7 }
+fn call(h: @(8 < pow2(32))) -> u32 { seven() + 1 by h }
+fn idx(xs: [u8; 4], i: usize, h: @(i < 4)) -> u8 { (xs[i] by h) }
+fn slice(xs: &[u32], h: @(true)) -> &[u32] { &(xs[..] by h) }
+fn narrow(x: u32, h: @(x < 256)) -> u8 { x as u8 by h }
+fn widen(x: u8, h: @(true)) -> u32 { x as u32 by h }
+fn notproof(a: u32, b: u32) -> u32 { a + b by 3 }
+fn place(xs: &mut [u32; 4], i: usize, h: @(i < 4)) { (xs[i] by h) = 0; }
+fn compound(x: u32, h: @(x + 1 < pow2(32))) -> u32 { let mut y = x; y += 1 by h; y }
+struct P { a: u32 }
+fn field(p: &mut P, h: @(p.a < 10)) { (p.a by h) = 0; }
+fn mid(lo: u32, hi: u32) -> u32 needs(@(lo <= hi)) { lo + (hi - lo) / 2 by linear }
+fn proved(x: u32, h: @(x < 10)) { let k = prove!(x < 11) by h; }
+logic fn next(n: Nat, h: @(n < 10)) -> Nat { n + 1 by h }

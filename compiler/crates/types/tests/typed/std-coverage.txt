@@ -1,12 +1,10 @@
-trees: 608
+trees: 682
 366: a logic function
+280: a permission this stage did not type
 278: a function whose body was not checked
-268: a permission other than a root in a contract
 83: a value whose model is not computed yet
-72: a result with more than one name
 72: this logical expression (IndexExpr)
 22: a declaration with a logical or const parameter
-14: an associated type
 4: a `match` with nothing to match
 4: a call whose implementations this stage did not find
 4: a type of the standard library's permissions
@@ -15,7 +13,6 @@ trees: 608
 2: a call of a runtime function in logical code
 2: a proposition named by its declaration
 2: a type parameter out of place
+2: an associated type with indices
 1: a declaration with bounds on its parameters
 1: a struct with logical, proof or permission fields
-1: a type this stage does not check yet
-1: an associated type with indices

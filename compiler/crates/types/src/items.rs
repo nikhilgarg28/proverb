@@ -182,6 +182,11 @@ pub struct FnSig {
     /// Deed record outputs, with types in this signature's scope.
     #[serde(default)]
     pub record_gives: Vec<RecordEntry>,
+    /// The permission entries of `needs`, then of `gives`, each with its
+    /// position in its clause and its type in this signature's scope
+    /// (`fn.contract`).
+    #[serde(default)]
+    pub contract_tys: Vec<RecordEntry>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
     pub ret: Ty,
@@ -1370,6 +1375,16 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let l = self.interner.mk_list(&args);
                 self.mk(Kind::Std(s, l))
             }
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "perm" => {
+                let s = match BUILTIN[i as usize].0 {
+                    "Abort" => Std::Abort,
+                    "Heap" => Std::Heap,
+                    _ => Std::Globals,
+                };
+                self.args(n);
+                let l = self.interner.mk_list(&[]);
+                self.mk(Kind::Std(s, l))
+            }
             Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                 // walk the arguments for their errors
                 self.args(n);
@@ -1680,6 +1695,81 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
     (copy, not_discard, logical, Some(bounds.span()))
 }
 
+/// The arguments of the derives of a declaration (`gen.derive.args`): a
+/// derive that generates a type, `Model`, takes `derive(..)`, the derives
+/// of the generated type; any other derive takes none.
+fn derive_arguments(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    diags: &mut Vec<(FileId, Diagnostic)>,
+) {
+    if let Some(bounds) = decl.child(K::Bounds) {
+        derive_list_arguments(reader, file, bounds, diags);
+    }
+}
+
+/// The arguments of the derives of one list, and of the lists in them.
+fn derive_list_arguments(
+    reader: &Reader<'_>,
+    file: FileId,
+    list: Node<'_>,
+    diags: &mut Vec<(FileId, Diagnostic)>,
+) {
+    let text = reader.text(file);
+    for bound in list.children().filter(|b| b.kind() == K::Bound) {
+        let (Some(path), Some(args)) = (bound.child(K::PathType), bound.child(K::DeriveArgs))
+        else {
+            continue;
+        };
+        for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
+            derive_list_arguments(reader, file, arg, diags);
+        }
+        let Some(last) = last_segment(path) else {
+            continue;
+        };
+        let name = last.text(text);
+        let generates = matches!(
+            reader.def(file, last.index()),
+            Some(Def::Item(id)) if reader.resolved.world.is_std_item(id, "logical", "Model")
+        );
+        if !generates {
+            diags.push((
+                file,
+                Diagnostic::new(
+                    codes::DERIVE_ARGUMENT,
+                    format!("`{name}` takes no arguments"),
+                    args.span(),
+                    "arguments of a derive that takes none",
+                )
+                .note("only a derive that generates a type, such as `Model`, takes arguments: `derive(..)`, the derives of the type it generates")
+                .help(format!("write `{name}` alone")),
+            ));
+            continue;
+        }
+        for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
+            let Some(word) = arg.child(K::Ident) else {
+                continue;
+            };
+            if word.text(text) != "derive" {
+                diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::DERIVE_ARGUMENT,
+                        format!("`{name}` takes `derive(..)`, not `{}`", word.text(text)),
+                        word.span(),
+                        "not an argument of this derive",
+                    )
+                    .note(format!(
+                        "`{name}(derive(..))` names the derives of the type `{name}` generates"
+                    ))
+                    .help(format!("write `{name}(derive(..))`")),
+                ));
+            }
+        }
+    }
+}
+
 /// The mode a parameter's or a result's type node is written with, and the
 /// node of the type itself.
 pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
@@ -1951,6 +2041,7 @@ fn collect_file(
         let decl = tree.node(item.node);
         let generics = read_generics(&reader, file, decl, &[]);
         let (copy, not_discard, logical, class_span) = declared_class(&reader, id);
+        derive_arguments(&reader, file, decl, &mut sigs.diags);
         let args: Vec<Ty> = (0..generics.len() as u32)
             .map(|i| sigs.interner.mk(Kind::Param(i)))
             .collect();
@@ -2319,7 +2410,12 @@ fn merge(
                 for p in &mut f.params {
                     p.ty = mv(p.ty);
                 }
-                for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
+                for entry in f
+                    .record_needs
+                    .iter_mut()
+                    .chain(&mut f.record_gives)
+                    .chain(&mut f.contract_tys)
+                {
                     entry.ty = mv(entry.ty);
                 }
                 f.ret = mv(f.ret);
@@ -2895,6 +2991,34 @@ fn function(
     };
     let record_needs = record_entries(K::Needs);
     let record_gives = record_entries(K::Gives);
+    // every permission entry's type; what is wrong with one is reported
+    // where it is checked, not here
+    let contract_tys = [K::Needs, K::Gives]
+        .into_iter()
+        .flat_map(|clause| contract_entries(n, clause).enumerate())
+        .filter_map(|(position, entry)| {
+            if entry.child(K::ProofType).is_some() || entry.child(K::If).is_some() {
+                return None;
+            }
+            let annotation = entry
+                .child(K::RefType)
+                .or_else(|| entry.child(K::PathType))?;
+            let (mode, path) = mode_of(annotation);
+            let path = path?;
+            let marks = (lower.diags.len(), lower.filled.as_ref().map(|f| f.len()));
+            let ty = lower.ty(path);
+            lower.diags.truncate(marks.0);
+            if let (Some(filled), Some(mark)) = (lower.filled.as_mut(), marks.1) {
+                filled.truncate(mark);
+            }
+            Some(RecordEntry {
+                position,
+                node: entry.index(),
+                mode,
+                ty,
+            })
+        })
+        .collect();
     let unit_needs = contract_entries(n, K::Needs)
         .enumerate()
         .filter_map(|(position, entry)| {
@@ -2921,6 +3045,7 @@ fn function(
         unit_needs,
         record_needs,
         record_gives,
+        contract_tys,
         ret,
         ret_mode,
         ret_span,

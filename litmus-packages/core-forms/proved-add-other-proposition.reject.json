@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "a + b < pow2(8)"
-  },
-  "unparsed": {
-    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
   }
 }

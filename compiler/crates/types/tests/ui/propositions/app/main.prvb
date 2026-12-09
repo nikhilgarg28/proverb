@@ -32,3 +32,6 @@ pub trait Sum2<Rhs> {
 pub trait Neg2 {
     fn neg(self) -> (r: u32) gives(@(r === -self));
 }
+
+// `@true` and `@false` are `@(true)` and `@(false)` (`syntax.type.proof`)
+fn trivially(x: u32, t: @true) needs(f: @false) {}

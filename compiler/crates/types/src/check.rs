@@ -7,6 +7,9 @@
 //! says (`mod.declaration.complete`).
 
 use crate::codes;
+
+mod by;
+pub(crate) mod chain;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
@@ -327,7 +330,9 @@ struct Fcx<'c, 'r> {
     /// the value with its sign
     literals: Vec<(Span, Ty, Option<u128>, bool)>,
     /// Compare the inferred receiver once all numeric defaults and later uses are known.
-    comparisons: Vec<(u32, Span, Ty)>,
+    /// Each runtime comparison: its key, the comparison or chain it is a
+    /// link of, the operator and the operands' type.
+    comparisons: Vec<(u32, u32, Span, Ty)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -338,6 +343,8 @@ struct Fcx<'c, 'r> {
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// checking the call of `f(..) # (..)`, which records its target
+    contract_call: bool,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
     lending_blocks: FastMap<u32, Span>,
@@ -349,6 +356,10 @@ struct Fcx<'c, 'r> {
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
+    /// checking the operation before a `by`: each type is recorded, for
+    /// what it owes (`ops.by.ops`)
+    by_operands: bool,
+    by_types: Vec<(u32, Ty)>,
 }
 
 /// The types made most often, made once.
@@ -477,6 +488,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         exprs: Vec::new(),
         pats: Vec::new(),
         calls: Vec::new(),
+        contract_call: false,
         call_input_indices: FastMap::default(),
         lends: FastMap::default(),
         lending_blocks: FastMap::default(),
@@ -488,6 +500,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         default_notes: FastMap::default(),
         logic: false,
         logic_literals: Vec::new(),
+        by_operands: false,
+        by_types: Vec::new(),
         common: Common {
             unit: Ty::default(),
             bool: Ty::default(),
@@ -832,6 +846,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     format!("{name}<{}>", args.join(", "))
                 }
             }
+            Kind::Std(s, l) if list(self, l).is_empty() => s.name().to_string(),
             Kind::Std(s, l) => format!("{}<{}>", s.name(), list(self, l).join(", ")),
             Kind::Nat => "Nat".to_string(),
             Kind::LogicInt => "Int".to_string(),
@@ -1237,7 +1252,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `@( P )`: `P` is a proposition (`logic.prop`). A proposition named
     /// by a path, `@Name(..)`, is a declared `prop`, checked with proofs.
     fn proposition(&mut self, n: Node<'r>) {
-        let Some(p) = n.child(K::ParenExpr) else {
+        // `@true` and `@false` are `@(true)` and `@(false)`
+        // (`syntax.type.proof`)
+        let Some(p) = n.child(K::ParenExpr).or_else(|| n.child(K::Lit)) else {
             return;
         };
         let prop = self.mk(Kind::Prop);
@@ -1410,25 +1427,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "===" | "!==" => {
                 let lt = self.check(l, None);
-                if self.number(lt).is_some() {
-                    let rt = self.check(r, None);
-                    if self.numbers(lt, rt).is_none() {
-                        let exp = Exp {
-                            ty: lt,
-                            why: self.why(l.span(), Reason::Said("the other operand")),
-                        };
-                        self.expect(r, rt, Some(&exp));
-                    }
-                } else {
-                    let exp = Exp {
-                        ty: lt,
-                        why: self.why(l.span(), Reason::Said("the other operand")),
-                    };
-                    self.check(r, Some(&exp));
-                }
+                self.logic_compare(l.span(), lt, r);
                 prop
             }
             _ => self.runtime_binary(n, l, r, op, span),
+        }
+    }
+
+    /// The right operand of a comparison in logical code, against the left
+    /// one's type: numbers meet at `Nat` or `Int`, anything else compares
+    /// with its own type. The right operand's type.
+    fn logic_compare(&mut self, left: Span, lt: Ty, r: Node<'r>) -> Ty {
+        if self.number(lt).is_some() {
+            let rt = self.check(r, None);
+            if self.numbers(lt, rt).is_none() {
+                let exp = Exp {
+                    ty: lt,
+                    why: self.why(left, Reason::Said("the other operand")),
+                };
+                self.expect(r, rt, Some(&exp));
+            }
+            rt
+        } else {
+            let exp = Exp {
+                ty: lt,
+                why: self.why(left, Reason::Said("the other operand")),
+            };
+            self.check(r, Some(&exp))
         }
     }
 
@@ -1589,7 +1614,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let mut implementations = Vec::new();
         let mut comparison_calls = Vec::new();
         let mut comparison_receivers = std::collections::HashSet::new();
-        for (node, span, ty) in std::mem::take(&mut self.comparisons) {
+        let mut failed_chains = std::collections::HashSet::new();
+        for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
             if self.cx.locals
@@ -1619,7 +1645,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     "equality is defined on primitive types, and on types that implement `PartialEq`"
                 };
-                self.no_operator(op, span, ty, what);
+                // a chain whose operands do not compare is one error
+                if failed_chains.insert(group) {
+                    self.no_operator(op, span, ty, what);
+                }
             }
         }
         for (span, ty) in std::mem::take(&mut self.negations) {
@@ -2401,7 +2430,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn place_base(mut base: Node<'r>) -> Node<'r> {
         while matches!(
             base.kind(),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms | K::ByExpr
         ) && let Some(inner) = first_expr(base)
         {
             base = inner;
@@ -2433,6 +2462,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::PathExpr | K::FieldExpr | K::IndexExpr => true,
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
+            // `(xs[i] by h)` is the place `xs[i]` (`ops.by.place`); after
+            // another place, `by` is reported as owing nothing
+            K::ByExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PrefixExpr => e.child(K::Star).is_some(),
             K::CallExpr => self.called(e).is_none_or(|f| f.ret_mode != Mode::Val),
             K::MethodCall => true,
@@ -2467,7 +2499,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// by `&mut`.
     fn require_mutable(&mut self, e: Node<'r>, doing: &str) {
         let mut place = e;
-        while matches!(place.kind(), K::ParenExpr | K::WithPerms)
+        while matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
             && let Some(inner) = first_expr(place)
         {
             place = inner;
@@ -2561,6 +2593,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     | K::ArrayExpr
                     | K::RepeatExpr
                     | K::BinExpr
+                    | K::ChainExpr
                     | K::PrefixExpr
                     | K::CastExpr
             )
@@ -2570,6 +2603,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if self.cx.locals {
             self.exprs.push((n.index(), t));
+        }
+        if self.by_operands {
+            self.by_types.push((n.index(), t));
         }
         t
     }
@@ -2584,6 +2620,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ParenExpr if exprs(n).len() == 1 => {
                 self.result = result;
                 self.check(exprs(n)[0], exp)
+            }
+            K::ByExpr => {
+                self.result = result;
+                self.by_expr(n, exp)
             }
             K::UsingExpr => {
                 let mut values = n.children().filter(|child| is_expr(child.kind()));
@@ -2835,6 +2875,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::FieldExpr => self.field(n),
             K::IndexExpr => self.index(n),
             K::BinExpr => self.binary(n),
+            K::ChainExpr => self.chain(n),
             K::PrefixExpr => self.prefix(n),
             K::CastExpr => self.cast(n),
             K::AssignExpr => self.assign(n),
@@ -2964,13 +3005,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::WithPerms | K::WitnessExpr | K::TryExpr => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
+                    let was = std::mem::replace(&mut self.contract_call, n.kind() == K::WithPerms);
                     let t = self.check(e, None);
+                    self.contract_call = was;
                     if n.kind() == K::WithPerms
                         && let Some((_, target, types)) =
                             self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
-                        if !signature.unit_needs.is_empty() || !signature.record_needs.is_empty() {
+                        let tree = self.cx.reader.tree(signature.file);
+                        if crate::items::contract_entries(tree.node(signature.node), K::Needs)
+                            .next()
+                            .is_some()
+                        {
                             let types = types.clone();
                             self.check_contract_arguments(n, *target, &types);
                         }
@@ -4188,6 +4235,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || !f.record_gives.is_empty()
         {
             self.calls.push((n.index(), fid, targs.clone()));
+        } else if self.contract_call {
+            // `f(..) # (..)`: its contract arguments are checked against it
+            self.calls.push((n.index(), fid, targs.clone()));
         }
         self.tys.subst(f.ret, &targs)
     }
@@ -4240,6 +4290,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             return;
         };
+        // a proof entry takes a proof; which proposition it proves is the
+        // kernel's to check (`fn.contract`)
+        for (entry, arg) in
+            crate::items::contract_entries(tree.node(f.node), K::Needs).zip(&arguments)
+        {
+            let Some(arg) = *arg else { continue };
+            if entry.child(K::ProofType).is_none() {
+                continue;
+            }
+            let label = entry
+                .child(K::Ident)
+                .map(|n| n.text(declaration_text))
+                .unwrap_or("proof");
+            let proof = self.mk(Kind::Proof);
+            self.check_parameter_argument(
+                arg,
+                &f.name,
+                (label, Mode::Val, proof, entry.span(), f.file),
+            );
+        }
         for need in &f.unit_needs {
             let Some(arg) = arguments[need.position] else {
                 continue;
@@ -5349,7 +5419,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Std(Std::Alive | Std::Deed, _) => false,
+            Kind::Std(_, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;
@@ -5534,7 +5604,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     why: self.why(l.span(), Reason::Said("the other operand")),
                 };
                 self.check(r, Some(&exp));
-                self.comparisons.push((n.index(), span, lt));
+                self.comparisons.push((n.index(), n.index(), span, lt));
                 self.bool()
             }
             "===" | "!==" | "==>" | "<==>" => {

@@ -826,6 +826,9 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
+        if !f.result_parts.is_empty() {
+            return unsupported(node, "a result with names for its parts");
+        }
         let logical = contract_locals(f);
         let mut modeled: Vec<t::LocalId> = f.params.iter().map(|p| p.local).collect();
         let result = match f.result {
