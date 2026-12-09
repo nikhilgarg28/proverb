@@ -205,6 +205,16 @@ pub struct Body {
 }
 
 impl CallImpl {
+    /// Each implementation it selects, nested ones too.
+    fn collect_impls(&self, into: &mut Vec<ImplId>) {
+        if let CallImpl::Impl { id, nested, .. } = self {
+            into.push(*id);
+            for n in nested {
+                n.collect_impls(into);
+            }
+        }
+    }
+
     /// The same, with every type mapped; `None` if one does not map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<CallImpl> {
         Some(match self {
@@ -1805,6 +1815,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     retain_implementations(&mut implementations, selected);
                     *call_impls.last_mut().unwrap() = self.call_impls(&required, &picked, 0);
                 }
+                // what the solver cannot represent may still be met
+                // directly: by the caller's own requirements, or by the
+                // implementation whose head is the requirement itself
+                Err(_) if self.cx.locals => {
+                    if let Some(picked) = self.direct_evidence(&required, 0) {
+                        let found = self.call_impls(&required, &picked, 0);
+                        if let Some(found) = &found {
+                            let mut ids = Vec::new();
+                            for c in found {
+                                c.collect_impls(&mut ids);
+                            }
+                            retain_implementations(&mut implementations, ids);
+                        }
+                        *call_impls.last_mut().unwrap() = found;
+                    }
+                }
                 _ => {}
             }
         }
@@ -1962,12 +1988,87 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
                         self.call_impls(&own, &picked, depth + 1)?
                     }
+                    Err(_) => {
+                        let picked = self.direct_evidence(&own, depth + 1)?;
+                        self.call_impls(&own, &picked, depth + 1)?
+                    }
                     _ => return None,
                 }
             };
             out.push(CallImpl::Impl { id, args, nested });
         }
         Some(out)
+    }
+
+    /// Evidence for `required` that needs no search: each requirement is
+    /// one the caller assumes (a bound of it, or a supertrait of one), or
+    /// the head of an implementation, at no parameters of its own or, for
+    /// a member of that implementation, at its own parameters. Coherence
+    /// keeps implementation heads apart, so such an implementation is the
+    /// only one; `None` where a requirement is neither.
+    fn direct_evidence(
+        &mut self,
+        required: &[TraitApplication],
+        depth: usize,
+    ) -> Option<Vec<crate::queries::Picked>> {
+        if depth > 64 {
+            return None;
+        }
+        let assumed = self.assumed_requirements();
+        let sigs = self.cx.sigs;
+        let mut picked = Vec::with_capacity(required.len());
+        for goal in required {
+            let goal = TraitApplication {
+                interface: goal.interface,
+                receiver: self.final_type(goal.receiver),
+                arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
+            };
+            if assumed.contains(&goal) {
+                picked.push(crate::queries::Picked::Bound);
+                continue;
+            }
+            let mut heads = sigs.impls.iter().enumerate().filter(|(i, imp)| {
+                (imp.generics.is_empty() || self.f.owner == Some(ImplId(*i as u32)))
+                    && imp.application().as_ref() == Some(&goal)
+            });
+            let (Some((i, _)), None) = (heads.next(), heads.next()) else {
+                return None;
+            };
+            picked.push(crate::queries::Picked::Impl(ImplId(i as u32)));
+        }
+        Some(picked)
+    }
+
+    /// The requirements the caller assumes: its bounds, and the
+    /// supertraits of each, transitively.
+    fn assumed_requirements(&mut self) -> Vec<TraitApplication> {
+        let mut out: Vec<TraitApplication> = Vec::new();
+        let mut todo: Vec<TraitApplication> = self.f.bounds.clone();
+        while let Some(b) = todo.pop() {
+            if out.contains(&b) || out.len() > 256 {
+                continue;
+            }
+            if let Some(t) = self.cx.sigs.traits.get(&b.interface) {
+                let args: Vec<Ty> = std::iter::once(b.receiver)
+                    .chain(b.arguments.iter().copied())
+                    .collect();
+                for sup in &t.bounds {
+                    if self.tys.kind(sup.receiver) == Kind::Param(0) {
+                        todo.push(TraitApplication {
+                            interface: sup.interface,
+                            receiver: self.tys.subst(sup.receiver, &args),
+                            arguments: sup
+                                .arguments
+                                .iter()
+                                .map(|t| self.tys.subst(*t, &args))
+                                .collect(),
+                        });
+                    }
+                }
+            }
+            out.push(b);
+        }
+        out
     }
 
     /// What meets the bounds of a trait member applied by an operator.
