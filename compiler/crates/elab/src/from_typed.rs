@@ -3396,6 +3396,8 @@ struct ArmRef<'e> {
     pat: Option<&'e t::Pat>,
     guard: Option<&'e t::Expr>,
     code: ArmCode<'e>,
+    /// `h: p =>` (`ops.match.named`): the proof local of a named arm.
+    name: Option<t::LocalId>,
 }
 
 /// What a matched arm runs.
@@ -3454,6 +3456,7 @@ impl<'a> Body<'a> {
                 pat: Some(&a.pat),
                 guard: a.guard.as_ref(),
                 code: ArmCode::Expr(&a.body),
+                name: a.name,
             })
             .collect();
         let rows: Vec<Row> = arms
@@ -3804,12 +3807,14 @@ impl<'a> Body<'a> {
                         pat: Some(pat),
                         guard: None,
                         code: ArmCode::Chain(rest, ce.clone()),
+                        name: None,
                     },
                     ArmRef {
                         node: pat.node,
                         pat: None,
                         guard: None,
                         code: ArmCode::Fail(ce.clone()),
+                        name: None,
                     },
                 ];
                 let rows = vec![
@@ -3923,6 +3928,7 @@ impl<'a> Body<'a> {
             pat: Some(pat),
             guard: None,
             code: ArmCode::Bound,
+            name: None,
         }];
         let mut rows = vec![Row {
             cols: vec![Col {
@@ -3942,6 +3948,7 @@ impl<'a> Body<'a> {
                 pat: None,
                 guard: None,
                 code: ArmCode::Diverge(b),
+                name: None,
             });
             rows.push(Row {
                 cols: vec![],
@@ -4397,6 +4404,12 @@ impl<'a> Body<'a> {
             }
             self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
         }
+        if let Some(h) = arm.name {
+            if let ArmExit::Join(_) = exits[row.arm] {
+                return unsupported(arm.node, "a named arm reached on more than one path");
+            }
+            self.named_fact(h, arm.node)?;
+        }
         self.at = at;
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
             match &exits[row.arm] {
@@ -4462,6 +4475,25 @@ impl<'a> Body<'a> {
             vec![pass.1, fail.1],
         );
         self.at = at;
+        Ok(())
+    }
+
+    /// A named arm's proof (`ops.match.named`): a fact `h` of the arm's
+    /// proposition, its proof a hole the search fills where the arm's
+    /// bindings and the match's case facts are known.
+    fn named_fact(&mut self, h: t::LocalId, at: t::NodeId) -> R<()> {
+        let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
+            return unsupported(at, "a named arm of this type");
+        };
+        let r#type = self.logic_term(self.tys.d.term(*p))?;
+        self.contract.push(h);
+        let id = self.next_id;
+        self.next_id += 1;
+        self.push(Frame::LetE {
+            x: self.local(h),
+            ty: c::LogicalTy::Ty { r#type },
+            value: c::Tm::Hole { id },
+        });
         Ok(())
     }
 

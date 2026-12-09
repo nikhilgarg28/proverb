@@ -1,0 +1,17 @@
+// Named arms: `h: p =>` proves the scrutinee equals `p`, in the guard and body.
+// The old path does not lower named arms.
+//~ exit 42
+fn zero(n: u32) -> u32 needs(h: @(n == 0)) { 42 }
+fn small(c: u8) -> u32 needs(h: @(c == 7)) { 2 }
+fn pick(n: u32, c: u8) -> u32 {
+    let a = match n {
+        h: 0 => zero(n)#(h),
+        _ => 0,
+    };
+    let b = match c {
+        g: 7 if n == 0 => small(c)#(g),
+        _ => 0,
+    };
+    if b == 2 { a } else { 0 }
+}
+fn main() -> u32 { pick(0, 7) }
