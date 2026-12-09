@@ -1342,6 +1342,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   fill σ t := t.fill σ
   fillTy σ A := A.fill σ
   hole? | .hole i => some i | _ => none
+  var x := some (.var x)
   solve L A := (L.reverse.find? fun e => match e.2 with
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
