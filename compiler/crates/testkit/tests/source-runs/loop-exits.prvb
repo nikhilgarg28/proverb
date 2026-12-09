@@ -16,6 +16,13 @@ fn named(n: u32) -> u32 {
         done(i, n)#(h)
     }
 }
+fn search(n: u32) -> u32 {
+    let mut i = 0u32;
+    let _ # (e) = while h: i < n gives(@(!(i < n))) {
+        i = n;
+    };
+    done(i, n)#(e)
+}
 fn kept(k: u32) -> u32 needs(@(k > 0)) {
     let mut i = 0u32;
     let _ # (e) = loop gives(@(k > 0)) {
@@ -27,5 +34,6 @@ fn kept(k: u32) -> u32 needs(@(k > 0)) {
 fn main() -> u32 {
     let a = named(3);
     let b = kept(1);
-    if a == 40 && b == 2 { 42 } else { 1 }
+    let c = search(3);
+    if a == 40 && b == 2 && c == 40 { 42 } else { 1 }
 }
