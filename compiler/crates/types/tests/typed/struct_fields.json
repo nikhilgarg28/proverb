@@ -1,0 +1,335 @@
+{
+  "path": 0,
+  "paths": [
+    "struct_fields::Small"
+  ],
+  "file": 0,
+  "node": 1,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    "prop",
+    "nat",
+    {
+      "proof": 0
+    }
+  ],
+  "terms": [
+    {
+      "node": 22,
+      "ty": 1,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "lt",
+          "args": [
+            {
+              "node": 23,
+              "ty": 2,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 23,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
+                  }
+                }
+              }
+            },
+            {
+              "node": 27,
+              "ty": 2,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "int": "100"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "kind": {
+    "struct": {
+      "type_params": [],
+      "indices": [],
+      "fields": [
+        {
+          "name": "n",
+          "ty": 0,
+          "public": false
+        },
+        {
+          "name": "small",
+          "ty": 3,
+          "public": false
+        }
+      ],
+      "tuple": false,
+      "locals": [
+        {
+          "name": "n",
+          "ty": 0,
+          "mutable": false,
+          "node": 9
+        },
+        {
+          "name": "small",
+          "ty": 3,
+          "mutable": false,
+          "node": 16
+        }
+      ],
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "struct_fields::Credits"
+  ],
+  "file": 0,
+  "node": 31,
+  "tys": [
+    "nat"
+  ],
+  "terms": [],
+  "kind": {
+    "struct": {
+      "type_params": [],
+      "indices": [],
+      "fields": [
+        {
+          "name": "n",
+          "ty": 0,
+          "public": false
+        }
+      ],
+      "tuple": false,
+      "logical": true,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "struct_fields::Ticket",
+    "struct_fields::Credits"
+  ],
+  "file": 0,
+  "node": 56,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    },
+    "prop",
+    "nat",
+    {
+      "proof": 0
+    }
+  ],
+  "terms": [
+    {
+      "node": 84,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "lt",
+          "args": [
+            {
+              "node": 85,
+              "ty": 3,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "int": "0"
+                }
+              }
+            },
+            {
+              "node": 88,
+              "ty": 3,
+              "role": "term",
+              "kind": {
+                "field": {
+                  "base": {
+                    "node": 89,
+                    "ty": 1,
+                    "role": "runtime",
+                    "kind": {
+                      "local": 1
+                    }
+                  },
+                  "field": "n"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "kind": {
+    "struct": {
+      "type_params": [],
+      "indices": [],
+      "fields": [
+        {
+          "name": "id",
+          "ty": 0,
+          "public": false
+        },
+        {
+          "name": "credits",
+          "ty": 1,
+          "public": false
+        },
+        {
+          "name": "positive",
+          "ty": 4,
+          "public": false
+        }
+      ],
+      "tuple": false,
+      "locals": [
+        {
+          "name": "id",
+          "ty": 0,
+          "mutable": false,
+          "node": 64
+        },
+        {
+          "name": "credits",
+          "ty": 1,
+          "mutable": false,
+          "node": 71
+        },
+        {
+          "name": "positive",
+          "ty": 4,
+          "mutable": false,
+          "node": 78
+        }
+      ],
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "struct_fields::Flag"
+  ],
+  "file": 0,
+  "node": 96,
+  "tys": [
+    "bool",
+    "prop",
+    {
+      "proof": 0
+    }
+  ],
+  "terms": [
+    {
+      "node": 115,
+      "ty": 1,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "strictEq",
+          "args": [
+            {
+              "node": 115,
+              "ty": 0,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 115,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
+                  }
+                }
+              }
+            },
+            {
+              "node": 115,
+              "ty": 0,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "bool": true
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "kind": {
+    "struct": {
+      "type_params": [],
+      "indices": [],
+      "fields": [
+        {
+          "name": "on",
+          "ty": 0,
+          "public": false
+        },
+        {
+          "name": "set",
+          "ty": 2,
+          "public": false
+        }
+      ],
+      "tuple": false,
+      "locals": [
+        {
+          "name": "on",
+          "ty": 0,
+          "mutable": false,
+          "node": 104
+        },
+        {
+          "name": "set",
+          "ty": 2,
+          "mutable": false,
+          "node": 111
+        }
+      ],
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
