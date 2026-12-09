@@ -279,11 +279,13 @@ structure Program where
   perms : List (String × Bool) := []
   records : List PermRecord := []
   fns : List (String × FnSig KTm KTy) := []
-  /-- Trusted steps: the deed rules. -/
-  steps : List (String × StepSig KTy) := []
-  /-- Permission steps with a body, in declaration order. A step may call
-  only the steps before it (`logic.fn.step.calls`; reading 11). -/
-  stepDefs : List (String × StepSig KTy × Option (Stmt KTm KTy)) := []
+  /-- Trusted erased functions, with no body: the deed rules. -/
+  trusted : List (String × FnSig KTm KTy) := []
+  /-- Erased functions that must have a body (RFC 0023). They call each
+  other with no cycle (`fn.erase.body`). -/
+  erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
+  /-- Root permission types (`perm.root`). -/
+  roots : List String := []
   /-- The bodies of the functions that have one. -/
   bodies : List (String × Stmt KTm KTy) := []
 
@@ -371,25 +373,27 @@ def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
   let σ := (r.indices.map Prod.fst).zip indices
   .record r.name (.ofList (r.values.map fun e => (e.1, .scalar (e.2.subst σ))))
 
-/-- The two steps a permission record's declaration gives
-(`core.syntax.steps`). `Name::new<; indices>(values; fields) -> (r, is)`
+/-- The two erased functions a permission record's declaration gives
+(`fn.erase.generated`). `Name::new<; indices>(values; fields) -> (r, is)`
 consumes the permission fields and gives the record with a proof that its
 snapshot holds the values. `Name::open<; indices>(r) -> (fields)` consumes
 the record and gives its fields at the values of its snapshot. -/
-def PermRecord.steps (r : PermRecord) : List (String × StepSig KTy) :=
+def PermRecord.fns (r : PermRecord) : List (String × FnSig KTm KTy) :=
   let indices := r.indices.map fun e => KTm.var e.1
   let shape := r.shape indices
   let fromSnapshot := r.values.map fun e => (e.1, KTm.field (.var "r") e.1)
   [(r.name ++ "::new",
     { generic := r.indices.map fun e => (e.1, .ty e.2)
-      args := (r.values.map fun e => { name := e.1, ty := .ty e.2 }) ++
+      erased := true
+      needs := (r.values.map fun e => { name := e.1, ty := .ty e.2 }) ++
         r.fields.map fun e => { name := e.1, ty := e.2, perm := true }
       gives := [("r", r.type indices),
         ("is", .ty (apps (.const "Eq" [1]) [.shapeTy shape, .var "r",
           .record shape (.ofList (r.values.map fun e => .var e.1))]))] }),
    (r.name ++ "::open",
     { generic := r.indices.map fun e => (e.1, .ty e.2)
-      args := [{ name := "r", ty := r.type indices, perm := true }]
+      erased := true
+      needs := [{ name := "r", ty := r.type indices, perm := true }]
       gives := r.fields.map fun e => (e.1, e.2.subst fromSnapshot) })]
 
 /-! ## Lowering to the kernel -/
@@ -603,14 +607,28 @@ def isPlain (P : Program) : Ty → Bool
   | .named n _ _ => ((P.structs.find? (·.name == n)).map (·.plain)).getD false
   | _ => false
 
+/-- Every signature of the program: its functions, the trusted erased
+functions, the functions permission records declare, and the erased
+functions with bodies. -/
+def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
+  P.fns ++ P.trusted ++ P.records.flatMap PermRecord.fns ++ P.erasedFns.map fun e => (e.1, e.2.1)
+
+/-- A value of the type exists only in checking (`fn.erase.body`). -/
+partial def isErasable (P : Program) : Ty → Bool
+  | .logical _ | .tuple [] => true
+  | .named n _ _ =>
+    match P.structs.find? (·.name == n) with
+    | some d => d.fields.all fun f => isErasable P f.2
+    | none => false
+  | _ => false
+
+def isRoot (P : Program) : KTy → Bool
+  | .perm n _ => P.roots.contains n
+  | _ => false
+
 def decls (P : Program) : Decls KTm KTy where
   sig
-    | .fn f => P.fns.lookup f
-    | _ => none
-  steps
-    | .fn g =>
-      (P.steps ++ P.records.flatMap PermRecord.steps ++
-        P.stepDefs.map fun e => (e.1, e.2.1)).lookup g
+    | .fn f => P.sigs.lookup f
     | _ => none
   implements T I := implementsTy P T I = true
   copy T := isCopy T = true
@@ -627,6 +645,8 @@ def decls (P : Program) : Decls KTm KTy where
   exitOf _ := none
   usize := 64
   complete _ := True
+  erasable T := isErasable P T = true
+  root A := isRoot P A = true
 
 def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
@@ -639,20 +659,45 @@ def oracle (P : Program) : Oracle KTm KTy where
   dependedOn _ _ := false
   destructible _ := true
   complete _ := true
+  erasable := isErasable P
+  root := isRoot P
 
 /-- `FnChecks` for a function of the program, decided. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Except String Unit :=
   let P := { P with scope := sig.typeParams }
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
-/-- Every step that has a body, against the steps before it, then every
-function body. -/
+/-- The erased functions with bodies call each other with no cycle
+(`ErasedAcyclic`): repeatedly remove one that calls no erased function
+still left. -/
+def erasedAcyclic (fns : List (String × Stmt KTm KTy)) : Except String Unit :=
+  let calls : List (String × List String) := fns.map fun e =>
+    (e.1, e.2.callees.filterMap fun
+      | .fn g => if fns.any (·.1 == g) then some g else none
+      | _ => none)
+  let rec go (fuel : Nat) (left : List (String × List String)) : Except String Unit :=
+    match fuel with
+    | 0 => .ok ()
+    | fuel + 1 =>
+      match left.find? (fun e => e.2.all fun g => !left.any (·.1 == g)) with
+      | some e => go fuel (left.filter (·.1 != e.1))
+      | none =>
+        if left.isEmpty then .ok ()
+        else .error s!"fn.erase.body: the erased functions {left.map (·.1)} call each other in a cycle"
+  go (calls.length + 1) calls
+
+/-- Every erased function has a body unless it is trusted, the erased
+functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Except String Unit := do
-  for (name, ss, body) in P.stepDefs do
+  let mut erasedBodies := []
+  for (name, _, body) in P.erasedFns do
     let some body := body
       | throw s!"{name}: core.syntax.functions: no body, and not a trusted declaration"
-    let before := { P with stepDefs := P.stepDefs.takeWhile (·.1 != name) }
-    (checkFn before ss.asFn body).mapError (s!"{name}: " ++ ·)
+    erasedBodies := erasedBodies ++ [(name, body)]
+  erasedAcyclic erasedBodies
+  for (name, sig, body) in P.erasedFns do
+    if let some body := body then
+      (checkFn P sig body).mapError (s!"{name}: " ++ ·)
   for (name, body) in P.bodies do
     let some sig := P.fns.lookup name | throw s!"{name}: a body with no signature"
     (checkFn P sig body).mapError (s!"{name}: " ++ ·)

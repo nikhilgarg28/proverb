@@ -151,8 +151,6 @@ inductive Stmt (Tm LT : Type) where
   | assign (p : Place Tm LT) (r : RVal Tm LT) (rest : Stmt Tm LT)
   /-- `let x := t; s`, with the type the kernel checks `t` against. -/
   | letE (x : String) (ty : LT) (value : Tm) (rest : Stmt Tm LT)
-  /-- `step x.. := g<T..; t..>(a..); s` -/
-  | step (binds : List String) (g : Target Tm LT) (largs : List (LArg Tm LT)) (rest : Stmt Tm LT)
   /-- `take k := p; s` -/
   | take (k : String) (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `put p := k; s` -/
@@ -199,10 +197,10 @@ inductive Stmt (Tm LT : Type) where
   /-- `enter v := f(&x) -> (key, pin); s` -/
   | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (rest : Stmt Tm LT)
 
-/-- A parameter of a `needs` block or an argument of a permission step: a
-pure logical parameter, or a permission with its mode
-(`core.syntax.functions`). A step that takes a permission by `&mut` may give
-it back at another type (`core.check.step`); `after` is that type. -/
+/-- A parameter of a `needs` block: a pure logical parameter, or a
+permission with its mode (`core.syntax.functions`). A function that takes a
+permission by `&mut` may give it back at another type
+(`core.check.call`, RFC 0023 E6); `after` is that type. -/
 structure NeedsParam (LT : Type) where
   name : String
   mode : Mode := .val
@@ -229,9 +227,9 @@ C ABI (`core.check.fn-address`, `core.check.foreign`). -/
 structure FnSig (Tm LT : Type) where
   typeParams : List TyParam := []
   generic : List (String × LT) := []
-  params : List (String × Mode × CTy Tm LT)
+  params : List (String × Mode × CTy Tm LT) := []
   needs : List (NeedsParam LT) := []
-  ret : Result Tm LT
+  ret : Result Tm LT := .owned (.tuple [])
   /-- The name of the result in `gives`. -/
   result : String := "result"
   gives : List (String × LT) := []
@@ -240,8 +238,18 @@ structure FnSig (Tm LT : Type) where
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
   dropDef : Bool := false
+  /-- Marked `#[attr(Erase)]` (`fn.erase`, RFC 0023): checked by
+  `core.check.erase`, and its calls are removed at run time. -/
+  erased : Bool := false
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x
+
+/-- A call of an erased function, whose runtime result is `()`: the call
+assigns a local of type `()`, which then ends (RFC 0023; the core's one
+call form, `core.check.call`). -/
+def Stmt.erasedCall {Tm LT : Type} (binds : List String) (g : Target Tm LT) (largs : List (LArg Tm LT))
+    (rest : Stmt Tm LT) : Stmt Tm LT :=
+  .var "unit" (.tuple []) (.assign (.loc "unit") (.call g [] largs binds []) (.endE "unit" rest))
 
 end Proverb.CoreSpec

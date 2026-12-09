@@ -69,7 +69,7 @@ def callerBody (b : Bool) : S :=
         [.term (refl boolTy (c "Bool.true"))] [] [])
       (.ret (.copy (loc "r")) []))
 
-/-! ## Deeds: the six rules as steps (`perm.rules`, `core.check.step`) -/
+/-! ## Deeds: the six rules as steps (`perm.rules`, `fn.erase`) -/
 
 section Deeds
 open Proverb.CoreSpec.Kernel.Deeds
@@ -104,22 +104,22 @@ def retTrue (gs : List (LArg KTm KTy)) : S := .ret (.const (.bool true)) gs
 
 /-- `step k1, k2 := split(k); step k3 := join(k1, k2); return true [k3]` -/
 def roundBody : S :=
-  .step ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.step ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k3"]))
+  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.erasedCall ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k3"]))
 
 /-- Planted: one half is returned as the whole. -/
 def roundHalf : S :=
-  .step ["k1", "k2"] (rule "split" xab) [k "k"] (retTrue [k "k1"])
+  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"] (retTrue [k "k1"])
 
 /-- Planted: the deed is used after `split` consumed it. -/
 def roundTwice : S :=
-  .step ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.step ["k3", "k4"] (rule "split" xab) [k "k"] (retTrue [k "k1"]))
+  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.erasedCall ["k3", "k4"] (rule "split" xab) [k "k"] (retTrue [k "k1"]))
 
 /-- Planted: the halves are joined and the whole is not passed to `gives`. -/
 def roundLeak : S :=
-  .step ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.step ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue []))
+  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.erasedCall ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue []))
 
 /-- `fn drop<; x, a>(; k: Deed(x, a))`, or the same over `Token`, a
 permission declared `!Discard`. -/
@@ -137,7 +137,7 @@ def makeDeedSig : Sig :=
 
 /-- `step x, k := create<; ()>(proof); return true [x, k]` -/
 def makeDeedBody (proof : KTm) : S :=
-  .step ["y", "k"] (rule "create" [star]) [.term proof] (retTrue [.term (v "y"), k "k"])
+  .erasedCall ["y", "k"] (rule "create" [star]) [.term proof] (retTrue [.term (v "y"), k "k"])
 
 /-- `fn mix<; x, y, a, b>(; k1: Deed(x, a), k2: Deed(y, b)) -> (bool; k: Deed(x, join(a, b)))` -/
 def mixSig : Sig :=
@@ -150,7 +150,7 @@ def mixSig : Sig :=
 
 /-- Planted: deeds of two assets are joined. -/
 def mixBody : S :=
-  .step ["k"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k"])
+  .erasedCall ["k"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k"])
 
 /-- `fn known<; x, a>(; &k: Deed(x, a)) -> (bool; h: @valid(a))` -/
 def knownSig : Sig :=
@@ -162,7 +162,7 @@ def knownSig : Sig :=
 
 /-- `step h := validate(&k); return true [h]` -/
 def knownBody (proof : KTm) : S :=
-  .step ["h"] (rule "validate" [v "x", v "a"]) [.perm "k" .shr] (retTrue [.term proof])
+  .erasedCall ["h"] (rule "validate" [v "x", v "a"]) [.perm "k" .shr] (retTrue [.term proof])
 
 /-- `fn change<; x, a, b>(; k: Deed(x, a)) -> (bool; k2: Deed(x, b))` -/
 def changeSig : Sig :=
@@ -174,7 +174,7 @@ def changeSig : Sig :=
 
 /-- `step k2 := update(k, frame); return true [k2]` -/
 def changeBody (frame : KTm) : S :=
-  .step ["k2"] (rule "update" xab) [k "k", .term frame] (retTrue [k "k2"])
+  .erasedCall ["k2"] (rule "update" xab) [k "k", .term frame] (retTrue [k "k2"])
 
 /-- In this charter every stake is valid, so every update preserves every
 frame. -/
@@ -192,7 +192,7 @@ def twoSig : Sig :=
 
 /-- `step h := validate_two<; x, false, <b>>(&k1, &<second>; ne); return true [h]` -/
 def twoBody (second : String) (b : KTm) : S :=
-  .step ["h"] (rule "validate_two" [v "x", no, b])
+  .erasedCall ["h"] (rule "validate_two" [v "x", no, b])
     [.perm "k1" .shr, .perm second .shr, .term (embed Proverb.GenericLitmus.falseNotTrue)]
     (retTrue [.term (v "h")])
 
@@ -220,7 +220,7 @@ def wrapSig (b : Bool) : Sig :=
 
 /-- `step r, e := Box::new<; x>(true; k); return true [r, e]` -/
 def wrapBody (deed : String) : S :=
-  .step ["r1", "e"] { callee := .fn "Box::new", indices := [v "x"] }
+  .erasedCall ["r1", "e"] { callee := .fn "Box::new", indices := [v "x"] }
     [.term (c "Bool.true"), k deed] (retTrue [k "r1", .term (v "e")])
 
 /-- `fn unwrap<; x>(; r: Box(x)) -> (bool; k: Deed(x, ()))` -/
@@ -232,7 +232,42 @@ def unwrapSig : Sig :=
     gives := [("k", deedOf (v "x") star)] }
 
 def openBox (bind : String) (rest : S) : S :=
-  .step [bind] { callee := .fn "Box::open", indices := [v "x"] } [k "r"] rest
+  .erasedCall [bind] { callee := .fn "Box::open", indices := [v "x"] } [k "r"] rest
+
+/-! ### Erased functions (`fn.erase`, `core.check.erase`, RFC 0023) -/
+
+/-- `round`, marked erased, with the result `()`. -/
+def erasedRoundSig : Sig :=
+  { roundSig with erased := true, ret := .owned (.tuple []) }
+
+def retUnit (gs : List (LArg KTm KTy)) : S := .ret (.const .unit) gs
+
+/-- `split` then `join`, returning `()`. -/
+def erasedRound (rest : List (LArg KTm KTy) → S := retUnit) : S :=
+  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.erasedCall ["k3"] (rule "join" xab) [k "k1", k "k2"] (rest [k "k3"]))
+
+/-- Planted: a runtime local in an erased body. -/
+def erasedWithLocal : S :=
+  .var "n" .bool (.assign (.loc "n") (.use (.const (.bool true))) (.endE "n" (erasedRound)))
+
+/-- Planted: an erased body that ends in a loop. -/
+def erasedLoop : S :=
+  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
+    (.loop "l" [] [] [] [] [] (.continue "l" []) (retUnit []))
+
+/-- Planted: an erased body that calls a runtime function. -/
+def erasedCallsRuntime : S :=
+  .var "r" (.tuple []) (.assign (.loc "r") (.call { callee := .fn "check" } [.val (.const (.bool true))] [] [] [])
+    (.endE "r" erasedRound))
+
+/-- Planted: an erased body that aborts. -/
+def erasedAborts : S := .abort
+
+/-- A runtime function that takes the address of an erased one. -/
+def addressSig : Sig := { params := [], ret := .owned .bool }
+def addressBody : S :=
+  .var "p" (.fnPtr [] [] (.tuple [])) (.assign (.loc "p") (.use (.fnAddr "Box::open" [] [])) (retTrue []))
 
 end Deeds
 
@@ -254,27 +289,38 @@ def cases : List Case := [
   ⟨"a needs proof at a call", callerSig, callerBody true, "ok"⟩,
   ⟨"the needs proof is of another argument", callerSig, callerBody false, "core.check.call"⟩,
   ⟨"a deed split and joined again", roundSig, roundBody, "ok"⟩,
-  ⟨"half a deed returned as the whole", roundSig, roundHalf, "core.check.step"⟩,
-  ⟨"a deed used after split consumed it", roundSig, roundTwice, "core.check.step"⟩,
+  ⟨"half a deed returned as the whole", roundSig, roundHalf, "core.check.call"⟩,
+  ⟨"a deed used after split consumed it", roundSig, roundTwice, "core.check.call"⟩,
   ⟨"a deed the signature gives is not passed", roundSig, roundLeak, "core.check.join"⟩,
   ⟨"a deed is not linear and may be dropped", dropSig false, retTrue [], "ok"⟩,
   ⟨"a linear permission may not be dropped", dropSig true, retTrue [], "core.check.return"⟩,
   ⟨"create with a proof of validity", makeDeedSig, makeDeedBody (refl U star), "ok"⟩,
-  ⟨"create with another proof", makeDeedSig, makeDeedBody (c "True.intro"), "core.check.step"⟩,
-  ⟨"deeds of two assets joined", mixSig, mixBody, "core.check.step"⟩,
+  ⟨"create with another proof", makeDeedSig, makeDeedBody (c "True.intro"), "core.check.call"⟩,
+  ⟨"deeds of two assets joined", mixSig, mixBody, "core.check.call"⟩,
   ⟨"validate gives the stake's validity", knownSig, knownBody (v "h"), "ok"⟩,
   ⟨"a proof of validity not from validate", knownSig, knownBody (c "True.intro"), "core.check.join"⟩,
   ⟨"update with a frame proof", changeSig, changeBody anyFrame, "ok"⟩,
-  ⟨"update with no frame proof", changeSig, changeBody (c "True.intro"), "core.check.step"⟩,
+  ⟨"update with no frame proof", changeSig, changeBody (c "True.intro"), "core.check.call"⟩,
   ⟨"validate_two on two deeds with different stakes", twoSig, twoBody "k2" star, "ok"⟩,
-  ⟨"validate_two on one deed twice", twoSig, twoBody "k1" star, "core.check.step"⟩,
-  ⟨"validate_two with equal stakes", twoSig, twoBody "k1" no, "core.check.step"⟩,
+  ⟨"validate_two on one deed twice", twoSig, twoBody "k1" star, "core.check.call"⟩,
+  ⟨"validate_two with equal stakes", twoSig, twoBody "k1" no, "core.check.call"⟩,
   ⟨"a record built from its field, with its snapshot", wrapSig true, wrapBody "k", "ok"⟩,
   ⟨"the snapshot holds another value", wrapSig false, wrapBody "k", "core.check.join"⟩,
-  ⟨"a record built from a deed that is not held", wrapSig true, wrapBody "j", "core.check.step"⟩,
+  ⟨"a record built from a deed that is not held", wrapSig true, wrapBody "j", "core.check.call"⟩,
   ⟨"a record taken apart", unwrapSig, openBox "k1" (retTrue [k "k1"]), "ok"⟩,
-  ⟨"a record taken apart twice", unwrapSig, openBox "k1" (openBox "k2" (retTrue [k "k1"])), "core.check.step"⟩,
-  ⟨"a record's field dropped", unwrapSig, retTrue [k "r"], "core.check.step"⟩]
+  ⟨"a record taken apart twice", unwrapSig, openBox "k1" (openBox "k2" (retTrue [k "k1"])), "core.check.call"⟩,
+  ⟨"a record's field dropped", unwrapSig, retTrue [k "r"], "core.check.call"⟩,
+  ⟨"an erased function splits and joins a deed", erasedRoundSig, erasedRound, "ok"⟩,
+  ⟨"an erased function with a runtime result", { erasedRoundSig with ret := .owned .bool },
+    erasedRound (fun gs => retTrue gs), "fn.erase.signature"⟩,
+  ⟨"an erased function with a runtime parameter",
+    { erasedRoundSig with params := [("n", .val, .bool)] }, erasedRound, "fn.erase.signature"⟩,
+  ⟨"an erased function with a runtime local", erasedRoundSig, erasedWithLocal, "fn.erase.body"⟩,
+  ⟨"an erased function with a loop", erasedRoundSig, erasedLoop, "fn.erase.body"⟩,
+  ⟨"an erased function that calls a runtime function", erasedRoundSig, erasedCallsRuntime,
+    "fn.erase.body"⟩,
+  ⟨"an erased function that aborts", erasedRoundSig, erasedAborts, "fn.erase.body"⟩,
+  ⟨"the address of an erased function", addressSig, addressBody, "fn.erase.signature"⟩]
 
 /-- The base program with this file's declarations after its own: `Pair`,
 `check`, the record `Box` and a linear permission type `Token`. -/

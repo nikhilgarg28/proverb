@@ -75,62 +75,63 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         ((rp, .mut) :: used)
 
 /-- The logical arguments of a call against its `needs` block
-(`core.check.call`), or of a step against its arguments (`core.check.step`).
+(`core.check.call`).
 A proof is checked by the kernel against the declared type with earlier
 parameters replaced. A permission is not checked by the kernel: its type
 must equal the declared one given the proofs in scope. A variable passed by
 value leaves `L`. One passed by `&` is unchanged. One passed by `&mut` gets a
-fresh snapshot, bound to `final x`, and the type the step gives back. A
-permission in a whole place is borrowed where it is. `step` is true for a
-step, which never takes a pinned permission in any mode; a call may borrow one
+fresh snapshot, bound to `final x`, and the type the signature gives back
+(RFC 0023, E6). A permission in a whole place is borrowed where it is.
+`erased` is true for a call of an erased function, which never takes a
+pinned permission in any mode; another call may borrow one
 (`core.check.enter.pinned`). No argument is used against a hold in force. -/
-inductive LArgsOk (step : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
+inductive LArgsOk (erased : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
     List (NeedsParam LT) → State Tm LT → Inst Tm LT → List (RPlace Tm × Tm) →
     List (RPlace Tm × Mode) → List (String × Mode) → Prop
-  | nil {S σ} : LArgsOk step S σ [] [] S σ [] [] []
+  | nil {S σ} : LArgsOk erased S σ [] [] S σ [] [] []
   | term {S S2 σ σ2 t q as qs ws used pu} :
       q.perm = false → K.hasType S.logic t (K.subst σ q.ty) →
-      LArgsOk step S (σ.bind q.name t) as qs S2 σ2 ws used pu →
-      LArgsOk step S σ (.term t :: as) (q :: qs) S2 σ2 ws used pu
+      LArgsOk erased S (σ.bind q.name t) as qs S2 σ2 ws used pu →
+      LArgsOk erased S σ (.term t :: as) (q :: qs) S2 σ2 ws used pu
   | permVal {S S2 σ σ2 k pv q as qs ws used pu} :
       q.perm = true → q.mode = .val → S.perms.lookup k = some pv → pv.lent = none →
       K.conv S.logic [] pv.ty (K.subst σ q.ty) → ¬ S.pinned k → ¬ S.permHeld k false →
-      LArgsOk step (S.removePerm k) (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
-      LArgsOk step S σ (.perm k .val :: as) (q :: qs) S2 σ2 ws used ((k, .val) :: pu)
+      LArgsOk erased (S.removePerm k) (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
+      LArgsOk erased S σ (.perm k .val :: as) (q :: qs) S2 σ2 ws used ((k, .val) :: pu)
   | permShr {S S2 σ σ2 k pv q as qs ws used pu} :
       q.perm = true → q.mode = .shr → S.perms.lookup k = some pv →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (step = true → ¬ S.pinned k) →
+      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (erased = true → ¬ S.pinned k) →
       ¬ S.permHeld k true →
-      LArgsOk step S (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
-      LArgsOk step S σ (.perm k .shr :: as) (q :: qs) S2 σ2 ws used ((k, .shr) :: pu)
+      LArgsOk erased S (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
+      LArgsOk erased S σ (.perm k .shr :: as) (q :: qs) S2 σ2 ws used ((k, .shr) :: pu)
   | permMut {S S2 σ σ2 k pv v q as qs ws used pu} :
       q.perm = true → q.mode = .mut → S.perms.lookup k = some pv → pv.lent ≠ some false →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (step = true → ¬ S.pinned k) →
+      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (erased = true → ¬ S.pinned k) →
       ¬ S.permHeld k false → S.fresh v →
-      LArgsOk step
+      LArgsOk erased
         ((S.setPerm k { pv with ty := (q.after.map (K.subst σ)).getD pv.ty, snap := K.var v }).addLogic
           [(v, K.permSnap ((q.after.map (K.subst σ)).getD pv.ty))])
         ((σ.bind q.name pv.snap).bind (finalName q.name) (K.var v)) as qs S2 σ2 ws used pu →
-      LArgsOk step S σ (.perm k .mut :: as) (q :: qs) S2 σ2 ws used ((k, .mut) :: pu)
+      LArgsOk erased S σ (.perm k .mut :: as) (q :: qs) S2 σ2 ws used ((k, .mut) :: pu)
   | placeShr {S S2 σ σ2 p rp A t q as qs ws used pu} :
       q.perm = true → q.mode = .shr → PlaceOk K D S p rp (.logical A) (.whole t) →
       S.canRead K rp → K.conv S.logic [] A (K.subst σ q.ty) →
-      LArgsOk step S (σ.bind q.name t) as qs S2 σ2 ws used pu →
-      LArgsOk step S σ (.place p false :: as) (q :: qs) S2 σ2 ws ((rp, .shr) :: used) pu
+      LArgsOk erased S (σ.bind q.name t) as qs S2 σ2 ws used pu →
+      LArgsOk erased S σ (.place p false :: as) (q :: qs) S2 σ2 ws ((rp, .shr) :: used) pu
   | placeMut {S S2 σ σ2 p rp A t v q as qs ws used pu} :
       q.perm = true → q.mode = .mut → PlaceOk K D S p rp (.logical A) (.whole t) →
       S.canWrite K rp → K.conv S.logic [] A (K.subst σ q.ty) → S.fresh v →
-      LArgsOk step (S.addLogic [(v, K.permSnap A)])
+      LArgsOk erased (S.addLogic [(v, K.permSnap A)])
         ((σ.bind q.name t).bind (finalName q.name) (K.var v)) as qs S2 σ2 ws used pu →
-      LArgsOk step S σ (.place p true :: as) (q :: qs) S2 σ2 ((rp, K.var v) :: ws)
+      LArgsOk erased S σ (.place p true :: as) (q :: qs) S2 σ2 ((rp, K.var v) :: ws)
         ((rp, .mut) :: used) pu
 
-/-- Two uses of one permission variable in one call or step are both `&`. -/
+/-- Two uses of one permission variable in one call are both `&`. -/
 def PermsApart (uses : List (String × Mode)) : Prop :=
   uses.Pairwise fun a b => a.1 = b.1 → a.2 = .shr ∧ b.2 = .shr
 
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
-with parameters replaced (`core.check.call`, `core.check.step`). A
+with parameters replaced (`core.check.call`). A
 permission enters `L` as a permission whose snapshot is a fresh variable of
 its own name; a logical value enters as a variable. A later entry may
 mention an earlier one. -/
@@ -162,7 +163,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       D.sig f.callee = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used →
-      LArgsOk K D false S1 σ1 largs fs.needs S2 σ2 lws lused pu →
+      LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
       ApartAll K S.logic (used ++ lused) us → PermsApart pu →
       Passes S f args largs us fs σ2 S2 (ws ++ lws) (used ++ lused) pu
 
@@ -383,6 +384,110 @@ def yieldedLocal (σ : Inst Tm LT) (components : List (Bool × CTy Tm LT)) (cont
         ((cs.zip es).mapIdx fun i ce => (toString i, K.substTy σ ce.1.2, .whole (K.var ce.2)))
         false }
 
+/-! ## Erased functions (`core.check.erase`, RFC 0023) -/
+
+mutual
+/-- The place names no static (`fn.erase.body`). -/
+def Place.noStatic : Place Tm LT → Bool
+  | .loc _ => true
+  | .stat _ => false
+  | .field p _ => p.noStatic
+  | .elem p o _ => p.noStatic && o.noStatic
+  | .range p lo hi _ => p.noStatic && lo.noStatic && hi.noStatic
+  | .payload p _ => p.noStatic
+/-- The operand names no static and takes no function's address. -/
+def Operand.noStatic : Operand Tm LT → Bool
+  | .copy p | .move p => p.noStatic
+  | .const _ => true
+  | .fnAddr .. => false
+end
+
+def Arg.noStatic : Arg Tm LT → Bool
+  | .val o => o.noStatic
+  | .shr p | .mut p => p.noStatic
+
+def LArg.noStatic : LArg Tm LT → Bool
+  | .place p _ => p.noStatic
+  | _ => true
+
+/-- A right-hand side an erased body may have: no static, no function
+address, no call through a pointer, and a call only of an erased function
+(`fn.erase.body`). -/
+inductive ErasedRVal : RVal Tm LT → Prop
+  | use {o} : o.noStatic = true → ErasedRVal (.use o)
+  | call {f args largs xs us fs} :
+      D.sig f.callee = some fs → fs.erased = true →
+      (∀ a ∈ args, a.noStatic = true) → (∀ a ∈ largs, a.noStatic = true) →
+      ErasedRVal (.call f args largs xs us)
+  | struct {T fs ts} : (∀ e ∈ fs, e.2.noStatic = true) → ErasedRVal (.struct T fs ts)
+  | variant {T v os ts} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.variant T v os ts)
+  | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os)
+  | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
+  | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
+  | len {p} : p.noStatic = true → ErasedRVal (.len p)
+
+/-- The body of an erased function (`fn.erase.body`, `core.check.erase`):
+every local erasable; no loop, `abort`, `enter`, accessor call, static or
+function address; calls only of erased functions. The core has no implicit
+drop (`core.syntax.none`), so a body of erasable locals runs no drop glue.
+That the erased functions call each other with no cycle is a property of
+the program, `ErasedAcyclic`. -/
+inductive ErasedBody : Stmt Tm LT → Prop
+  | var {x T s} : D.erasable T → ErasedBody s → ErasedBody (.var x T s)
+  | assign {p r s} : p.noStatic = true → ErasedRVal D r → ErasedBody s →
+      ErasedBody (.assign p r s)
+  | letE {x A t s} : ErasedBody s → ErasedBody (.letE x A t s)
+  | take {k p s} : p.noStatic = true → ErasedBody s → ErasedBody (.take k p s)
+  | put {p k s} : p.noStatic = true → ErasedBody s → ErasedBody (.put p k s)
+  | unpack {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.unpack p s)
+  | destruct {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.destruct p s)
+  | pack {p ts s} : p.noStatic = true → ErasedBody s → ErasedBody (.pack p ts s)
+  | case {o h arms} : o.noStatic = true → (∀ a ∈ arms, ErasedBody a.2.2) →
+      ErasedBody (.case o h arms)
+  | casePlace {e p h arms} : p.noStatic = true → (∀ a ∈ arms, ErasedBody a.2) →
+      ErasedBody (.casePlace e p h arms)
+  | select {p v t s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t s)
+  | join {j l ps b s} : ErasedBody b → ErasedBody s → ErasedBody (.join j l ps b s)
+  | jump {j as} : (∀ a ∈ as, a.noStatic = true) → ErasedBody (.jump j as)
+  | ret {o gs} : o.noStatic = true → (∀ a ∈ gs, a.noStatic = true) → ErasedBody (.ret o gs)
+  | endE {x s} : ErasedBody s → ErasedBody (.endE x s)
+  | hold {x e p us s} : p.noStatic = true → ErasedBody s → ErasedBody (.hold x e p us s)
+  | release {x zs s} : ErasedBody s → ErasedBody (.release x zs s)
+
+/-- The signature of an erased function (`fn.erase.signature`): runtime
+parameters erasable, the result `()` or erasable and never `!`, a root
+only by `&`. -/
+def ErasedSig (fs : FnSig Tm LT) : Prop :=
+  (∀ q ∈ fs.params, D.erasable q.2.2) ∧
+  (∃ R, fs.ret = .owned R ∧ D.erasable R) ∧
+  (∀ q ∈ fs.needs, q.perm = true → D.root q.ty → q.mode = .shr) ∧
+  (∀ g ∈ fs.gives, ¬ D.root g.2) ∧
+  fs.cAbi = false ∧ fs.scopeEnter = false ∧ fs.scopeExit = false ∧ fs.dropDef = false
+
+/-- The functions a body calls by name. -/
+partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
+  | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .pack _ _ s | .select _ _ _ s | .endE _ s | .hold _ _ _ _ s | .release _ _ s => s.callees
+  | .assign _ (.call f ..) s => f.callee :: s.callees
+  | .assign _ _ s => s.callees
+  | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
+  | .enter _ f _ _ _ s => f.callee :: s.callees
+  | .case _ _ arms => arms.flatMap fun a => a.2.2.callees
+  | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.callees
+  | .join _ _ _ b s => b.callees ++ s.callees
+  | .loop _ _ _ _ _ _ b s => b.callees ++ s.callees
+  | _ => []
+
+/-- The erased functions of a program, by name with their bodies, call
+each other with no cycle (`fn.erase.body`, `core.check.erase`): some order
+of them has every call go to an earlier one. `expand` gives the functions a
+callee stands for: itself, or each implementation of a trait member. -/
+def ErasedAcyclic (fns : List (String × Stmt Tm LT))
+    (expand : Callee Tm LT → List String) : Prop :=
+  ∃ order : List String, order.Nodup ∧ (∀ e ∈ fns, e.1 ∈ order) ∧
+    ∀ e ∈ fns, ∀ c ∈ e.2.callees, ∀ g ∈ expand c, g ∈ order →
+      order.idxOf g < order.idxOf e.1
+
 variable (sig : FnSig Tm LT)
 
 mutual
@@ -483,16 +588,6 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       S.fresh x → K.isPerm A = false → K.hasType S.logic t A →
       Checks J (S.addLogic [(x, A)]) s →
       Checks J S (.letE x A t s)
-  /-- `core.check.step`. -/
-  | step {J S S1 S2 S3 xs g ss largs σ0 σ σ' ws used pu s} :
-      D.steps g.callee = some ss →
-      Instantiates K D S.logic ss.typeParams ss.generic g σ0 →
-      LArgsOk K D true S σ0 largs ss.args S1 σ ws used pu →
-      ApartAll K S.logic used [] → PermsApart pu →
-      WritesAll K D S1 ws S2 →
-      GivesOk K S2 σ xs ss.gives S3 σ' →
-      Checks J S3 s →
-      Checks J S (.step xs g largs s)
   /-- `core.check.take`: the snapshot of `k` is the place's content. -/
   | take {J S S1 k p rp A t s} :
       PlaceOk K D S p rp (.logical A) (.whole t) → K.isPerm A = true → S.canWrite K rp →
@@ -715,8 +810,10 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`
 (`core.syntax.functions`). `D` carries the bounds of the function's type
-parameters. -/
+parameters. An erased function's signature and body also meet
+`core.check.erase`. -/
 def FnChecks (body : Stmt Tm LT) : Prop :=
+  (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
   Checks K D sig []
     { locals := sig.params.map fun q =>
         (q.1, { ty := q.2.2
@@ -735,14 +832,6 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
                             | .shr => some false
                             | .mut => some true) })
         else none } body
-
-/-- A permission step that has a body, as a function: no runtime parameters,
-the result `()`, its arguments as the `needs` block. The chapter gives no
-rule for the body of a step; this is the reading taken
-(`issues/core-relations-readings.md`, 11). -/
-def StepSig.asFn (ss : StepSig LT) : FnSig Tm LT :=
-  { typeParams := ss.typeParams, generic := ss.generic, params := [], needs := ss.args
-    ret := .owned (.tuple []), gives := ss.gives }
 
 /-- `core.check.foreign`: the conservative entry rules for a defined C-ABI
 function. Its types are complete, every parameter is by value, it has no

@@ -18,7 +18,7 @@ namespace Proverb.CoreSpec
 open Lean (ToJson FromJson)
 
 deriving instance ToJson, FromJson for Mode, Len, CTy, Const, Place, Operand, Arg, LArg, Callee,
-  Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig, StepSig
+  Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel
 
@@ -111,20 +111,21 @@ structure Exported where
   perms : List (String × Bool) := []
   records : List PermRecord := []
   fns : List (String × FnSig KTm KTy) := []
-  steps : List (String × StepSig KTy) := []
-  stepDefs : List (String × StepSig KTy × Option (Stmt KTm KTy)) := []
+  trusted : List (String × FnSig KTm KTy) := []
+  erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
+  roots : List String := []
   bodies : List (String × Stmt KTm KTy) := []
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { definitions := P.definitions, structs := P.structs, traits := P.traits, impls := P.impls
-    perms := P.perms, records := P.records, fns := P.fns, steps := P.steps
-    stepDefs := P.stepDefs, bodies := P.bodies }
+    perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
+    erasedFns := P.erasedFns, roots := P.roots, bodies := P.bodies }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, definitions := E.definitions, structs := E.structs, traits := E.traits, impls := E.impls
-    perms := E.perms, records := E.records, fns := E.fns, steps := E.steps
-    stepDefs := E.stepDefs, bodies := E.bodies }
+    perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
+    erasedFns := E.erasedFns, roots := E.roots, bodies := E.bodies }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -143,8 +144,9 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     perms := ← rest "perms" E.perms prelude.perms
     records := ← rest "records" E.records prelude.records
     fns := ← rest "fns" E.fns prelude.fns
-    steps := ← rest "steps" E.steps prelude.steps
-    stepDefs := ← rest "stepDefs" E.stepDefs prelude.stepDefs
+    trusted := ← rest "trusted" E.trusted prelude.trusted
+    erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
+    roots := ← rest "roots" E.roots prelude.roots
     bodies := ← rest "bodies" E.bodies prelude.bodies }
 
 /-- A program's own declarations after the prelude's. -/
@@ -156,8 +158,9 @@ def Exported.after (E prelude : Exported) : Exported :=
     perms := prelude.perms ++ E.perms
     records := prelude.records ++ E.records
     fns := prelude.fns ++ E.fns
-    steps := prelude.steps ++ E.steps
-    stepDefs := prelude.stepDefs ++ E.stepDefs
+    trusted := prelude.trusted ++ E.trusted
+    erasedFns := prelude.erasedFns ++ E.erasedFns
+    roots := prelude.roots ++ E.roots
     bodies := prelude.bodies ++ E.bodies }
 
 /-- The program's own declarations written as JSON text, read back, and
