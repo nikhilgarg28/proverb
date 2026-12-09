@@ -1,0 +1,18 @@
+{
+  "question": "Is the left operand of `&&` unknown after the expression?",
+  "spec": [
+    "logic.facts.flow",
+    "logic.hole"
+  ],
+  "rfc": "0042",
+  "issue": "issues/operand-facts.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn f(v: &[u32], i: usize) -> u32 {\n    let ok = i < v.len() && true;\n    if ok { 0 } else { pick(v, i) }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}
