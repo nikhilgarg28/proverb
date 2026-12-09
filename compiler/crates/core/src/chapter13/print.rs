@@ -708,6 +708,9 @@ fn ty_param(p: &TyParam) -> String {
     if p.maybe_linear {
         bounds.push("?Discard");
     }
+    if p.copy {
+        bounds.push("Copy");
+    }
     bounds.extend(p.bounds.iter().map(String::as_str));
     if bounds.is_empty() {
         p.name.clone()
@@ -859,9 +862,10 @@ fn definition(x: &Definition) -> String {
 
 fn struct_decl(s: &StructDecl) -> String {
     format!(
-        "{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
+        if s.copy { "#[copy]\n" } else { "" },
         s.name,
         generics(
             s.type_params.iter().map(ty_param).collect(),
@@ -880,8 +884,9 @@ fn enum_decl(e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}enum {}{} {{ {} }}\n",
+        "{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
+        if e.copy { "#[copy]\n" } else { "" },
         e.name,
         generics(e.type_params.iter().map(ty_param).collect(), vec![]),
         commas(variants)
