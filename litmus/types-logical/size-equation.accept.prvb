@@ -1,0 +1,12 @@
+//~ question: Does every logical enum have a size with one equation per variant?
+//~ spec: types.logical.size
+//~ rfc: 0030
+
+#[derive(Logical)]
+enum Peano { Zero, Succ(Peano) }
+
+logic fn smaller(p: Peano) -> @(Peano::size(p) < Peano::size(Peano::Succ(p))) {
+    Peano::size_eq_Succ(p)
+}
+
+fn main() {}

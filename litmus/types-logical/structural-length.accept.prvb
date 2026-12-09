@@ -3,9 +3,9 @@
 //~ rfc: 0030
 
 #[derive(Logical)]
-enum List<A> { Nil, Cons(A, List<A>) }
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
 
-logic fn len<A>(l: List<A>) -> Nat {
+logic fn len<A: Logical>(l: List<A>) -> Nat {
     match l { List::Nil => 0, List::Cons(_, t) => 1 + len(t) }
 }
 

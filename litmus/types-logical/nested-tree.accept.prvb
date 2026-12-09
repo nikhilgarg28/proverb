@@ -3,10 +3,10 @@
 //~ rfc: 0030
 
 #[derive(Logical)]
-enum List<A> { Nil, Cons(A, List<A>) }
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
 
 #[derive(Logical)]
-enum Tree<A> { Node(A, List<Tree<A>>) }
+enum Tree<A: Logical> { Node(A, List<Tree<A>>) }
 
 logic fn leaf(x: Nat) -> Tree<Nat> { Tree::Node(x, List::Nil) }
 

@@ -3,90 +3,107 @@
 **Every rule in this chapter is proposed by
 [RFC 0030](../design/rfcs/0030-recursive-logical-types.md). None is
 accepted and none is implemented.** If the RFC is accepted, the `types.*`
-rules move to chapter 2 beside `types.class.logical`, `logic.fn.total.nested`
-to chapter 5, and `core.decl.inductive` to chapter 13. Decisions R1 to R4
-of [recursive-logical-types](../issues/recursive-logical-types.md) are open.
+rules move to chapter 2 beside `types.class.logical`,
+`logic.fn.total.nested` to chapter 5, and `core.decl.inductive` to
+chapter 13. Decisions R1 to R6 of
+[recursive-logical-types](../issues/recursive-logical-types.md) are open.
 
 r[types.logical.recursive]
-A struct or enum declared `Logical` may mention itself in the types of its
-fields and variant payloads. Each such *self-reference* is strictly
-positive: it is the whole type of a field, a component of a tuple, the
-result (never a parameter) of a logical function type, or a nested
-occurrence ([types.logical.recursive.nested](32-proposed-recursive-logical-types.md)), each in a position that
-is itself allowed. A self-reference is never an argument of a permission,
-a proof type, a type parameter, an associated type, `Snap`, an opaque
-logical type or a trait, and never in a logical index. A struct or enum
-that is not `Logical` does not contain itself except through an
-indirection. A violation is P0237, which names the field and the position.
+A struct or enum declared `Logical` may mention itself in the declared
+types of its fields. Each such *self-reference* is the whole declared
+type of a field (a *direct* self-reference) or a nested self-reference
+([types.logical.recursive.nested](32-proposed-recursive-logical-types.md)).
+It is never inside a logical function type, a proof type, a permission, a
+type parameter's argument, an associated type, `Snap`, `ModelOf`, an
+opaque logical type or a trait, and never in a logical index. The type
+parameters of a logical struct or enum are logical types in `Type`: a
+proof type or a runtime type is not an argument for one. A violation is
+P0239, which names the field and the position.
 
 ```
 #[derive(Logical)]
-enum List<A> { Nil, Cons(A, List<A>) }          // allowed
+enum List<A: Logical> { Nil, Cons(A, List<A>) }        // allowed
 
 #[derive(Logical)]
-enum Bad { B(Bad -> Prop) }                     // P0237: a parameter of a function type
+enum Bad { B(Bad -> Prop) }                            // P0239
 ```
 
 r[types.logical.recursive.nested]
-A self-reference may be an argument of another logical struct or enum `C`
-at a parameter `P` of `C` that `C`'s own fields use only strictly
-positively, by these rules applied to `C` with `P` in place of the
-self-reference. Positivity reads `C`'s declaration, private fields
-included. `C` is not the declaration itself and does not mention it.
+A self-reference may be an argument of another logical struct or enum
+`C`, or a component of a tuple, at a parameter of `C` that `C` declares
+with no bound other than `Logical` and that `C`'s own fields use only as
+[types.logical.recursive](32-proposed-recursive-logical-types.md) allows
+a self-reference. This reads `C`'s declaration, private fields included.
+A tuple counts as a logical struct with one parameter per component.
 
 ```
 #[derive(Logical)]
-enum Tree<A> { Node(A, List<Tree<A>>) }         // allowed: List uses A positively
+enum Tree<A: Logical> { Node(A, List<Tree<A>>) }       // allowed
 
 #[derive(Logical)]
-enum Pred<A> { P(A -> Prop) }
+enum Pred<A: Logical> { P(A -> Prop) }
 #[derive(Logical)]
-enum Worse { W(Pred<Worse>) }                   // P0237: Pred uses A negatively
+enum Worse { W(Pred<Worse>) }                          // P0239
 ```
 
 r[types.logical.recursive.uniform]
 Every self-reference applies the declaration to its own generic
-parameters, in order and unchanged. `enum Nest<A> { Leaf(A),
-Deep(Nest<(A, A)>) }` is P0237.
+parameters, in order and unchanged. `enum Nest<A: Logical> { Leaf(A),
+Deep(Nest<(A, A)>) }` is P0239.
 
 r[types.logical.recursive.mutual]
-No two declarations mention each other, directly or through other
-declarations; a cycle of declarations is P0237 at each of its
-declarations. A nested occurrence is not a cycle unless the container's
-declaration mentions the type.
+The items the fields of a logical struct or enum mention, and
+transitively the items they mention, include the declaration itself only
+through its self-references. Mentioning covers types, logic fns, declared
+propositions, logical constants and implementations named in a field's
+type, a proof field or an index. A cycle is P0239 at each of its
+declarations.
+
+r[types.logical.recursive.contents]
+A logical struct or enum with a self-reference has no permission field,
+no field of a runtime type, and no proof field whose proposition mentions
+the declaration's type or a field of that type, directly or through
+nesting. A proof field about other fields is allowed. A violation is
+P0239.
 
 r[types.logical.size]
-Every logical struct and enum `T<ps>` has a pure logic fn
-`T::size(t: T<ps>) -> Nat`, given by the compiler. The size of a value is
-one more than the sum of the sizes of its fields, where a field counts the
-`size` of its logical struct or enum type, a tuple the sum of its
-components, and any other field 0. For each variant and each field of a
-type that has a `size`, the compiler gives the lemma
-`T::size_field_<V>_<i>` that the field's size is less than the value's.
-`size` is not declared by a source `impl` and a source declaration named
-`size` on `T` clashes (P0219).
+Every logical struct and enum `T<A1, .., An>` has a pure logic fn
+`T::size_by(t: T<A1, .., An>, s1: A1 -> Nat, .., sn: An -> Nat) -> Nat`,
+and with no type parameters `T::size(t: T) -> Nat`, equal to `size_by`
+with none, given by the compiler. A value's size is one more than the sum
+over its fields of: `si` of a field of type `Ai`; `D::size_by` of a field
+of a logical struct or enum type `D<B..>`, given the size of each `B`; the
+sum of the components of a tuple; and 0 for any other field. For each
+variant `V` the compiler gives `T::size_eq_V`, the equation stating that
+sum for a value built with `V`. `size_by` and `size` are public; each
+equation is visible where `V`'s fields are. A source declaration named
+`size_by`, `size` or `size_eq_V` on `T` clashes (P0219).
 
 r[logic.fn.total.nested]
 In [logic.fn.total](05-logic.md), a recursive call is structural when its
-argument at one parameter, the same at every recursive call, is a
-variable bound by a `match`, at any depth, on that parameter, at a field
-whose type is the declaration's own type or a tuple that contains it. A
-call on a part reached through a nested occurrence is not structural: it
-needs `#[decreases(e)]`, and its obligation is usually discharged with
-`size` and the container's lemmas. A call that is neither is P0312.
+argument, at one parameter that is the same for every recursive call, is
+a variable bound by a `match` on that parameter, at any depth of nested
+patterns, at a field of a constructor of the parameter's type whose
+declared type, before instantiation, is that type itself. A variable
+reached through a nested container or a tuple is not. Every other
+recursive call needs `#[decreases(e)]`. A recursive call that is neither
+is P0312.
 
 r[core.decl.inductive]
 Each logical struct and enum of a program is an inductive declaration of
-the logic in `D`: its generic parameters are the type's parameters, each
-variant (one for a struct) a constructor with the payload's fields as
-arguments, in `Type`. The kernel admits it by the rules of Lean 4's
-kernel for inductive types without indices: uniform parameters, strict
-positivity, consistent universe levels, nested occurrences by auxiliary
-types declared mutually and translated back. Admission adds the type, its
-constructors, and the recursor of its block with its computation rules.
-Elaboration may use the recursors and terms built from them; a recursive
-logic fn is a recursor application or a well-founded fixed point of its
-measure, never a recursive constant.
+the logic in `D`, in `Type`: one parameter per type parameter, one
+constructor per variant (`mk` for a struct), and one constructor argument
+per field in order. The kernel admits it by Lean 4's rules for inductive
+types without indices: uniform parameters, strict positivity, and nested
+occurrences by auxiliary types specialized in order of first occurrence,
+checked as one mutual block and restated in the source types. Admission
+adds the type, its constructors, `T.rec` and `T.rec_1` .. for the
+auxiliaries, of Lean 4's shape (motives in block order, minor premises
+per constructor in block order, then induction hypotheses per argument of
+a block type), universe-polymorphic in the motive, with iota reduction.
+A recursive logic fn is a recursor application or `WellFounded.fix` on
+its measure, never a recursive constant; a measured one has a generated
+unfolding equation, which is what `unfold!` gives for it.
 
 ## Existing rules this chapter would revise
 
@@ -95,6 +112,7 @@ until the owner decides the RFC.
 
 | Rule | Revision |
 |---|---|
-| `types.class.logical` | Adds: "It may mention itself as [types.logical.recursive](32-proposed-recursive-logical-types.md) allows." |
+| `types.class.logical` | Adds: "It may mention itself as [types.logical.recursive](32-proposed-recursive-logical-types.md) allows; its type parameters are logical types." |
 | `logic.fn.total` | Adds a reference to `logic.fn.total.nested` for what counts as structural. |
 | `core.syntax.decls` | "logic functions and logical types" becomes "logic functions, and logical types as inductive declarations ([core.decl.inductive](32-proposed-recursive-logical-types.md))". |
+| `core.syntax.terms` | Adds: the kernel's prelude includes `Acc`, `WellFounded`, `WellFounded.fix`, `WellFounded.fix_eq`, the well-foundedness of `<` on `Nat`, and `PProd`. |

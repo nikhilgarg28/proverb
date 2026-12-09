@@ -1,6 +1,6 @@
 # RFC 0030: Recursive and nested logical types
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/recursive-logical-types.md
 - **Supersedes:** none
 
@@ -11,214 +11,282 @@ lists, trees and expressions can be modelled in the logic:
 
 ```
 #[derive(Logical)]
-enum List<A> { Nil, Cons(A, List<A>) }
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
 
 #[derive(Logical)]
-enum Tree<A> { Node(A, List<Tree<A>>) }        // nested: Tree inside List
+enum Tree<A: Logical> { Node(A, List<Tree<A>>) }      // nested: Tree inside List
 ```
 
 The owner put recursive logical enums in the end-to-end subset, nested
-ones included (2026-12-09). The specification does not say today whether a
+ones included (2026-12-09). The specification does not say whether a
 logical type may mention itself: `types.class.logical` makes such a type
 logical and says nothing more, and only `logic.prop.decl` states strict
 positivity, for declared propositions.
 
 This RFC proposes:
 
-1. **The source rule** (`types.logical.recursive`): where a logical type
-   may mention itself. Every self-reference is strictly positive, applies
-   the type to its own parameters unchanged, and is either direct, inside
-   a tuple, or nested as the argument of another logical type at a
-   parameter that type uses only strictly positively. Two declarations
-   may not mention each other.
+1. **The source rules** (`types.logical.recursive*`): a self-reference is
+   a whole field, or the argument of another logical type at a parameter
+   that type uses positively (nested); it applies the type to its own
+   parameters; no cycle of declarations; and a recursive type holds no
+   permission, no runtime field and no proof that mentions it.
 2. **The core rule** (`core.decl.inductive`): every logical struct and
-   enum of a program is a declaration of an inductive type in the logic.
-   The kernel admits it by Lean 4's rules, nested occurrences included,
-   and gives it a recursor. Recursive logic fns are elaborated to
-   recursor applications, so no unchecked recursive constant enters the
-   kernel.
-3. **Recursion through nesting** (`logic.fn.total.nested`): a recursive
-   call on a part reached through a nested type is justified by a measure,
-   using a `size` function the compiler gives every logical type, and not
-   by structural recursion.
+   enum is an inductive declaration of the logic. The kernel admits it by
+   Lean 4's rules, nested occurrences included, and adds its recursor.
+   The kernel request format, the names and the shape of recursors are
+   fixed here so that two kernels can be compared.
+3. **Recursion** (`logic.fn.total.nested`, `types.logical.size`): a call
+   on a direct recursive field is structural; any other recursive call,
+   every call through a nested container included, needs a measure. The
+   compiler gives every logical type a size, with its equations, so that
+   measures over nested types are provable with arithmetic alone.
 
 Accepting this RFC authorizes the rules of
 [chapter 32](../../spec/32-proposed-recursive-logical-types.md) and the
-revisions it lists to `types.class.logical`, `logic.fn.total` and
-`core.syntax.decls`. It changes no accepted program: today the compiler
-neither accepts nor checks a recursive logical type (`proverb elab` on one
-overflows the stack; see [Motivation](#motivation)).
+revisions it lists. It changes no accepted program: today the compiler
+neither types nor elaborates a recursive logical type.
 
 Nothing in this RFC has run. Its examples are paper examples. What was run
-is listed under [Unresolved questions](#unresolved-questions).
+is listed at the end.
 
 ## Motivation
 
 Specifications need inductive data. A sorted-insert proof states its
-result over a list; a parser's correctness is stated over a syntax tree;
-`Seq<A>` itself, declared in `std` by RFC 0020, needs a representation.
+result over a list; a parser's correctness over a syntax tree; RFC 0020's
+`Seq<A>` needs a representation.
 
 ```
 #[derive(Logical)]
-enum List<A> { Nil, Cons(A, List<A>) }
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
 
-logic fn len<A>(l: List<A>) -> Nat {
+logic fn len<A: Logical>(l: List<A>) -> Nat {
     match l { List::Nil => 0, List::Cons(_, t) => 1 + len(t) }
 }
 ```
 
 On `claude/project-thread-q5jiel` (PR 126) this program type-checks only
-because the type checker gives `List<A>` no type at all (logical types are
-"unknown" to it), and `proverb elab` on it overflows the stack. The core's
-logic cannot represent it either: the kernel admits definitions over a
-fixed prelude of inductive types (`Nat`, `Int`, `Bool`, `Eq`, ..), and
-logical structs and enums are encoded as products and sums of their fields
-(`Proverb.EnumModel`), which has no fixed point.
+because the type checker gives `List<A>` no type, and `proverb elab` on it
+overflows its stack. The core cannot represent it: the kernel admits
+definitions over a fixed prelude of inductive types (`Nat`, `Int`, `Bool`,
+`Eq`, ..), and logical structs and enums are encoded as sums and products
+of their fields (`Proverb.EnumModel`), which has no fixed point.
 
-A nested type is the natural way to write a tree whose nodes have any
-number of children:
+A tree with any number of children is naturally nested:
 
 ```
 #[derive(Logical)]
-enum Tree<A> { Node(A, List<Tree<A>>) }
+enum Tree<A: Logical> { Node(A, List<Tree<A>>) }
 ```
 
-Without nesting, every such type needs a hand-written companion
-(`enum Forest<A> { Nil, Cons(Tree<A>, Forest<A>) }`), which is mutual
-recursion and duplicates `List`'s functions for each companion.
+Without nesting, it needs a companion type (`Forest<A>`) declared mutually
+with it, and a copy of every `List` function for the companion.
 
 ## Design
 
 ### Where a logical type may mention itself
 
 A *self-reference* of a logical struct or enum `T` is an occurrence of `T`
-in the type of one of its fields or variant payloads. It is allowed when
-all three hold.
+in the declared type of one of its fields or variant payload fields.
 
-**Strictly positive.** Each self-reference stands in one of these
-positions, and in no other:
+**Positions** (`types.logical.recursive`). A self-reference is either
 
-- the whole type of a field: `Cons(A, List<A>)`;
-- a component of a tuple that is in an allowed position:
-  `Node((Expr, Expr))`;
-- the result of a logical function type in an allowed position:
-  `Lim(Nat -> Ord)` (never its parameter: `Bad(Bad -> Prop)` is rejected);
-- an argument of another logical struct or enum `C`, at a parameter `P`
-  of `C` that is itself used only strictly positively in `C`'s fields,
-  computed by these same rules: `Node(A, List<Tree<A>>)`. This is a
-  *nested* occurrence.
+- the whole declared type of a field: `Cons(A, List<A>)`, a *direct*
+  self-reference; or
+- an argument of another logical struct or enum `C`, or of a tuple type,
+  at a parameter that `C` uses only in these same positions in its own
+  fields and that `C` declares with no bound other than `Logical`
+  (`types.logical.recursive.nested`): `Node(A, List<Tree<A>>)`,
+  `Pair((Expr, Expr))`. This is a *nested* self-reference. A tuple is
+  treated as a logical struct with one parameter per component.
 
-A self-reference is never an argument of a permission, of a proof type
-`@P`, of a type parameter, of an associated type, of `Snap`, of an opaque
-logical type (`Lifetime`, `Asset<C>`, `Addr`, ..), of a trait, or of a
-logical type declared outside the program's view (a type whose fields the
-declaring crate does not see), and never in a logical index of a
-permission or a proof. A type whose parameter appears behind a private
-field still counts by its real fields: positivity is a property of the
-declaration, computed by the compiler, not of its visible API (see
-[Unresolved questions](#unresolved-questions), R2).
+It is nowhere else. In particular a self-reference is never inside a
+logical function type (on either side), a proof type, a permission, a
+type parameter's argument, an associated type, `Snap`, `ModelOf`, an
+opaque logical type (`Lifetime`, `Asset<C>`, `Addr`, ..) or a trait, and
+never in a logical index. Positive positions in function results
+(`Lim(Nat -> Ord)`) are admissible in the kernel but are left out: no
+recursion rule could use them yet.
 
-**Uniform.** Every self-reference applies `T` to `T`'s own generic
-parameters, in order, unchanged: `List<A>` in `List<A>`, never
-`List<(A, A)>` or `List<u32>`.
+Positivity through `C` reads `C`'s declaration, private fields included
+(decision R2), so `Seq<Tree<A>>` is allowed when RFC 0020's `Seq` is
+represented positively.
 
-**Not mutual.** No two declarations mention each other, directly or
-through others. `enum Even { Z, S(Odd) }` with `enum Odd { S(Even) }` is
-rejected; a nested occurrence `List<Tree<A>>` is not mutual, since `List`
-does not mention `Tree` in its declaration. This matches `logic.fn.total`,
-which has no mutual recursion for now.
+**Uniform** (`types.logical.recursive.uniform`). Every self-reference
+applies `T` to `T`'s generic parameters, in order, unchanged.
 
-Runtime types are unchanged: a struct or enum that is not `Logical` still
-cannot contain itself except through an indirection.
+**No cycles** (`types.logical.recursive.mutual`). The items a field's
+type mentions, and transitively the items theirs mention, do not include
+`T` except through the self-references above. "Mentions" covers types,
+logic fns, declared propositions, logical constants and implementations
+named in any field, proof field or index. So mutual types (`Even`/`Odd`)
+and a type whose proof field calls a logic fn over the type itself
+(induction-recursion) are both rejected.
+
+**Contents** (`types.logical.recursive.contents`). A recursive logical
+type (one with a self-reference) has no permission field, no field of a
+runtime type, and no proof field whose proposition mentions the type
+itself or a field of it, directly or through nesting. A proof field about
+other fields is allowed:
+
+```
+#[derive(Logical)]
+enum Pos { One, Succ(n: Nat, h: @(n > 0), rest: Pos) }   // allowed
+```
+
+A proof in `Prop` about the type itself would put it inside `Eq` or a
+binder's domain, which is not strictly positive, and a recursive
+permission is an ownership predicate needing fold and unfold steps
+(decision R4).
+
+**Parameters** (decision R5). The type parameters of a logical struct or
+enum are bounded by `Logical`, written or not, and range over logical
+types in `Type`: not proof types (`@P` lives in `Prop`) and not runtime
+types. `List<u32>` is written `List<Snap<u32>>`; `List<@P>` is rejected.
+
+Violations are P0239 (a new code: P0237 is taken). Its message names the
+field and the position in source terms, such as "`Bad` cannot appear
+inside a function type in a field of `Bad::B`". The diagnostics page
+lands with the build.
+
+Runtime types are unchanged by this RFC.
 
 ### What it means in the core
 
-Every logical struct and enum of a program, recursive or not, is one
-*inductive declaration* of the logic (`core.decl.inductive`): its generic
-parameters are the inductive type's parameters, each variant (one for a
-struct) is a constructor whose arguments are the payload's fields in
-order, and the type lives in `Type`. The kernel admits the declaration by
-Lean 4's rules for inductive types: parameters uniform, every occurrence
-strictly positive, universe levels consistent. It then adds the type, its
-constructors, and its recursor with the recursor's computation rules
-(iota reduction).
-
-A nested occurrence `C<.., T<ps>, ..>` is admitted as Lean 4's kernel
-admits it. The kernel makes an auxiliary inductive type for each nested
-application, `C` specialized at `T<ps>`, declared mutually with `T`; it
-checks and admits that mutual block; it derives the recursors of the
-block, one per type, each taking one motive per type; and it states the
-result in terms of the source types again, so that `List<Tree<A>>` and
-not the auxiliary name is what every later term mentions. The user never
-sees the auxiliary types. Elaboration may name the recursors of the block
-(`Tree.rec` with its motive for `List<Tree<A>>`), and no other generated
-constant.
-
-Both kernels implement this: the Lean kernel reference by Lean's own
-`addDecl`, and the Rust kernel by its own admission, nested elimination
-and recursor generation. The request format of `ProofKernel` gains a list
-of inductive declarations, admitted in order before its definitions. The
-two kernels are compared on the same requests, as their definitions are
-today.
-
-Today's encoding of logical structs and enums as sums and products of
-their fields (`Proverb.EnumModel`) is replaced by the inductive
-declarations, for every logical type and not only recursive ones, so that
-there is one representation (decision R1).
-
-### Recursive logic fns
-
-`logic.fn.total` keeps its two justifications, and this RFC says what each
-covers.
-
-**Structural.** A recursive call whose argument at one parameter, the
-same at every call, is a variable bound by a `match` (at any depth) on
-that parameter, at a field whose type is the declaration's type itself or
-a tuple containing it. Elaboration makes the function a single
-application of the type's recursor, with course-of-values access (Lean's
-`below` and `brecOn`, built from the recursor) for calls on a part more
-than one constructor deep.
+**Declarations** (`core.decl.inductive`). Every logical struct and enum of
+a program, recursive or not (decision R1), is one inductive declaration
+of the logic, in `Type`:
 
 ```
-logic fn len<A>(l: List<A>) -> Nat {
-    match l { List::Nil => 0, List::Cons(_, t) => 1 + len(t) }
+inductive T (A1 : Type) .. (An : Type) : Type
+  | V1 : (f11 : U11) -> .. -> T A1 .. An
+  | ..
+```
+
+with one parameter per type parameter, one constructor per variant (one,
+named `mk`, for a struct), and one constructor argument per field, in
+order, of the field's logical type. A recursive type has no logical
+indices (`types.logical.recursive.contents`); a non-recursive indexed
+declaration keeps today's treatment of its indices.
+
+**Admission.** The kernel admits a declaration by Lean 4's rules for
+inductive types without indices: uniform parameters, strict positivity of
+each occurrence, and constructor argument types in `Type` or `Prop`. A
+nested occurrence `C (.. T As ..)` is admitted as Lean 4's kernel admits
+it: an auxiliary type is made by specializing `C` at `T As`, one for each
+distinct nested application, in order of first occurrence (a left-to-right
+walk of constructors and their argument types, the auxiliary types'
+constructors included as they are made); `T` and the auxiliaries are
+checked as one mutual block; the block's recursors are derived; and every
+constant is restated in terms of the source types, so no later term names
+an auxiliary type. A tuple is the prelude's `Prod` for this purpose.
+
+**Recursors.** For a block of `T` and auxiliaries `C1 .. Ck` the kernel
+adds `T.rec` and `T.rec_1` .. `T.rec_k`, each of Lean 4's shape:
+
+```
+T.rec.{u} : {A1 .. An : Type} ->
+  (motive : T A.. -> Sort u) -> (motive_1 : C1 (T A..) -> Sort u) -> .. ->
+  (one minor premise per constructor of T, then of C1, .., in that order) ->
+  (t : T A..) -> motive t
+```
+
+Each minor premise takes the constructor's arguments, then one induction
+hypothesis for each argument whose type is in the block, in argument
+order. Iota reduction applies a recursor to a constructor application.
+The motive's universe is a parameter: `u = 0` proves by induction, `u = 1`
+defines a value. Recursors are the only constants with a universe
+parameter; definitions keep having none.
+
+**Request format.** `ProofKernel.Request` gains
+`inductives : List Inductive`, admitted in order before `definitions`:
+
+```
+structure Ctor      where name : String; type : Term
+structure Inductive where name : String; params : Nat; type : Term; ctors : List Ctor
+```
+
+`type` is the Pi type over the parameters ending in `Type`; a constructor
+type is a closed Pi type over the parameters then the fields. A failed
+admission rejects the request, as a failed definition does. The Lean
+reference admits by `addDecl (.inductDecl ..)`; the Rust kernel implements
+admission, nested elimination, recursor generation and iota itself. Both
+are compared on every request: the verdict, and the type of every constant
+added.
+
+**Prelude.** Measures need `Acc`, `Acc.rec`, `WellFounded`,
+`WellFounded.fix`, `WellFounded.fix_eq` and the well-foundedness of `<`
+on `Nat`, and course-of-values recursion needs `PProd`, `PProd.mk` and
+`PProd.rec`. They join the fixed prelude of both kernels.
+
+**Elaboration.** A recursive logic fn is a recursor application
+(structural) or `WellFounded.fix` on its measure; never a recursive
+constant. A `WellFounded.fix` body does not unfold definitionally, so the
+compiler generates for each measured logic fn its unfolding equation,
+proved from `WellFounded.fix_eq`, and `unfold!` (chapter 22) gives that
+equation. Elaboration may use the recursors, `below` and `brecOn` built
+from them, `WellFounded.fix` and `fix_eq`, and no other generated constant.
+
+### Recursion
+
+**Structural** (`logic.fn.total.nested`). A recursive call is structural
+when its argument, at one parameter that is the same for every recursive
+call of the function, is a variable bound by a `match` (at any depth of
+nested patterns) on that parameter, at a direct self-reference: a field
+of a constructor of `T` itself whose declared type, before any
+instantiation, is `T<ps>`. A variable reached through a nested container
+or a tuple is not.
+
+```
+logic fn len<A: Logical>(l: List<A>) -> Nat {
+    match l { List::Nil => 0, List::Cons(_, t) => 1 + len(t) }   // structural
 }
 ```
 
-**By measure.** Every other recursive call, including every call on a
-part reached through a nested type. The function declares
-`#[decreases(e)]`, and at each call the measure must be smaller, a proof
-obligation. Elaboration makes the function a well-founded recursion on the
-measure (`WellFounded.fix` on `Nat`'s order).
+**By measure.** Every other recursive call. The function declares
+`#[decreases(e)]`; at each recursive call the measure is smaller, a proof
+obligation (`logic.fn.total`).
 
-To state measures over recursive types, the compiler gives every logical
-struct and enum `T` a pure logic fn `T::size(t: T<ps>) -> Nat` and its
-lemmas (`types.logical.size`): the size of a value is one more than the
-sum of the sizes of its fields, where a field of a non-recursive, non-logical
-or opaque type counts 0, and a nested field counts the size of the container
-computed with the element's `size`. For each constructor and each field
-the compiler gives the lemma that the field's size is less than the
-value's. For a nested field the step from container to element is a lemma
-of the container: `List::size_mem`, proved in the source of `List`'s
-declaring module, states that each element is smaller than the list.
-
-A helper `sum_counts(kids)` that calls `count` back would be mutual
-recursion, which `logic.fn.total` excludes. So the recursion through the
-container is written in the function itself, through a function of the
-container that hands each element with a proof that it is one
-(`List::map_mem` below, a sketch: its exact form is decision R3):
+**Size** (`types.logical.size`). So that measures over recursive types
+are provable by arithmetic, the compiler gives every logical struct and
+enum `T<A1..An>` a pure logic fn
 
 ```
-#[decreases(Tree::size(t))]
-logic fn count<A>(t: Tree<A>) -> Nat {
-    match t {
-        Tree::Node(_, kids) =>
-            1 + List::sum(List::map_mem(kids, |k, h| count(k)))
-            // obligation: Tree::size(k) < Tree::size(t), from h by
-            // List::size_mem and the generated lemma for Node's second field
+T::size_by(t: T<A..>, s1: A1 -> Nat, .., sn: An -> Nat) -> Nat
+```
+
+and, when `T` has no type parameters, `T::size(t: T) -> Nat`, which is
+`size_by` with no functions. A value's size is one more than the sum over
+its fields of the field's size: a field of type parameter `Ai` counts
+`si`; a field of a logical struct or enum type `D<Bs>` counts
+`D::size_by(field, size of each B)`, which for a self-reference is the
+function being defined; a tuple the sum of its components; any other
+field 0. The compiler gives one equation per constructor,
+`T::size_eq_<Variant>`, stating that sum, so a measure obligation reduces
+to arithmetic. `size_by` is built on the block's recursors, as Lean's
+generated `sizeOf` is. It is public; its equations are visible where the
+constructor's fields are (`types.logical.model.visibility`), so a type
+with private fields such as `Seq` states its own public lemmas about
+sizes.
+
+Recursion through a nested container is one function over the container,
+with no closure and no mutual recursion:
+
+```
+logic fn tree_size(t: Tree<Nat>) -> Nat { Tree::size_by(t, zero) }
+logic fn zero(n: Nat) -> Nat { 0 }
+
+#[decreases(List::size_by(ts, tree_size))]
+logic fn count_all(ts: List<Tree<Nat>>) -> Nat {
+    match ts {
+        List::Nil => 0,
+        List::Cons(Tree::Node(_, kids), rest) => 1 + count_all(kids) + count_all(rest),
     }
 }
 ```
+
+Both obligations follow from `List::size_eq_Cons` and `Tree::size_eq_Node`
+by arithmetic. Passing a named logic fn (`tree_size`, `zero`) as a value
+of a logical function type is decision R3.
 
 ## Rules
 
@@ -227,80 +295,81 @@ logic fn count<A>(t: Tree<A>) -> Nat {
 | `types.logical.recursive` | `litmus/types-logical/recursive-list.accept.prvb`, `litmus/types-logical/recursive-negative.reject.prvb` |
 | `types.logical.recursive.nested` | `litmus/types-logical/nested-tree.accept.prvb`, `litmus/types-logical/nested-through-negative.reject.prvb` |
 | `types.logical.recursive.uniform` | `litmus/types-logical/recursive-list.accept.prvb`, `litmus/types-logical/recursive-non-uniform.reject.prvb` |
-| `types.logical.recursive.mutual` | `litmus/types-logical/nested-tree.accept.prvb`, `litmus/types-logical/recursive-mutual.reject.prvb` |
-| `types.logical.size` | `litmus/types-logical/size-of-field.accept.prvb`, `litmus/types-logical/size-declared-by-source.reject.prvb` |
+| `types.logical.recursive.mutual` | `litmus/types-logical/nested-tree.accept.prvb`, `litmus/types-logical/recursive-mutual.reject.prvb`, `litmus/types-logical/recursive-through-logic-fn.reject.prvb` |
+| `types.logical.recursive.contents` | `litmus/types-logical/recursive-proof-of-other-field.accept.prvb`, `litmus/types-logical/recursive-proof-about-self.reject.prvb` |
+| `types.logical.size` | `litmus/types-logical/size-equation.accept.prvb`, `litmus/types-logical/size-declared-by-source.reject.prvb` |
 | `logic.fn.total.nested` | `litmus/types-logical/structural-length.accept.prvb`, `litmus/types-logical/nested-without-measure.reject.prvb` |
-| `core.decl.inductive` | `litmus/types-logical/recursive-list.accept.prvb`, `litmus/types-logical/recursive-negative.reject.prvb` |
+| `core.decl.inductive` | `litmus/types-logical/recursive-list.accept.prvb`; its rejections are kernel corpus cases (implementation step 1), since the source rules reject every such program first |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | A new check on `#[derive(Logical)]` declarations (P0237). `size` is a generated associated logic fn of every logical struct and enum; a user declaration named `size` on such a type clashes (P0219). |
-| Contracts, logic and proofs | Recursive logic fns over these types; `match` refinement (`logic.match.refine`) applies to them unchanged. Equality is Lean's `Eq`, so `===` is structural with no new rule. |
-| Ownership and permissions | None: permissions may not be recursive (a recursive `perm` record is a separate question, R4). A logical type that contains a permission is not recursive (`types.logical.recursive` forbids a self-reference as the argument of a permission, and such a type is a permission record, not data). |
-| Erasure and runtime behavior | None: logical types erase. |
-| Modules, compilation and caching | Positivity of a nested occurrence reads the declaration of the container, which may be in another crate: the check reads that crate's signatures, already an input of type checking. The auxiliary types are per program, built where the declaration is checked. |
+| Types and interfaces | A new check on logical structs and enums (P0239). `size_by`, `size` and `size_eq_<V>` are given by the compiler to every logical struct and enum; a source declaration of one of them on such a type clashes (P0219). |
+| Contracts, logic and proofs | Recursive logic fns. `match` refinement (`logic.match.refine`) is unchanged. `===` is the kernel's `Eq`, structural, with no new rule. `unfold!` of a measured logic fn gives its generated equation. |
+| Ownership and permissions | A recursive logical type has no permission field (`types.logical.recursive.contents`); recursive `perm` records are decision R4. |
+| Erasure and runtime behavior | None: logical types erase. Snapshots of runtime types are unchanged; a runtime type cannot contain itself today, so no structural model is recursive (decision R6). |
+| Modules, compilation and caching | Positivity through a container reads its declaration, possibly in another crate, from the signatures type checking already reads. Changing a private field so that a parameter stops being positive breaks the crate's clients (R2); RFC 0020's claim that `Seq`'s private representation "may change without changing a client" holds only among positive representations. |
 | C interoperability | None. |
-| Diagnostics | P0237 names the self-reference and the position that is not allowed, in source terms (the field, and the type it is an argument of). It never mentions auxiliary types, recursors or `brecOn`. A recursive call that is neither structural nor covered by a measure keeps P0312. |
-| Trust model and Lean model | The kernel's trusted base grows by the admission of inductive declarations in both kernels. Lean's own kernel is the reference; the Rust kernel is compared against it on every request. No assumption is added. |
+| Diagnostics | P0239 names the field and position in source terms. No message mentions auxiliary types, `rec_1`, `brecOn` or `WellFounded`; a failed measure obligation is shown as the source inequality between the sizes. A recursive call that is neither structural nor measured stays P0312. |
+| Trust model and Lean model | The kernels' trusted base grows by inductive admission and the prelude additions above, in both kernels. Lean's own kernel is the reference; the Rust kernel is compared with it on every request. No assumption is added. |
+
+RFC 0020 depends on this RFC if `Seq`'s representation is recursive; the
+owner decides the two in this order.
 
 ## Alternatives
 
-- **Direct recursion only, nesting later.** The recommendation before the
-  owner's decision. Simpler kernels (no auxiliary types) but every tree
-  needs a hand-written companion type, which is mutual recursion.
-- **Encode recursive types as fixed points in the existing vocabulary**
-  (W-types, or `Nat -> Option` streams). No new kernel admission, but
-  terms and proofs become unreadable and positivity is still needed to
-  build the encoding; diagnostics would leak the encoding.
-- **Mutual declarations as the source form of nesting** (as Lean 3 and
-  Coq users wrote before nested support). Rejected by the owner's choice
-  of nesting, and it needs mutual logic fns, which `logic.fn.total`
-  excludes.
-- **Structural recursion through nesting** (Lean 4.12+'s structural
-  recursion over nested inductives, which elaborates to the block's
-  recursors with one motive per auxiliary type). The source would need
-  mutually recursive logic fns, one per auxiliary type, or a recursion
-  through a higher-order function of the container (`map`), whose
-  structural check needs the container's body. Deferred: R3.
-- **Keep sum-and-product encoding for non-recursive types** and inductive
-  declarations only for recursive ones: two representations of the same
-  source form, which every later stage must distinguish. Decision R1.
+- **Direct recursion only, nesting later.** Simpler kernels, but each tree
+  needs a mutual companion type. Superseded by the owner's decision.
+- **Fixed-point encodings** (W-types) in today's vocabulary. No new
+  admission, but terms and diagnostics would expose the encoding.
+- **Structural recursion through nesting** (Lean 4.12+). Needs mutual
+  logic fns or a check that reads the container's functions. Deferred: a
+  later RFC can relax `logic.fn.total.nested`.
+- **Sum/product encoding kept for non-recursive types** (R1 (b)): two
+  representations of one source form.
+- **Typeclass-based size** (Lean's `SizeOf`). Needs instance resolution in
+  the logic; `size_by` with explicit element sizes needs none.
+- **Positive function-type fields** (`Lim(Nat -> Ord)`). Admissible, but
+  neither recursion rule can recurse through them; left for a later RFC.
 
 ## Prior art
 
-- Lean 4 kernel (`src/kernel/inductive.cpp`): admission of inductive
-  families, strict positivity, nested inductives by translation to
-  auxiliary mutual types (`elim_nested_inductive`), recursor generation.
-  This RFC adopts its rules for non-indexed types.
-- Lean 4 `SizeOf` and `sizeOf_lt_of_mem`; `WellFounded.fix`; structural
-  recursion via `below`/`brecOn`.
-- Coq: nested inductives admitted directly with a guard checker; Agda: the
-  same with sized types optional. Both reach the same strict-positivity
-  condition through parameters.
-- Dafny datatypes: recursion allowed, with a well-foundedness check and a
-  built-in `<` on datatype values used for `decreases`.
+- Lean 4's kernel (`src/kernel/inductive.cpp`): strict positivity, nested
+  inductives by auxiliary mutual types, recursor generation; this RFC
+  adopts its rules and recursor shape for types without indices.
+- Lean 4's `SizeOf`, generated `sizeOf_spec` lemmas; `WellFounded.fix` and
+  `fix_eq`; `below`/`brecOn`.
+- Coq and Agda admit nested types with a positivity check that reaches the
+  same condition through parameters.
+- Dafny datatypes: recursion with a built-in well-founded order on values
+  for `decreases`.
 
 ## Unresolved questions
 
-See [recursive-logical-types](../../issues/recursive-logical-types.md).
+See [recursive-logical-types](../../issues/recursive-logical-types.md):
+R1 every logical type an inductive (rec: yes); R2 positivity reads private
+fields (rec: yes); R3 a named logic fn as a value of a logical function
+type (rec: yes, needed by `size_by`); R4 recursive perms (rec: later RFC);
+R5 parameters are logical types in `Type` (rec: yes); R6 structural models
+of recursive runtime types (rec: decide with the RFC that lets a runtime
+type contain itself).
 
-| # | Question | Recommended |
-|---|---|---|
-| R1 | Do all logical structs and enums become inductive declarations, replacing the sum/product encoding, or only recursive ones? | All: one representation |
-| R2 | Does positivity through a container read its private fields? | Yes: positivity is a property of the declaration, so `Seq<Tree>` is allowed when `Seq`'s representation is positive, whatever its visibility. A crate that changes a private field so that a parameter stops being positive breaks its clients, and that is a semver-relevant change |
-| R3 | How does a logic fn recurse through a nested container? | By measure: generated `size` and a container lemma `size_mem`; `std` gives `Seq` (RFC 0020) `size_mem` and an `attach`-like function returning elements with their membership proofs. Structural recursion through nesting later |
-| R4 | May a `perm` record be recursive (an ownership predicate for a linked list)? | Not in this RFC: it needs fold and unfold steps for permissions, a separate RFC |
+Implementation order, once accepted:
 
-Implementation order, once accepted: (1) the kernel request format with
-inductive declarations, Lean side by `addDecl`; (2) the Rust kernel's
-admission, nested elimination, recursors and iota, compared with Lean on
-generated and litmus declarations; (3) the source check in type checking
-and in `Reference/Types.lean`, compared by `lean-compare types`; (4)
-elaboration of structural recursion to recursors and of measures to
-`WellFounded.fix`; (5) generated `size` and lemmas.
+1. Request format with inductive declarations; Lean side by `addDecl`;
+   kernel corpus cases that must be rejected: non-positive, non-uniform,
+   bad universe, nested through a negative or an indexed type.
+2. Rust kernel: admission, nested elimination, recursors, iota; compared
+   with Lean on the corpus and on generated declarations.
+3. Prelude additions in both kernels.
+4. The source checks in type checking and `Reference/Types.lean`,
+   compared by `lean-compare types`.
+5. Elaboration: structural recursion to recursors; measures to
+   `WellFounded.fix` with generated equations; generated `size_by` and
+   its equations.
 
 What was run: `proverb typecheck` and `proverb elab` on the `List`/`len`
-program above, on PR 126's branch: type checking accepts it without typing
-`List`, elaboration overflows its stack.
+program on PR 126's branch (type checking accepts it without typing
+`List`; elaboration overflows its stack), and `proverb parse` on every new
+litmus file (all parse; none is type-checked meaningfully today).

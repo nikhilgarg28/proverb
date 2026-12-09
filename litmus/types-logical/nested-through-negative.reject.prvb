@@ -3,9 +3,9 @@
 //~ rfc: 0030
 
 #[derive(Logical)]
-enum Pred<A> { P(A -> Prop) }
+enum Pred<A: Logical> { P(A -> Prop) }
 
 #[derive(Logical)]
-enum Worse { W(Pred<Worse>) } //~ error[P0237]: `Worse` may not appear as an argument of `Pred`
+enum Worse { W(Pred<Worse>) } //~ error[P0239]: `Worse` cannot appear as an argument of `Pred`
 
 fn main() {}
