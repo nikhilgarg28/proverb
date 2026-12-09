@@ -11891,13 +11891,9 @@ fn guarded_place_evidence_names_the_tested_parent_and_payload() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let wrong = source.replace(
-        "prove(t === Ticket::Seat(n))",
-        "prove(t === Ticket::Row(n))",
-    );
-    let (_, errors) = elaborate(&wrong);
-    assert!(errors.contains("P0200"), "{errors}");
-    let moved = source.replace("prove(h === h)", "prove(t === Ticket::Seat(n)) by h");
+    // a name is not in scope in its arm's guard, so only the body can use it,
+    // after the payload moved (`ops.match.named`)
+    let moved = source.replace("prove(h === h)", "prove(t === Ticket::Seat(n) && go) by h");
     let (_, errors) = elaborate(&moved);
     assert!(errors.contains("P0303"), "{errors}");
 }

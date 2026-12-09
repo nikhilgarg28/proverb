@@ -4,7 +4,7 @@ fn observe(n: &u32) -> u32 {
 
 fn replace(n: &mut u32) -> u32 {
     match &mut n {
-        initial: 7 if { prove(n === 7) by initial; false } => 0,
+        7 if { false } => 0,
         9 => 1,
         7 => { n = 42; n },
         _ => 2

@@ -313,6 +313,7 @@ impl<'a> Emit<'a> {
                 kind
             }
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
+            K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),

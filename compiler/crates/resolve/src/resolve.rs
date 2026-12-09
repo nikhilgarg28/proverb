@@ -3328,11 +3328,16 @@ impl<'w> R<'w> {
                 }
             }
             Kind::MatchArm => {
+                // `h: p if g =>`: `h` proves the guard too, so it is in
+                // scope in the body only (`ops.match.named`)
                 let scope = self.locals.len();
-                if let Some(proof) = n.child(Kind::Ident) {
-                    self.bind_group(scope, proof, LocalKind::Held);
-                }
+                let mut proof = n.child(Kind::Ident);
                 for c in n.children() {
+                    if c.kind() == Kind::FatArrow
+                        && let Some(h) = proof.take()
+                    {
+                        self.bind_group(scope, h, LocalKind::Held);
+                    }
                     if is_pattern(c.kind()) {
                         self.pattern(c, scope);
                     } else {
