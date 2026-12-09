@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "P0201: Nonzero has 2 fields; 1 given, and a proof field is not left out"
+    "contains": "Nonzero has 2 fields"
   }
 }

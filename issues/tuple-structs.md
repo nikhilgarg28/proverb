@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0025; tuple structs in the end-to-end subset
-- **Rules:** `types.struct.tuple`, `types.struct.tuple.literal`, `types.struct.tuple.pattern`, `types.struct.tuple.constructor`, `types.struct`, `perm.record`, `elab.table`
+- **Rules:** `types.struct.tuple`, `types.struct.tuple.literal`, `types.struct.tuple.pattern`, `types.struct.tuple.constructor`, `types.struct`, `mod.names.struct`, `mod.names.pattern`, `perm.record`, `types.logical.model.structural`, `gen.derive.shape`, `elab.table`
 
 ## Question
 
@@ -15,7 +15,7 @@ mentions another field. Two choices remain.
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | T1 | Is the name of a tuple struct a function where a function pointer is expected (`map(Meters)`)? Blocks `types.struct.tuple.constructor` | (a) Yes, when every field is a runtime field. (b) No; write a function or a closure | (a): it is the common newtype use, and a constructor with only runtime fields is a function with no contract |
-| T2 | May a tuple struct be `extern` with C layout? Blocks the `extern struct` part of `types.struct.tuple` | (a) Yes, fields in order. (b) No, C structs keep named fields | (a): C has no names in its layout, and fields in order is the same layout |
+| T2 | May a tuple struct be `extern` with C layout? Blocks nothing in the subset | (a) Yes, fields in order, named `_0`, `_1`, .. in C headers and matched by position against imported headers. (b) No: a C struct has named fields, and an `extern struct` names them | (b): `trust.layout` checks admitted structs against their headers by name, and positional names would need a naming scheme in both directions |
 
 ## Log
 
@@ -23,3 +23,10 @@ mentions another field. Two choices remain.
 
 Raised with RFC 0025, after the owner asked for tuple structs in the
 subset and chose: every field type, no field mentioning another.
+
+A fresh review of the draft (2026-12-09) found that classes are declared,
+not inferred; that the constructor's name revises `mod.names.struct`; that
+field visibility governs the literal, pattern and constructor; and that
+several parse forms, the model, derive shapes and C layout were unstated.
+The rules now state each. T2's recommendation changed to (b), and the
+constructor examples are open on T1.

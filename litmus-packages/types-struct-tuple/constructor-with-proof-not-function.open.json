@@ -11,8 +11,5 @@
   "unparsed": {
     "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
   },
-  "error": {
-    "path": "app/main.prvb",
-    "contains": "P0200: Nonzero has a proof field, so its name is not a function"
-  }
+  "issue": "tuple-structs"
 }
