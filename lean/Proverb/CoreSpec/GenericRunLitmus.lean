@@ -216,11 +216,25 @@ def droppers : List (String × Sg × S) :=
    ("vhold_dropper", { dropperSig with typeParams := [valT] },
      dropper (vhold T) (.struct (vhold T) [("v", .move (loc "x"))] []) 6)]
 
+/-- `fn second<A, B>(x: A, y: B) -> B { drop(x); y }` and
+`fn mixed<T>(x: T) -> u32 { second::<T, u32>(x, 5) }`: a shared call at
+type arguments of which only some are dynamic. -/
+def secondSig : Sg :=
+  { typeParams := [{ name := "A" }, { name := "B" }], params := [("x", .val, .param "A"), ("y", .val, .param "B")]
+    ret := .owned (.param "B") }
+def secondBody : S :=
+  .var "u" (.tuple []) (.assign (loc "u") (call "drop" [.param "A"] [.val (.move (loc "x"))])
+    (.ret (.move (loc "y")) []))
+def mixedBody : S :=
+  .var "r" u32 (.assign (loc "r") (call "second" [T, u32] [.val (.move (loc "x")), .val (int 5 32 false)])
+    (.ret (.copy (loc "r")) []))
+
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
   [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
    ("sum", sumSig, sumBody), ("get_or", getOrSig, getOrBody), ("big_default", bigDefaultSig, bigDefaultBody),
-   ("pair_val", pairValSig, .ret (int 30 32 false) []), ("both", bothSig, bothBody)] ++ droppers
+   ("pair_val", pairValSig, .ret (int 30 32 false) []), ("both", bothSig, bothBody),
+   ("second", secondSig, secondBody), ("mixed", dropperSig, mixedBody)] ++ droppers
 
 def withGenerics (P : Program) : Program :=
   let (u8Sig, u8Body) := valFn (.int 8 false) 10
@@ -284,6 +298,8 @@ def cases : List (String × Ty × S) := [
     addCalls ("vhold_dropper", [.int 8 false], [.val (int 1 8 false)])
       ("vhold_dropper", [u64], [.val (int 2 64 false)])),
   ("an array of a type that implements Drop, dropped here and in a generic body", u32, guardArrays),
+  ("a shared call at type arguments only some of which are dynamic", u32,
+    withGuard "g" 1 (addCalls ("mixed", [guard], [.val (.move (loc "g"))]) ("mixed", [u64], [.val (int 3 64 false)]))),
   ("an identity at two instances", i32,
     .var "a" i32 (.assign (loc "a") (call "id" [i32] [.val (int 5 32 true)])
       (.var "b" (.int 8 false) (.assign (loc "b") (call "id" [.int 8 false] [.val (int 7 8 false)])

@@ -547,6 +547,51 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
+    /// An argument for a parameter declared at type `decl` and closed at
+    /// `t`, of the shared ABI: as [`Fx::arg`] where `decl` is concrete; by
+    /// address where it is generic, a concrete argument spilled to a
+    /// temporary first when passed by value.
+    fn declared_arg(
+        &mut self,
+        mode: CMode,
+        decl: &Ty,
+        t: &Ty,
+        a: &CArg,
+        out: &mut Vec<Arg>,
+    ) -> Result<()> {
+        if !mentions_param(decl) {
+            return self.arg(mode, t, a, out);
+        }
+        if mentions_param(t) {
+            return self.shared_arg(mode, t, a, out);
+        }
+        let rt = self.rty(t)?;
+        if !rt.is_runtime() {
+            let b = self.no_bytes();
+            out.push(Arg::Value(b));
+            return Ok(());
+        }
+        let place = match a {
+            CArg::Val { o } => {
+                let v = self
+                    .operand(o)?
+                    .ok_or_else(|| unsupported("a value of a generic type with no content"))?;
+                let tmp = self.temp(rt.clone());
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Use(v)));
+                Place::local(tmp)
+            }
+            CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
+                PlaceL::Whole(q, _) => q,
+                _ => return Err(unsupported("lending a place that is not whole")),
+            },
+            _ => return Err(unsupported("a tuple of places of a generic type")),
+        };
+        let ptr = self.address_of(place, rt);
+        let b = self.byte_address(ptr);
+        out.push(Arg::Value(b));
+        Ok(())
+    }
+
     /// A call that the shared ABI carries: at dynamic type arguments, or of
     /// a member through a bound. Nothing for any other call. `dest` is where
     /// a dynamic result goes.
@@ -641,17 +686,34 @@ impl Fx<'_, '_> {
                 if closed.params.len() != args.len() {
                     return Err(unsupported("a call with the wrong number of arguments"));
                 }
-                for ((_, (mode, t)), a) in closed.params.iter().zip(args) {
-                    self.shared_arg(*mode, t, a, &mut out)?;
-                }
-                if let FnResult::Owned { ty } = &closed.ret
-                    && mentions_param(ty)
+                // The shared body's ABI follows the declared types: a
+                // parameter of generic type comes by address, even where
+                // this call's argument is of a concrete type.
+                for (((_, (_, decl)), (_, (mode, t))), a) in
+                    sig.params.iter().zip(&closed.params).zip(args)
                 {
-                    out.push(Arg::Value(dest.ok_or_else(|| {
-                        unsupported("a generic result with nowhere to go")
-                    })?));
+                    self.declared_arg(*mode, decl, t, a, &mut out)?;
                 }
                 let id = self.shared_callee(g);
+                if let (FnResult::Owned { ty: decl }, FnResult::Owned { ty }) = (&sig.ret, &closed.ret)
+                    && mentions_param(decl)
+                {
+                    if mentions_param(ty) {
+                        out.push(Arg::Value(dest.ok_or_else(|| {
+                            unsupported("a generic result with nowhere to go")
+                        })?));
+                    } else {
+                        // A concrete result written through its address.
+                        let rt = self.rty(ty)?;
+                        let r = self.temp(rt.clone());
+                        let ptr = self.address_of(Place::local(r), rt);
+                        let a = self.byte_address(ptr);
+                        out.push(Arg::Value(a));
+                        let u = self.temp(RTy::unit());
+                        self.emit(Stmt::Assign(Place::local(u), Value::Call(id, out)));
+                        return Ok(Some(Value::Use(Operand::Read(Place::local(r)))));
+                    }
+                }
                 Ok(Some(Value::Call(id, out)))
             }
         }
