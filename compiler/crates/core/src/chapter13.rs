@@ -676,13 +676,14 @@ impl Program {
 pub struct Fixture {
     pub name: String,
     pub accept: bool,
-    pub error: Option<String>,
+    pub error: Option<error::CoreError>,
     pub program: Program,
 }
 
 pub mod check;
 pub mod context;
 pub mod erase;
+pub mod error;
 pub mod kernel;
 
 #[cfg(test)]
