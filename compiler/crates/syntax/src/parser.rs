@@ -58,7 +58,7 @@ pub(crate) struct P<'a> {
     pub(crate) trouble: usize,
     /// where the literals start that the lexer found unclosed: what follows
     /// one on its line was meant to be inside it
-    unclosed: Vec<u32>,
+    pub(crate) unclosed: Vec<u32>,
 }
 
 impl<'a> P<'a> {

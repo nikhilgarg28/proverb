@@ -215,6 +215,7 @@ impl P<'_> {
                     break;
                 }
                 LBrace => {
+                    let hole_start = self.tok(0).start;
                     let hole = self.open();
                     self.bump();
                     if self.at(RBrace) || self.at(FormatSpec) {
@@ -248,7 +249,11 @@ impl P<'_> {
                         self.bump();
                     }
                     if !self.eat(RBrace) {
-                        // the lexer reported the unclosed hole; pass over the rest of it
+                        // a hole holds one place; when the lexer found the
+                        // hole unclosed it has said so already
+                        if !self.unclosed.contains(&hole_start) {
+                            self.expected("`}` after the place in the hole");
+                        }
                         self.skip_until(|p| p.at_any(&[RBrace, FormatEnd, FormatText]));
                         self.eat(RBrace);
                     }
