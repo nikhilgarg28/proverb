@@ -11,9 +11,9 @@
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
 
-use super::body::{Lowered, constant, lower};
+use super::body::{Lowered, constant, lower, thunk_abi};
 use super::ty::RTy;
-use super::{Compile, Cx, Instance, Policy, unsupported};
+use super::{Compile, Cx, Instance, Kind, Policy, runtime_members, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result, map_items};
 
@@ -32,27 +32,23 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Policy<'_>, threads: usize) -> Result<Pr
             name: name.clone(),
             types: vec![],
             key,
+            kind: Kind::Instance,
         });
     }
-    let mut lowered: Vec<(Lowered, Vec<usize>)> = vec![];
+    let mut lowered: Vec<(Lowered, Vec<usize>, Vec<usize>)> = vec![];
+    // The member tables: (trait, runtime type), the type, the thunk of each
+    // runtime member.
+    let mut tables: Vec<((String, RTy), Ty, Vec<usize>)> = vec![];
     let mut next = 0;
     while next < instances.len() {
         let end = instances.len();
         let round = map_items(end - next, threads, |i| {
             let inst = &instances[next + i];
-            let compiled = if inst.types.is_empty() {
-                Compile::Specialized
-            } else {
-                policy(&inst.name, &inst.types)
-            };
-            match compiled {
-                Compile::Specialized => lower(cx, inst),
-                Compile::Shared => Err(unsupported(
-                    "a generic function compiled through a shared body",
-                )),
-            }
-            .map_err(|mut e| {
-                e.function = Some(instances[next + i].name.clone());
+            let shared = !inst.types.is_empty()
+                && inst.kind == Kind::Instance
+                && policy(&inst.name, &inst.types) == Compile::Shared;
+            lower(cx, inst, shared).map_err(|mut e| {
+                e.function = Some(inst.name.clone());
                 e
             })
         });
@@ -66,13 +62,43 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Policy<'_>, threads: usize) -> Result<Pr
                 });
                 map.push(id);
             }
-            lowered.push((l, map));
+            let mut table_map = vec![];
+            for (r#trait, t) in &l.tables {
+                let key = (r#trait.clone(), cx.rty(t)?);
+                let k = match tables.iter().position(|(k, _, _)| *k == key) {
+                    Some(k) => k,
+                    None => {
+                        let mut entries = vec![];
+                        for (m, (name, _)) in runtime_members(cx, r#trait)?.into_iter().enumerate()
+                        {
+                            let inst = Instance {
+                                name: format!("{trait}.{name}"),
+                                types: vec![t.clone()],
+                                key: (format!("{trait}.{name}<thunk>"), vec![key.1.clone()]),
+                                kind: Kind::Thunk {
+                                    r#trait: r#trait.clone(),
+                                    member: m,
+                                },
+                            };
+                            let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
+                                instances.push(inst);
+                                instances.len() - 1
+                            });
+                            entries.push(id);
+                        }
+                        tables.push((key, t.clone(), entries));
+                        tables.len() - 1
+                    }
+                };
+                table_map.push(k);
+            }
+            lowered.push((l, map, table_map));
         }
         next = end;
     }
     let mut types = Types::new(cx);
-    for (l, callees) in lowered {
-        let f = types.function(l, &callees)?;
+    for (l, callees, table_map) in lowered {
+        let f = types.function(l, &callees, &table_map)?;
         types.program.functions.push(f);
     }
     for s in &cx.statics {
@@ -90,6 +116,43 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Policy<'_>, threads: usize) -> Result<Pr
         };
         types.program.statics.push(Static {
             name: s.decl.name.clone(),
+            ty,
+            init,
+        });
+    }
+    for ((r#trait, rt), t, entries) in &tables {
+        let ty = types.runtime(&RTy::Table(r#trait.clone()))?;
+        let mut init: Vec<Operand> = entries.iter().map(|&f| Operand::Function(f)).collect();
+        for a in &trait_decl(cx, r#trait)?.assocs {
+            let at = cx.close(
+                &Ty::Assoc {
+                    r#trait: r#trait.clone(),
+                    args: vec![t.clone()],
+                    name: a.clone(),
+                    indices: vec![],
+                },
+                &vec![],
+            );
+            let (size, align) = match types.id(&cx.rty(&at)?)? {
+                Some(id) => (Operand::SizeOf(id), Operand::AlignOf(id)),
+                None => (
+                    Operand::Integer {
+                        bits: 64,
+                        signed: false,
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    Operand::Integer {
+                        bits: 64,
+                        signed: false,
+                        value: IntegerValue::Unsigned(1),
+                    },
+                ),
+            };
+            init.push(size);
+            init.push(align);
+        }
+        types.program.statics.push(Static {
+            name: format!("{trait} table for {rt}"),
             ty,
             init,
         });
@@ -149,6 +212,7 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
+        RTy::Table(_) => unreachable!("a member table is no type argument"),
     }
 }
 
@@ -270,6 +334,40 @@ impl<'a, 'p> Types<'a, 'p> {
                 d.fields = fields;
                 return Ok(Some(id));
             }
+            RTy::Table(r#trait) => {
+                let s = self.program.structs.len();
+                let id = self.reserve(t, Type::Struct(s));
+                self.program.structs.push(Struct {
+                    name: t.to_string(),
+                    linkage: crate::Linkage::Internal,
+                    copy: true,
+                    discard: true,
+                    has_erased_fields: false,
+                    fields: vec![],
+                });
+                let mut fields = vec![];
+                for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
+                    let ty = self.runtime(&thunk_abi(self.cx, sig)?)?;
+                    fields.push(Field {
+                        name: i.to_string(),
+                        ty,
+                    });
+                }
+                let u64t = self.node(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                });
+                for a in &trait_decl(self.cx, r#trait)?.assocs {
+                    for w in ["size", "align"] {
+                        fields.push(Field {
+                            name: format!("{a}.{w}"),
+                            ty: u64t,
+                        });
+                    }
+                }
+                self.program.structs[s].fields = fields;
+                return Ok(Some(id));
+            }
             RTy::Named { name, .. } => {
                 let ty = to_ty(t);
                 if let Some(decl) = self.cx.structs.get(name.as_str()) {
@@ -351,7 +449,8 @@ impl<'a, 'p> Types<'a, 'p> {
 
     /// The lowered function with its own type and callee indices replaced
     /// by the program's.
-    fn function(&mut self, l: Lowered, callees: &[usize]) -> Result<Function> {
+    fn function(&mut self, l: Lowered, callees: &[usize], tables: &[usize]) -> Result<Function> {
+        let statics = self.cx.statics.len();
         let mut types = vec![];
         for t in &l.types {
             types.push(self.id(t)?);
@@ -422,11 +521,14 @@ impl<'a, 'p> Types<'a, 'p> {
                         operand(a)?;
                         operand(b)?;
                     }
-                    Value::SlotMark
-                    | Value::Address(_)
-                    | Value::Load(_)
-                    | Value::Range(..)
-                    | Value::Len(..) => {}
+                    Value::Address(p) => {
+                        if let Root::Static(i) = &mut p.root
+                            && *i >= statics
+                        {
+                            *i = statics + tables[*i - statics];
+                        }
+                    }
+                    Value::SlotMark | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
                 },
                 Stmt::If(o, ..)
                 | Stmt::Case(o, _)
