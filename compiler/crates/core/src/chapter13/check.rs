@@ -17,10 +17,11 @@ use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, PermVar, RPlace, RProj, Root, Sep,
     State,
 };
+use super::erase;
 use super::kernel::{Inst, Kernel, final_name, lookup};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, LogicalTy, Mode, NeedsParam, Operand, Place, Program, RVal,
-    StepSig, Stmt, Target, Tm, Ty, TyParam,
+    Stmt, Target, Tm, Ty, TyParam,
 };
 
 /// A rejection, with the rule that rejects.
@@ -141,24 +142,6 @@ fn perms_apart(uses: &[(String, Mode)]) -> bool {
             .iter()
             .all(|b| a.0 != b.0 || (a.1 == Mode::Shr && b.1 == Mode::Shr))
     })
-}
-
-/// A permission step that has a body, as a function: no runtime parameters,
-/// the result `()`, its arguments as the `needs` block (reading 11).
-pub fn step_as_fn(ss: &StepSig) -> FnSig {
-    FnSig {
-        type_params: ss.type_params.clone(),
-        generic: ss.generic.clone(),
-        params: vec![],
-        needs: ss.args.clone(),
-        ret: FnResult::Owned { ty: unit() },
-        result: "result".into(),
-        gives: ss.gives.clone(),
-        scope_enter: false,
-        scope_exit: false,
-        c_abi: false,
-        drop_def: false,
-    }
 }
 
 /// The parameters that must be whole at a return, each with the name of its
@@ -675,6 +658,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                     fail!("core.check.fn-address: no function {g}")
                 };
                 need!(
+                    !sig.erased,
+                    "fn.erase.signature: an erased function has no address"
+                );
+                need!(
                     sig.needs.is_empty() && sig.gives.is_empty(),
                     "core.check.fn-address: the function has a needs or gives block"
                 );
@@ -811,7 +798,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     #[allow(clippy::type_complexity)]
     fn largs(
         &mut self,
-        step: bool,
+        erased: bool,
         mut s: State,
         largs: &[LArg],
         qs: &[NeedsParam],
@@ -838,8 +825,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     need!(
                         k.has_type(&s.logic, t, &k.subst(&inst, &q.ty)),
-                        "core.check.{}: the term for {name} does not check",
-                        if step { "step" } else { "call" }
+                        "core.check.call: the term for {name} does not check"
                     );
                     inst = inst.bind(name, t.clone());
                 }
@@ -852,15 +838,15 @@ impl<'k, 'p> Checker<'k, 'p> {
                         "core.check.call: {name} is not a permission taken by value"
                     );
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.step: no permission {p} in L")
+                        fail!("core.check.call: no permission {p} in L")
                     };
                     need!(
                         pv.lent.is_none(),
-                        "core.check.step: the permission {p} is borrowed and is not passed by value"
+                        "core.check.call: the permission {p} is borrowed and is not passed by value"
                     );
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, &q.ty)),
-                        "core.check.step: the permission {p} has another type"
+                        "core.check.call: the permission {p} has another type"
                     );
                     need!(
                         !s.pinned(p),
@@ -883,15 +869,15 @@ impl<'k, 'p> Checker<'k, 'p> {
                         "core.check.call: {name} is not a permission taken by &"
                     );
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.step: no permission {p} in L")
+                        fail!("core.check.call: no permission {p} in L")
                     };
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, &q.ty)),
-                        "core.check.step: the permission {p} has another type"
+                        "core.check.call: the permission {p} has another type"
                     );
                     need!(
-                        !step || !s.pinned(p),
-                        "core.check.enter.pinned: the pinned permission {p} is an argument of a step"
+                        !erased || !s.pinned(p),
+                        "core.check.enter.pinned: the pinned permission {p} is an argument of an erased call"
                     );
                     need!(
                         !s.perm_held(p, true),
@@ -909,19 +895,19 @@ impl<'k, 'p> Checker<'k, 'p> {
                         "core.check.call: {name} is not a permission taken by &mut"
                     );
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.step: no permission {p} in L")
+                        fail!("core.check.call: no permission {p} in L")
                     };
                     need!(
                         pv.lent != Some(false),
-                        "core.check.step: the permission {p} is borrowed by &"
+                        "core.check.call: the permission {p} is borrowed by &"
                     );
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, &q.ty)),
-                        "core.check.step: the permission {p} has another type"
+                        "core.check.call: the permission {p} has another type"
                     );
                     need!(
-                        !step || !s.pinned(p),
-                        "core.check.enter.pinned: the pinned permission {p} is an argument of a step"
+                        !erased || !s.pinned(p),
+                        "core.check.enter.pinned: the pinned permission {p} is an argument of an erased call"
                     );
                     need!(
                         !s.perm_held(p, false),
@@ -953,14 +939,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     let (rp, t, c) = self.place(&s, p)?;
                     let Ty::Logical { ty: a } = t else {
-                        fail!("core.check.step: the place does not hold a permission")
+                        fail!("core.check.call: the place does not hold a permission")
                     };
                     let Content::Whole(v) = c else {
-                        fail!("core.check.step: the place holding the permission is not whole")
+                        fail!("core.check.call: the place holding the permission is not whole")
                     };
                     need!(
                         k.conv(&s.logic, &a, &k.subst(&inst, &q.ty)),
-                        "core.check.step: the permission for {name} has another type"
+                        "core.check.call: the permission for {name} has another type"
                     );
                     if *exclusive {
                         need!(
@@ -1039,12 +1025,12 @@ impl<'k, 'p> Checker<'k, 'p> {
         };
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
-        let (s2, inst2, lws, lused, pu) = self.largs(false, s1, largs, &fs.needs, inst1)?;
+        let (s2, inst2, lws, lused, pu) = self.largs(fs.erased, s1, largs, &fs.needs, inst1)?;
         used.extend(lused);
         self.apart_all(&s.logic, &used, us)?;
         need!(
             perms_apart(&pu),
-            "core.check.step: one permission is passed twice and not both by &"
+            "core.check.call: one permission is passed twice and not both by &"
         );
         ws.extend(lws);
         Ok((fs, inst2, s2, ws, used, pu))
@@ -1084,15 +1070,15 @@ impl<'k, 'p> Checker<'k, 'p> {
                 ) => {
                     need!(k.is_perm(a), "core.check.join: {y} is not a permission");
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.step: no permission {p} in L")
+                        fail!("core.check.call: no permission {p} in L")
                     };
                     need!(
                         pv.lent.is_none(),
-                        "core.check.step: the permission {p} is borrowed and is not passed by value"
+                        "core.check.call: the permission {p} is borrowed and is not passed by value"
                     );
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, a)),
-                        "core.check.step: the permission {p} has another type"
+                        "core.check.call: the permission {p} has another type"
                     );
                     need!(
                         !s.pinned(p),
@@ -1373,7 +1359,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     need!(
                         lookup(&s.perms, pin.as_str()).is_some(),
-                        "core.check.step: no permission {pin} in L"
+                        "core.check.call: no permission {pin} in L"
                     );
                     let res = self.fresh(s)?;
                     let mut s1 = s.clone();
@@ -1880,27 +1866,6 @@ impl<'k, 'p> Checker<'k, 'p> {
                 );
                 let s = s.add_logic([(x.clone(), ty.clone())]);
                 self.check_stmt(sig, j, s, rest)
-            }
-            Stmt::Step {
-                binds,
-                g,
-                largs,
-                rest,
-            } => {
-                let Some(ss) = k.steps(&g.callee) else {
-                    fail!("core.check.step: no such permission step")
-                };
-                let inst0 = self.instantiate(&s.logic, &ss.type_params, &ss.generic, g)?;
-                let (s1, inst, ws, used, pu) =
-                    self.largs(true, s.clone(), largs, &ss.args, inst0)?;
-                self.apart_all(&s.logic, &used, &[])?;
-                need!(
-                    perms_apart(&pu),
-                    "core.check.step: one permission is passed twice and not both by &"
-                );
-                let s2 = self.writes_all(s1, &ws)?;
-                let (s3, _) = self.gives(s2, inst, binds, &ss.gives)?;
-                self.check_stmt(sig, j, s3, rest)
             }
             Stmt::Take { k: name, p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
@@ -2602,6 +2567,10 @@ impl<'k, 'p> Checker<'k, 'p> {
 
 /// `FnChecks`.
 pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
+    if sig.erased {
+        erase::erased_sig(k, sig)?;
+        erase::erased_body(k, body)?;
+    }
     let mut logic = sig.generic.clone();
     logic.extend(sig.params.iter().map(|q| (q.0.clone(), k.snap(&q.1.1))));
     logic.extend(sig.needs.iter().map(|q| {
@@ -2659,19 +2628,25 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
     Checker::new(k).check_stmt(sig, Joins::Nil, state, body)
 }
 
-/// Every step that has a body, against the steps before it, then every
-/// function body (`Kernel.Program.check`).
+/// Every erased function has a body unless it is trusted, the erased
+/// functions call each other with no cycle, and every body checks
+/// (`Kernel.Program.check`).
 pub fn check_program(p: &Program) -> Chk<()> {
     let mut k = Kernel::new(p);
-    for (name, (ss, body)) in &p.step_defs {
+    let mut erased_bodies = vec![];
+    for (name, (_, body)) in &p.erased_fns {
         let Some(body) = body else {
             fail!("{name}: core.syntax.functions: no body, and not a trusted declaration")
         };
-        k.steps_before = p.step_defs.iter().position(|e| e.0 == *name).unwrap_or(0);
-        k.scope = ss.type_params.clone();
-        check_fn(&k, &step_as_fn(ss), body).map_err(|e| format!("{name}: {e}"))?;
+        erased_bodies.push((name.as_str(), body));
     }
-    k.steps_before = p.step_defs.len();
+    erase::erased_acyclic(&erased_bodies)?;
+    for (name, (sig, body)) in &p.erased_fns {
+        if let Some(body) = body {
+            k.scope = sig.type_params.clone();
+            check_fn(&k, sig, body).map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
     for (name, body) in &p.bodies {
         let Some(sig) = lookup(&p.fns, name.as_str()) else {
             fail!("{name}: a body with no signature")
