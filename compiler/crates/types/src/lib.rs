@@ -310,6 +310,8 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
             any
         }
         Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
+        // logical values are copied and dropped freely
+        Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
         // linear when declared so, or when a `?Discard` parameter is given a
         // linear type (`types.class.discard.param`)
         Kind::Adt(id, l) => {
@@ -562,6 +564,15 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
             }
         }
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
+        Kind::Nat => "Nat".to_string(),
+        Kind::LogicInt => "Int".to_string(),
+        Kind::Prop => "Prop".to_string(),
+        Kind::Proof => "@(..)".to_string(),
+        Kind::Arrow(a, b) => format!(
+            "{} -> {}",
+            show(reader, sigs, adt, a),
+            show(reader, sigs, adt, b)
+        ),
         Kind::Param(p) => adt
             .generics
             .get(p as usize)

@@ -401,6 +401,13 @@ impl<'a> Emit<'a> {
             Kind::Char => t::Ty::Char,
             Kind::Str => t::Ty::Str,
             Kind::Never => t::Ty::Never,
+            Kind::Nat => t::Ty::Nat,
+            Kind::LogicInt => t::Ty::IntLogic,
+            Kind::Prop => t::Ty::Prop,
+            Kind::Proof => {
+                return unsupported(at, "a proof type, whose proposition is not typed yet");
+            }
+            Kind::Arrow(..) => return unsupported(at, "a logical function type"),
             Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
