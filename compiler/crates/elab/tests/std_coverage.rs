@@ -16,7 +16,9 @@ fn expected() -> String {
     let checked = check_with_locals(&resolved, 1);
     assert_eq!(checked.errors(), 0, "the standard library type checks");
     let mut out = String::new();
-    for (path, outcome) in std_declarations(&resolved, &checked, 64) {
+    for (path, outcome) in std_declarations(&resolved, &checked, 64)
+        .expect("the covered standard library is one program")
+    {
         if let Err((stage, why)) = outcome {
             let why = why.replace(['\n', '\t'], " ");
             out.push_str(&format!("{path}\t{stage}: {why}\n"));

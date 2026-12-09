@@ -72,17 +72,15 @@ pub fn chapter13_program(
 
 /// Each declaration of the standard library by its kind and canonical
 /// path (see [`typed_out::emit_std_named`]), with
-/// its typed tree when it has one and elaborates in the environment of the
-/// others that do, or the stage it stops at and why.
-#[allow(clippy::type_complexity)]
+/// its typed tree when it has one, elaborates in the environment of the
+/// others that do and passes the chapter 13 checker with them, or the
+/// stage it stops at and why. An error is a rejection of the covered
+/// standard library that no one declaration owns.
 pub fn std_declarations(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
-) -> Vec<(
-    String,
-    Result<proverb_typed::TypedDecl, (&'static str, String)>,
-)> {
+) -> Result<Vec<(String, Covered)>, String> {
     let named = typed_out::emit_std_named(resolved, checked);
     let trees: Vec<_> = named
         .iter()
@@ -104,8 +102,8 @@ pub fn std_declarations(
         })
         .collect();
     uses_only_covered(&mut out);
-    core_checks_covered(&mut out, pointer_width);
-    out
+    core_checks_covered(&mut out, pointer_width)?;
+    Ok(out)
 }
 
 /// The covered declarations reach the chapter 13 checker as one program
@@ -113,8 +111,9 @@ pub fn std_declarations(
 /// A declaration the checker rejects stops, with `"the chapter 13
 /// checker"` as its stage, and so does every one that uses it; the rest
 /// are checked again until the checker takes them all. The checker stops
-/// at its first rejection, so this runs once per rejected declaration.
-fn core_checks_covered(decls: &mut [(String, Covered)], pointer_width: u32) {
+/// at its first rejection, so this runs once per rejected declaration. A
+/// rejection no declaration owns is the error.
+fn core_checks_covered(decls: &mut [(String, Covered)], pointer_width: u32) -> Result<(), String> {
     loop {
         let trees: Vec<_> = decls
             .iter()
@@ -122,15 +121,12 @@ fn core_checks_covered(decls: &mut [(String, Covered)], pointer_width: u32) {
             .cloned()
             .collect();
         let env = Env::of(pointer_width, &trees);
-        let Ok((program, origins)) = elaborate_program_with_origins(&env, &trees) else {
-            // each declaration elaborates on its own; a program that does
-            // not is reported by the build that takes it
-            return;
-        };
+        let (program, origins) = elaborate_program_with_origins(&env, &trees)
+            .map_err(|e| format!("the covered declarations do not elaborate together: {e}"))?;
         let joined = program.after(c::prelude());
         let Err(e) = c::check::check_program_with(&joined, Some(&crate::from_typed::FactSearch))
         else {
-            return;
+            return Ok(());
         };
         let by_origin = origins.iter().find(|o| o.name == e.decl).and_then(|o| {
             decls.iter().position(|(_, d)| {
@@ -147,9 +143,7 @@ fn core_checks_covered(decls: &mut [(String, Covered)], pointer_width: u32) {
             })
         };
         let Some(i) = by_origin.or_else(by_path) else {
-            // a rejection no declaration owns (the prelude, or the
-            // program as a whole) is reported by the build
-            return;
+            return Err(format!("the chapter 13 checker rejects them: {e}"));
         };
         decls[i].1 = Err(("the chapter 13 checker", e.detail.clone()));
         uses_only_covered(decls);
@@ -157,7 +151,7 @@ fn core_checks_covered(decls: &mut [(String, Covered)], pointer_width: u32) {
 }
 
 /// A declaration's typed tree, or why it is not covered.
-type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
+pub type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
 
 /// The standard library reaches the core as one program, so a declaration
 /// is covered only when everything it uses is: an implementation whose
