@@ -354,7 +354,13 @@ impl Revisions {
 
 /// A call: its node, the function, its type arguments and what meets
 /// each bound.
-type EncodedCall = (u32, FnId, Vec<Ty>, Option<Vec<crate::check::CallImpl>>);
+type EncodedCall = (
+    u32,
+    FnId,
+    Vec<Ty>,
+    Option<Vec<crate::check::CallImpl>>,
+    Vec<(u32, Ty)>,
+);
 
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
@@ -439,6 +445,7 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
+                call.contract.iter().map(|&(n, t)| (n, ty(t))).collect(),
             ))
         })
         .collect::<Option<_>>()?;
@@ -541,7 +548,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         .collect::<Option<_>>()?;
     let calls = calls
         .into_iter()
-        .map(|(index, function, arguments, impls)| {
+        .map(|(index, function, arguments, impls, contract)| {
             sigs.fns.get(function.0 as usize)?;
             if !crate::check::call_impls_in_range(&impls, sigs.impls.len()) {
                 return None;
@@ -561,6 +568,10 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
                 BodyCall {
                     function,
                     arguments,
+                    contract: contract
+                        .into_iter()
+                        .map(|(n, t)| Some((n, ty(t)?)))
+                        .collect::<Option<_>>()?,
                     impls,
                 },
             ))

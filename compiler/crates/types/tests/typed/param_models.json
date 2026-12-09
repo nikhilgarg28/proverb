@@ -418,13 +418,23 @@
   "path": 0,
   "paths": [
     "param_models::keep",
-    "param_models::same"
+    "param_models::same",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 123,
   "tys": [
     {
       "param": "T"
+    },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
     },
     "prop",
     {
@@ -434,14 +444,14 @@
   "terms": [
     {
       "node": 165,
-      "ty": 1,
+      "ty": 2,
       "role": "prop",
       "kind": {
         "call": {
           "callee": {
             "item": 1,
             "types": [
-              0
+              1
             ],
             "logical": [],
             "impls": []
@@ -449,36 +459,30 @@
           "args": [
             {
               "node": 171,
-              "ty": 0,
-              "role": "runtime",
+              "ty": 1,
+              "role": "term",
               "kind": {
-                "use": {
-                  "mode": "copy",
-                  "place": {
-                    "node": 171,
-                    "ty": 0,
-                    "role": "runtime",
-                    "kind": {
-                      "local": 1
-                    }
+                "model": {
+                  "node": 171,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 1
                   }
                 }
               }
             },
             {
               "node": 175,
-              "ty": 0,
-              "role": "runtime",
+              "ty": 1,
+              "role": "term",
               "kind": {
-                "use": {
-                  "mode": "copy",
-                  "place": {
-                    "node": 175,
-                    "ty": 0,
-                    "role": "runtime",
-                    "kind": {
-                      "local": 0
-                    }
+                "model": {
+                  "node": 175,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
                   }
                 }
               }
@@ -513,7 +517,7 @@
       "gives": [
         {
           "local": 2,
-          "ty": 2
+          "ty": 3
         }
       ],
       "attrs": {
@@ -537,7 +541,7 @@
         },
         {
           "name": "_",
-          "ty": 2,
+          "ty": 3,
           "mutable": false,
           "node": 160
         }
