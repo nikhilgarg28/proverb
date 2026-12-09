@@ -1894,19 +1894,6 @@ impl<'a> Emit<'a> {
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let mut parts = n.children().filter(|c| !c.is_token());
         let cond = parts.next().unwrap();
-        // `if h: c`: `h` is a proof of `c` (`ops.match.named`)
-        let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
-            Some(h) => {
-                let was = std::mem::replace(&mut self.logic, true);
-                let prop = self.prop(cond);
-                self.logic = was;
-                let id = t::TermId(self.terms.len() as u32);
-                self.terms.push(prop?);
-                let ty = self.intern(t::Ty::Proof(id));
-                Some(self.declare(h, h.text(self.text), ty, false))
-            }
-            None => None,
-        };
         let then = parts.next().unwrap();
         let els = parts.next();
         if let Some(links) = self.condition_links(cond)? {
@@ -1919,14 +1906,115 @@ impl<'a> Emit<'a> {
                 },
             });
         }
+        let cond_e = self.value(cond)?;
+        // `if h: c`: `h` is a proof of `c` (`ops.match.named`)
+        let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
+            Some(h) => {
+                let prop = self.condition_prop(&cond_e)?;
+                let id = t::TermId(self.terms.len() as u32);
+                self.terms.push(prop);
+                let ty = self.intern(t::Ty::Proof(id));
+                Some(self.declare(h, h.text(self.text), ty, false))
+            }
+            None => None,
+        };
         Ok(t::ExprKind::If {
-            cond: Box::new(self.value(cond)?),
+            cond: Box::new(cond_e),
             then: self.block(then)?,
             els: match els {
                 Some(e) => Some(Box::new(self.expr(e)?)),
                 None => None,
             },
             name,
+        })
+    }
+
+    /// The proposition a run-time condition, as typed, states: what a
+    /// named branch proves (`ops.match.named`). A comparison of integers
+    /// or characters is the comparison of their models, `!` the
+    /// negation, a `bool` place `b === true` (`logic.prop`).
+    fn condition_prop(&mut self, e: &t::Expr) -> R<t::Expr> {
+        use t::{LogicOp as L, PrimOp as P};
+        let prop = self.intern(t::Ty::Prop);
+        let node = e.node;
+        let logic = |op, args| t::Expr {
+            node,
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp { op, args },
+        };
+        if let t::ExprKind::Prim { op, args, .. } = &e.kind {
+            let cmp = match op {
+                P::Eq => Some(L::Eq),
+                P::Ne => Some(L::Ne),
+                P::Lt => Some(L::Lt),
+                P::Le => Some(L::Le),
+                P::Gt => Some(L::Gt),
+                P::Ge => Some(L::Ge),
+                _ => None,
+            };
+            if let (Some(cmp), [a, b]) = (cmp, &args[..])
+                && !matches!(self.tys[a.ty.0 as usize], t::Ty::Bool)
+            {
+                let args = vec![self.model_of(a)?, self.model_of(b)?];
+                return Ok(logic(cmp, args));
+            }
+            if let (P::Not, [a]) = (op, &args[..]) {
+                let inner = self.condition_prop(a)?;
+                return Ok(logic(L::Not, vec![inner]));
+            }
+        }
+        let truth = t::Expr {
+            node,
+            ty: e.ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Lit(t::Lit::Bool(true)),
+        };
+        let b = self.model_of(e)?;
+        Ok(logic(L::StrictEq, vec![b, truth]))
+    }
+
+    /// The model of a run-time operand of a condition: a literal as the
+    /// number it is, a place read as its `Model` (`logic.capture`).
+    fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
+        let model = match self.tys[e.ty.0 as usize] {
+            t::Ty::Int(
+                t::IntTy::I8
+                | t::IntTy::I16
+                | t::IntTy::I32
+                | t::IntTy::I64
+                | t::IntTy::I128
+                | t::IntTy::Isize,
+            ) => t::Ty::IntLogic,
+            t::Ty::Int(_) | t::Ty::Char => t::Ty::Nat,
+            t::Ty::Bool => t::Ty::Bool,
+            _ => {
+                return Err(Unsupported {
+                    node: e.node.0,
+                    what: "a named branch on a value whose model is not computed yet".into(),
+                });
+            }
+        };
+        let ty = self.intern(model);
+        let kind = match &e.kind {
+            t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
+            t::ExprKind::Lit(l) => t::ExprKind::Lit(l.clone()),
+            t::ExprKind::Use { place, .. } => t::ExprKind::Model(place.clone()),
+            t::ExprKind::Local(_) | t::ExprKind::Field { .. } => {
+                t::ExprKind::Model(Box::new(e.clone()))
+            }
+            _ => {
+                return Err(Unsupported {
+                    node: e.node.0,
+                    what: "a named branch whose condition reads a value that is not a place".into(),
+                });
+            }
+        };
+        Ok(t::Expr {
+            node: e.node,
+            ty,
+            role: t::Role::Term,
+            kind,
         })
     }
 
