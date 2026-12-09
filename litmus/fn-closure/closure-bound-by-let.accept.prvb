@@ -1,0 +1,12 @@
+//~ question: May a closure without move be bound by let and called where it is written?
+//~ spec: elab.closure.local
+//~ rfc: 0024
+
+fn apply(x: u32, f: |u32| -> u32) -> u32 { f(x) }
+
+fn run(step: u32) -> u32
+    needs(@(step < 1000))
+{
+    let add = |v| if v < 1000u32 { v + step } else { v };
+    add(1u32) + apply(2u32, add)     // step is held by & from the binding to the end of the block
+}

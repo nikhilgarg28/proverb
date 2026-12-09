@@ -1,0 +1,13 @@
+//~ question: May a move closure whose body consumes a capture be passed where a closure type is expected?
+//~ spec: elab.closure.value, fn.closure.no-consume
+//~ rfc: 0024
+
+#[derive(!Discard)]
+struct Ticket {}
+fn redeem(t: Ticket) { let Ticket {} = t; }
+fn twice(f: ||) { f(); f(); }
+
+fn bad(t: Ticket) {
+    let g = move || redeem(t);
+    twice(g); //~ error[P0317]: the body moves out of a captured place
+}

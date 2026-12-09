@@ -1,10 +1,14 @@
-//~ question: May a move closure be passed where a closure type is expected?
+//~ question: May a move closure be lent, more than once, where a closure type is expected?
 //~ spec: elab.closure.value, fn.closure.move.unnamed
 //~ rfc: 0024
 
+#[derive(!Copy)]
+struct Scale { k: u32 }
+
 fn apply(x: u32, f: |u32| -> u32) -> u32 { f(x) }
 
-fn add_half(k: u32) -> u32 {
-    let g = move |v| v / 2u32 + k / 2u32;
-    apply(4u32, g) + apply(6u32, g)   // g is lent to each call; it is Copy, as its one capture is
+fn twice_scaled(s: Scale) -> u32 {
+    let g = move |v| v / 2u32 + s.k / 2u32;         // owns s, which is not Copy
+    let a = apply(4u32, &g);                         // lent by &: the body only reads s
+    a / 2u32 + apply(6u32, g) / 2u32                 // moved into the last call, and dropped after it
 }

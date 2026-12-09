@@ -6,6 +6,6 @@ fn twice(f: ||) { f(); f(); }
 
 fn fill(xs: &mut [u32; 1]) {
     let mut i = 0usize;
-    twice(|| { xs[i] = 7u32; i = i + 1usize; }); //~ error[P0312]: cannot prove this index is in bounds; nothing is known of i, which the closure changes
+    twice(|| { xs[i] = 7u32; i = i % 1usize + 1usize; }); //~ error[P0312]: cannot prove this index is in bounds; nothing is known of i, which the closure changes
 }
 //~ if-run: the second call writes xs[1], past the end of the array

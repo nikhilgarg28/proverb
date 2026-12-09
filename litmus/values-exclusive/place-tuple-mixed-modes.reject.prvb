@@ -2,8 +2,8 @@
 //~ spec: core.check.place-tuple
 //~ rfc: 0024
 
-fn order(t: &mut (u32, u32)) {}
+fn read(t: &(u32, u32)) -> u32 { t.0 / 2u32 + t.1 / 2u32 }
 
-fn bad(x: &u32, y: &mut u32) {
-    order((&x, &mut y)); //~ error[P0202]: every part of a tuple of places passed by &mut is passed by &mut
+fn bad(x: &u32, y: &mut u32) -> u32 {
+    read((&x, &mut y)) //~ error[P0202]: every part of a tuple of places passed by & is passed by &
 }

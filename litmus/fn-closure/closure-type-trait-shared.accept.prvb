@@ -2,8 +2,8 @@
 //~ spec: elab.closure.type, core.decls.closure-trait
 //~ rfc: 0024
 
-fn first(f: |&u32| -> bool, x: &u32) -> bool { f(x) }
-fn second(g: |&u32| -> bool, x: &u32) -> bool { first(g, x) }   // one trait for the type |&u32| -> bool
+fn first(f: |&u32| -> bool, x: &u32) -> bool { f(&x) }
+fn second(g: |&u32| -> bool, x: &u32) -> bool { first(g, &x) }   // one trait for the type |&u32| -> bool
 
 fn run(limit: u32) -> bool {
     let n = 3u32;
