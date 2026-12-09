@@ -490,6 +490,67 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             true,
         );
     }
+    // The deciders' defining equations on open constructors, under `n m`.
+    let succ_ = |x| a(c("Nat.succ"), x);
+    for (name, lhs, rhs, ok) in [
+        (
+            "beq succ succ",
+            apps(c("Nat.beq"), [succ_(b(1)), succ_(b(0))]),
+            apps(c("Nat.beq"), [b(1), b(0)]),
+            true,
+        ),
+        (
+            "beq zero succ",
+            apps(c("Nat.beq"), [c("Nat.zero"), succ_(b(0))]),
+            c("Bool.false"),
+            true,
+        ),
+        (
+            "beq succ zero",
+            apps(c("Nat.beq"), [succ_(b(1)), n(0)]),
+            c("Bool.false"),
+            true,
+        ),
+        (
+            "ble zero open",
+            apps(c("Nat.ble"), [n(0), b(0)]),
+            c("Bool.true"),
+            true,
+        ),
+        (
+            "ble succ zero",
+            apps(c("Nat.ble"), [succ_(b(1)), c("Nat.zero")]),
+            c("Bool.false"),
+            true,
+        ),
+        (
+            "ble succ succ",
+            apps(c("Nat.ble"), [succ_(b(1)), succ_(b(0))]),
+            apps(c("Nat.ble"), [b(1), b(0)]),
+            true,
+        ),
+        (
+            "beq open zero is stuck",
+            apps(c("Nat.beq"), [b(1), n(0)]),
+            c("Bool.false"),
+            false,
+        ),
+        (
+            "ble open open is stuck",
+            apps(c("Nat.ble"), [b(1), b(0)]),
+            c("Bool.true"),
+            false,
+        ),
+    ] {
+        add(
+            &format!("open decider equation {name}"),
+            r(
+                lam(c("Nat"), lam(c("Nat"), refl(c("Bool"), rhs.clone()))),
+                pi(c("Nat"), pi(c("Nat"), eq(c("Bool"), lhs, rhs))),
+            ),
+            ok,
+        );
+    }
     for operation in ["Nat.add", "Nat.mul", "Nat.sub"] {
         let recursive = apps(c(operation), [b(1), b(0)]);
         let lhs = apps(c(operation), [b(1), a(c("Nat.succ"), b(0))]);
