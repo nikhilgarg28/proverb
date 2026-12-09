@@ -22,7 +22,7 @@ fn main() -> (result: val u32) {
     unpack in fields;
     take passed := in fields.permission;
     var output: WrappedCarrier<PUnit.{1}>;
-    output := forward<PUnit.{1}; asset, PUnit.unit.{1}>(move input; passed) -> (returned);
+    output := forward<PUnit.{1}; asset, PUnit.unit.{1}>(move input; perm passed) -> (returned);
     var unit: ();
     unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (other asset, other deed);
     end unit;
@@ -40,5 +40,5 @@ fn main() -> (result: val u32) {
 }
 
 fn forward<R: Charter; x: Asset R, s: R>(record: WrappedCarrier<R>; perm owned: Deed(R, R::Charter, x, s)) -> (result: val WrappedCarrier<R>; out: Deed(R, R::Charter, x, s)) {
-    return (move record; owned)
+    return (move record; perm owned)
 }

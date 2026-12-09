@@ -7,7 +7,7 @@ erased fn make<R: Charter; s: R, h: Charter.valid R R::Charter s>() -> (result: 
     var unit: ();
     unit := Deed::create<; R, R::Charter, s>(; h) -> (asset, deed);
     end unit;
-    return ((); asset, deed)
+    return ((); asset, perm deed)
 }
 
 fn main() -> (result: val u32) {

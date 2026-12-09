@@ -5,7 +5,8 @@
 //! program. `export chapter13` writes its text beside each fixture as
 //! `<name>.core`, and the corpus test compares it with this printer's. The
 //! notation chapter 13 does not give is chosen in `CoreSpec.Print`, and this
-//! file follows it line for line.
+//! file follows it line for line, including the hashing of long closed
+//! terms (`@h`, listed after the text).
 
 use super::*;
 use crate::proof_kernel::Term;
@@ -44,7 +45,7 @@ fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+            c if (c as u32) < 0x20 || c as u32 == 0x7f || c == '⟦' || c == '⟧' => {
                 out.push_str(&format!("\\u{{{:x}}}", c as u32))
             }
             c => out.push(c),
@@ -62,7 +63,47 @@ fn levels(name: &str, ls: &[u32]) -> String {
     }
 }
 
+/// A term with no free variable longer than this is printed by hash.
+const HASH_FROM: usize = 60;
+
+/// The term, marked `⟦..⟧` for hashing when it is closed and long.
 pub fn term(t: &Tm) -> String {
+    let s = raw(t);
+    if closed(t) && s.chars().count() > HASH_FROM {
+        format!("⟦{s}⟧")
+    } else {
+        s
+    }
+}
+
+/// No variable of `L` occurs in the term (`KTm.anyVar`).
+fn closed(t: &Tm) -> bool {
+    match t {
+        Tm::Var { .. } => false,
+        Tm::App { f, a } => closed(f) && closed(a),
+        Tm::Lam { domain, body } | Tm::Pi { domain, body } => closed(domain) && closed(body),
+        Tm::LetE { ty, value, body } => closed(ty) && closed(value) && closed(body),
+        Tm::Field { t, .. } | Tm::IsBool { t, .. } => closed(t),
+        Tm::SetField { t, v, .. } => closed(t) && closed(v),
+        Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+            shape_closed(s) && values.iter().all(closed)
+        }
+        Tm::ShapeTy { s } => shape_closed(s),
+        _ => true,
+    }
+}
+
+fn shape_closed(s: &Shape) -> bool {
+    match s {
+        Shape::Scalar { r#type } => closed(r#type),
+        Shape::Record { fields, .. }
+        | Shape::Enum {
+            variants: fields, ..
+        } => fields.iter().all(|(_, s)| shape_closed(s)),
+    }
+}
+
+fn raw(t: &Tm) -> String {
     match t {
         Tm::Var { x } => x.clone(),
         Tm::Bound { i } => format!("#{i}"),
@@ -99,11 +140,15 @@ pub fn term(t: &Tm) -> String {
 
 /// A term in an argument position.
 fn atom(t: &Tm) -> String {
+    let s = term(t);
+    if s.starts_with('⟦') {
+        return s;
+    }
     match t {
         Tm::Sort { .. } | Tm::App { .. } | Tm::Lam { .. } | Tm::Pi { .. } | Tm::LetE { .. } => {
-            format!("({})", term(t))
+            format!("({s})")
         }
-        _ => term(t),
+        _ => s,
     }
 }
 
@@ -319,6 +364,7 @@ fn arg(a: &Arg) -> String {
 fn larg(a: &LArg) -> String {
     match a {
         LArg::Term { t } => term(t),
+        LArg::Perm { k, mode: Mode::Val } => format!("perm {k}"),
         LArg::Perm { k, mode: m } => format!("{}{k}", mode(*m)),
         LArg::Place { p, exclusive } => {
             format!("{}{}", if *exclusive { "&mut " } else { "&" }, place(p))
@@ -951,7 +997,49 @@ pub fn program(p: &Program) -> String {
             .filter(|(n, _)| !p.fns.iter().any(|(m, _)| m == n))
             .map(|(n, b)| format!("body {n}{}", body(Some(b)))),
     );
-    decls.join("\n")
+    hashed(&decls.join("\n"))
+}
+
+/// FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8 hex
+/// digits.
+fn hash(s: &str) -> String {
+    let h = s.bytes().fold(14695981039346656037u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(1099511628211)
+    });
+    format!("{:08x}", h & 0xffff_ffff)
+}
+
+/// Replace each innermost `⟦t⟧` by `@h`, then list each `@h := t` once, in
+/// the order first met, after the text.
+fn hashed(s: &str) -> String {
+    let mut stack = vec![String::new()];
+    let mut seen = Vec::new();
+    let mut table = String::new();
+    for c in s.chars() {
+        match c {
+            '⟦' => stack.push(String::new()),
+            '⟧' if stack.len() >= 2 => {
+                let inner = stack.pop().expect("an open term");
+                let h = hash(&inner);
+                if !seen.contains(&h) {
+                    table.push_str(&format!("@{h} := {inner}\n"));
+                    seen.push(h.clone());
+                }
+                stack
+                    .last_mut()
+                    .expect("the text")
+                    .push_str(&format!("@{h}"));
+            }
+            '⟧' => {}
+            c => stack.last_mut().expect("the text").push(c),
+        }
+    }
+    let text = stack.swap_remove(0);
+    if table.is_empty() {
+        text
+    } else {
+        format!("{text}\n{table}")
+    }
 }
 
 impl fmt::Display for Program {
@@ -964,6 +1052,6 @@ impl fmt::Display for Stmt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = String::new();
         stmt(&mut out, 0, self);
-        f.write_str(&out)
+        f.write_str(&hashed(&out))
     }
 }
