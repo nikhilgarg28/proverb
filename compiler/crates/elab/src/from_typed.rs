@@ -2174,7 +2174,7 @@ impl<'a> Body<'a> {
                     apart: vec![],
                 }
             }
-            K::Prim { op, args } => {
+            K::Prim { op, args, .. } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
                 let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
                     return unsupported(e.node, "this operator on these operands");

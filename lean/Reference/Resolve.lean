@@ -51,7 +51,7 @@ def prelude : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
-   ("Lifetime", "lifetime")]
+   ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm")]
 
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/

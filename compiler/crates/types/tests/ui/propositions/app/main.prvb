@@ -29,6 +29,9 @@ fn no_complement(b: u8) gives(@(!b === 0)) {}
 pub trait Sum2<Rhs> {
     fn add(self, rhs: Rhs) -> (r: u32) gives(@(r === self + rhs));
 }
+pub trait Neg2 {
+    fn neg(self) -> (r: u32) gives(@(r === -self));
+}
 
 // `@true` and `@false` are `@(true)` and `@(false)` (`syntax.type.proof`)
 fn trivially(x: u32, t: @true) needs(f: @false) {}

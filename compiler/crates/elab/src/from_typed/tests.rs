@@ -1569,7 +1569,16 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     let bool_ = b.bool();
     let w = b.local("w", u32_);
     let h = b.local("h", u32_);
-    let prim = |b: &mut B, ty, op, args| b.e(ty, K::Prim { op, args });
+    let prim = |b: &mut B, ty, op, args| {
+        b.e(
+            ty,
+            K::Prim {
+                op,
+                args,
+                proof: None,
+            },
+        )
+    };
     let (w1, h1, w2, h2) = (b.copy(w), b.copy(h), b.copy(w), b.copy(h));
     let mul = prim(&mut b, u32_, t::PrimOp::BitAnd, vec![w1, h1]);
     let add = prim(&mut b, u32_, t::PrimOp::BitOr, vec![w2, h2]);
@@ -1610,6 +1619,7 @@ fn a_proved_operator_is_not_supported_yet() {
         K::Prim {
             op: t::PrimOp::Div,
             args: vec![w1, w2],
+            proof: None,
         },
     );
     let body = b.block(u32_, vec![], Some(div));
@@ -1665,6 +1675,8 @@ fn a_trait_and_its_implementation_reach_core() {
                     args: vec![],
                 }],
                 default: None,
+                maybe_linear: false,
+                copy: false,
             }],
             generic: vec![],
             params: vec![t::Param {

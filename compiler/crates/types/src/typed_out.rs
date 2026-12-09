@@ -1392,6 +1392,7 @@ impl<'a> Emit<'a> {
                 t::ExprKind::Return(value)
             }
             K::AssignExpr => self.assign(n)?,
+            K::ByExpr => return self.by_expr(n),
             K::BinExpr => self.binary(n)?,
             K::ChainExpr => self.chain(n)?,
             K::PrefixExpr => match self.negative_lit(n) {
@@ -1455,6 +1456,31 @@ impl<'a> Emit<'a> {
             return unsupported(at, "`-` before a literal that is not a number");
         }
         Ok(lit)
+    }
+
+    /// `e by p` (RFC 0036): the operation with its proof; `by _` is the
+    /// same as no `by`.
+    fn by_expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let (Some(e), Some(p)) = (parts.next(), parts.next()) else {
+            return unsupported(n, "`by` with a missing part");
+        };
+        let mut target = self.expr(e)?;
+        match p.kind() {
+            K::Hole => return Ok(target),
+            K::ComputeProof => return unsupported(p, "a proof by a named procedure"),
+            _ => {}
+        }
+        // the operation `p` proves, through parentheses
+        let was = std::mem::replace(&mut self.logic, true);
+        let proof = self.term(p);
+        self.logic = was;
+        let proof = proof?;
+        match &mut target.kind {
+            t::ExprKind::Prim { proof: slot, .. } => *slot = Some(Box::new(proof)),
+            _ => return unsupported(n, "a proof given with `by` to this operation"),
+        }
+        Ok(target)
     }
 
     /// `-N`, a negative literal: checking types it as one value.
@@ -1521,6 +1547,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![lhs, rhs],
+            proof: None,
         })
     }
 
@@ -1594,6 +1621,7 @@ impl<'a> Emit<'a> {
                     Ok(t::ExprKind::Prim {
                         op: t::PrimOp::Not,
                         args: vec![eq],
+                        proof: None,
                     })
                 }
                 _ => unsupported(at, format!("`{op}` through the member `{}`", sig.name)),
@@ -1813,6 +1841,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![value],
+            proof: None,
         })
     }
 

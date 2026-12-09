@@ -147,10 +147,20 @@ impl<'a> Emit<'a> {
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
-        if let Some(Def::Local(l)) = self.def_of_path(n)
-            && !self.local_index.contains_key(&l.decl)
-        {
-            return unsupported(n, "a name bound outside this declaration");
+        if let Some(Def::Local(l)) = self.def_of_path(n) {
+            let Some(&id) = self.local_index.get(&l.decl) else {
+                return unsupported(n, "a name bound outside this declaration");
+            };
+            // a proof local: its type, with its proposition, is declared
+            if self.view.kind(checked) == Kind::Proof {
+                let ty = self.locals[id.0 as usize].ty;
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty,
+                    role: t::Role::Proof,
+                    kind: t::ExprKind::Local(id),
+                });
+            }
         }
         let was = std::mem::replace(&mut self.logic, false);
         let e = self.expr(n);
