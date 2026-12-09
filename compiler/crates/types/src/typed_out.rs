@@ -611,7 +611,13 @@ impl<'a> Emit<'a> {
         let gives = self.gives(decl, f)?;
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
-            Some(block) => return unsupported(block, "the body of a logic function"),
+            // a logic fn's body is logical code: a term, or a proof
+            Some(block) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let body = self.block(block);
+                self.logic = was;
+                Some(body?)
+            }
             None => None,
         };
         Ok(t::FnDecl {

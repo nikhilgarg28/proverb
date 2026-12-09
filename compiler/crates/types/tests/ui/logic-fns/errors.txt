@@ -1,0 +1,14 @@
+error[P0200]: expected `bool`, found `Prop`
+  --> app/main.prvb:14:41
+   |
+14 | logic fn both(a: Nat, b: Nat) -> bool { a < 10 }
+   |                                  ---- the function returns `bool`
+   |                                         ^^^^^^ this is `Prop`
+
+error[P0200]: expected `Prop`, found `Nat`
+  --> app/main.prvb:18:41
+   |
+18 | logic fn not_number(n: Nat) -> Nat { if n { 1 } else { 2 } }
+   |                                      -- the condition of `if` in logical code is a proposition
+   |                                         ^ this is `Nat`
+
