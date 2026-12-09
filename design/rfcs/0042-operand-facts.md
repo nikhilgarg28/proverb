@@ -1,6 +1,6 @@
 # RFC 0042: facts of the left operands of `&&`, `||` and `==>`, and their names
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/operand-facts.md
 - **Supersedes:** none
 
