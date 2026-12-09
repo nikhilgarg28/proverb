@@ -131,3 +131,4 @@ the chapter:
 - Trait-method calls on integers, like `a.add<Asserted>(b)`, need `Add` in
   scope. `std::ops` traits are not in the prelude (`mod.prelude`). Adding
   them is a separate change to chapter 16.
+- **`type Bound<p: Prop>: Proof`** (2026-12-09 16:1xZ). The typer classes a contract entry as a proof only when it is written `@(..)`. Nothing made `A::Bound<{p}>` a proof type for an abstract `A`, so generic code and the core could not erase it. A new built-in class `Proof` in `std::class` fixes that (`types.class.proof`). Each implementation's value is checked to be a proof type, the same way as `gen.assoc.discard`, and an entry whose type is `Proof` is a proof entry. The alternative was an implicit rule that any associated type with a `Prop` parameter is a proof type, rejected because it is invisible and unchecked. Agent 2 recommended the class; I took that recommendation overnight under the standing OK, pending the owner's review.

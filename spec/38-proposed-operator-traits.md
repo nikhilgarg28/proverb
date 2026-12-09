@@ -278,14 +278,25 @@ until the owner decides the RFC.
 | `ops.index` | Replaced by `ops.index.trait`: the member `at` becomes `index`, with an assurance; the parameter `P` becomes the associated type `Needs`; `index_value` and `IndexMut` are added |
 | `logic.ops.total` | Logic `&`, `\|`, `^`, `<<`, `>>` on `Nat` and `Int`, and `!` on `Int`, are added with the meanings of `ops.trait.logic`; each logic operator other than on `Nat`, `Int` and `Bool` is a call of its trait. `logic.prop.forms` is unchanged: these operators build values, not propositions |
 | `types.logical.snapshot.int` | A bounded integer type has `&`, `\|`, `^`, `>>` and `!` within its width, as `ops.trait.logic` states. It still has no arithmetic |
+| `mod.std.builtin`, `types.class` | A new built-in class `Proof` in `std::class`, beside `Copy`, `Discard` and `Logical`: see `types.class.proof` below |
 | `ops.by.ops` (RFC 0036, accepted) | The explicit form of an operation that is a library member passes the bound by name, as `v.index(i) # {bound: h}` or `a.add(b) # {bound: h}`, not positionally as `v.index(i) # (h)`, since a positional `#` must supply every entry (`fn.contract.explicit.named`). P0323's help shows the named form |
+
+The new rule `types.class.proof`: `Proof` is the class of proof types.
+A type is `Proof` exactly when it is a proof type `@P`, or a type
+parameter or associated type declared `Proof`. An associated type
+declared `Proof` is checked at each implementation, as `Discard` is
+(`gen.assoc.discard`): an implementation whose value is not `Proof` is an
+error. A contract entry whose type is `Proof` is a proof entry
+(`fn.contract`), whether it is written `@(..)` or not, so it is erased,
+filled as a hole, or passed by name. `Proof` is never derived and a user
+type cannot implement it.
 
 The revised `ops.assurance`:
 
 ```
 trait Assurance {
     type Token: ?Discard + Fungible;          // what handling a failure needs
-    type Bound<p: Prop>;                      // a proof type: what a call owes for the bound p
+    type Bound<p: Prop>: Proof;               // a proof type: what a call owes for the bound p
     // a bound owed for `p` serves for anything `p` implies
     logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q>;
     // what a body does where its bound is false
@@ -298,8 +309,11 @@ more than a name, as any expression in a generic argument list:
 `A::Bound<{x + x < pow2(32)}>`. `Proved` implements it with `Token = ()` and `Bound<p> = @p`, so its
 `fail` cannot be reached: `b` and `h` contradict each other. `Asserted`
 implements it with `Token = Abort` and `Bound<p> = @true`, which any
-caller holds, and its `fail` calls `abort`. `Bound<p>` is a proof type in
-every implementation, so the entry is erased. `exempt()`, `fail()`'s old
+caller holds, and its `fail` calls `abort`. `Bound<p>` is declared
+`Proof`, so every implementation's value must be a proof type
+(`types.class.proof`), and generic code and the core know an entry of
+type `A::Bound<{..}>` is a proof entry: it is erased, and filled as a
+hole or passed by name like any `@(..)` entry. `exempt()`, `fail()`'s old
 signature and the lemma `Asserted::exempted` are withdrawn. Each
 operation of `ops.no-test` has a method on its type with an assurance as
 a type parameter, which is the member of its operator trait

@@ -126,7 +126,11 @@ shift traits require their logic traits as `Add` does.
 **Assurance with a bound type.** RFC 0003's entry was
 `@(A::exempt() || p)`. A caller with a proof `h` of `p` could not pass it
 directly: it had to build the disjunction. The revised `Assurance` has
-`type Bound<p: Prop>`, `@p` at `Proved` and `@true` at `Asserted`.
+`type Bound<p: Prop>: Proof`, `@p` at `Proved` and `@true` at `Asserted`.
+The class `Proof` (`types.class.proof`, added while building) makes each
+implementation keep the promise that `Bound<p>` is a proof type, and lets
+generic code and the core treat an `A::Bound<{..}>` entry as a proof
+entry without knowing `A`.
 Associated types are normalized once the implementation is known, so at
 `Proved` the entry is exactly `@p`: a hole searches for it, and
 `# {bound: h}` passes it. At `Asserted` it is `@true`, so the call owes
