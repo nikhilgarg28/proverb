@@ -265,6 +265,10 @@ struct R<'w> {
     /// the names the conditions of the enclosing `if` and `while` chains
     /// bind, each for its own branch
     branch_names: Vec<(&'w str, Span)>,
+    /// The names one condition binds so far, `if h:` and `(h: c)` alike,
+    /// from where the condition began (`logic.facts.flow.named`)
+    condition_names: Vec<(&'w str, Span)>,
+    condition_start: Option<usize>,
     uses: Vec<Use>,
     diags: Vec<Diagnostic>,
     missing: Vec<Missing<'w>>,
@@ -544,6 +548,8 @@ impl<'w> R<'w> {
             locals: Vec::new(),
             gone: Vec::new(),
             branch_names: Vec::new(),
+            condition_names: Vec::new(),
+            condition_start: None,
             uses: Vec::new(),
             diags: Vec::new(),
             missing: Vec::new(),
@@ -2062,6 +2068,122 @@ impl<'w> R<'w> {
         }
     }
 
+    /// Begin the names of one condition, unless one is being read
+    /// already; what `end_condition` takes back.
+    fn begin_condition(&mut self) -> Option<Option<usize>> {
+        let outer = self.condition_start;
+        self.condition_start = Some(self.condition_names.len());
+        Some(outer)
+    }
+
+    fn end_condition(&mut self, group: Option<Option<usize>>) {
+        let Some(outer) = group else { return };
+        if let Some(start) = self.condition_start {
+            self.condition_names.truncate(start);
+        }
+        self.condition_start = outer;
+    }
+
+    /// A name one condition binds: once only (`logic.facts.flow.named`).
+    fn condition_name(&mut self, h: Node<'w>) {
+        let text = self.text(h);
+        let start = self.condition_start.unwrap_or(self.condition_names.len());
+        if let Some((_, first)) = self.condition_names[start..]
+            .iter()
+            .find(|(n, _)| *n == text)
+        {
+            self.error(
+                Diagnostic::new(
+                    codes::DECLARED_TWICE,
+                    format!("`{text}` is named twice"),
+                    h.span(),
+                    "named again in the same condition",
+                )
+                .also(*first, "the first"),
+            );
+        }
+        self.condition_names.push((text, h.span()));
+    }
+
+    /// The operator of a chain whose operands may be named: `&&`, `||`
+    /// or `==>` (`logic.facts.flow`).
+    fn chain_operator(&self, n: Node<'w>) -> Option<&'w str> {
+        let toks: Vec<Node<'w>> = n.children().filter(|c| c.is_token()).collect();
+        let (a, b) = (toks.first()?, toks.last()?);
+        let text = &self.f.text[a.span().start as usize..b.span().end as usize];
+        matches!(text, "&&" | "||" | "==>").then_some(text)
+    }
+
+    /// The operands of a chain of one operator, read without regard to
+    /// associativity; a parenthesized operand is a chain of its own.
+    fn chain_operands(&self, n: Node<'w>, op: &str, into: &mut Vec<Node<'w>>) {
+        for c in n.children().filter(|c| !c.is_token()) {
+            if c.kind() == Kind::BinExpr && self.chain_operator(c) == Some(op) {
+                self.chain_operands(c, op, into);
+            } else {
+                into.push(c);
+            }
+        }
+    }
+
+    /// `(h: c) && d`: `h` is in scope in the later operands of its chain
+    /// only (`logic.facts.flow.named`).
+    fn chain(&mut self, n: Node<'w>) {
+        let op = self.chain_operator(n).unwrap_or_default();
+        let mut operands = Vec::new();
+        self.chain_operands(n, op, &mut operands);
+        let group = match self.condition_start {
+            Some(_) => None,
+            None => self.begin_condition(),
+        };
+        let mut named = Vec::new();
+        let last = operands.len().saturating_sub(1);
+        for (i, &o) in operands.iter().enumerate() {
+            if o.kind() != Kind::NamedCond {
+                self.walk(o);
+                continue;
+            }
+            self.children(o);
+            match o.child(Kind::Ident) {
+                Some(h) if i < last => {
+                    self.condition_name(h);
+                    self.bind(h, LocalKind::Held);
+                    named.push(h.index());
+                }
+                _ => self.misplaced_name(o, i < last),
+            }
+        }
+        self.end_condition(group);
+        // the names end with the chain; a `let` link's names do not
+        for h in named {
+            if let Some(at) = self.locals.iter().rposition(|(_, l)| l.decl == h) {
+                let gone = self.locals.remove(at);
+                self.gone.push(gone);
+            }
+        }
+    }
+
+    fn misplaced_name(&mut self, n: Node<'w>, operand: bool) {
+        let d = if operand {
+            Diagnostic::new(
+                codes::MISPLACED_CONDITION_NAME,
+                "a name on a condition is a name, not `_`",
+                n.span(),
+                "`_` names nothing",
+            )
+            .note("leave the parentheses out to name nothing")
+        } else {
+            Diagnostic::new(
+                codes::MISPLACED_CONDITION_NAME,
+                "a name on a condition goes on an operand of `&&`, `||` or `==>` that has a later operand",
+                n.span(),
+                "named here",
+            )
+            .note("the name is a proof for the later operands; `if h: c` names a whole condition")
+        };
+        self.error(d);
+    }
+
     fn conditional(&mut self, n: Node<'w>) {
         let Some((cond, then, els)) = n.conditional_parts() else {
             self.children(n);
@@ -2076,7 +2198,12 @@ impl<'w> R<'w> {
         let outer = self.branch_names.len();
         self.chain_names(n);
         let scope = self.locals.len();
+        let group = self.begin_condition();
+        if let Some(h) = name {
+            self.condition_name(h);
+        }
         self.walk(cond);
+        self.end_condition(group);
         if let Some(h) = name {
             self.bind(h, LocalKind::Held);
         }
@@ -3335,6 +3462,11 @@ impl<'w> R<'w> {
                 self.leave(scope);
             }
             Kind::IfExpr | Kind::WhileExpr => self.conditional(n),
+            Kind::BinExpr if self.chain_operator(n).is_some() => self.chain(n),
+            Kind::NamedCond => {
+                self.misplaced_name(n, false);
+                self.children(n);
+            }
             Kind::LetExpr => {
                 // a `let` link: its value sees what the links before it
                 // bind; its pattern binds for those after it, which may
@@ -3359,11 +3491,16 @@ impl<'w> R<'w> {
                 // scope in the body only (`ops.match.named`)
                 let scope = self.locals.len();
                 let mut proof = n.child(Kind::Ident);
+                let mut group = self.begin_condition();
+                if let Some(h) = proof {
+                    self.condition_name(h);
+                }
                 for c in n.children() {
-                    if c.kind() == Kind::FatArrow
-                        && let Some(h) = proof.take()
-                    {
-                        self.bind_group(scope, h, LocalKind::Held);
+                    if c.kind() == Kind::FatArrow {
+                        self.end_condition(group.take());
+                        if let Some(h) = proof.take() {
+                            self.bind_group(scope, h, LocalKind::Held);
+                        }
                     }
                     if is_pattern(c.kind()) {
                         self.pattern(c, scope);
@@ -3371,6 +3508,7 @@ impl<'w> R<'w> {
                         self.walk(c);
                     }
                 }
+                self.end_condition(group);
                 self.leave(scope);
             }
             // `matches!(e, p if g)` (`logic.matches`): `p`'s names are in

@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn both(v: &[u32], i: usize) -> u32 needs(@(i < v.len() && v.len() > 1)) { 0 }\nfn f(v: &[u32], i: usize) -> u32 {\n    if g: (h: i < v.len()) && pick(v, i)#(h) > 0 { both(v, i)#(g) } else { 0 }\n}\n"
+    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn both(v: &[u32], i: usize) -> u32 needs(@(i < v.len() && v.len() > 1)) { 0 }\nfn f(v: &[u32], i: usize) -> u32 {\n    if g: (h: i < v.len()) && pick(&v, i)#(h) > 0 { both(&v, i)#(g) } else { 0 }\n}\n"
   }
 }
