@@ -3712,7 +3712,8 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
     }
     // A `Drop` implementation's `drop` (`core.check.drop-def`): a function
     // written `fn drop(self: &mut T)` for the type at its own parameters,
-    // of a type declared with cleanup (`Kernel.Program.check`).
+    // with the same bounds, of a type declared with cleanup
+    // (`Kernel.Program.check`).
     let drops = p
         .structs
         .iter()
@@ -3743,14 +3744,19 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         };
         let unit =
             matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+        if !sig
+            .type_params
+            .iter()
+            .map(|q| (&q.name, &q.bounds))
+            .eq(ps.iter().map(|q| (&q.name, &q.bounds)))
+        {
+            return bad(
+                "its drop does not take the type's own type parameters, with the bounds the type declares",
+            );
+        }
         if !(sig.drop_def
             && sig.intrinsic.is_none()
             && !sig.erased
-            && sig
-                .type_params
-                .iter()
-                .map(|q| &q.name)
-                .eq(ps.iter().map(|q| &q.name))
             && sig.params.len() == 1
             && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
             && sig.needs.is_empty()

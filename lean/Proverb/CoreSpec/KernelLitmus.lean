@@ -889,6 +889,29 @@ def copyCases : List TraitCase :=
     case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
       "core.check.copy" ]
 
+/-- A `Drop` implementation's `drop` (`core.check.drop-def`):
+`struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
+whose `drop` must take the type's own parameters with the bounds the
+type declares. `fn main() -> bool { true }`. -/
+def dropDefCases : List TraitCase :=
+  let flag : TyParam := { name := "T", bounds := ["Flag"] }
+  let hold (ps : List TyParam) (plain := false) : StructDecl :=
+    { name := "Hold", typeParams := ps, fields := [("v", .param "T")], plain, drop := some "hold_drop" }
+  let holdDrop (ps : List TyParam) (dropDef := true) : Sig :=
+    { typeParams := ps, params := [("self", .mut, .named "Hold" [.param "T"] [])], ret := .owned (.tuple [])
+      dropDef }
+  let case_ (name : String) (decl : List TyParam) (drop : List TyParam) (expect : String) (plain := false)
+      (dropDef := true) : TraitCase :=
+    { name, structs := [hold decl plain], fns := [("pair_get", pairGetSig), ("hold_drop", holdDrop drop dropDef)]
+      bodies := [("pair_get", pairGetBody), ("hold_drop", .ret (.const .unit) [])]
+      sig := { params := [], ret := .owned .bool }, body := .ret (.const (.bool true)) [], expect }
+  [ case_ "a drop at the type's bounded parameter" [flag] [flag] "ok",
+    case_ "a drop at an unbounded parameter" [{ name := "T" }] [{ name := "T" }] "ok",
+    case_ "a drop that leaves out the type's bound" [flag] [{ name := "T" }] "core.check.drop-def",
+    case_ "a drop that adds a bound the type does not declare" [{ name := "T" }] [flag] "core.check.drop-def",
+    case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
+    case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -1228,7 +1251,8 @@ def programs (base : Program) : List (String × Program) :=
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
-  copyCases.map fun t => (s!"copies, {t.name}", traitProgram P t)
+  copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
+  dropDefCases.map fun t => (s!"drop definitions, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=
