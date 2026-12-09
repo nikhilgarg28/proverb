@@ -285,7 +285,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .iter()
                     .find(|a| a.token == member)
                     .ok_or("unavailable associated member")?;
-                if a.indexed || a.logical || self.store.read_len(l) == 0 {
+                let indexed = a.indexed
+                    && !crate::items::logical_parameters_only(
+                        self.reader,
+                        tr.file,
+                        self.reader.tree(tr.file).node(a.node),
+                    );
+                if indexed || a.logical || self.store.read_len(l) == 0 {
                     return Err("unrepresented associated identity".into());
                 }
                 let name = a.name.clone();
@@ -403,10 +409,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let bounds = self.bounds(&t.bounds, true)?;
         let mut associated = vec![];
         for a in t.associated.iter().filter(|a| !a.logical) {
-            if a.indexed || a.value.is_some() {
+            let n = self.reader.tree(t.file).node(a.node);
+            // logical parameters index it outside its identity
+            let indexed =
+                a.indexed && !crate::items::logical_parameters_only(self.reader, t.file, n);
+            if indexed || a.value.is_some() {
                 return Err("unrepresented associated declaration".into());
             }
-            let n = self.reader.tree(t.file).node(a.node);
             if n.child(K::WhereClause).is_some() {
                 return Err("unrepresented associated requirements".into());
             }
@@ -470,7 +479,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     continue;
                 }
                 let node = self.reader.tree(imp.file).node(a.node);
-                if a.indexed
+                let indexed = a.indexed
+                    && !crate::items::logical_parameters_only(self.reader, imp.file, node);
+                if indexed
                     || node.child(K::WhereClause).is_some()
                     || node.child(K::Bounds).is_some()
                 {
