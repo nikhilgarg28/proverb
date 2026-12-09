@@ -1,7 +1,7 @@
 {
   "question": "Is a binding of `if let` out of scope in its `else` branch?",
   "spec": [
-    "match.if-let"
+    "ops.match.if-let"
   ],
   "rfc": "0029",
   "entry": "app",
@@ -11,7 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "cannot find `x`"
+    "contains": "`x` is not bound here"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."

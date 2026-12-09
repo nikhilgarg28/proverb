@@ -1,7 +1,7 @@
 {
   "question": "Is an or-pattern rejected when its alternatives bind different names?",
   "spec": [
-    "pat.or"
+    "ops.pat.or"
   ],
   "rfc": "0029",
   "entry": "app",

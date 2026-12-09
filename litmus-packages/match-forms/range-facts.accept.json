@@ -1,7 +1,7 @@
 {
   "question": "Does an arm with a range know the comparisons its ends state?",
   "spec": [
-    "pat.range"
+    "ops.pat.range"
   ],
   "rfc": "0029",
   "entry": "app",

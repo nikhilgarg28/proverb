@@ -1,7 +1,7 @@
 {
   "question": "Is an or-pattern accepted when every alternative binds the same names, and does its arm know the disjunction?",
   "spec": [
-    "pat.or"
+    "ops.pat.or"
   ],
   "rfc": "0029",
   "entry": "app",

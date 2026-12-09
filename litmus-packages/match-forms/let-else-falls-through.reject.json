@@ -1,7 +1,7 @@
 {
   "question": "Is a `let .. else` whose else block does not diverge rejected?",
   "spec": [
-    "match.let-else"
+    "ops.match.let-else"
   ],
   "rfc": "0029",
   "entry": "app",

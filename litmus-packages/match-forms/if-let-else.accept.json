@@ -1,7 +1,7 @@
 {
   "question": "Does `if let` bind in its first branch and run `else` otherwise?",
   "spec": [
-    "match.if-let"
+    "ops.match.if-let"
   ],
   "rfc": "0029",
   "entry": "app",
