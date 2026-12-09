@@ -335,6 +335,16 @@ struct Emit<'a> {
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
+    /// The `# (..)` names of a `let` around a loop, by the loop's node
+    /// (`ops.loop.gives`).
+    loop_binds: Option<(u32, Node<'a>)>,
+    /// the `gives` of each loop around, innermost first, for its `break`s'
+    /// entries by name (`ops.loop.gives`)
+    loop_gives_nodes: Vec<Option<Node<'a>>>,
+    /// the tail `v # (p)` of the `else` block being emitted, with the
+    /// loop's `gives`, and the entries it passes once emitted
+    exit_tail: Option<(u32, Option<Node<'a>>)>,
+    exit_entries: Vec<t::Entry>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -433,6 +443,10 @@ impl<'a> Emit<'a> {
             moves: false,
             logic: false,
             givens: None,
+            loop_binds: None,
+            loop_gives_nodes: Vec::new(),
+            exit_tail: None,
+            exit_entries: Vec::new(),
         }
     }
 
@@ -1195,7 +1209,16 @@ impl<'a> Emit<'a> {
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| !c.is_token());
+        // `let r # (e) = loop gives(..) { .. };` names the loop's entries
+        if let (Some(e), Some(list)) = (init, s.child(K::PermBinds))
+            && matches!(e.kind(), K::LoopExpr | K::WhileExpr | K::ForExpr)
+        {
+            self.loop_binds = Some((e.index(), list));
+        }
         let init = match init {
+            // `let p = &e`: `e`'s place, which `p` binds in `&` mode
+            // (`values.alias`, `ops.pat.modes`)
+            Some(e) if e.kind() == K::RefExpr => Some(self.scrutinee(e, false)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -1213,7 +1236,23 @@ impl<'a> Emit<'a> {
             Some(b) => Some(self.block(b)?),
             None => None,
         };
-        Ok(t::Stmt::Let { pat, init, els })
+        // `h: let p = e else { .. };` (`ops.match.named.let`)
+        let name = match (s.child(K::Ident), &init) {
+            (Some(h), Some(e)) => {
+                let prop = {
+                    let m = self.model_of(e)?;
+                    self.arm_prop(t::NodeId(s.index()), m, &pat, None)?
+                };
+                Some(self.proof_local(h, prop))
+            }
+            _ => None,
+        };
+        Ok(t::Stmt::Let {
+            pat,
+            init,
+            els,
+            name,
+        })
     }
 
     // ---- patterns ----------------------------------------------------
@@ -1662,6 +1701,18 @@ impl<'a> Emit<'a> {
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        // `v # (p)` ending a loop's `else` block: `v`, and the loop's
+        // entries (`ops.loop.gives`)
+        if let Some((at, gives)) = self.exit_tail
+            && at == n.index()
+        {
+            self.exit_tail = None;
+            self.exit_entries = self.exit_entries(n, gives)?;
+            let Some(v) = n.children().find(|c| !c.is_token()) else {
+                return unsupported(n, "`#` with no value");
+            };
+            return self.value(v);
+        }
         let e = self.expr(n)?;
         // a proof is not moved or copied, nor a proposition: each is a term
         if !self.place_expr(n) || matches!(e.role, t::Role::Proof | t::Role::Prop) {
@@ -1808,6 +1859,7 @@ impl<'a> Emit<'a> {
                 }
             }
             K::MatchExpr => self.match_expr(n)?,
+            K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
                 let base = n.children().find(|c| !c.is_token()).unwrap();
                 let field = n
@@ -1861,35 +1913,80 @@ impl<'a> Emit<'a> {
             K::Block => t::ExprKind::Block(self.block(n)?),
             K::IfExpr => self.if_expr(n)?,
             K::WhileExpr => {
-                let mut parts = n.children().filter(|c| !c.is_token());
-                let cond = parts.next().unwrap();
-                let body = parts.next().unwrap();
+                let Some((cond, body, els)) = n.conditional_parts() else {
+                    return unsupported(n, "a `while` with no body");
+                };
+                let gives = self.loop_gives(n)?;
                 match self.condition_links(cond)? {
-                    Some(links) => t::ExprKind::WhileLet {
-                        label: None,
-                        links,
-                        body: self.block(body)?,
-                    },
-                    None => t::ExprKind::While {
-                        label: None,
-                        cond: Box::new(self.value(cond)?),
-                        body: self.block(body)?,
-                    },
+                    Some(links) => {
+                        let name = self.named_links(n, &links)?;
+                        let body = self.loop_block(n, body)?;
+                        let (els, else_entries) = self.loop_else(n, els)?;
+                        t::ExprKind::WhileLet {
+                            label: None,
+                            links,
+                            body,
+                            name,
+                            gives,
+                            els,
+                            else_entries,
+                        }
+                    }
+                    None => {
+                        let cond = self.value(cond)?;
+                        // `while h: c` (`ops.loop.named`)
+                        let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
+                            Some(h) => {
+                                let prop = self.condition_prop(&cond)?;
+                                Some(self.proof_local(h, prop))
+                            }
+                            None => None,
+                        };
+                        let body = self.loop_block(n, body)?;
+                        let (els, else_entries) = self.loop_else(n, els)?;
+                        t::ExprKind::While {
+                            label: None,
+                            cond: Box::new(cond),
+                            body,
+                            name,
+                            gives,
+                            els,
+                            else_entries,
+                        }
+                    }
                 }
             }
             K::LoopExpr => {
+                let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
                 t::ExprKind::Loop {
                     label: None,
-                    body: self.block(body)?,
+                    body: self.loop_block(n, body)?,
+                    gives,
                 }
             }
             K::BreakExpr => {
-                let value = match n.children().find(|c| !c.is_token()) {
+                // `break v # (p)`: the value, and the loop's entries
+                // (`ops.loop.gives`)
+                let (value, entries) = match n.children().find(|c| !c.is_token()) {
+                    Some(w) if w.kind() == K::WithPerms => {
+                        let value = w.children().find(|c| {
+                            !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms)
+                        });
+                        let gives = self.loop_gives_nodes.last().copied().flatten();
+                        (value, self.exit_entries(w, gives)?)
+                    }
+                    v => (v, vec![]),
+                };
+                let value = match value {
                     Some(v) => Some(Box::new(self.value(v)?)),
                     None => None,
                 };
-                t::ExprKind::Break { label: None, value }
+                t::ExprKind::Break {
+                    label: None,
+                    value,
+                    entries,
+                }
             }
             K::ContinueExpr => t::ExprKind::Continue { label: None },
             K::ReturnExpr => {
@@ -2076,14 +2173,12 @@ impl<'a> Emit<'a> {
     }
 
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        if n.child(K::Colon).is_some() {
-            return unsupported(n, "a named branch");
-        }
         let mut parts = n.children().filter(|c| !c.is_token());
         let cond = parts.next().unwrap();
         let then = parts.next().unwrap();
         let els = parts.next();
         if let Some(links) = self.condition_links(cond)? {
+            let name = self.named_links(n, &links)?;
             return Ok(t::ExprKind::IfLet {
                 links,
                 then: self.block(then)?,
@@ -2091,15 +2186,578 @@ impl<'a> Emit<'a> {
                     Some(e) => Some(Box::new(self.expr(e)?)),
                     None => None,
                 },
+                name,
             });
         }
+        let cond_e = self.value(cond)?;
+        // `if h: c`: `h` is a proof of `c` (`ops.match.named`)
+        let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
+            Some(h) => {
+                let prop = self.condition_prop(&cond_e)?;
+                Some(self.proof_local(h, prop))
+            }
+            None => None,
+        };
         Ok(t::ExprKind::If {
-            cond: Box::new(self.value(cond)?),
+            cond: Box::new(cond_e),
             then: self.block(then)?,
             els: match els {
                 Some(e) => Some(Box::new(self.expr(e)?)),
                 None => None,
             },
+            name,
+        })
+    }
+
+    /// A loop's body, where its `break`s pass the entries of its `gives`.
+    fn loop_block(&mut self, n: Node<'a>, body: Node<'a>) -> R<t::Block> {
+        self.loop_gives_nodes.push(n.child(K::Gives));
+        let b = self.block(body);
+        self.loop_gives_nodes.pop();
+        b
+    }
+
+    /// The `else` block of `while` or `for`, and the entries its tail
+    /// `v # (p)` passes at the condition-false exit (`ops.loop.gives`).
+    fn loop_else(
+        &mut self,
+        n: Node<'a>,
+        els: Option<Node<'a>>,
+    ) -> R<(Option<t::Block>, Vec<t::Entry>)> {
+        let Some(b) = els else {
+            return Ok((None, vec![]));
+        };
+        let was = self.exit_tail.take();
+        self.exit_tail = crate::check::exit_tail(b).map(|t| (t.index(), n.child(K::Gives)));
+        let block = self.block(b);
+        self.exit_tail = was;
+        let entries = std::mem::take(&mut self.exit_entries);
+        Ok((Some(block?), entries))
+    }
+
+    /// The entries `# (p, ..)` or `# {h: p}` pass at a loop's exit, in the
+    /// order of its `gives`; one not passed is a hole (`ops.loop.gives`).
+    fn exit_entries(&mut self, w: Node<'a>, gives: Option<Node<'a>>) -> R<Vec<t::Entry>> {
+        let slots: Vec<Option<Node<'a>>> = if let Some(list) = w.child(K::Args) {
+            list.children()
+                .filter(|c| !c.is_token())
+                .map(Some)
+                .collect()
+        } else if let Some(list) = w.child(K::NamedPerms) {
+            let Some(g) = gives else {
+                return unsupported(w, "entries passed to a loop with no `gives`");
+            };
+            let labels: Vec<Option<&str>> = g
+                .children()
+                .filter(|c| c.kind() == K::ContractItem)
+                .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
+                .collect();
+            match crate::items::contract_labels(list, self.text, &labels) {
+                Ok(slots) => slots
+                    .into_iter()
+                    .map(|s| s.and_then(|e| e.children().find(|c| !c.is_token())))
+                    .collect(),
+                Err(_) => return unsupported(w, "`#` entries with wrong labels"),
+            }
+        } else {
+            vec![]
+        };
+        let mut entries = vec![];
+        for a in slots {
+            entries.push(match a {
+                None => t::Entry::Hole,
+                Some(a) if a.kind() == K::Hole => t::Entry::Hole,
+                Some(a) => t::Entry::Given(Box::new(self.expr(a)?)),
+            });
+        }
+        Ok(entries)
+    }
+
+    /// A local `h` proving `prop`.
+    /// A loop's `gives` (`ops.loop.gives`): each entry's proof type, and
+    /// the local the `let` around the loop binds it to.
+    fn loop_gives(&mut self, n: Node<'a>) -> R<Vec<t::LoopGive>> {
+        let Some(g) = n.child(K::Gives) else {
+            return Ok(vec![]);
+        };
+        let binds: Vec<Option<Node<'a>>> = match self.loop_binds.take() {
+            Some((at, list)) if at == n.index() => match list.child(K::NamedPerms) {
+                // `let r # {h: e} = ..`: `e` bound to the entry named `h`
+                Some(named) => {
+                    let labels: Vec<Option<&str>> = g
+                        .children()
+                        .filter(|c| c.kind() == K::ContractItem)
+                        .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
+                        .collect();
+                    match crate::items::contract_labels(named, self.text, &labels) {
+                        Ok(slots) => slots
+                            .into_iter()
+                            .map(|s| {
+                                s.and_then(|e| e.children().filter(|c| c.kind() == K::Ident).nth(1))
+                            })
+                            .collect(),
+                        Err(_) => return unsupported(list, "`#` entries with wrong labels"),
+                    }
+                }
+                None => list
+                    .children()
+                    .filter(|c| matches!(c.kind(), K::Ident | K::Underscore))
+                    .map(|c| (c.kind() == K::Ident).then_some(c))
+                    .collect(),
+            },
+            other => {
+                self.loop_binds = other;
+                vec![]
+            }
+        };
+        let mut out = vec![];
+        for (i, entry) in g
+            .children()
+            .filter(|c| c.kind() == K::ContractItem)
+            .enumerate()
+        {
+            let Some(pt) = entry.child(K::ProofType) else {
+                return unsupported(entry, "a loop that gives a permission");
+            };
+            let ty = self.proof_ty(pt)?;
+            let local = match binds.get(i).copied().flatten() {
+                Some(tok) => Some(self.declare(tok, tok.text(self.text), ty, false)),
+                None => None,
+            };
+            out.push(t::LoopGive { ty, local });
+        }
+        Ok(out)
+    }
+
+    fn proof_local(&mut self, h: Node<'a>, prop: t::Expr) -> t::LocalId {
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(prop);
+        let ty = self.intern(t::Ty::Proof(id));
+        self.declare(h, h.text(self.text), ty, false)
+    }
+
+    /// `if h: let ..` and `while h: let ..` (`ops.match.named.let`): `h`
+    /// proves the conjunction of the links' propositions, a `let` link's
+    /// being what the arm `h: p =>` of a `match` on its value would prove.
+    fn named_links(&mut self, n: Node<'a>, links: &[t::Link]) -> R<Option<t::LocalId>> {
+        let Some(h) = n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) else {
+            return Ok(None);
+        };
+        let node = t::NodeId(n.index());
+        let mut props = Vec::with_capacity(links.len());
+        for link in links {
+            props.push(match link {
+                t::Link::Test(c) => self.condition_prop(c)?,
+                t::Link::Let { pat, value } => {
+                    let m = self.model_of(value)?;
+                    self.arm_prop(node, m, pat, None)?
+                }
+            });
+        }
+        let prop_ty = self.intern(t::Ty::Prop);
+        let mut whole = props.pop().expect("a condition has a link");
+        while let Some(p) = props.pop() {
+            whole = t::Expr {
+                node,
+                ty: prop_ty,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op: t::LogicOp::And,
+                    args: vec![p, whole],
+                },
+            };
+        }
+        Ok(Some(self.proof_local(h, whole)))
+    }
+
+    /// The proposition a run-time condition, as typed, states: what a
+    /// named branch proves (`ops.match.named`). A comparison of integers
+    /// or characters is the comparison of their models, `!` the
+    /// negation, a `bool` place `b === true` (`logic.prop`).
+    fn condition_prop(&mut self, e: &t::Expr) -> R<t::Expr> {
+        use t::{LogicOp as L, PrimOp as P};
+        let prop = self.intern(t::Ty::Prop);
+        let node = e.node;
+        let logic = |op, args| t::Expr {
+            node,
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp { op, args },
+        };
+        if let t::ExprKind::Prim { op, args, .. } = &e.kind {
+            let cmp = match op {
+                P::Eq => Some(L::Eq),
+                P::Ne => Some(L::Ne),
+                P::Lt => Some(L::Lt),
+                P::Le => Some(L::Le),
+                P::Gt => Some(L::Gt),
+                P::Ge => Some(L::Ge),
+                _ => None,
+            };
+            if let (Some(cmp), [a, b]) = (cmp, &args[..])
+                && !matches!(self.tys[a.ty.0 as usize], t::Ty::Bool)
+            {
+                let args = vec![self.model_of(a)?, self.model_of(b)?];
+                return Ok(logic(cmp, args));
+            }
+            if let (P::Not, [a]) = (op, &args[..]) {
+                let inner = self.condition_prop(a)?;
+                return Ok(logic(L::Not, vec![inner]));
+            }
+        }
+        // `matches!(s, p if g)` states itself over models (`logic.matches`)
+        if let t::ExprKind::Matches {
+            scrutinee,
+            pat,
+            guard,
+        } = &e.kind
+        {
+            let m = self.model_of(scrutinee)?;
+            let shape = self.shape_matches(node, m, pat)?;
+            return Ok(match guard {
+                None => shape,
+                Some(g) => {
+                    let g = self.condition_prop(g)?;
+                    logic(L::And, vec![shape, g])
+                }
+            });
+        }
+        let truth = t::Expr {
+            node,
+            ty: e.ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Lit(t::Lit::Bool(true)),
+        };
+        let b = self.model_of(e)?;
+        Ok(logic(L::StrictEq, vec![b, truth]))
+    }
+
+    /// The model of a run-time operand of a condition: a literal as the
+    /// number it is, a place read as its `Model` (`logic.capture`).
+    fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
+        let ty = self.model_tid(e.node, e.ty)?;
+        let kind = match &e.kind {
+            t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
+            t::ExprKind::Lit(l) => t::ExprKind::Lit(l.clone()),
+            t::ExprKind::Use { place, .. } => t::ExprKind::Model(place.clone()),
+            t::ExprKind::Local(_) | t::ExprKind::Field { .. } => {
+                t::ExprKind::Model(Box::new(e.clone()))
+            }
+            _ => {
+                return Err(Unsupported {
+                    node: e.node.0,
+                    what: "a named branch whose condition reads a value that is not a place".into(),
+                });
+            }
+        };
+        Ok(t::Expr {
+            node: e.node,
+            ty,
+            role: t::Role::Term,
+            kind,
+        })
+    }
+
+    /// The model of a run-time type (`types.logical.model.structural`):
+    /// `Int` for a signed integer, `Nat` for an unsigned one and `char`,
+    /// `bool` for `bool`, a struct or enum over its arguments' models.
+    fn model_tid(&mut self, at: t::NodeId, ty: t::TyId) -> R<t::TyId> {
+        let model = match self.tys[ty.0 as usize].clone() {
+            t::Ty::Int(
+                t::IntTy::I8
+                | t::IntTy::I16
+                | t::IntTy::I32
+                | t::IntTy::I64
+                | t::IntTy::I128
+                | t::IntTy::Isize,
+            ) => t::Ty::IntLogic,
+            t::Ty::Int(_) | t::Ty::Char => t::Ty::Nat,
+            t::Ty::Bool => t::Ty::Bool,
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } if indices.is_empty() => {
+                let args = args
+                    .into_iter()
+                    .map(|a| self.model_tid(at, a))
+                    .collect::<R<Vec<_>>>()?;
+                t::Ty::Adt {
+                    path,
+                    args,
+                    indices,
+                }
+            }
+            _ => {
+                return Err(Unsupported {
+                    node: at.0,
+                    what: "a named branch on a value whose model is not computed yet".into(),
+                });
+            }
+        };
+        Ok(self.intern(model))
+    }
+
+    /// A place read as its model, for a named arm's proposition.
+    fn place_model(&mut self, place: t::Expr) -> R<t::Expr> {
+        let place = match place.kind {
+            t::ExprKind::Use { place, .. } => *place,
+            _ => place,
+        };
+        if !matches!(
+            place.kind,
+            t::ExprKind::Local(_) | t::ExprKind::Field { .. }
+        ) {
+            return Err(Unsupported {
+                node: place.node.0,
+                what: "a named arm of a `match` on a value that is not a place".into(),
+            });
+        }
+        let ty = self.model_tid(place.node, place.ty)?;
+        Ok(t::Expr {
+            node: place.node,
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Model(Box::new(place)),
+        })
+    }
+
+    /// A named arm's pattern read as a term (`ops.match.named`): each
+    /// binding stands for the part of the scrutinee it names.
+    /// What a named arm proves (`ops.match.named`): `s === p` when every
+    /// part of `p` is named, else `matches!(s, q if x' === x && ..)`, `q`
+    /// being `p` over models with each binding `x` tied to a fresh `x'`; a
+    /// guard `g` adds `&& g`.
+    fn arm_prop(
+        &mut self,
+        node: t::NodeId,
+        s: t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+    ) -> R<t::Expr> {
+        let prop = self.intern(t::Ty::Prop);
+        let shape = if fully_named(pat) {
+            let rhs = self.pattern_term(pat)?;
+            t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op: t::LogicOp::StrictEq,
+                    args: vec![s, rhs],
+                },
+            }
+        } else {
+            self.shape_matches(node, s, pat)?
+        };
+        let Some(g) = guard else {
+            return Ok(shape);
+        };
+        let g = self.condition_prop(g)?;
+        Ok(t::Expr {
+            node,
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp {
+                op: t::LogicOp::And,
+                args: vec![shape, g],
+            },
+        })
+    }
+
+    /// `matches!(s, q if x' === x && ..)` for a run-time pattern `p`.
+    fn shape_matches(&mut self, node: t::NodeId, s: t::Expr, p: &t::Pat) -> R<t::Expr> {
+        let mut ties = Vec::new();
+        let q = self.model_pattern(p, &mut ties)?;
+        let prop = self.intern(t::Ty::Prop);
+        let mut guard: Option<t::Expr> = None;
+        for (fresh, orig, ty, at) in ties.into_iter().rev() {
+            let fresh_e = t::Expr {
+                node: at,
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(fresh),
+            };
+            let orig_ty = self.locals[orig.0 as usize].ty;
+            let orig_e = t::Expr {
+                node: at,
+                ty: orig_ty,
+                role: t::Role::Runtime,
+                kind: t::ExprKind::Local(orig),
+            };
+            let tie = t::Expr {
+                node: at,
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op: t::LogicOp::StrictEq,
+                    args: vec![fresh_e, self.model_of(&orig_e)?],
+                },
+            };
+            guard = Some(match guard {
+                None => tie,
+                Some(rest) => t::Expr {
+                    node: at,
+                    ty: prop,
+                    role: t::Role::Prop,
+                    kind: t::ExprKind::LogicOp {
+                        op: t::LogicOp::And,
+                        args: vec![tie, rest],
+                    },
+                },
+            });
+        }
+        Ok(t::Expr {
+            node,
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Matches {
+                scrutinee: Box::new(s),
+                pat: q,
+                guard: guard.map(Box::new),
+            },
+        })
+    }
+
+    /// `p` over models (`types.logical.model.structural`): each binding a
+    /// fresh logical local, recorded in `ties` with the run-time one, its
+    /// model type and its node; `&` patterns dropped, as a model is not
+    /// borrowed.
+    fn model_pattern(
+        &mut self,
+        p: &t::Pat,
+        ties: &mut Vec<(t::LocalId, t::LocalId, t::TyId, t::NodeId)>,
+    ) -> R<t::Pat> {
+        let ty = self.model_tid(p.node, p.ty)?;
+        let lit = |l: &t::Lit| match l {
+            t::Lit::Char(c) => t::Lit::Int(c.to_string()),
+            l => l.clone(),
+        };
+        let kind = match &p.kind {
+            t::PatKind::Wild => t::PatKind::Wild,
+            t::PatKind::Deref(inner) => return self.model_pattern(inner, ties),
+            t::PatKind::Bind { local, sub, .. } => {
+                let fresh = match ties.iter().find(|t| t.1 == *local) {
+                    Some(t) => t.0,
+                    None => {
+                        let decl = &self.locals[local.0 as usize];
+                        let name = decl.name.clone();
+                        let fresh = t::LocalId(self.locals.len() as u32);
+                        self.locals.push(t::LocalDecl {
+                            name,
+                            ty,
+                            mutable: false,
+                            node: p.node,
+                        });
+                        ties.push((fresh, *local, ty, p.node));
+                        fresh
+                    }
+                };
+                t::PatKind::Bind {
+                    local: fresh,
+                    mode: t::BindMode::ByValue,
+                    sub: match sub {
+                        Some(sub) => Some(Box::new(self.model_pattern(sub, ties)?)),
+                        None => None,
+                    },
+                }
+            }
+            t::PatKind::Lit(l) => t::PatKind::Lit(lit(l)),
+            t::PatKind::Range { lo, hi, inclusive } => t::PatKind::Range {
+                lo: lo.as_ref().map(lit),
+                hi: hi.as_ref().map(lit),
+                inclusive: *inclusive,
+            },
+            t::PatKind::Tuple(ps) => t::PatKind::Tuple(
+                ps.iter()
+                    .map(|q| self.model_pattern(q, ties))
+                    .collect::<R<Vec<_>>>()?,
+            ),
+            t::PatKind::Struct { fields, rest } => t::PatKind::Struct {
+                fields: fields
+                    .iter()
+                    .map(|(n, q)| Ok((n.clone(), self.model_pattern(q, ties)?)))
+                    .collect::<R<Vec<_>>>()?,
+                rest: *rest,
+            },
+            t::PatKind::Variant { variant, fields } => t::PatKind::Variant {
+                variant: variant.clone(),
+                fields: fields
+                    .iter()
+                    .map(|q| self.model_pattern(q, ties))
+                    .collect::<R<Vec<_>>>()?,
+            },
+            t::PatKind::Or(ps) => t::PatKind::Or(
+                ps.iter()
+                    .map(|q| self.model_pattern(q, ties))
+                    .collect::<R<Vec<_>>>()?,
+            ),
+            t::PatKind::Slice { .. } => {
+                return Err(Unsupported {
+                    node: p.node.0,
+                    what: "a named arm with a slice pattern".into(),
+                });
+            }
+        };
+        Ok(t::Pat {
+            node: p.node,
+            ty,
+            kind,
+        })
+    }
+
+    fn pattern_term(&mut self, p: &t::Pat) -> R<t::Expr> {
+        let unsupported = |what: &str| {
+            Err(Unsupported {
+                node: p.node.0,
+                what: what.into(),
+            })
+        };
+        let ty = self.model_tid(p.node, p.ty)?;
+        let kind = match &p.kind {
+            t::PatKind::Bind { sub: Some(sub), .. } => return self.pattern_term(sub),
+            t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            } => {
+                let place = t::Expr {
+                    node: p.node,
+                    ty: p.ty,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Local(*local),
+                };
+                t::ExprKind::Model(Box::new(place))
+            }
+            t::PatKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
+            t::PatKind::Lit(l) => t::ExprKind::Lit(l.clone()),
+            t::PatKind::Variant { variant, fields } => t::ExprKind::Variant {
+                variant: variant.clone(),
+                fields: fields
+                    .iter()
+                    .map(|f| self.pattern_term(f))
+                    .collect::<R<Vec<_>>>()?,
+            },
+            t::PatKind::Struct {
+                fields,
+                rest: false,
+            } => t::ExprKind::Struct {
+                fields: fields
+                    .iter()
+                    .map(|(n, f)| Ok((n.clone(), self.pattern_term(f)?)))
+                    .collect::<R<Vec<_>>>()?,
+                base: None,
+            },
+            t::PatKind::Wild | t::PatKind::Struct { rest: true, .. } => {
+                return unsupported("a named arm whose pattern leaves a part unnamed");
+            }
+            _ => return unsupported("a named arm with this pattern"),
+        };
+        Ok(t::Expr {
+            node: p.node,
+            ty,
+            role: t::Role::Term,
+            kind,
         })
     }
 
@@ -2172,6 +2830,7 @@ impl<'a> Emit<'a> {
                     cond: Box::new(lhs),
                     then,
                     els: Some(Box::new(els)),
+                    name: None,
                 })
             }
             _ => self.comparison(n, n, op, Operand::Node(a), Operand::Node(b)),
@@ -2348,6 +3007,7 @@ impl<'a> Emit<'a> {
                     cond: Box::new(e),
                     then: block(rest),
                     els: Some(Box::new(no)),
+                    name: None,
                 },
             );
         }
@@ -2388,6 +3048,7 @@ impl<'a> Emit<'a> {
             node: t::NodeId(o.index()),
         });
         stmts.push(t::Stmt::Let {
+            name: None,
             pat: t::Pat {
                 node: t::NodeId(o.index()),
                 ty: ty_id,
@@ -2568,14 +3229,57 @@ impl<'a> Emit<'a> {
     /// `match`: the arms first, so that the scrutinee is read by a move
     /// only when an arm binds a part that is not `Copy` by value;
     /// otherwise a place is matched where it is.
+    /// `matches!(e, p if g)` (`logic.matches`, `ops.matches`): in logic the
+    /// scrutinee is read as its model; at run time a place is matched
+    /// where it is.
+    pub(crate) fn matches_form(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let (Some(e), Some(p)) = (parts.next(), parts.next()) else {
+            return unsupported(n, "a `matches!` with no pattern");
+        };
+        if !is_pattern(p.kind()) {
+            return unsupported(n, "a `matches!` with no pattern");
+        }
+        let scrutinee = if self.logic {
+            self.term(e)?
+        } else {
+            self.scrutinee(e, false)?
+        };
+        let pat = self.pattern(p)?;
+        let guard = match parts.next() {
+            Some(g) if self.logic => Some(Box::new(self.term(g)?)),
+            Some(g) => Some(Box::new(self.value(g)?)),
+            None => None,
+        };
+        Ok(t::ExprKind::Matches {
+            scrutinee: Box::new(scrutinee),
+            pat,
+            guard,
+        })
+    }
+
     fn match_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let scrut = n
             .children()
-            .find(|c| is_expr(c.kind()))
+            .find(|c| is_expr(c.kind()) || c.kind() == K::RefExpr)
             .ok_or_else(|| Unsupported {
                 node: n.index(),
                 what: "a `match` with nothing to match".into(),
             })?;
+        // a named arm's proposition reads the scrutinee, a place, where it is
+        let named = n
+            .children()
+            .any(|c| c.kind() == K::MatchArm && c.child(K::Ident).is_some());
+        let scrut_model = if named {
+            let place = match scrut.kind() {
+                K::RefExpr => scrut.children().find(|c| !c.is_token()).unwrap_or(scrut),
+                _ => scrut,
+            };
+            let place = self.expr(place)?;
+            Some(self.place_model(place)?)
+        } else {
+            None
+        };
         let outer = std::mem::replace(&mut self.moves, false);
         let mut arms = Vec::new();
         for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
@@ -2596,12 +3300,30 @@ impl<'a> Emit<'a> {
             } else {
                 None
             };
+            // `h: p if g =>`: `h` proves the arm's proposition
+            // (`ops.match.named`)
+            let name = match (arm.child(K::Ident), &scrut_model) {
+                (Some(h), Some(s)) => {
+                    let prop =
+                        self.arm_prop(t::NodeId(arm.index()), s.clone(), &pat, guard.as_ref())?;
+                    let id = t::TermId(self.terms.len() as u32);
+                    self.terms.push(prop);
+                    let ty = self.intern(t::Ty::Proof(id));
+                    Some(self.declare(h, h.text(self.text), ty, false))
+                }
+                _ => None,
+            };
             let body = es.next().ok_or_else(|| Unsupported {
                 node: arm.index(),
                 what: "an arm with no body".into(),
             })?;
             let body = self.value(body)?;
-            arms.push(t::Arm { pat, guard, body });
+            arms.push(t::Arm {
+                pat,
+                guard,
+                body,
+                name,
+            });
         }
         let moves = std::mem::replace(&mut self.moves, outer);
         let scrutinee = self.scrutinee(scrut, moves)?;
@@ -2747,6 +3469,8 @@ fn is_expr(k: K) -> bool {
             | K::MethodCall
             | K::IndexExpr
             | K::LetExpr
+            | K::WithPerms
+            | K::ByExpr
     )
 }
 
@@ -3037,4 +3761,24 @@ fn emit_where(
         ));
     }
     out
+}
+
+/// Whether every part of `p` is named or a literal, so that it reads as a
+/// term (`ops.match.named`).
+fn fully_named(p: &t::Pat) -> bool {
+    match &p.kind {
+        t::PatKind::Bind {
+            mode: t::BindMode::ByValue,
+            sub: None,
+            ..
+        }
+        | t::PatKind::Lit(_) => true,
+        t::PatKind::Bind { sub: Some(sub), .. } => fully_named(sub),
+        t::PatKind::Variant { fields, .. } => fields.iter().all(fully_named),
+        t::PatKind::Struct {
+            fields,
+            rest: false,
+        } => fields.iter().all(|(_, q)| fully_named(q)),
+        _ => false,
+    }
 }

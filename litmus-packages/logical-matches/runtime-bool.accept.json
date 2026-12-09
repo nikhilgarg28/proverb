@@ -1,0 +1,13 @@
+{
+  "question": "Is `matches!` a `bool` in run-time code, matching a place without moving it?",
+  "spec": [
+    "ops.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Big { n: u32 }\nfn keep(b: Option<Big>) -> Option<Big> {\n    let yes = matches!(b, Some(Big { n }) if *n > 3);\n    b\n}\n"
+  }
+}

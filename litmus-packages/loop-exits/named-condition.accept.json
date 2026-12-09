@@ -1,0 +1,13 @@
+{
+  "question": "Does `while h: c` prove `c` in the body and its negation in the `else` block?",
+  "spec": [
+    "ops.loop.named"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn below(i: u32, n: u32) needs(@(i < n)) {}\nfn done(i: u32, n: u32) needs(@(!(i < n))) {}\nfn f(n: u32) {\n    let mut i = 0;\n    while h: i < n {\n        below(i, n)#(h);\n        i = i + 1;\n    } else {\n        done(i, n)#(h);\n    }\n}\n"
+  }
+}

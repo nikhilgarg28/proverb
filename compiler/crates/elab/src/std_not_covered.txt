@@ -42,26 +42,26 @@ impl std::logical::impl#23	uses: it uses `std::logical::impl#23::shift_right`, w
 impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, which is not covered
 impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
+impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
 impl std::option::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::option::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::option::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::option::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#0	uses: it uses `std::prim::impl#0::checked_add`, which is not covered
-impl std::prim::impl#1	uses: it uses `std::prim::impl#1::checked_add`, which is not covered
-impl std::prim::impl#2	uses: it uses `std::prim::impl#2::checked_add`, which is not covered
-impl std::prim::impl#3	uses: it uses `std::prim::impl#3::checked_add`, which is not covered
-impl std::prim::impl#4	uses: it uses `std::prim::impl#4::checked_add`, which is not covered
-impl std::prim::impl#5	uses: it uses `std::prim::impl#5::checked_add`, which is not covered
-impl std::prim::impl#6	uses: it uses `std::prim::impl#6::checked_add`, which is not covered
-impl std::prim::impl#7	uses: it uses `std::prim::impl#7::checked_add`, which is not covered
-impl std::prim::impl#8	uses: it uses `std::prim::impl#8::checked_add`, which is not covered
-impl std::prim::impl#9	uses: it uses `std::prim::impl#9::checked_add`, which is not covered
-impl std::prim::impl#10	uses: it uses `std::prim::impl#10::checked_add`, which is not covered
-impl std::prim::impl#11	uses: it uses `std::prim::impl#11::checked_add`, which is not covered
-impl std::result::Result	uses: it uses `std::result::Result::is_ok`, which is not covered
+impl std::prim::impl#0	uses: it uses `std::prim::impl#0::leading_zeros`, which is not covered
+impl std::prim::impl#1	uses: it uses `std::prim::impl#1::leading_zeros`, which is not covered
+impl std::prim::impl#2	uses: it uses `std::prim::impl#2::leading_zeros`, which is not covered
+impl std::prim::impl#3	uses: it uses `std::prim::impl#3::leading_zeros`, which is not covered
+impl std::prim::impl#4	uses: it uses `std::prim::impl#4::leading_zeros`, which is not covered
+impl std::prim::impl#5	uses: it uses `std::prim::impl#5::leading_zeros`, which is not covered
+impl std::prim::impl#6	uses: it uses `std::prim::impl#6::leading_zeros`, which is not covered
+impl std::prim::impl#7	uses: it uses `std::prim::impl#7::leading_zeros`, which is not covered
+impl std::prim::impl#8	uses: it uses `std::prim::impl#8::leading_zeros`, which is not covered
+impl std::prim::impl#9	uses: it uses `std::prim::impl#9::leading_zeros`, which is not covered
+impl std::prim::impl#10	uses: it uses `std::prim::impl#10::leading_zeros`, which is not covered
+impl std::prim::impl#11	uses: it uses `std::prim::impl#11::leading_zeros`, which is not covered
+impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
 impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::result::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -69,7 +69,7 @@ impl std::result::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::clone::Clone::clone	elaboration: the model of a value of this type is not supported yet
 fn std::cmp::PartialEq::eq	elaboration: the model of a value of this type is not supported yet
 fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
+fn std::cmp::Ord::cmp	elaboration: the model of a value of this type is not supported yet
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
@@ -155,13 +155,13 @@ fn std::ops::impl#0::weaken	typed trees: a type this stage does not check yet
 fn std::ops::impl#0::fail	typed trees: a call this stage did not resolve to a function
 fn std::ops::impl#1::weaken	elaboration: a logic fn with logical parameters is not supported yet
 fn std::ops::impl#1::fail	elaboration: a proof in this position is not supported yet
-fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
-fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
+fn std::option::Option::is_some	uses: it uses `std::logical::Model`, which is not covered
+fn std::option::Option::is_none	uses: it uses `std::logical::Model`, which is not covered
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	typed trees: a value whose model is not computed yet
-fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::option::impl#1::eq	typed trees: a call whose implementations this stage did not find
+fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::Charter::join	uses: it uses `std::perm::Charter`, which is not covered
 fn std::perm::Charter::valid	uses: it uses `std::perm::Charter`, which is not covered
@@ -179,25 +179,24 @@ fn std::perm::impl#1::join	typed trees: a type of the standard library's permiss
 fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
 fn std::prim::impl#0::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -214,25 +213,24 @@ fn std::prim::impl#0::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#0::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#0::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#1::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#1::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#1::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -249,25 +247,24 @@ fn std::prim::impl#1::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#1::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#1::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#2::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#2::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#2::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -284,25 +281,24 @@ fn std::prim::impl#2::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#2::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#2::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#3::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#3::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#3::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -319,25 +315,24 @@ fn std::prim::impl#3::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#3::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#3::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#4::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#4::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#4::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -354,25 +349,24 @@ fn std::prim::impl#4::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#4::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#4::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#5::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#5::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#5::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -389,24 +383,22 @@ fn std::prim::impl#5::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#5::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#5::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#6::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#6::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#6::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#6::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#6::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#6::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#6::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#6::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#6::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -423,24 +415,22 @@ fn std::prim::impl#6::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#6::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#6::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#7::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#7::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#7::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#7::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#7::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#7::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#7::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#7::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#7::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -457,24 +447,22 @@ fn std::prim::impl#7::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#7::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#7::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#8::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#8::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#8::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#8::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#8::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#8::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#8::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#8::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#8::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -491,24 +479,22 @@ fn std::prim::impl#8::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#8::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#8::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#9::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#9::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#9::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#9::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#9::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#9::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#9::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#9::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#9::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -525,24 +511,22 @@ fn std::prim::impl#9::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#9::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#9::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#10::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#10::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#10::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#10::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#10::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#10::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#10::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#10::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#10::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -559,24 +543,22 @@ fn std::prim::impl#10::to_be_bytes	elaboration: a call of a generic logic fn is 
 fn std::prim::impl#10::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#10::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#11::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#11::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#11::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#11::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#11::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#11::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#11::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#11::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#11::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -592,10 +574,10 @@ fn std::prim::impl#11::to_le_bytes	elaboration: a call of a generic logic fn is 
 fn std::prim::impl#11::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#11::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#11::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::result::Result::is_ok	typed trees: a value whose model is not computed yet
-fn std::result::Result::is_err	typed trees: a value whose model is not computed yet
+fn std::result::Result::is_ok	uses: it uses `std::logical::Model`, which is not covered
+fn std::result::Result::is_err	uses: it uses `std::logical::Model`, which is not covered
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
-fn std::result::Result::or_abort	typed trees: a value whose model is not computed yet
-fn std::result::impl#1::eq	typed trees: a value whose model is not computed yet
-fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::result::Result::or_abort	elaboration: the model of a value of this type is not supported yet
+fn std::result::impl#1::eq	typed trees: a call whose implementations this stage did not find
+fn std::result::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::result::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
