@@ -1,0 +1,6 @@
+//~ exit 42
+// The unit permission holds nothing and is always satisfied (`perm.tuple`):
+// a call passes it without the caller holding anything.
+fn f(x: u32) -> u32 needs(&()) { x }
+
+fn main() -> u32 { f(42) }
