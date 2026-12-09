@@ -176,10 +176,12 @@ pub fn compare_core(root: &Path) -> bool {
             continue;
         }
         // The Lean model's own erasure, run by the Lean IR interpreter.
-        let erased = v["erased"].as_str().unwrap_or("missing");
-        if erased != want {
-            eprintln!("{name}: Lean {want}, Lean's erased IR {erased}");
-            bad += 1;
+        for (key, what) in [("erased", ""), ("erasedShared", " through shared bodies")] {
+            let erased = v[key].as_str().unwrap_or("missing");
+            if erased != want {
+                eprintln!("{name}: Lean {want}, Lean's erased IR{what} {erased}");
+                bad += 1;
+            }
         }
         let Some(program) = programs.get(name) else {
             eprintln!("error: core-run ran {name}, which the corpus does not hold");

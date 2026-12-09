@@ -739,7 +739,11 @@ impl Fx<'_, '_> {
             self.names = saved.clone();
             lowered.push((vi, arm));
         }
-        let mut chain = self.emit(Stmt::Unreachable);
+        // The arms are exhaustive (`core.check.case`): the last is the
+        // `else` of a test of each other's tag.
+        let (_, mut chain) = lowered
+            .pop()
+            .ok_or_else(|| unsupported("a case with no arms"))?;
         for (vi, arm) in lowered.into_iter().rev() {
             let is = self.temp(RTy::Bool);
             let test = self.emit(Stmt::Assign(
@@ -1102,10 +1106,9 @@ pub(crate) fn lower_thunk(
             local: out,
             mode: Mode::Value,
         });
-        if ret_rt.is_runtime() {
-            let dst = fx.typed_pointer(out, ret_rt);
-            fx.emit(Stmt::Assign(Place::local(dst).deref(), value));
-        }
+        // `ret_rt` is runtime: a logical result is `()` (`result_rty`).
+        let dst = fx.typed_pointer(out, ret_rt);
+        fx.emit(Stmt::Assign(Place::local(dst).deref(), value));
         fx.emit(Stmt::Return(Operand::Unit));
         RTy::unit()
     } else {

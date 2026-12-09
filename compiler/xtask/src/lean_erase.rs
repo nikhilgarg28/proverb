@@ -188,6 +188,9 @@ impl Canon<'_> {
             Value::Offset(a, b) => tagged("offset", json!([self.operand(a)?, self.operand(b)?])),
             Value::Slot(a, b) => tagged("slot", json!([self.operand(a)?, self.operand(b)?])),
             Value::SlotMark => json!("slotMark"),
+            Value::PointerCast(o, t) => {
+                tagged("pointerCast", json!([self.operand(o)?, self.ty(*t)]))
+            }
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }
@@ -316,10 +319,14 @@ fn mode(m: proverb_erase::Mode) -> &'static str {
 
 /// The compiler's erasure of a program in the canonical form, or its
 /// error.
-pub fn canonical(program: &proverb_core::chapter13::Program) -> Result<J, String> {
-    use proverb_erase::chapter13::{Checked13, erase};
+/// With `shared`, every generic instance is an adapter to its function's
+/// shared body.
+pub fn canonical(program: &proverb_core::chapter13::Program, shared: bool) -> Result<J, String> {
+    use proverb_erase::chapter13::{Checked13, erase_with, share_all, specialize_all};
     let checked = Checked13::new(program).map_err(|e| e.to_string())?;
-    let ir = erase(&checked, 1).map_err(|e| e.to_string())?;
+    let policy: proverb_erase::chapter13::Policy<'_> =
+        if shared { &share_all } else { &specialize_all };
+    let ir = erase_with(&checked, policy, 1).map_err(|e| e.to_string())?;
     Canon { p: &ir }.program()
 }
 
@@ -397,34 +404,41 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
             return false;
         };
         n += 1;
-        let want: Result<&J, &str> = match (&v["erased"], v["error"].as_str()) {
-            (J::Null, Some(e)) => Err(e),
-            (j, _) => Ok(j),
-        };
-        let got = canonical(program);
-        let agree = match (&want, &got) {
-            (Ok(w), Ok(g)) => *w == g,
-            (Err(w), Err(g)) => w == g,
-            _ => false,
-        };
-        if !agree {
-            bad += 1;
-            match (&want, &got) {
-                (Ok(_), Ok(_)) => eprintln!("{name}: the erased programs differ"),
-                (Ok(_), Err(g)) => eprintln!("{name}: Lean erases it, the compiler: {g}"),
-                (Err(w), Ok(_)) => eprintln!("{name}: the compiler erases it, Lean: {w}"),
-                (Err(w), Err(g)) => eprintln!("{name}: Lean: {w}; the compiler: {g}"),
-            }
-            if verbose {
-                if let Ok(w) = &want {
-                    eprintln!("  Lean:     {w}");
+        for (shared, ok, error, what) in [
+            (false, "erased", "error", ""),
+            (true, "shared", "sharedError", " (shared bodies)"),
+        ] {
+            let want: Result<&J, &str> = match (&v[ok], v[error].as_str()) {
+                (J::Null, Some(e)) => Err(e),
+                (j, _) => Ok(j),
+            };
+            let got = canonical(program, shared);
+            let agree = match (&want, &got) {
+                (Ok(w), Ok(g)) => *w == g,
+                (Err(w), Err(g)) => w == g,
+                _ => false,
+            };
+            if !agree {
+                bad += 1;
+                match (&want, &got) {
+                    (Ok(_), Ok(_)) => eprintln!("{name}{what}: the erased programs differ"),
+                    (Ok(_), Err(g)) => eprintln!("{name}{what}: Lean erases it, the compiler: {g}"),
+                    (Err(w), Ok(_)) => eprintln!("{name}{what}: the compiler erases it, Lean: {w}"),
+                    (Err(w), Err(g)) => eprintln!("{name}{what}: Lean: {w}; the compiler: {g}"),
                 }
-                if let Ok(g) = &got {
-                    eprintln!("  compiler: {g}");
+                if verbose {
+                    if let Ok(w) = &want {
+                        eprintln!("  Lean:     {w}");
+                    }
+                    if let Ok(g) = &got {
+                        eprintln!("  compiler: {g}");
+                    }
                 }
             }
         }
     }
-    println!("erase: {n} programs compared with the Lean model, {bad} disagreements");
+    println!(
+        "erase: {n} programs compared with the Lean model, each specialized and through shared bodies, {bad} disagreements"
+    );
     bad == 0 && n > 0
 }
