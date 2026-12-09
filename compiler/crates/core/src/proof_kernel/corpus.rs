@@ -474,6 +474,22 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             true,
         );
     }
+    for (operation, a, b2, value) in [
+        ("Nat.beq", 7, 7, true),
+        ("Nat.beq", 7, 8, false),
+        ("Nat.ble", 7, 8, true),
+        ("Nat.ble", 8, 7, false),
+    ] {
+        let value = if value { "Bool.true" } else { "Bool.false" };
+        add(
+            &format!("numeral {operation} {a} {b2} decides"),
+            r(
+                refl(c("Bool"), c(value)),
+                eq(c("Bool"), apps(c(operation), [n(a), n(b2)]), c(value)),
+            ),
+            true,
+        );
+    }
     for operation in ["Nat.add", "Nat.mul", "Nat.sub"] {
         let recursive = apps(c(operation), [b(1), b(0)]);
         let lhs = apps(c(operation), [b(1), a(c("Nat.succ"), b(0))]);
@@ -1139,6 +1155,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.sub",
         "Nat.div",
         "Nat.mod",
+        "Nat.beq",
+        "Nat.ble",
         "Bool",
         "Bool.false",
         "Bool.true",

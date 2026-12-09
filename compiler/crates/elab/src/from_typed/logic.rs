@@ -83,6 +83,16 @@ impl<'s> Scope<'s> {
     }
 }
 
+/// `a === b` on `Bool`, decided: `b` when `a`, else `!b`.
+fn bool_eq(a: c::Tm, b: c::Tm) -> c::Tm {
+    let motive = c::Tm::Lam {
+        domain: Box::new(k::c("Bool", &[])),
+        body: Box::new(k::c("Bool", &[])),
+    };
+    let not_b = k::app(k::c("Bool.not", &[]), b.clone());
+    k::apps(k::c("Bool.rec", &[1]), [motive, not_b, b, a])
+}
+
 fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
     c::Tm::Pi {
         domain: Box::new(domain),
@@ -300,9 +310,6 @@ impl Types<'_> {
         els: Option<&t::Expr>,
         s: &mut Scope,
     ) -> R<c::Tm> {
-        if self.sort(cond.node, cond.ty)? != Sort::Bool {
-            return unsupported(cond.node, "an `if` on a proposition in logic");
-        }
         let Some(els) = els else {
             return unsupported(e.node, "an `if` without `else` in logic");
         };
@@ -312,10 +319,81 @@ impl Types<'_> {
             domain: Box::new(k::c("Bool", &[])),
             body: Box::new(sort_type(result)),
         };
-        let c = self.term(cond, s)?;
+        let c = match self.sort(cond.node, cond.ty)? {
+            Sort::Bool => self.term(cond, s)?,
+            _ => self.decide(cond, s)?,
+        };
         let a = self.logic_block(then, s)?;
         let b = self.term(els, s)?;
         Ok(k::apps(k::c("Bool.rec", &[level]), [motive, b, a, c]))
+    }
+
+    /// The decider of a condition `if` tests (`logic.if`): comparisons are
+    /// propositions, so a condition is lowered to the `Bool` that decides
+    /// it, from the prelude's deciders (`Nat.beq`, `Nat.ble`, `Int.beq`,
+    /// `Int.ble`, `Int.blt`, `Bool.and`, `Bool.or`, `Bool.not`). A
+    /// proposition with no decider, such as a quantifier, is refused.
+    fn decide(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        use t::LogicOp as O;
+        let node = e.node;
+        if self.sort(node, e.ty)? == Sort::Bool {
+            return self.term(e, s);
+        }
+        let t::ExprKind::LogicOp { op, args } = &e.kind else {
+            return unsupported(node, "a condition in logic with no decider");
+        };
+        let op = *op;
+        let not = |b: c::Tm| k::app(k::c("Bool.not", &[]), b);
+        if matches!(op, O::And | O::Or | O::Implies | O::Iff | O::Not) {
+            let bs = args
+                .iter()
+                .map(|a| self.decide(a, s))
+                .collect::<R<Vec<_>>>()?;
+            return Ok(match (op, &bs[..]) {
+                (O::Not, [a]) => not(a.clone()),
+                (O::And, [a, b]) => k::nat_op("Bool.and", a.clone(), b.clone()),
+                (O::Or, [a, b]) => k::nat_op("Bool.or", a.clone(), b.clone()),
+                (O::Implies, [a, b]) => k::nat_op("Bool.or", not(a.clone()), b.clone()),
+                (O::Iff, [a, b]) => bool_eq(a.clone(), b.clone()),
+                _ => return unsupported(node, "an operator with this many operands"),
+            });
+        }
+        let [x, y] = &args[..] else {
+            return unsupported(node, "an operator with this many operands");
+        };
+        let (sx, sy) = (self.sort(x.node, x.ty)?, self.sort(y.node, y.ty)?);
+        let common = if sx == Sort::Int || sy == Sort::Int {
+            Sort::Int
+        } else {
+            sx
+        };
+        let at = |s: &mut Scope, a: &t::Expr, from: Sort| -> R<c::Tm> {
+            let t = self.term(a, s)?;
+            match (from, common) {
+                (a, b) if a == b => Ok(t),
+                (Sort::Nat, Sort::Int) => Ok(k::int_of_nat(t)),
+                _ => unsupported(a.node, "an operand of this type"),
+            }
+        };
+        let (a, b) = (at(s, x, sx)?, at(s, y, sy)?);
+        let (a, b) = if matches!(op, O::Gt | O::Ge) {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        Ok(match (op, common) {
+            (O::Eq | O::StrictEq, Sort::Nat) => k::nat_op("Nat.beq", a, b),
+            (O::Eq | O::StrictEq, Sort::Int) => k::nat_op("Int.beq", a, b),
+            (O::Eq | O::StrictEq, Sort::Bool) => bool_eq(a, b),
+            (O::Ne | O::StrictNe, Sort::Nat) => not(k::nat_op("Nat.beq", a, b)),
+            (O::Ne | O::StrictNe, Sort::Int) => not(k::nat_op("Int.beq", a, b)),
+            (O::Ne | O::StrictNe, Sort::Bool) => not(bool_eq(a, b)),
+            (O::Le | O::Ge, Sort::Nat) => k::nat_op("Nat.ble", a, b),
+            (O::Lt | O::Gt, Sort::Nat) => k::nat_op("Nat.ble", k::app(k::c("Nat.succ", &[]), a), b),
+            (O::Le | O::Ge, Sort::Int) => k::nat_op("Int.ble", a, b),
+            (O::Lt | O::Gt, Sort::Int) => k::nat_op("Int.blt", a, b),
+            _ => return unsupported(node, "a condition in logic with no decider"),
+        })
     }
 
     /// A block in logic: its value, with no statements.

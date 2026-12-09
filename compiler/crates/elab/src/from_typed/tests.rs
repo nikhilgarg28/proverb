@@ -2511,6 +2511,63 @@ fn logic_fn(path: &str, lang: Option<&str>) -> t::TypedDecl {
     d
 }
 
+/// `logic fn double(n: Nat) -> Nat { if n === 0 { 8 } else { n + n } }`:
+/// the condition is a proposition, so it is lowered to its decider,
+/// `Nat.beq n 0`, which `Bool.rec` takes (`logic.if`).
+#[test]
+fn a_logic_if_on_a_proposition_tests_its_decider() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let prop = b.prop();
+    let n = b.local("n", nat);
+    let (l, zero) = (b.lvar(n), b.nat_lit(0));
+    let cond = b.op(prop, t::LogicOp::StrictEq, vec![l, zero]);
+    let eight = b.nat_lit(8);
+    let then = b.block(nat, vec![], Some(eight));
+    let (l, r) = (b.lvar(n), b.lvar(n));
+    let sum = b.op(nat, t::LogicOp::Add, vec![l, r]);
+    let iff = b.logic(
+        nat,
+        Role::Term,
+        K::If {
+            cond: Box::new(cond),
+            then,
+            els: Some(Box::new(sum)),
+        },
+    );
+    let body = b.block(nat, vec![], Some(iff));
+    let mut d = b.func("app::double", vec![(n, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = d.kind else {
+        unreachable!()
+    };
+    d.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[calls_in_contract("app::double"), d]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::double")
+        .expect("defined");
+    let x = c::Tm::Bound { i: 0 };
+    let motive = c::Tm::Lam {
+        domain: Box::new(k::c("Bool", &[])),
+        body: Box::new(k::c("Nat", &[])),
+    };
+    let value = c::Tm::Lam {
+        domain: Box::new(k::c("Nat", &[])),
+        body: Box::new(k::apps(
+            k::c("Bool.rec", &[1]),
+            [
+                motive,
+                k::nat_op("Nat.add", x.clone(), x.clone()),
+                k::nat(8),
+                k::nat_op("Nat.beq", x, k::nat(0)),
+            ],
+        )),
+    };
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
 /// `fn g(a: u32) -> u32 needs h: @(f(4) === 8) { a }`, calling the logic
 /// fn `f` in its contract.
 fn calls_in_contract(f: &str) -> t::TypedDecl {
