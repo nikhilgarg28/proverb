@@ -209,6 +209,7 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
                     | Value::FloatBitConversion(o)
                     | Value::PointerCast(o, _)
                     | Value::Not(o)
+                    | Value::Count(_, o)
                     | Value::Neg(_, o)
                     | Value::Convert(_, o, _)
                     | Value::ArrayRepeat(o) => operand(o, &mut visit),
