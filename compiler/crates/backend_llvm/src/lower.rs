@@ -354,6 +354,37 @@ impl Lower<'_> {
                 ty: *t,
                 v: self.operand(o).v,
             },
+            Value::Slot(size, align) => {
+                let size = self.operand(size).v;
+                let align = self.operand(align).v;
+                let top = self.expr("load i64, ptr @pv_slot_top, align 8");
+                let mask = self.expr(format!("sub i64 0, {align}"));
+                let bump = self.expr(format!("add i64 {top}, {align}"));
+                let bump = self.expr(format!("sub i64 {bump}, 1"));
+                let at = self.expr(format!("and i64 {bump}, {mask}"));
+                let bytes = proverb_erase::SLOT_STACK_BYTES;
+                let big = self.expr(format!(
+                    "icmp ugt i64 {align}, {}",
+                    proverb_erase::SLOT_ALIGN
+                ));
+                let past = self.expr(format!("icmp ugt i64 {at}, {bytes}"));
+                let room = self.expr(format!("sub i64 {bytes}, {at}"));
+                let over = self.expr(format!("icmp ugt i64 {size}, {room}"));
+                let bad = self.expr(format!("or i1 {big}, {past}"));
+                let bad = self.expr(format!("or i1 {bad}, {over}"));
+                let ok = self.expr(format!("xor i1 {bad}, true"));
+                self.require(&ok, 14);
+                let end = self.expr(format!("add i64 {at}, {size}"));
+                self.ins(format!("store i64 {end}, ptr @pv_slot_top, align 8"));
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("getelementptr i8, ptr @pv_slot_base, i64 {at}")),
+                }
+            }
+            Value::SlotMark => Val {
+                ty: self.u64(),
+                v: self.expr("load i64, ptr @pv_slot_top, align 8"),
+            },
             Value::Offset(base, bytes) => {
                 let base = self.operand(base).v;
                 let bytes = self.operand(bytes).v;
@@ -690,6 +721,10 @@ impl Lower<'_> {
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
+            Stmt::SlotRelease(mark) => {
+                let mark = self.operand(&mark).v;
+                self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
+            }
             Stmt::CopyBytes(dst, src, n) => {
                 let dst = self.operand(&dst).v;
                 let src = self.operand(&src).v;

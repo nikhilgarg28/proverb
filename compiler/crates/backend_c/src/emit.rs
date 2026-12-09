@@ -307,6 +307,10 @@ impl Emit<'_> {
             }
             Value::Load(id) => format!("*({})", self.local(*id)),
             Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(o)),
+            Value::Slot(size, align) => {
+                format!("pv_slot({}, {})", self.operand(size), self.operand(align))
+            }
+            Value::SlotMark => "pv_slot_top".into(),
             // `void *` converts to the destination's pointer type.
             Value::Offset(base, bytes) => format!(
                 "((void *)((unsigned char *)({}) + ({})))",
@@ -473,6 +477,7 @@ impl Emit<'_> {
                     self.line(format!("*({}) = {};", self.local(*id), self.operand(o)))
                 }
             }
+            Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
                 "memcpy({}, {}, (size_t)({}));",
                 self.operand(dst),
