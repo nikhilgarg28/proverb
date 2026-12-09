@@ -2250,40 +2250,55 @@ impl<'a> Body<'a> {
                     // A case on a place keeps its content (`core.check.case`).
                     None
                 };
+                // By value, an arm moves the place where a row reads its
+                // payload. Where one arm moves a value that is not plain,
+                // every arm moves it (`values.match.move`), binding the whole
+                // payload; what no row reads is dropped as the arm ends.
+                let by_value = operand.is_some() && !is_bool;
+                let mut plans = Vec::new();
                 for (v, n) in &ctors {
-                    let mut binds: Vec<String> = if operand.is_some() && !is_bool {
+                    let binds: Vec<String> = if by_value {
                         (0..*n).map(|_| self.fresh("p")).collect()
                     } else {
                         vec![]
                     };
-                    let mut sub = if binds.is_empty() {
-                        self.specialize(&rows, &col, v, *n, |i| payload_place(&col.place, v, i))?
-                    } else {
-                        self.specialize(&rows, &col, v, *n, |i| c::Place::Loc {
+                    let read = by_value
+                        && self
+                            .specialize(&rows, &col, v, *n, |i| c::Place::Loc {
+                                x: binds[i].clone(),
+                            })
+                            .is_ok_and(|sub| {
+                                sub.iter().any(|r| {
+                                    r.cols
+                                        .iter()
+                                        .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
+                                        || r.binds
+                                            .iter()
+                                            .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
+                                })
+                            });
+                    plans.push((v, *n, binds, read));
+                }
+                let every = by_value && plans.iter().any(|p| p.3) && !self.plain(&ty);
+                for (v, n, mut binds, read) in plans {
+                    let moving = read || every;
+                    let sub = if moving {
+                        self.specialize(&rows, &col, v, n, |i| c::Place::Loc {
                             x: binds[i].clone(),
                         })?
+                    } else {
+                        binds.clear();
+                        self.specialize(&rows, &col, v, n, |i| payload_place(&col.place, v, i))?
                     };
                     let mut flow = self.seg.flow.clone();
-                    // By value, the place is moved only in an arm that binds
-                    // its payload, and it binds only where a row reads it.
-                    if !binds.is_empty() {
-                        let read = sub.iter().any(|r| {
-                            r.cols
-                                .iter()
-                                .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
-                                || r.binds
-                                    .iter()
-                                    .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
-                        });
-                        if read {
-                            if let c::Place::Loc { x } = &col.place {
-                                flow.whole.remove(x);
-                            }
-                        } else {
-                            binds.clear();
-                            sub = self.specialize(&rows, &col, v, *n, |i| {
-                                payload_place(&col.place, v, i)
-                            })?;
+                    if moving {
+                        if let c::Place::Loc { x } = &col.place {
+                            flow.whole.remove(x);
+                        }
+                        // What the arm leaves of the payload is dropped as it
+                        // ends (`values.match.move`).
+                        for (x, u) in binds.iter().zip(self.payload_tys(&ty, v, n)?) {
+                            self.owned.insert(x.clone(), u);
                         }
                     }
                     for x in &binds {
@@ -2299,19 +2314,15 @@ impl<'a> Body<'a> {
                     let tail = child.tail.take().expect("a case arm ends");
                     let (stmt, chain) = close(child.frames, tail);
                     origins.push(chain);
-                    outs.push((v.clone(), binds, stmt));
+                    outs.push((v.clone(), moving.then_some(binds), stmt));
                 }
                 let stmt = match operand {
                     Some(o) => c::Stmt::Case {
                         o,
                         h,
-                        // A match arm moves the scrutinee only where it binds a
-                        // payload (`values.match.move`); one that binds
-                        // nothing leaves it (`V =>`).
-                        arms: outs
-                            .into_iter()
-                            .map(|(v, b, s)| (v, ((!b.is_empty()).then_some(b), s)))
-                            .collect(),
+                        // A moving arm lists its binders, `V()` included
+                        // (RFC 0034); one that leaves the value is `V =>`.
+                        arms: outs.into_iter().map(|(v, b, s)| (v, (b, s))).collect(),
                     },
                     None => c::Stmt::CasePlace {
                         exclusive: false,
@@ -2326,6 +2337,37 @@ impl<'a> Body<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// The runtime payload types of variant `v` of the enum type `ty`.
+    fn payload_tys(&self, ty: &c::Ty, v: &str, n: usize) -> R<Vec<c::Ty>> {
+        let c::Ty::Named { name, args, .. } = ty else {
+            return unsupported(self.at, "matching a value of this type");
+        };
+        let Some(e) = self.tys.env.adts.1.iter().find(|e| e.name == *name) else {
+            return unsupported(self.at, "matching a value of this type");
+        };
+        let sigma: Vec<(String, c::Ty)> = e
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(args.iter().cloned())
+            .collect();
+        let us: Vec<c::Ty> = e
+            .variants
+            .iter()
+            .find(|(w, _)| w == v)
+            .map(|(_, us)| {
+                us.iter()
+                    .filter(|u| !u.is_logical())
+                    .map(|u| u.subst(&sigma, &[]))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if us.len() != n {
+            return unsupported(self.at, "matching a value of this type");
+        }
+        Ok(us)
     }
 
     /// The first row matches: bind, test its guard, and go to its body.

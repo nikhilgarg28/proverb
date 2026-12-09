@@ -1336,3 +1336,98 @@ fn moving_a_struct_field_out_drops_the_others() {
     assert!(text.contains("move t.first"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
 }
+
+/// `enum Choice<T> { Take(T), Skip(T), Neither }`.
+fn generic_choice() -> t::TypedDecl {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Choice");
+    let one = |b: &mut B| {
+        let _ = b;
+        vec![t::FieldDecl {
+            name: "0".into(),
+            ty: tp,
+            public: true,
+        }]
+    };
+    let variants = vec![
+        ("Take".into(), one(&mut b)),
+        ("Skip".into(), one(&mut b)),
+        ("Neither".into(), vec![]),
+    ];
+    t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![t::TyParam {
+                name: "T".into(),
+                bounds: vec![],
+                default: None,
+            }],
+            variants,
+            logical: false,
+        }),
+    }
+}
+
+/// `fn tag<T>(m: Choice<T>) -> i32 { match m { Choice::Take(x) => 1,
+/// Choice::Skip(_) => 2, Choice::Neither => 3 } }`: one arm moves `m`, so
+/// every arm does (`values.match.move`); `Take` drops `x` and `Skip` the
+/// payload it does not bind, each as the arm ends.
+#[test]
+fn a_match_that_moves_in_one_arm_moves_in_every_arm() {
+    let e = generic_choice();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let u32_ = b.i32();
+    let path = b.path("app::Choice");
+    let choice = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let m = b.local("m", choice);
+    let x = b.local("x", tp);
+    let scrut = b.mov(m);
+    let px = b.bind(x);
+    let take = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Take".into(),
+            fields: vec![px],
+        },
+    );
+    let one = b.int(1);
+    let a1 = b.arm(take, None, one);
+    let wild = b.pat(tp, t::PatKind::Wild);
+    let skip = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Skip".into(),
+            fields: vec![wild],
+        },
+    );
+    let two = b.int(2);
+    let a2 = b.arm(skip, None, two);
+    let neither = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Neither".into(),
+            fields: vec![],
+        },
+    );
+    let three = b.int(3);
+    let a3 = b.arm(neither, None, three);
+    let mt = b.match_(u32_, scrut, vec![a1, a2, a3]);
+    let body = b.block(u32_, vec![], Some(mt));
+    let f = generic(b.func("app::tag", vec![(m, t::Mode::Val)], u32_, body));
+    let p = checks(&[e, f]);
+    let text = body_of(&p, "app::tag").to_string();
+    assert!(text.contains("Neither() =>"), "{text}");
+    assert!(!text.contains("Skip =>"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
