@@ -34,10 +34,7 @@ pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
-/// `by` after an operation that owes no proof (`ops.by.ops`)
-pub const NO_PROOF_SLOT: Code = Code(323);
-/// a proof term about an operand with no name in logic (`ops.by.operands`)
-pub const UNNAMED_OPERAND: Code = Code(324);
+pub const DERIVE_ARGUMENT: Code = Code(240);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -69,6 +66,5 @@ pub const ALL: &[Code] = &[
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
-    NO_PROOF_SLOT,
-    UNNAMED_OPERAND,
+    DERIVE_ARGUMENT,
 ];
