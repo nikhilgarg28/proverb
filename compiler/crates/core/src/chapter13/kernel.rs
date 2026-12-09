@@ -284,6 +284,25 @@ pub fn int_min(width: u32) -> Tm {
     app(c("Int.negSucc", &[]), nat(m))
 }
 
+/// `Int.ofNat n`, an `Int` from a `Nat` term.
+pub fn int_of_nat(n: Tm) -> Tm {
+    app(c("Int.ofNat", &[]), n)
+}
+
+/// `pow2 n`, the prelude's power of two of a `Nat` term.
+pub fn pow2_of(n: Tm) -> Tm {
+    app(c("pow2", &[]), n)
+}
+
+/// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
+/// with the prelude's `Int.le` and `Int.lt` (`CoreSpec.Integers`).
+pub fn signed_fits(width: u32, r: Tm) -> Tm {
+    and_prop(
+        apps(c("Int.le", &[]), [int_min(width), r.clone()]),
+        apps(c("Int.lt", &[]), [r, int_of_nat(pow2(width - 1))]),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Substitution
 
