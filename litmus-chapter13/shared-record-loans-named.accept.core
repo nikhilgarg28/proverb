@@ -45,9 +45,9 @@ fn main() -> (result: val u32) {
     }
 }
 
-fn inspect<R: Charter; x: Asset R, s: R>(record: &WrappedCarrier<R>; perm owned: &Deed(R, R::Charter, x, s)) -> (result: val u32) {
+fn inspect<R: Charter; x: Asset R::model, s: R::model>(record: &WrappedCarrier<R>; perm owned: &Deed(R::model, R::Charter, x, s)) -> (result: val u32) {
     var unit: ();
-    unit := Deed::validate<; R, R::Charter, x, s>(; &owned) -> (valid);
+    unit := Deed::validate<; R::model, R::Charter, x, s>(; &owned) -> (valid);
     end unit;
     return (copy record.value)
 }

@@ -13,6 +13,6 @@ fn main() -> (result: val u32) {
     return (copy answer)
 }
 
-fn forward<R: Charter; x: Asset R, s: R>(number: u32; perm owned: Deed(R, R::Charter, x, s)) -> (result: val u32; out: Deed(R, R::Charter, x, s)) {
+fn forward<R: Charter; x: Asset R::model, s: R::model>(number: u32; perm owned: Deed(R::model, R::Charter, x, s)) -> (result: val u32; out: Deed(R::model, R::Charter, x, s)) {
     return (copy number; perm owned)
 }

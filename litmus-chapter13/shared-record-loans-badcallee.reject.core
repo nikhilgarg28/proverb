@@ -34,9 +34,9 @@ fn main() -> (result: val u32) {
     return (copy output)
 }
 
-fn inspect<R: Charter; x: Asset R, s: R>(record: &WrappedCarrier<R>; perm owned: &Deed(R, R::Charter, x, s)) -> (result: val u32) {
+fn inspect<R: Charter; x: Asset R::model, s: R::model>(record: &WrappedCarrier<R>; perm owned: &Deed(R::model, R::Charter, x, s)) -> (result: val u32) {
     var unit: ();
-    unit := Deed::cast<; R, R::Charter, x, s, x, s>(; perm owned, Eq.refl.{1} (Asset R) x, Eq.refl.{1} R s) -> (stolen);
+    unit := Deed::cast<; R::model, R::Charter, x, s, x, s>(; perm owned, Eq.refl.{1} (Asset R::model) x, Eq.refl.{1} R::model s) -> (stolen);
     end unit;
     return (copy record.value)
 }
