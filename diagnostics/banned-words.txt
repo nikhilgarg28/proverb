@@ -1,0 +1,67 @@
+# Words of the compiler's own vocabulary that no diagnostic may use
+# (design/diagnostics.md: "in source terms only"). `cargo xtask messages`
+# reads every diagnostic of the rejected litmus programs for them; the
+# message, labels, notes and help are read, not the program's own text.
+#
+# word: a whole word, any case.  text: anywhere, as written.
+# rule: a rule identifier `<prefix>.<more>`.  fresh: the sigil followed by
+# a digit, as in a name the compiler invents.
+
+# Rule identifiers: they name the specification, not the program.
+rule: core
+rule: logic
+rule: ops
+rule: mod
+rule: fn
+rule: values
+rule: pkg
+rule: types
+rule: gen
+rule: mem
+rule: trust
+rule: perm
+rule: text
+rule: elab
+rule: cfg
+rule: test
+rule: life
+rule: static
+rule: const
+rule: builtin
+
+# The stages and their forms.
+word: core
+word: kernel
+word: elaborate
+word: elaborated
+word: elaboration
+word: elaborator
+word: erase
+word: erasure
+word: lowering
+word: IR
+word: AST
+
+# Core statements and operands that have no source spelling.
+word: unpack
+word: pack
+word: destruct
+word: jump
+word: join point
+word: RVal
+word: LArg
+word: Stmt
+word: Operand
+word: Lending
+word: LendingMut
+word: Unlend
+word: DeedStep
+word: EndE
+word: LetE
+word: HoldCall
+word: RetPlaces
+word: CasePlace
+
+# Names the compiler invents.
+fresh: %
+fresh: $

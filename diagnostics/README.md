@@ -11,6 +11,20 @@ executable entry, and P0903 reports build tool or filesystem failures.
 P0904 reports invalid test declarations or selections. P0905 reports
 missing or stale dependency trust approvals.
 
+## Source terms only
+
+A diagnostic uses only names the programmer wrote
+([design/diagnostics.md](../design/diagnostics.md)).
+[banned-words.txt](banned-words.txt) lists words of the compiler's own
+vocabulary: rule identifiers, the names of stages, core forms with no
+source spelling, and the sigils of names the compiler invents.
+`cargo xtask messages` (part of `cargo xtask check`) runs every rejected
+litmus program through the stages and reads the text of each diagnostic
+(message, labels, notes, help; not the program's own source) for them.
+[known-leaks.txt](known-leaks.txt) lists the leaks of today; the check
+fails on any other, and on a listed one that is gone, so the list only
+shrinks. `cargo xtask messages --record` rewrites it.
+
 ## A page
 
 ````markdown
