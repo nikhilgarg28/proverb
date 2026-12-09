@@ -1,6 +1,6 @@
 //! Explicit configuration inputs and selection over parsed source.
 
-use crate::codes::BAD_CONFIGURATION;
+use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, UNKNOWN_ATTRIBUTE};
 use crate::lex::{Tok, lex};
 use crate::tree::Elem;
 use crate::{Diagnostic, Kind, Node, Parsed, Span, Tree};
@@ -252,8 +252,30 @@ impl Selector<'_> {
         let name = tokens
             .take(Kind::Ident)
             .ok_or("expected an attribute name")?;
+        let name_span = {
+            let t = &tokens.tokens[begin];
+            Span::new(span.start + t.start, span.start + t.end)
+        };
         match name {
-            "cfg" | "cfg_attr" => {
+            "cfg" | "when" | "cfg_attr" => {
+                if name == "cfg_attr" {
+                    let t = &tokens.tokens[begin];
+                    let text = tokens.text;
+                    let now = format!(
+                        "{}when{}",
+                        &text[..t.start as usize],
+                        &text[t.end as usize..]
+                    );
+                    self.diags.push(
+                        Diagnostic::new(
+                            OLD_SPELLING,
+                            "`cfg_attr` is now written `when`",
+                            name_span,
+                            "not written so",
+                        )
+                        .fix(format!("write `{now}`"), name_span, "when"),
+                    );
+                }
                 tokens.require(Kind::LParen)?;
                 let p = tokens.predicate(0)?;
                 let selected = self.evaluate(&p, span);
@@ -322,53 +344,64 @@ impl Selector<'_> {
                 }
                 Ok(true)
             }
-            _ => {
-                if depth > 0 && !matches!(name, "path" | "test" | "ignore") {
+            "ignore" | "model" => {
+                let (help, note) = if name == "ignore" {
+                    (
+                        "write `#[test(ignore)]` in place of `#[test]` and `#[ignore]`, \
+                         or `#[test(ignore = \"reason\")]` to give a reason",
+                        "an ignored test is a `test` with `ignore` among its arguments",
+                    )
+                } else {
+                    (
+                        "write `#[derive(Model(derive(..)))]`, with the derives of the \
+                         model inside `Model`",
+                        "the derives of a structural model are arguments of `Model`",
+                    )
+                };
+                self.diags.push(
+                    Diagnostic::new(
+                        OLD_SPELLING,
+                        format!("`#[{name}]` is no longer an attribute"),
+                        name_span,
+                        "not written so",
+                    )
+                    .note(note)
+                    .help(help),
+                );
+                Self::skip_payload(tokens)?;
+                Ok(true)
+            }
+            "test" | "path" | "decreases" | "attr" => {
+                if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
                 // Consume the payload of an ordinary attribute. Preserve its token
-                // spans when cfg_attr copies it into the selected tree.
-                let mut delimiters = Vec::new();
-                loop {
-                    let kind = tokens.kind();
-                    match kind {
-                        Kind::Comma | Kind::RParen | Kind::RBracket if delimiters.is_empty() => {
-                            break;
-                        }
-                        Kind::LParen => delimiters.push(Kind::RParen),
-                        Kind::LBracket => delimiters.push(Kind::RBracket),
-                        Kind::LBrace => delimiters.push(Kind::RBrace),
-                        Kind::RParen | Kind::RBracket | Kind::RBrace => {
-                            if delimiters.pop() != Some(kind) {
-                                return Err("unbalanced attribute payload".into());
-                            }
-                        }
-                        Kind::Eof => return Err("unclosed configuration attribute".into()),
-                        _ => {}
-                    }
-                    tokens.at += 1;
-                }
+                // spans when `when` copies it into the selected tree.
+                Self::skip_payload(tokens)?;
                 let payload = &tokens.tokens[begin + 1..tokens.at];
-                let string_value = matches!(
-                    payload,
-                    [
-                        Tok { kind: Kind::Eq, .. },
-                        Tok {
-                            kind: Kind::Str,
-                            ..
-                        }
-                    ]
-                );
+                let string_value = |payload: &[Tok]| {
+                    matches!(
+                        payload,
+                        [
+                            Tok { kind: Kind::Eq, .. },
+                            Tok {
+                                kind: Kind::Str,
+                                ..
+                            }
+                        ]
+                    )
+                };
                 match name {
-                    "test" if !payload.is_empty() => return Err("test takes no arguments".into()),
-                    "path" if !string_value => {
+                    "test" if !test_arguments(tokens.text, payload) => {
+                        return Err(
+                            "test takes no arguments but `ignore` or `ignore = \"reason\"`".into(),
+                        );
+                    }
+                    "path" if !string_value(payload) => {
                         return Err("path expects one string value".into());
                     }
                     "path" if active && position != Kind::ModItem => {
                         return Err("path applies to a module".into());
-                    }
-                    "ignore" if !payload.is_empty() && !string_value => {
-                        return Err("ignore takes an optional string reason".into());
                     }
                     _ => {}
                 }
@@ -381,6 +414,47 @@ impl Selector<'_> {
                     Ok(true)
                 }
             }
+            _ => {
+                // `syntax.attr`: the attributes are a closed set.
+                self.diags.push(
+                    Diagnostic::new(
+                        UNKNOWN_ATTRIBUTE,
+                        format!("unknown attribute `{name}`"),
+                        name_span,
+                        "not an attribute of Proverb",
+                    )
+                    .note(
+                        "the attributes are `derive`, `cfg`, `when`, `test`, `path`, \
+                         `decreases` and `attr`",
+                    ),
+                );
+                Self::skip_payload(tokens)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Move past an attribute's payload, up to the `,` or bracket that ends it.
+    fn skip_payload(tokens: &mut Tokens<'_>) -> Result<(), String> {
+        let mut delimiters = Vec::new();
+        loop {
+            let kind = tokens.kind();
+            match kind {
+                Kind::Comma | Kind::RParen | Kind::RBracket if delimiters.is_empty() => {
+                    return Ok(());
+                }
+                Kind::LParen => delimiters.push(Kind::RParen),
+                Kind::LBracket => delimiters.push(Kind::RBracket),
+                Kind::LBrace => delimiters.push(Kind::RBrace),
+                Kind::RParen | Kind::RBracket | Kind::RBrace => {
+                    if delimiters.pop() != Some(kind) {
+                        return Err("unbalanced attribute payload".into());
+                    }
+                }
+                Kind::Eof => return Err("unclosed configuration attribute".into()),
+                _ => {}
+            }
+            tokens.at += 1;
         }
     }
 
@@ -429,7 +503,9 @@ impl Selector<'_> {
         }
         let mut selected = parent_selected;
         let mut test_marker = None;
-        let mut saw_derive = false;
+        // a derive list seen so far, and whether a `when` supplied it; the
+        // parser reports a second list written directly
+        let mut saw_derive: Option<bool> = None;
         if node.kind() == Kind::CfgExpr {
             let text = node.text(self.text);
             let result = text
@@ -482,7 +558,7 @@ impl Selector<'_> {
                     })();
                     let mut index = start;
                     while let Some(elem) = self.elems.get(index) {
-                        if elem.kind == Kind::Bounds && std::mem::replace(&mut saw_derive, true) {
+                        if elem.kind == Kind::Bounds && saw_derive.replace(true).is_some() {
                             self.error(attr_span, "a declaration has one derive list".into());
                         }
                         index = self.elems[index].next as usize;
@@ -510,7 +586,7 @@ impl Selector<'_> {
                             node.kind(),
                             Kind::StructItem | Kind::EnumItem | Kind::UnionItem
                         )
-                        && std::mem::replace(&mut saw_derive, true)
+                        && saw_derive.replace(saw_derive.unwrap_or(false)) == Some(true)
                     {
                         self.error(child.span(), "a declaration has one derive list".into());
                     }
@@ -590,5 +666,38 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         },
         diags: selector.diags,
         comments: parsed.comments,
+    }
+}
+
+/// Whether the payload of `#[test..]` is empty, `(ignore)` or
+/// `(ignore = "reason")` (`test.selection`).
+fn test_arguments(text: &str, payload: &[Tok]) -> bool {
+    let word =
+        |t: &Tok| t.kind == Kind::Ident && &text[t.start as usize..t.end as usize] == "ignore";
+    match payload {
+        [] => true,
+        [
+            Tok {
+                kind: Kind::LParen, ..
+            },
+            w,
+            Tok {
+                kind: Kind::RParen, ..
+            },
+        ] => word(w),
+        [
+            Tok {
+                kind: Kind::LParen, ..
+            },
+            w,
+            Tok { kind: Kind::Eq, .. },
+            Tok {
+                kind: Kind::Str, ..
+            },
+            Tok {
+                kind: Kind::RParen, ..
+            },
+        ] => word(w),
+        _ => false,
     }
 }

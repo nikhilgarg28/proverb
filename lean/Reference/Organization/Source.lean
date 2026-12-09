@@ -43,11 +43,17 @@ def evaluate (c : Configuration) : Predicate → Except SelectionError Bool
   | .all ps => (·.all id) <$> ps.mapM (evaluate c)
   | .any ps => (·.any id) <$> ps.mapM (evaluate c)
 
+/-- Whether a test is ignored: `#[test]`, `#[test(ignore)]` or
+`#[test(ignore = "reason")]` (`test.selection`). -/
+inductive Ignore where
+  | no
+  | yes (reason : Option String)
+  deriving BEq, Repr, Inhabited
+
 inductive Attribute where
   | cfg (condition : Predicate)
-  | cfgAttr (condition : Predicate) (attrs : List Attribute)
-  | test
-  | ignore (reason : Option String)
+  | when (condition : Predicate) (attrs : List Attribute)
+  | test (ignore : Ignore)
   | path (file : String)
   deriving BEq, Repr, Inhabited
 
@@ -76,13 +82,13 @@ structure FunctionShape where
   terminates : Bool := false
   deriving Repr
 
-/-- Expand attributes in source order. Walk nested cfg_attr even when it
+/-- Expand attributes in source order. Walk a nested `when` even when it
 contributes no attributes, so disabled forms cannot hide invalid predicates. -/
 def expand (c : Configuration) : Attribute → Except SelectionError (List Attribute)
   | .cfg p => do
     let _ ← evaluate c p
     return [.cfg p]
-  | .cfgAttr p attrs => do
+  | .when p attrs => do
     let enabled ← evaluate c p
     let attrs ← attrs.mapM (expand c)
     return if enabled then attrs.flatten else []
@@ -100,7 +106,7 @@ def selectAttributes (c : Configuration) (pos : Position) (attrs : List Attribut
     throw .badPlacement
   let flags ← attrs.mapM fun a => match a with
     | .cfg p => evaluate c p
-    | .test => evaluate c (.atom (.flag "test"))
+    | .test _ => evaluate c (.atom (.flag "test"))
     | _ => pure true
   return ⟨attrs, flags.all id⟩
 
@@ -113,7 +119,7 @@ def selectSlot (optional : Bool) (included : Bool) : Except SelectionError Bool 
 marker implies cfg(test) before this judgment; private tests are discoverable. -/
 def discoverTest (pos : Position) (shape : FunctionShape) (selected : Selection) :
     Except SelectionError Bool :=
-  if !selected.included || !selected.attrs.contains .test then .ok false
+  if !selected.included || !selected.attrs.any (· matches .test _) then .ok false
   else if pos == .function && shape.genericParameters == 0 &&
       shape.ordinaryParameters == 0 && !shape.needsHarnessInput && shape.terminates then .ok true
   else .error .invalidTest
