@@ -480,7 +480,7 @@ pub enum Stmt {
         f: Target,
         x: String,
         key: String,
-        deed: String,
+        pin: String,
         rest: Box<Stmt>,
     },
 }

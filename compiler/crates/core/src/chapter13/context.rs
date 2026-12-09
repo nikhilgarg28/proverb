@@ -104,8 +104,8 @@ pub struct Hold {
     pub perms: Vec<(String, Mode)>,
     pub kind: HoldKind,
     pub entered: bool,
-    /// The deed pinned to this hold, until `exit` takes it.
-    pub deed: Option<String>,
+    /// The permission pinned to this hold, until `exit` takes it.
+    pub pinned: Option<String>,
     pub exit_fn: Option<Target>,
     pub exited: bool,
 }
@@ -118,7 +118,7 @@ impl Hold {
             perms: vec![],
             kind: HoldKind::Path,
             entered: false,
-            deed: None,
+            pinned: None,
             exit_fn: None,
             exited: false,
         }
@@ -206,7 +206,7 @@ impl State {
 
     /// A permission pinned to a hold by `enter`.
     pub fn pinned(&self, k: &str) -> bool {
-        self.holds.iter().any(|h| h.deed.as_deref() == Some(k))
+        self.holds.iter().any(|h| h.pinned.as_deref() == Some(k))
     }
 
     /// A hold in force keeps the permission `k` held.
