@@ -1,0 +1,8 @@
+//~ question: May a recursive logical enum apply itself to different arguments?
+//~ spec: types.logical.recursive.uniform
+//~ rfc: 0030
+
+#[derive(Logical)]
+enum Nest<A> { Leaf(A), Deep(Nest<(A, A)>) } //~ error[P0237]: `Nest` must be applied to its own parameters `<A>` in its own fields
+
+fn main() {}
