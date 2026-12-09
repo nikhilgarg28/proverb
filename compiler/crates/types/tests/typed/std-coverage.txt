@@ -1,17 +1,17 @@
-trees: 1720
-75: a type this stage does not check yet
-72: this logical expression (IndexExpr)
-39: a value whose model is not computed yet
-25: a declaration with a logical or const parameter
-17: a call of a logic function
+trees: 1884
+23: a call whose implementations this stage did not find
+13: a declaration with a logical or const parameter
 12: a field of a value that is not a place
-5: this logical expression (ClosureExpr)
-4: a type of the standard library's permissions
+12: this logical expression (ClosureExpr)
+9: a type of the standard library's permissions
+6: a type this stage does not check yet
+6: this statement
+4: a value whose model is not computed yet
 3: an accessor
 2: a call of a runtime function in logical code
 2: a type parameter out of place
 2: this logical expression (SnapExpr)
+1: a call this stage did not resolve to a function
 1: a declaration with bounds on its parameters
 1: a logical function type
 1: a proposition named by its declaration
-1: this statement
