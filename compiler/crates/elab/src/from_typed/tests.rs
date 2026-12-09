@@ -2320,3 +2320,48 @@ fn a_hole_with_no_fact_is_reported() {
     let e = fill_holes(&mut p).expect_err("no fact");
     assert_eq!(e.rule, c::error::Rule::ElabHole);
 }
+
+/// `fn keep(x: u32) -> (result: u32) needs h: @(x < 100)
+/// gives r: @(result < 100) { x }`: the return's proof is a hole the
+/// checker fills with `h`, at the value returned.
+#[test]
+fn a_gives_proof_at_return_is_found_in_scope() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let result = b.local("result", u32);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let mr = b.model(result, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mr, hundred]);
+    let r_ty = b.proof_of(lt);
+    let r = b.local("r", r_ty);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::keep", vec![(x, t::Mode::Val)], u32, body);
+    let f = fn_decl(&mut d);
+    f.result = Some(result);
+    f.needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    f.gives = vec![t::Give { local: r, ty: r_ty }];
+    let p = checks(&[d]);
+    let c::Stmt::Ret { gives, .. } = body_of(&p, "app::keep") else {
+        panic!("a return")
+    };
+    assert_eq!(
+        gives,
+        &vec![c::LArg::Term {
+            t: c::Tm::Var { x: "h".into() }
+        }]
+    );
+}
