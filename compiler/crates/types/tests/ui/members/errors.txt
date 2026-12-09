@@ -2,7 +2,7 @@ error[P0204]: the field `secret` of `Point` is visible only in its file
   --> app/main.prvb:15:15
    |
 15 |     let s = p.secret;
-   |               ^^^^^^ used here, outside it
+   |               ^^^^^^ `secret` is not visible here
   ::: app/geo/shapes.prvb:1:42
    |
  1 | pub(pkg) struct Point { pub(pkg) x: i32, secret: i32 }
@@ -28,7 +28,7 @@ error[P0204]: the method `area` of `Circle` is visible only in its file
   --> app/main.prvb:18:15
    |
 18 |     let v = c.area();
-   |               ^^^^ used here, outside it
+   |               ^^^^ `area` is not visible here
   ::: app/geo/shapes.prvb:6:8
    |
  6 |     fn area(&self) -> u32 { 3 * self.r * self.r }

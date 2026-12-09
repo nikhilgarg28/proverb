@@ -3048,8 +3048,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             s.check(*p, Some(&exp));
                         }
                     }
-                    // `unfold!(call)`: the call is checked with proofs
-                    _ => {}
+                    // `unfold!(f(args))`: the call is logical code; the
+                    // equation it proves is the proof stage's
+                    _ => {
+                        if let Some(c) = parts.first() {
+                            s.check(*c, None);
+                        }
+                    }
                 });
                 // The logical checker verifies which proposition the proof
                 // inhabits. Concrete runtime contexts can already reject it.
@@ -3154,6 +3159,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Lit => self.lit(n),
             // a bare name written as an index term, `A::Bound<p>`
             K::PathExpr | K::PathType => self.path_value(n),
+            // `final!(x)`: what `x` holds when its exclusive borrow ends,
+            // of the type it holds (`logic.forms`)
+            K::FinalExpr => match first_expr(n) {
+                Some(e) => self.check(e, None),
+                None => self.unknown(),
+            },
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {
@@ -4986,7 +4997,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .visibility_reach(f.vis, f.visibility_file)
                         ),
                         at.span(),
-                        "used here, outside it",
+                        format!("`{name}` is not visible here"),
                     );
                     let d = self.point(d, f.file, f.name_span, "declared here".to_string());
                     self.report(d);
@@ -5095,7 +5106,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .visibility_reach(f.vis, f.visibility_file)
                 ),
                 at.span(),
-                "used here, outside it",
+                format!("`{name}` is not visible here"),
             ));
         }
         Method::Fn(fid, owner)
@@ -5398,7 +5409,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .visibility_reach(f.vis, adt.file)
             ),
             at.span(),
-            "used here, outside it",
+            format!("`{}` is not visible here", f.name),
         );
         let label = match f.vis {
             Vis::File
