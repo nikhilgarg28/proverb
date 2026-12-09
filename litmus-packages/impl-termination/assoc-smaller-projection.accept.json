@@ -1,0 +1,13 @@
+{
+  "question": "May an associated type be defined through the same associated type of a smaller type?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\nstruct Wrap<T> { v: T }\nstruct Leaf {}\nimpl Source for Leaf { type Item = u32; }\nimpl<S: Source> Source for Wrap<S> { type Item = S::Item; }\n"
+  }
+}

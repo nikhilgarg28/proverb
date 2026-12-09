@@ -1,0 +1,17 @@
+{
+  "question": "Is a derive rejected where a field's type lacks the trait?",
+  "spec": [
+    "gen.derive.impl"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Opaque {}\n#[derive(Clone)]\nstruct Holder { inner: Opaque }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Clone"
+  }
+}

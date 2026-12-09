@@ -1,0 +1,13 @@
+{
+  "question": "May a bound keep the receiver when the bound as a whole is smaller?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Into2<D> {}\nstruct Wrap<T> { value: T }\nstruct Cell<T> { value: T }\nimpl<T, U> Into2<Wrap<U>> for Cell<T> where Cell<T>: Into2<U> {}\nimpl<T> Into2<u32> for Cell<T> {}\n"
+  }
+}
