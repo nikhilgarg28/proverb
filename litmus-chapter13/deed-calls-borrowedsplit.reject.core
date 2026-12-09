@@ -1,7 +1,7 @@
 #[erased]
 erased fn worker<; x: Asset Bool, s: Bool>(; perm input: &Deed(Bool, Charter.bool, x, s)) -> (result: val ()) {
     var unit: ();
-    unit := Deed::split<; Bool, Charter.bool, x, Bool.false, Bool.true>(; input) -> (left, right);
+    unit := Deed::split<; Bool, Charter.bool, x, Bool.false, Bool.true>(; perm input) -> (left, right);
     end unit;
     return (())
 }

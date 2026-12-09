@@ -902,9 +902,42 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
+            c::Ty::Named { name, args, .. }
+                if self.tys.env.adts.1.iter().any(|e| e.name == *name) =>
+            {
+                // A join agrees only on whole locals moved on every path
+                // (`values.open.join`), so a part of a place is moved to a
+                // local first, which the drop then ends.
+                if !matches!(p, c::Place::Loc { .. }) {
+                    let x = self.temp(ty.clone());
+                    self.write(
+                        c::Place::Loc { x: x.clone() },
+                        c::RVal::Use {
+                            o: c::Operand::Move { p },
+                        },
+                    );
+                    return self.end(&x);
+                }
+                let e = self
+                    .tys
+                    .env
+                    .adts
+                    .1
+                    .iter()
+                    .find(|e| e.name == *name)
+                    .cloned();
+                let e = e.expect("the enum is declared");
+                let sigma: Vec<(String, c::Ty)> = e
+                    .type_params
+                    .iter()
+                    .map(|q| q.name.clone())
+                    .zip(args.iter().cloned())
+                    .collect();
+                self.drop_enum(p, &e, &sigma)
+            }
             c::Ty::Named { name, args, .. } => {
                 let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
-                    return unsupported(self.at, "dropping a value of an enum that needs a drop");
+                    return unsupported(self.at, "dropping a value of this type");
                 };
                 let sigma: Vec<(String, c::Ty)> = d
                     .type_params
@@ -929,6 +962,66 @@ impl<'a> Body<'a> {
             }
             _ => unsupported(self.at, "dropping a value of this type"),
         }
+    }
+
+    /// The drop of an enum value in `p` (`elab.table`, RFC 0034): a `case`
+    /// that moves it in every arm, each arm binding the variant's whole
+    /// runtime payload and dropping it as its locals end, then a join where
+    /// the rest of the block goes on.
+    fn drop_enum(&mut self, p: c::Place, e: &c::EnumDecl, sigma: &[(String, c::Ty)]) -> R<()> {
+        let j = self.fresh("j");
+        let h = self.fresh("h");
+        let base = self.seg.flow.clone();
+        let depth = base.scope.len();
+        let mut arms = Vec::new();
+        let mut children = Vec::new();
+        let mut arrivals = Vec::new();
+        let mut written = BTreeSet::new();
+        for (v, tys) in &e.variants {
+            let xs: Vec<(String, c::Ty)> = tys
+                .iter()
+                .map(|t| (self.fresh("x"), t.subst(sigma, &[])))
+                .collect();
+            let (s, a, w) = self.arm(depth, Exit::Jump(j.clone()), |fx| {
+                for (x, t) in &xs {
+                    fx.owned.insert(x.clone(), t.clone());
+                    fx.seg.flow.scope.push(x.clone());
+                    fx.seg.flow.whole.insert(x.clone());
+                }
+                Ok(())
+            })?;
+            // Every arm has a binder list, so every arm moves the value
+            // (RFC 0034), `V()` included.
+            let binds = xs.into_iter().map(|(x, _)| x).collect();
+            arms.push((v.clone(), (Some(binds), s.0)));
+            children.push(s.1);
+            arrivals.extend(a);
+            written.extend(w);
+        }
+        let case = c::Stmt::Case {
+            o: c::Operand::Move { p },
+            h,
+            arms,
+        };
+        self.seg.written.extend(written.iter().cloned());
+        if arrivals.is_empty() {
+            self.end_with(case, children);
+            return Ok(());
+        }
+        let (whole, listed) = self.merge(&base.scope, &arrivals, &written);
+        let rest = (
+            case,
+            vec![Origin {
+                node: self.at,
+                children,
+            }],
+        );
+        self.push(Frame::Join { j, listed, rest });
+        self.seg.flow = Flow {
+            scope: base.scope,
+            whole,
+        };
+        Ok(())
     }
 
     /// End every local declared after the first `depth`, latest first.
@@ -1247,8 +1340,8 @@ impl<'a> Body<'a> {
             o,
             h,
             arms: vec![
-                ("true".into(), (vec![], s1.0)),
-                ("false".into(), (vec![], s2.0)),
+                ("true".into(), (None, s1.0)),
+                ("false".into(), (None, s2.0)),
             ],
         };
         let children = vec![s1.1, s2.1];
@@ -1382,8 +1475,8 @@ impl<'a> Body<'a> {
             o,
             h,
             arms: vec![
-                ("true".into(), (vec![], s1.0)),
-                ("false".into(), (vec![], s2.0)),
+                ("true".into(), (None, s1.0)),
+                ("false".into(), (None, s2.0)),
             ],
         };
         self.end_with(case, vec![s1.1, s2.1]);
@@ -2088,7 +2181,13 @@ impl<'a> Body<'a> {
                     Some(o) => c::Stmt::Case {
                         o,
                         h,
-                        arms: outs.into_iter().map(|(v, b, s)| (v, (b, s))).collect(),
+                        // A match arm moves the scrutinee only where it binds a
+                        // payload (`values.match.move`); one that binds
+                        // nothing leaves it (`V =>`).
+                        arms: outs
+                            .into_iter()
+                            .map(|(v, b, s)| (v, ((!b.is_empty()).then_some(b), s)))
+                            .collect(),
                     },
                     None => c::Stmt::CasePlace {
                         exclusive: false,
@@ -2198,8 +2297,8 @@ impl<'a> Body<'a> {
                 o,
                 h,
                 arms: vec![
-                    ("true".into(), (vec![], pass.0)),
-                    ("false".into(), (vec![], fail.0)),
+                    ("true".into(), (None, pass.0)),
+                    ("false".into(), (None, fail.0)),
                 ],
             },
             vec![pass.1, fail.1],

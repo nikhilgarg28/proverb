@@ -429,7 +429,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
       let some (_, xs, s) := arms.find? (·.1 == v) | stuck s!"no arm for {v}"
       let mut names := fr.names
       let mut rest := cs
-      for (x, U) in xs.zip us do
+      for (x, U) in (xs.getD []).zip us do
         let n ← sizeM P U
         let l ← alloc (rest.take n)
         rest := rest.drop n

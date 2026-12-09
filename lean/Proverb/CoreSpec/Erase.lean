@@ -916,7 +916,7 @@ partial def chain : Stmt KTm KTy → LM Unit
         let some vi := vs.findIdx? (·.1 == v)
           | throwE (unsupported "a variant its enum does not declare")
         let mut locals := []
-        for (x, ft) in xs.zip vs[vi]!.2 do
+        for (x, ft) in (xs.getD []).zip vs[vi]!.2 do
           if let some l ← liftM (bindLocal P x ft) then locals := locals ++ [l]
         let body ← nested body
         setNames saved

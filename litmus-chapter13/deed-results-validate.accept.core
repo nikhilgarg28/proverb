@@ -3,7 +3,7 @@ erased fn make<; s: Bool, h: Eq.{1} Bool s s>() -> (result: val (); at: Asset Bo
     var unit: ();
     unit := Deed::create<; Bool, Charter.bool, s>(; h) -> (asset, deed);
     end unit;
-    return ((); asset, deed)
+    return ((); asset, perm deed)
 }
 
 #[erased]

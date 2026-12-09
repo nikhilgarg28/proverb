@@ -70,8 +70,8 @@ fn sum<T: Val>(x: &T, y: &T) -> (result: val u32) {
 
 fn get_or<T>(o: GOpt<T>, d: T) -> (result: val T) {
     case move o as h of {
-        None => {
-            abort
+        None() => {
+            return (move d)
         }
         Some(x) => {
             var u: ();

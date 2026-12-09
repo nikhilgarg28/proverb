@@ -1069,7 +1069,7 @@ impl Fx<'_, '_> {
     fn case(
         &mut self,
         o: &c::Operand,
-        arms: &[(String, (Vec<String>, c::Stmt))],
+        arms: &[(String, c::CaseArm)],
         start: usize,
         out: &mut Vec<StmtId>,
     ) -> Result<StmtId> {
@@ -1111,7 +1111,7 @@ impl Fx<'_, '_> {
                 .position(|(n, _)| n == v)
                 .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
             let mut locals = vec![];
-            for (x, ft) in binds.iter().zip(&variants[vi].1) {
+            for (x, ft) in binds.iter().flatten().zip(&variants[vi].1) {
                 locals.extend(self.bind_local(x, ft.clone())?);
             }
             let body = self.block(body)?;

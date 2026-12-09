@@ -3,7 +3,7 @@ erased fn make<; s: Bool, h: Eq.{1} Bool s s>() -> (result: val (); at: Asset Bo
     var unit: ();
     unit := Deed::create<; Bool, Charter.bool, s>(; h) -> (asset, deed);
     end unit;
-    return ((); asset, deed)
+    return ((); asset, perm deed)
 }
 
 fn main() -> (result: val u32) {
@@ -14,7 +14,7 @@ fn main() -> (result: val u32) {
     unit := make<; Bool.true, Eq.refl.{1} Bool Bool.true>() -> (second asset, second);
     end unit;
     var unit: ();
-    unit := Deed::join<; Bool, Charter.bool, first asset, Bool.true, Bool.true>(; first, second) -> (merged);
+    unit := Deed::join<; Bool, Charter.bool, first asset, Bool.true, Bool.true>(; perm first, perm second) -> (merged);
     end unit;
     return (42u32)
 }

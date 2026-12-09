@@ -8,11 +8,11 @@ fn main() -> (result: val u32) {
     end unit;
     var answer: u32;
     var unit: ();
-    unit := forward<PUnit.{1}; asset, PUnit.unit.{1}>(; deed) -> (forwarded);
+    unit := forward<PUnit.{1}; asset, PUnit.unit.{1}>(; perm deed) -> (forwarded);
     end unit;
     return (copy answer)
 }
 
 fn forward<R: Charter; x: Asset R, s: R>(number: u32; perm owned: Deed(R, R::Charter, x, s)) -> (result: val u32; out: Deed(R, R::Charter, x, s)) {
-    return (copy number; owned)
+    return (copy number; perm owned)
 }

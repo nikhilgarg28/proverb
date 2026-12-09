@@ -169,9 +169,11 @@ inductive Stmt (Tm LT : Type) where
   | destruct (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `pack p using (t..); s` -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
-  /-- `case o of { V(x..) => s | .. }`, by value on an enum tag or a bool. The
-  fact that the scrutinee is `V` is bound to `h` in each arm. -/
-  | case (o : Operand Tm LT) (h : String) (arms : List (String × List String × Stmt Tm LT))
+  /-- `case o of { V(x..) => s | V => s | .. }`, by value on an enum tag or
+  a bool. The fact that the scrutinee is `V` is bound to `h` in each arm. An
+  arm with a binder list (`some xs`, even `V()`) moves `o`; `V =>` (`none`)
+  leaves it (RFC 0034). -/
+  | case (o : Operand Tm LT) (h : String) (arms : List (String × Option (List String) × Stmt Tm LT))
   /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))

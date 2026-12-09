@@ -100,16 +100,15 @@ def sumBody : S :=
       (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
         (.ret (.copy (loc "r")) []))))))
 
-/-- `fn get_or<T>(o: GOpt<T>, d: T) -> T { match o { Some(x) => x, None => abort } }`.
-The arm that keeps `x` drops `d`. (How the `None` arm of a by-value match
-would end `o`, a value of a type that is not plain, is open with the Core
-thread; it aborts meanwhile.) -/
+/-- `fn get_or<T>(o: GOpt<T>, d: T) -> T { match o { Some(x) => x, None() => d } }`.
+The arm that keeps `x` drops `d`; `None()` moves `o` (RFC 0034), so the
+arm ends it. -/
 def getOrSig : Sg :=
   { typeParams := [{ name := "T" }], params := [("o", .val, gopt T), ("d", .val, T)], ret := .owned T }
 def getOrBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", [], .abort),
-     ("Some", ["x"], .var "u" (.tuple []) (.assign (loc "u") (call "drop" [T] [.val (.move (loc "d"))])
+    [("None", some [], .ret (.move (loc "d")) []),
+     ("Some", some ["x"], .var "u" (.tuple []) (.assign (loc "u") (call "drop" [T] [.val (.move (loc "d"))])
         (.ret (.move (loc "x")) [])))]
 
 /-- The generic functions every program declares. -/
@@ -158,7 +157,7 @@ def cases : List (String × Ty × S) := [
     .var "o" (gopt i64) (.assign (loc "o") (.variant (gopt i64) "Some" [int 9 64 true] [])
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
         (.ret (.copy (loc "r")) []))))),
-  ("a generic enum with no payload aborts", i64,
+  ("a generic enum with no payload gives the default", i64,
     .var "o" (gopt i64) (.assign (loc "o") (.variant (gopt i64) "None" [] [])
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
         (.ret (.copy (loc "r")) [])))))]

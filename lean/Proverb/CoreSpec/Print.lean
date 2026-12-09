@@ -19,8 +19,14 @@ Where chapter 13 gives no notation, the text is this file's choice:
   at another type is `perm z: &mut A -> A'`;
 - a function's flags are attributes on the line before it;
 - an array value names its element type: `array<T>[o, ..]`;
-- a term variable and a permission variable passed by value are both
-  their name.
+- a permission variable passed by value is `perm k`;
+- a term with no free variable whose text is longer than 60 characters
+  (a proof, a witness, a kernel definition) prints as `@h`, the FNV-1a
+  hash of its text in 8 hex digits (the low 32 bits), and the text is
+  listed once at the end as `@h := ..`, inner terms first.
+
+The hashing is a pass over the text: `term` wraps such a term in `⟦..⟧`,
+and `hashed` replaces each innermost pair by its hash.
 
 Every function here is `partial`, as `lower` and `shapeOf` are: nothing is
 proved about the text.
@@ -52,14 +58,21 @@ def quote (s : String) : String :=
     else if c == '\n' then "\\n"
     else if c == '\r' then "\\r"
     else if c == '\t' then "\\t"
-    else if c.toNat < 0x20 || c.toNat == 0x7f then "\\u{" ++ hex c.toNat ++ "}"
+    else if c.toNat < 0x20 || c.toNat == 0x7f || c == '⟦' || c == '⟧' then "\\u{" ++ hex c.toNat ++ "}"
     else c.toString
   "\"" ++ String.join (s.toList.map esc) ++ "\""
 where
   hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
+/-- A term with no free variable longer than this is printed by hash. -/
+def hashFrom : Nat := 60
+
 mutual
-partial def term : KTm → String
+/-- The term, marked for hashing when it is closed and long. -/
+partial def term (t : KTm) : String :=
+  let s := raw t
+  if !t.anyVar (fun _ => true) && s.length > hashFrom then "⟦" ++ s ++ "⟧" else s
+partial def raw : KTm → String
   | .var x => x
   | .bound i => "#" ++ toString i
   | .sort u => "Sort " ++ toString u
@@ -83,9 +96,11 @@ partial def spine : KTm → List KTm → String
   | f, args => " ".intercalate (atom f :: args.map atom)
 /-- A term in an argument position. -/
 partial def atom (t : KTm) : String :=
-  match t with
-  | .sort _ | .app _ _ | .lam _ _ | .pi _ _ | .letE _ _ _ => "(" ++ term t ++ ")"
-  | _ => term t
+  let s := term t
+  if s.startsWith "⟦" then s
+  else match t with
+  | .sort _ | .app _ _ | .lam _ _ | .pi _ _ | .letE _ _ _ => "(" ++ s ++ ")"
+  | _ => s
 /-- A snapshot type: the term of a scalar's type, or a declaration's name. -/
 partial def shape : Shape → String
   | .scalar A => atom A
@@ -161,6 +176,7 @@ def arg : Arg KTm KTy → String
 
 def larg : LArg KTm KTy → String
   | .term t => term t
+  | .perm k .val => "perm " ++ k
   | .perm k m => mode m ++ k
   | .place p x => (if x then "&mut " else "&") ++ place p
 
@@ -225,7 +241,7 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .case o h arms =>
       indent d ++ "case " ++ operand o ++ " as " ++ h ++ " of {\n"
         ++ String.join (arms.map fun (v, xs, s) =>
-          arm (v ++ (match xs with | [] => "" | _ => "(" ++ commas xs ++ ")")) s)
+          arm (v ++ (match xs with | none => "" | some xs => "(" ++ commas xs ++ ")")) s)
         ++ indent d ++ "}\n"
   | .casePlace x p h arms =>
       indent d ++ "case " ++ (if x then "&mut " else "&") ++ place p ++ " as " ++ h ++ " of {\n"
@@ -354,6 +370,37 @@ def record (r : Kernel.PermRecord) : String :=
 def staticDecl (s : Kernel.StaticDecl) : String :=
   "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ const s.init ++ ";\n"
 
+/-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
+hex digits. -/
+def hash (s : String) : String :=
+  let h := s.toUTF8.foldl (fun (h : UInt64) b => (h ^^^ b.toUInt64) * 1099511628211) 14695981039346656037
+  let digits := Nat.toDigits 16 (h.toNat % 2 ^ 32)
+  String.ofList (List.replicate (8 - digits.length) '0' ++ digits)
+
+/-- Replace each innermost `⟦t⟧` by `@h`, then list each `@h := t` once,
+in the order first met, after the text. -/
+def hashed (s : String) : String := Id.run do
+  let mut stack : List String := [""]
+  let mut seen : List String := []
+  let mut table : String := ""
+  for c in s.toList do
+    if c == '⟦' then stack := "" :: stack
+    else if c == '⟧' then
+      match stack with
+      | inner :: outer :: rest =>
+        let h := hash inner
+        if !seen.contains h then
+          seen := seen ++ [h]
+          table := table ++ "@" ++ h ++ " := " ++ inner ++ "\n"
+        stack := (outer ++ "@" ++ h) :: rest
+      | _ => pure ()
+    else
+      match stack with
+      | top :: rest => stack := top.push c :: rest
+      | [] => pure ()
+  let text := stack.headD ""
+  if table.isEmpty then text else text ++ "\n" ++ table
+
 /-- The program's declarations, one after another with a blank line
 between: definitions, permission types, records, roots, structs, enums,
 traits, implementations, statics, trusted declarations, erased functions,
@@ -375,6 +422,6 @@ def program (P : Kernel.Exported) : String :=
     ++ P.erasedFns.map (fun (n, s, b) => signature "erased fn" n s ++ body b)
     ++ P.fns.map (fun (n, s) => signature "fn" n s ++ body (P.bodies.lookup n))
     ++ (P.bodies.filter fun (n, _) => !sigs.contains n).map (fun (n, b) => "body " ++ n ++ body (some b))
-  "\n".intercalate decls
+  hashed ("\n".intercalate decls)
 
 end Proverb.CoreSpec.Print
