@@ -166,8 +166,16 @@ inductive Proj where
   | payload (variant field : Nat)
   deriving BEq, Inhabited
 
+/-- What a place starts from: a local, or a static by name. -/
+inductive Root where
+  | local (l : Nat)
+  | static (name : String)
+  deriving BEq, Inhabited
+
+instance : Coe Nat Root := ⟨Root.local⟩
+
 structure IPlace where
-  root : Nat
+  root : Root
   path : List Proj := []
   deriving BEq, Inhabited
 
@@ -223,6 +231,8 @@ structure IFunction where
   body : Option IStmt
 
 structure IProgram where
+  /-- The runtime statics in declaration order: name, storage, initializer. -/
+  statics : List (String × IType × List IOperand)
   structs : List (String × List (String × IType))
   enums : List (String × List (String × List IType))
   functions : List IFunction
@@ -231,7 +241,7 @@ structure IProgram where
 
 /-- A place before it is written as the IR's. -/
 structure Path where
-  root : Nat
+  root : Root
   proj : List Proj := []
   deriving Inhabited
 
@@ -345,6 +355,12 @@ def emit (s : IStmt) : LM Unit := modify (·.push s)
 
 def Path.ir (p : Path) : IPlace := { root := p.root, path := p.proj }
 
+/-- The storage of a static: for a `str`, its text's bytes as `[u8; n]`. -/
+def staticStorage (P : Kernel.Program) (d : Kernel.StaticDecl) : Except String RTy :=
+  match d.init with
+  | Const.str text => pure (.array (.int 8 false) text.utf8ByteSize)
+  | _ => rty P d.ty
+
 def constant : Const → Except String IOperand
   | .int v 32 false => if v < 0 || v ≥ 2 ^ 32 then .error (unsupported "a u32 constant out of range")
       else pure (.u32 v.toNat)
@@ -353,6 +369,8 @@ def constant : Const → Except String IOperand
   | .bool b => pure (.bool b)
   | .char c => pure (.char c)
   | .unit => pure .unit
+  -- Checked Core holds text only as a static's initializer.
+  | .str _ => .error (unsupported "a string constant as an operand")
 
 mutual
 
@@ -363,7 +381,20 @@ partial def place : Place KTm KTy → LM PlaceL
     | some (.split ps t) => pure (.split ps t)
     | some (.erased t) => pure (.erased t)
     | none => throwE (unsupported "a name bound by no statement")
-  | .stat _ => throwE (unsupported "a static")
+  | .stat x => do
+    let some d := P.statics.find? (·.name == x)
+      | throwE (unsupported "a static with no runtime value")
+    if !(← liftE (staticStorage P d)).isRuntime then
+      throwE (unsupported "a static with no runtime value")
+    if d.mutable then throwE (unsupported "a mutable static")
+    match d.init with
+    | .str text =>
+      -- A `str` place is its bytes as a slice; the static stores them as
+      -- an array.
+      let tmp ← liftM (temp RTy.str)
+      emit (.assign ⟨tmp, []⟩ (.range ⟨.static x, []⟩ (.literal 0) (.literal text.utf8ByteSize)))
+      pure (.whole ⟨tmp, []⟩ .str)
+    | _ => pure (.whole ⟨.static x, []⟩ d.ty)
   | .field p f => do
     match ← place p with
     | .whole path t => field path t f
@@ -427,10 +458,10 @@ partial def indexOf : Operand KTm KTy → LM Index
     if v < 0 then throwE (unsupported "a negative index") else pure (.literal v.toNat)
   | .copy p | .move p => do
     let .whole path t ← place p | throwE (unsupported "an index that is not a whole place")
-    match path.proj with
-    | [] => pure (.local path.root)
-    | [.deref] => pure (.deref path.root)
-    | _ => do
+    match path.root, path.proj with
+    | .local l, [] => pure (.local l)
+    | .local l, [.deref] => pure (.deref l)
+    | _, _ => do
       let rt ← liftE (rty P t)
       let tmp ← liftM (temp rt)
       emit (.assign ⟨tmp, []⟩ (.use (.read path.ir)))
@@ -767,7 +798,7 @@ partial def chain : Stmt KTm KTy → LM Unit
     chain rest
   | .endE x rest => do
     if let some (.place path _) := (← names).lookup x then
-      if path.proj.isEmpty then emit (.endE path.root)
+      if let (.local l, []) := (path.root, path.proj) then emit (.endE l)
     chain rest
   | .hold x _ p _ rest => do hold P x p; chain rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; chain rest
@@ -1014,8 +1045,19 @@ def link (P : Kernel.Program) : Except String IProgram := do
     let (f, r) ← conv.run reg
     reg := r
     functions := functions ++ [f]
+  let mut statics := []
+  for d in P.statics do
+    let storage ← staticStorage P d
+    if !storage.isRuntime then continue
+    let conv : RM IType := do needed (← itype P storage)
+    let (ty, r) ← conv.run reg
+    reg := r
+    let init ← match d.init with
+      | .str text => pure (text.toUTF8.toList.map fun b => IOperand.integer 8 false b.toNat)
+      | c => do pure [← constant c]
+    statics := statics ++ [(d.name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
-  pure { structs := byName reg.structs, enums := byName reg.enums
+  pure { statics, structs := byName reg.structs, enums := byName reg.enums
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
 /-! ## The canonical JSON form -/
@@ -1043,7 +1085,10 @@ def Index.json : Index → Json
   | .literal n => tagged "literal" (toJson n)
 
 def IPlace.json (p : IPlace) : Json :=
-  Json.mkObj [("root", toJson p.root), ("path", arr (p.path.map fun
+  let root := match p.root with
+    | .local l => ("root", toJson l)
+    | .static x => ("static", toJson x)
+  Json.mkObj [root, ("path", arr (p.path.map fun
     | .deref => "deref"
     | .field i => tagged "field" (toJson i)
     | .element i => tagged "element" i.json
@@ -1092,6 +1137,8 @@ partial def IStmt.json : IStmt → Json
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [
+    ("statics", arr (p.statics.map fun (n, t, os) =>
+      arr [toJson n, t.json, arr (os.map IOperand.json)])),
     ("structs", arr (p.structs.map fun (n, fs) =>
       arr [toJson n, arr (fs.map fun (f, t) => arr [toJson f, t.json])])),
     ("enums", arr (p.enums.map fun (n, vs) =>
