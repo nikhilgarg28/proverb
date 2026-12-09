@@ -1,5 +1,5 @@
 {
-  "question": "In `if g: (h: a) && b`, is `g` the whole condition and `h` the link, both in the branch?",
+  "question": "In `if g: (h: a) && b`, is `h` in scope in `b` while `g` names the whole condition?",
   "spec": [
     "logic.facts.flow.named"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn both(v: &[u32], i: usize) -> u32 needs(@(i < v.len() && v.len() > 1)) { 0 }\nfn f(v: &[u32], i: usize) -> u32 {\n    if g: (h: i < v.len()) && v.len() > 1 { pick(v, i)#(h) + both(v, i)#(g) } else { 0 }\n}\n"
+    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn both(v: &[u32], i: usize) -> u32 needs(@(i < v.len() && v.len() > 1)) { 0 }\nfn f(v: &[u32], i: usize) -> u32 {\n    if g: (h: i < v.len()) && pick(v, i)#(h) > 0 { both(v, i)#(g) } else { 0 }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "a name on a condition, `(h: c)`, is RFC 0042 syntax the parser does not read yet"

@@ -1,0 +1,13 @@
+{
+  "question": "In the branch of `if g: a && b`, may a proof of `a` be named from `g`?",
+  "spec": [
+    "logic.facts.flow.named"
+  ],
+  "rfc": "0042",
+  "issue": "issues/operand-facts.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn both(v: &[u32], i: usize) -> u32 needs(@(i < v.len() && v.len() > 1)) { 0 }\nfn f(v: &[u32], i: usize) -> u32 {\n    if g: i < v.len() && v.len() > 1 {\n        let h = prove!(i < v.len());\n        pick(v, i)#(h) + both(v, i)#(g)\n    } else {\n        0\n    }\n}\n"
+  }
+}

@@ -20,22 +20,22 @@ An operand of a chain other than its last may be named: `(h: c) && d`.
 The parentheses are required and `h` is one identifier. `h` is a proof
 of `c` in every later operand of a chain of `&&` or `==>`, and of `!c`
 in every later operand of a chain of `||`, everything inside them
-included. A name on a link of the top-level `&&` chain of an `if`
-condition, a `while` condition or a match guard is also in scope in the
-then branch, the loop body or the arm. It is in scope nowhere else: not
-in an `else` branch, not after the chain, the conditional or the loop.
-`if g: (h: a) && b` binds `g` to the whole condition and `h` to `a`; one
-condition binds a name once. The name changes neither the value nor the
+included. It is in scope nowhere else: not after the chain, and not in
+the branch, loop body or arm of a condition or guard it is a link of.
+There, `if g: c` names the whole condition, and a part of it is named
+with `prove!`: every link is a fact in the then branch. One condition
+binds a name once. The name changes neither the value nor the
 evaluation. Where `d` depends on the proof, the proposition is
 `c && (c ==> d)`, or `c || (!c ==> d)` for `||`; otherwise it is
 `c && d` or `c || d`. A name on a condition anywhere else is an error.
 
 ```
 fn f(v: &[u32], i: usize) -> u32 {
-    if g: (h: i < v.len()) && v.len() > 1 {
-        pick(v, i)#(h) + both(v, i)#(g)           // accept: h is @(i < v.len()), g the whole condition
+    if g: (h: i < v.len()) && pick(v, i)#(h) > 0 {   // accept: h is @(i < v.len()), in the later link
+        let a = prove!(i < v.len());              // a part of g, named in the branch
+        pick(v, i)#(a) + both(v, i)#(g)           // h is not in scope here
     } else {
-        0                                         // h is not in scope here
+        0
     }
 }
 fn g(x: u32) -> bool {
