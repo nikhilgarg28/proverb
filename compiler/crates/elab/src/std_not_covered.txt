@@ -142,7 +142,6 @@ fn std::logical::impl#21::symmetric_difference	elaboration: a logic fn without a
 fn std::logical::impl#22::shift_left	elaboration: a logic fn without a body is not supported yet
 fn std::logical::impl#23::shift_right	elaboration: a logic fn without a body is not supported yet
 fn std::logical::impl#24::complement	elaboration: a logic fn without a body is not supported yet
-fn std::logical::len	elaboration: a recursive call of a generic logic fn is not supported yet
 fn std::logical::get	typed trees: a type this stage does not check yet
 fn std::ops::Assurance::weaken	typed trees: a type that depends on a logical parameter
 fn std::ops::Assurance::fail	typed trees: a type that depends on a logical parameter

@@ -115,6 +115,18 @@ fn names_const(t: &c::Tm, name: &str) -> bool {
     }
 }
 
+/// The local an expression names, read in place or moved out.
+fn named_local(a: &t::Expr) -> Option<t::LocalId> {
+    match &a.kind {
+        t::ExprKind::Local(x) => Some(*x),
+        t::ExprKind::Use { place, .. } => match &place.kind {
+            t::ExprKind::Local(x) => Some(*x),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `a === b` on `Bool`, decided: `b` when `a`, else `!b`.
 fn bool_eq(a: c::Tm, b: c::Tm) -> c::Tm {
     let motive = c::Tm::Lam {
@@ -345,9 +357,9 @@ impl Types<'_> {
             let base = s.binders.len();
             s.binders.extend(all.iter().copied());
             let ihs = s.ih.len();
-            let on_param = match (&scrutinee.kind, &s.this) {
-                (t::ExprKind::Local(x), Some((_, params, ret))) if *ret == result => {
-                    params.iter().position(|q| q == x)
+            let on_param = match (named_local(scrutinee), &s.this) {
+                (Some(x), Some((_, params, ret))) if *ret == result => {
+                    params.iter().position(|q| *q == x)
                 }
                 _ => None,
             };
@@ -882,8 +894,53 @@ impl Types<'_> {
 
     /// The model of a run-time place.
     fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        // a binder of the logic (a `matches!` pattern's) is a model already
+        let mut place = e;
+        while let t::ExprKind::Use { place: p, .. } = &place.kind {
+            place = p;
+        }
+        if let t::ExprKind::Local(x) = &place.kind
+            && let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x))
+        {
+            return Ok(c::Tm::Bound { i: i as u32 });
+        }
+        // a field of a model is the model's field: a logic fn's parameter
+        // of a run-time struct type is that struct's model
+        if let t::ExprKind::Field { base, field } = &place.kind
+            && self.rooted_in_binder(base, s)
+        {
+            let (path, adt, args) = self.adt_at(base.node, base.ty)?;
+            let [(_, fields)] = &adt.ctors[..] else {
+                return unsupported(e.node, "a field of a logical enum");
+            };
+            let Some(at) = fields.iter().position(|(f, _)| f == field) else {
+                return unsupported(e.node, "this field in logic");
+            };
+            let field_ty = self.model_type(e.node, place.ty)?;
+            let b = self.model(base, s)?;
+            return Ok(project_field(
+                path,
+                &adt.params,
+                fields,
+                args,
+                at,
+                field_ty,
+                b,
+            ));
+        }
         let at = self.snapshot(e, s)?;
         self.model_of(e.node, e.ty, at)
+    }
+
+    /// The place `e` is a field path from a binder of the logic, whose
+    /// value is a model already.
+    fn rooted_in_binder(&self, e: &t::Expr, s: &Scope) -> bool {
+        match &e.kind {
+            t::ExprKind::Use { place, .. } => self.rooted_in_binder(place, s),
+            t::ExprKind::Field { base, .. } => self.rooted_in_binder(base, s),
+            t::ExprKind::Local(x) => s.binders.contains(&Some(*x)),
+            _ => false,
+        }
     }
 
     /// The model of `at`, the snapshot of a value of `ty` (`logic.model`).
@@ -1050,8 +1107,11 @@ impl Types<'_> {
             if !needs.is_empty() {
                 return unsupported(e.node, "a recursive call of a logic fn with `needs`");
             }
-            if !callee.types.is_empty() {
-                return unsupported(e.node, "a recursive call of a generic logic fn");
+            if !self.at_own_generics(path, callee) {
+                return unsupported(
+                    e.node,
+                    "a recursive call of a generic logic fn at other type arguments",
+                );
             }
             return self.recursive_call(e, params.clone(), args, s);
         }
@@ -1136,6 +1196,31 @@ impl Types<'_> {
     /// snapshot type, then for each bound whose trait has logical members
     /// its associated types' and its witness, a known implementation's or
     /// the caller's own bound's variables.
+    /// A call of the generic logic fn `path` at its own type parameters,
+    /// each bound met by that same bound: inside its body the recursor keeps
+    /// the parameters and their witnesses fixed, so the call is the
+    /// induction hypothesis as for a non-generic fn.
+    fn at_own_generics(&self, path: &str, callee: &t::Callee) -> bool {
+        let generics = self
+            .env
+            .logic_generics
+            .get(path)
+            .map_or(&[][..], |g| &g[..]);
+        let types = generics.len() == callee.types.len()
+            && generics
+                .iter()
+                .zip(&callee.types)
+                .all(|((name, _), u)| matches!(self.d.ty(*u), t::Ty::Param(n) if n == name));
+        let mut impls = callee.impls.iter();
+        let bounds = generics.iter().zip(&callee.types).all(|((_, bounds), u)| {
+            bounds.iter().all(|tr| {
+                matches!(impls.next(), Some(t::ImplRef::Bound(r, at))
+                    if at == u && self.d.path_of(r.r#trait) == tr)
+            })
+        });
+        types && bounds && impls.next().is_none()
+    }
+
     fn generic_args(&self, node: t::NodeId, path: &str, callee: &t::Callee) -> R<Vec<c::Tm>> {
         let Some(generics) = self.env.logic_generics.get(path) else {
             return match callee.types.is_empty() && callee.impls.is_empty() {
@@ -1250,20 +1335,12 @@ impl Types<'_> {
         args: &[t::Expr],
         s: &mut Scope,
     ) -> R<c::Tm> {
-        let local = |a: &t::Expr| match &a.kind {
-            t::ExprKind::Local(x) => Some(*x),
-            t::ExprKind::Use { place, .. } => match &place.kind {
-                t::ExprKind::Local(x) => Some(*x),
-                _ => None,
-            },
-            _ => None,
-        };
         let found = s.ih.iter().rev().find(|(field, _, p)| {
             args.len() == params.len()
                 && args
                     .iter()
                     .enumerate()
-                    .all(|(j, a)| local(a) == Some(if j == *p { *field } else { params[j] }))
+                    .all(|(j, a)| named_local(a) == Some(if j == *p { *field } else { params[j] }))
         });
         match found {
             Some((_, at, _)) => Ok(c::Tm::Bound {
@@ -1425,6 +1502,7 @@ impl Types<'_> {
                 },
             init: Some(e),
             els: None,
+            ..
         } = first
         else {
             return unsupported(tail.node, "this statement in logic");
