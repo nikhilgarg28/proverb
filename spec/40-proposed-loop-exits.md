@@ -63,15 +63,27 @@ entry is a hole (`logic.hole`) unless given explicitly:
   in parentheses: `break (f(x) # (q)) # (p)`. `break # (..)` on a loop
   with no `gives` is an error.
 
-The condition-false exit of a `while` or `for` with a `gives` passes its
-entries explicitly with `else # (p, ..)` or `else # {h: p}` after the
-body: `while h: c gives(@Q) { .. } else # (p)`. `p` is checked where the
-condition is false, knowing what that exit knows (below the list above),
-and may use `h`. The clause holds proofs and permissions only: it runs no
-code, and `else` after a loop takes nothing but `#`. A `loop` has no
-such exit, so `loop { .. } else # (..)` is an error, as is `else # (..)`
-on a loop with no `gives`. Without the clause, each entry at that exit is
-a hole. An exit that cannot prove an entry is
+A `while` or `for` may have an `else` block after its body:
+`while h: c gives(..) { .. } else { b }`. `b` runs at the
+condition-false exit (for a `for`, when the iteration ends), and only
+there: a `break` skips it. It is that exit's code, as the code before a
+`break` is that `break`'s:
+
+- The loop's value is what its `break`s give and what `b` gives, all of
+  one type. With no `else` the condition-false exit gives `()`, so a loop
+  whose `break`s give a value of another type needs an `else` (a
+  mismatch otherwise); `loop` has no such exit and takes no `else`.
+- `b`'s tail passes the loop's `gives` entries as a function body's tail
+  does (`fn.contract.return`): `v # (p, ..)` or `v # {h: p}`, `() # (p)`
+  for a `while` with no value. Entries not given are holes at the end of
+  `b`, as at a `break`.
+- `b` knows what the condition-false exit knows (below), and `h` with
+  `while h: c` is a proof of `!C` there, as in the `else` of `if h: c`;
+  with `while h: let p = e` it knows no name and `!matches!(e, p)`
+  unnamed. `b` is outside the loop: a `break` or `continue` in it is one
+  of an enclosing loop, and `return` returns from the function.
+
+Without an `else`, each entry at the condition-false exit is a hole. An exit that cannot prove an entry is
 an error at that exit. A loop with no exit (`loop` with no `break`, or
 `while true` with none) does not end: its `gives` holds trivially, and
 the code after it is unreachable. A `gives` cannot mention the value a
@@ -185,10 +197,9 @@ what its `gives` states (`ops.loop.gives`)."
 `syntax.expr`, revised: the grammar's loop rows read
 
 ```
-while       = `while` (name `:`)? head gives? block exit?
+while       = `while` (name `:`)? head gives? block (`else` block)?
 loop        = `loop` gives? block
-for         = `for` pattern `in` head gives? block exit?
-exit        = `else` `#` proofs
+for         = `for` pattern `in` head gives? block (`else` block)?
 gives       = `gives` `(` list( (name `:`)? type ) `)`
 ```
 
