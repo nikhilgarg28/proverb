@@ -42,7 +42,7 @@ pub(crate) fn unsupported(what: &str) -> Error {
     Error {
         kind: ErrorKind::Unsupported,
         function: None,
-        message: format!("erasure does not handle {what} yet"),
+        message: format!("the compiler does not support {what} yet"),
     }
 }
 
