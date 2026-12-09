@@ -1,0 +1,17 @@
+{
+  "question": "Is a `let` link under `||` rejected?",
+  "spec": [
+    "ops.match.if-let"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(m: Option<u32>, done: bool) -> u32 {\n    if let Some(x) = m || done { 1 } else { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `let` is not an operand of `||`",
+    "stage": "syntax"
+  }
+}

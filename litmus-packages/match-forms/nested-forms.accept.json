@@ -1,0 +1,12 @@
+{
+  "question": "Do literal, struct, tuple-variant and unit-variant patterns nest in one match?",
+  "spec": [
+    "ops.pat.forms"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Point { x: i32, y: i32 }\nenum Msg { Move(Point), Write(u32), Quit }\nfn on(m: Msg) -> i32 {\n    match m {\n        Msg::Move { x: 0, y } => y,\n        Msg::Move { x, .. } => x,\n        Msg::Write(n) => 1,\n        Msg::Quit => 0,\n    }\n}\n"
+  }
+}
