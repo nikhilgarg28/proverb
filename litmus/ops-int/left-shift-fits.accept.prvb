@@ -1,5 +1,5 @@
 //~ question: Is a left shift multiplication by a power of two, checked like `*`?
-//~ spec: ops.int.bits, ops.split
+//~ spec: ops.int.bits, ops.split, ops.result-facts, logic.runtime-arith
 //~ rfc: 0031
 
 fn scale(x: u8) -> (r: u8) needs(@(x < 16)) gives(@(r === x * 16)) { x << 4u32 }
