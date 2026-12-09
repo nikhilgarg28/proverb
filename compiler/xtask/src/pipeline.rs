@@ -134,7 +134,7 @@ pub fn pipeline(root: &Path) -> bool {
             Err((stage, why)) => {
                 // The programs written for this pipeline are expected to
                 // run: name each one that does not.
-                if rel.contains("source-runs") {
+                if rel.contains("source-runs") && !text.contains("//~ pending:") {
                     println!("{rel}: stops at {stage}: {why}");
                 }
                 *stops.entry((stage, shape(&why))).or_default() += 1
