@@ -254,6 +254,21 @@ pub(super) fn derive(
                 [(*p).clone(), (*q).clone(), part(p)?, part(q)?],
             ))
         }
+        // A disjunction by either side. `derive` proposes terms the
+        // checker checks later, so the left side's proof is checked here
+        // before the right side is given up.
+        ("Or", [p, q]) => {
+            let side = |t: &c::Tm| {
+                let a = c::LogicalTy::Ty { r#type: t.clone() };
+                derive(k, l, &a).filter(|h| k.has_type(l, h, &a))
+            };
+            let (p, q) = ((*p).clone(), (*q).clone());
+            if let Some(h) = side(&p) {
+                return Some(apps(konst("Or.inl"), [p, q, h]));
+            }
+            let h = side(&q)?;
+            Some(apps(konst("Or.inr"), [p, q, h]))
+        }
         _ => None,
     }
 }
