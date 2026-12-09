@@ -1,0 +1,133 @@
+import Proverb.CoreSpec.Kernel
+
+/-!
+# Integer order and arithmetic in the model's logic
+
+The obligations of proved signed operations (`ops.by.prop`, stated by
+`Kernel.primBound`) need order and arithmetic on `Int`, and those of shifts
+need `pow2`. The kernel's fixed vocabulary has `Int` with its constructors
+and recursor, and `Nat` with `+`, `*`, `-` and `<=`, but no operation on
+`Int`. These are ordinary checked definitions in the prelude over that
+vocabulary, by cases on the constructors, so both kernels unfold them and
+an operation on numerals computes:
+
+* `Int.le a b` and `Int.lt a b` are propositions: on two `Int.ofNat` they
+  are `Nat.le` of the naturals, on two `Int.negSucc` the order of the
+  naturals reversed, and across the signs `True` or `False`. They are not
+  Lean's `Int.le`, which is `Int.NonNeg (b - a)`; for numerals both hold
+  exactly when the mathematical order does.
+* `Int.neg`, `Int.add`, `Int.sub` and `Int.mul` are the mathematical
+  operations, with `Int.subNatNat m n` (`m - n` as an `Int`) and
+  `Int.negOfNat n` (`-n`) as helpers.
+* `pow2 n` is `2^n`.
+-/
+namespace Proverb.CoreSpec.Kernel.Integers
+open Proverb.CoreSpec Proverb.CoreSpec.Kernel
+
+/-- A term with named binders, closed to de Bruijn indices by `close`. -/
+inductive N where
+  | v (x : String)
+  | c (name : String) (levels : List Nat := [])
+  | app (f a : N)
+  | lam (x : String) (domain body : N)
+  | pi (x : String) (domain body : N)
+  | sort (u : Nat)
+  | nat (n : Nat)
+  deriving Inhabited
+
+def N.close (scope : List String) : N → KTerm
+  | .v x => .bound (scope.idxOf x)
+  | .c n us => .constant n us
+  | .app f a => .app (f.close scope) (a.close scope)
+  | .lam x d b => .lam (d.close scope) (b.close (x :: scope))
+  | .pi x d b => .pi (d.close scope) (b.close (x :: scope))
+  | .sort u => .sort u
+  | .nat n => .nat (toString n)
+
+def ap (f : N) (args : List N) : N := args.foldl .app f
+
+def nat : N := .c "Nat"
+def int : N := .c "Int"
+def prop : N := .sort 0
+def ofNat (n : N) : N := .app (.c "Int.ofNat") n
+def negSucc (n : N) : N := .app (.c "Int.negSucc") n
+def succ (n : N) : N := .app (.c "Nat.succ") n
+
+/-- By cases on an `Int` `x`, to a value of the type `R`: `ofNat m` and
+`negSucc m`, with `m` named `m`. -/
+def casesInt (R : N) (x : N) (m : String) (ofNatCase negSuccCase : N) : N :=
+  ap (.c "Int.rec" [1]) [.lam "_" int R, .lam m nat ofNatCase, .lam m nat negSuccCase, x]
+
+/-- By recursion on a `Nat` `x`, to a value of the type `R`: `0`, and the
+successor of `k` with `ih` the value at `k`. -/
+def casesNat (R : N) (x : N) (zero : N) (k : String) (succCase : N) (ih : String := "_") : N :=
+  ap (.c "Nat.rec" [1]) [.lam "_" nat R, zero, .lam k nat (.lam ih R succCase), x]
+
+def defn (name : String) (type value : N) : ProofKernel.Definition :=
+  { name, type := type.close [], value := value.close [] }
+
+def binary (R : N) : N := .pi "_" int (.pi "_" int R)
+
+/-- The order on `Int`, `le` or `lt` as `strict` says. -/
+def order (strict : Bool) : ProofKernel.Definition :=
+  let natLe (a b : N) := ap (.c "Nat.le") [if strict then succ a else a, b]
+  defn (if strict then "Int.lt" else "Int.le") (binary prop) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt prop (.v "a") "m"
+        (casesInt prop (.v "b") "n" (natLe (.v "m") (.v "n")) (.c "False"))
+        (casesInt prop (.v "b") "n" (.c "True") (natLe (.v "n") (.v "m")))
+
+/-- `-n` for a natural `n`. -/
+def negOfNat : ProofKernel.Definition :=
+  defn "Int.negOfNat" (.pi "_" nat int) <|
+    .lam "n" nat (casesNat int (.v "n") (ofNat (.nat 0)) "k" (negSucc (.v "k")))
+
+/-- `m - n` as an `Int`: `ofNat (m - n)` when `n <= m`, else
+`negSucc (n - m - 1)`. -/
+def subNatNat : ProofKernel.Definition :=
+  defn "Int.subNatNat" (.pi "_" nat (.pi "_" nat int)) <|
+    .lam "m" nat <| .lam "n" nat <|
+      casesNat int (ap (.c "Nat.sub") [.v "n", .v "m"])
+        (ofNat (ap (.c "Nat.sub") [.v "m", .v "n"])) "k" (negSucc (.v "k"))
+
+def neg : ProofKernel.Definition :=
+  defn "Int.neg" (.pi "_" int int) <|
+    .lam "a" int (casesInt int (.v "a") "m" (.app (.c "Int.negOfNat") (.v "m")) (ofNat (succ (.v "m"))))
+
+def add : ProofKernel.Definition :=
+  let nadd (a b : N) := ap (.c "Nat.add") [a, b]
+  defn "Int.add" (binary int) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt int (.v "a") "m"
+        (casesInt int (.v "b") "n" (ofNat (nadd (.v "m") (.v "n")))
+          (ap (.c "Int.subNatNat") [.v "m", succ (.v "n")]))
+        (casesInt int (.v "b") "n" (ap (.c "Int.subNatNat") [.v "n", succ (.v "m")])
+          (negSucc (succ (nadd (.v "m") (.v "n")))))
+
+def sub : ProofKernel.Definition :=
+  defn "Int.sub" (binary int) <|
+    .lam "a" int <| .lam "b" int <| ap (.c "Int.add") [.v "a", .app (.c "Int.neg") (.v "b")]
+
+def mul : ProofKernel.Definition :=
+  let nmul (a b : N) := ap (.c "Nat.mul") [a, b]
+  let negOf (n : N) := .app (.c "Int.negOfNat") n
+  defn "Int.mul" (binary int) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt int (.v "a") "m"
+        (casesInt int (.v "b") "n" (ofNat (nmul (.v "m") (.v "n"))) (negOf (nmul (.v "m") (succ (.v "n")))))
+        (casesInt int (.v "b") "n" (negOf (nmul (succ (.v "m")) (.v "n")))
+          (ofNat (nmul (succ (.v "m")) (succ (.v "n")))))
+
+def pow2 : ProofKernel.Definition :=
+  defn "pow2" (.pi "_" nat nat) <|
+    .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
+
+/-- The definitions, each after those it names. -/
+def definitions : List ProofKernel.Definition :=
+  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, pow2]
+
+/-- A program with integer order and arithmetic. -/
+def withIntegers (P : Program) : Program :=
+  { P with definitions := definitions ++ P.definitions }
+
+end Proverb.CoreSpec.Kernel.Integers
