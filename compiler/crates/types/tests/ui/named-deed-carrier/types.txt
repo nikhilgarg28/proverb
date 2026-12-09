@@ -162,6 +162,79 @@ std/ops/ops.prvb:
   52:61 h: @(..)
   55:22 b: @(..)
   55:44 h: @(..)
+std/ops/range.prvb:
+  27:19 b: _
+  27:37 item: _
+  27:64 a: _
+  34:18 self: Range<u8>, held by `&mut`
+  34:28 item: Option<u8>
+  39:17 i: u8
+  54:19 b: _
+  54:37 item: _
+  54:65 a: _
+  61:18 self: Range<u16>, held by `&mut`
+  61:28 item: Option<u16>
+  66:17 i: u16
+  81:19 b: _
+  81:37 item: _
+  81:65 a: _
+  88:18 self: Range<u32>, held by `&mut`
+  88:28 item: Option<u32>
+  93:17 i: u32
+  108:19 b: _
+  108:37 item: _
+  108:65 a: _
+  115:18 self: Range<u64>, held by `&mut`
+  115:28 item: Option<u64>
+  120:17 i: u64
+  135:19 b: _
+  135:37 item: _
+  135:66 a: _
+  142:18 self: Range<u128>, held by `&mut`
+  142:28 item: Option<u128>
+  147:17 i: u128
+  162:19 b: _
+  162:37 item: _
+  162:67 a: _
+  169:18 self: Range<usize>, held by `&mut`
+  169:28 item: Option<usize>
+  174:17 i: usize
+  189:19 b: _
+  189:37 item: _
+  189:64 a: _
+  196:18 self: Range<i8>, held by `&mut`
+  196:28 item: Option<i8>
+  201:17 i: i8
+  216:19 b: _
+  216:37 item: _
+  216:65 a: _
+  223:18 self: Range<i16>, held by `&mut`
+  223:28 item: Option<i16>
+  228:17 i: i16
+  243:19 b: _
+  243:37 item: _
+  243:65 a: _
+  250:18 self: Range<i32>, held by `&mut`
+  250:28 item: Option<i32>
+  255:17 i: i32
+  270:19 b: _
+  270:37 item: _
+  270:65 a: _
+  277:18 self: Range<i64>, held by `&mut`
+  277:28 item: Option<i64>
+  282:17 i: i64
+  297:19 b: _
+  297:37 item: _
+  297:66 a: _
+  304:18 self: Range<i128>, held by `&mut`
+  304:28 item: Option<i128>
+  309:17 i: i128
+  324:19 b: _
+  324:37 item: _
+  324:67 a: _
+  331:18 self: Range<isize>, held by `&mut`
+  331:28 item: Option<isize>
+  336:17 i: isize
 std/option/option.prvb:
   33:12 self: Option<T>, held by `&`
   33:18 other: Option<T>, held by `&`

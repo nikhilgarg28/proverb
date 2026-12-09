@@ -39,11 +39,11 @@ fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-assoc/known-at-the-instance.accept.prvb: core accepts
 gen-assoc/linear-item-declared.accept.prvb: core accepts
 gen-assoc/one-type-two-arguments.accept.prvb: core accepts
-gen-impl/identity-differs.reject.prvb: 7 left out
-gen-impl/identity-matches.accept.prvb: 7 left out
+gen-impl/identity-differs.reject.prvb: 5 left out
+gen-impl/identity-matches.accept.prvb: 5 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts
-gen-instance/index-tied-to-logical-parameter.accept.prvb: 7 left out
+gen-instance/index-tied-to-logical-parameter.accept.prvb: 5 left out
 gen-instance/same-key-meets-bound.accept.prvb: core accepts
 gen-instance/two-keys-one-instance.accept.prvb: 1 left out
 gen-param/checked-once.accept.prvb: core accepts
