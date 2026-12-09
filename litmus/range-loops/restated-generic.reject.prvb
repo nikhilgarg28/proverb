@@ -1,5 +1,5 @@
-//~ question: Does generic code over `I: Iterator` stay unable to open `step`?
-//~ spec: logic.unfold.open
+//~ question: Does generic code over `I: Iterator` see only the trait's contract for `next`, not a restatement?
+//~ spec: gen.trait.contract.restate
 //~ rfc: 0041
 
 use std::iter::Iterator;

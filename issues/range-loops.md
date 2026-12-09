@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0041; removing the built-in range loop from the parser, type checking and elaboration; `for` over a range with proofs end to end
-- **Rules:** `ops.range`, `gen.std.iter.within`, `logic.unfold.open`, `ops.for`, `ops.for.place`, `gen.std.iter`, `logic.fn.opaque`, `logic.unfold.scope`, `logic.unfold.dependencies`, `logic.unfold.privacy`, `gen.trait.contract`, `syntax.attr`; RFC 0018's table of language items
+- **Rules:** `ops.range`, `gen.std.iter.within`, `gen.trait.contract.restate`, `ops.for`, `ops.for.place`, `gen.std.iter`, `gen.trait.contract`; RFC 0018's table of language items
 
 ## Scope
 
@@ -18,16 +18,15 @@ A review found that this fact cannot reach user code under RFC 0008: a
 logic fn is opaque at calls, `unfold!` opens an implementation member only
 inside that implementation and never across packages, the search never
 opens a body, and the loop's `it₀` and `it` have no names for a user to
-open anything with. R2 and R4 settle how the body becomes visible.
+open anything with. R2 settles how the facts reach callers.
 
 ## Decision
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | R1 | Where does a range loop's `a <= i < b` come from? | (a) `Iterator::within(origin, now)` with laws `within_start` and `within_step`, no default, each implementation proving them; the loop knows `within(start, it)`; (b) only `step` facts: indexing loops need a named range and a hand-written fact | (a), agreed by the owner on 2026-12-09 |
-| R2 | How does user code see what `Range::step` and `Range::within` say? | (a) opt-in `#[open]` on the defining logic fn (free, inherent or implementation member): its call equals its body wherever visible and selected, helpers stay opaque, generic code stays opaque; (b) every trait implementation member opens at concrete types (the first draft; reverses RFC 0008 for all code); (c) `#[open]` on the trait's member declaration, for every implementation; (d) std exports `_eq` lemmas (unusable: the loop's iterators have no names) | (a), like Verus's `open spec fn` |
+| R2 | How does user code see what `Range::step` and `Range::within` say? | (a) an implementation restates its members' signatures with its own logic members written out (equal to the trait's once opened, checked in the implementation); a call that selects it sees them; (b) as (a) but also strictly stronger contracts; (c) opt-in `#[open]` on a logic fn; (d) every implementation member opens at concrete types; (e) a std lemma called in every loop | (a), chosen by the owner on 2026-12-09 |
 | R3 | Which types iterate as ranges? | (a) every integer type, signed included, counting up by one; (b) unsigned types only (RFC 0040's example) | (a) |
-| R4 | How far does an open body reach? | (a) every package that sees the fn: the body is part of its signature, and an edit re-checks clients; (b) only the defining package, so std's `Range` facts would not reach users | (a): (b) does not meet the goal |
 
 ## Log
 
@@ -50,3 +49,11 @@ range forms given their meanings, the `ops.for` example's overflow
 dependency on RFC 0003 stated, and boundary examples added (helper
 opaque, non-open member opaque, generic opaque, other package open and
 closed).
+
+### 2026-12-09, owner
+
+The owner rejected `#[open]` (19:37Z): no new opening rules. Asked to
+change the design instead, he chose R2 (a) at 20:06Z: implementations
+restate contracts with their own logic members written out, and concrete
+callers see the restatement. RFC 0008 is unchanged; R4 is gone with
+`#[open]`.

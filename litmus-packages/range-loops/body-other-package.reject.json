@@ -1,0 +1,19 @@
+{
+  "question": "Does another package see nothing of a logic body the implementation did not restate?",
+  "spec": [
+    "gen.trait.contract.restate"
+  ],
+  "rfc": "0041",
+  "issue": "issues/range-loops.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncounts = { path = \"../counts\" }\n",
+    "app/src/lib.prvb": "use std::iter::Iterator;\nuse counts::Countdown;\n\nfn top() -> u32 {\n    let mut c = Countdown { n: 3 };\n    let x = c.next();\n    prove!(x === Some(3u32));\n    3\n}\n",
+    "counts/Proverb.toml": "manifest-version = 1\n[package]\nname = \"counts\"\nversion = \"0.1.0\"\n",
+    "counts/src/lib.prvb": "use std::iter::Iterator;\nuse std::logical::ModelOf;\n\npub struct Countdown { pub n: u32 }\n\nimpl Iterator for Countdown {\n    type Item = u32;\n    type Needs = ();\n    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {\n        if b.n === 0 { item === None && a === b }\n        else { item === Some(b.n) && a.n + 1 === b.n }\n    }\n    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { true }\n    logic fn within_start(o: ModelOf<Self>) -> @(true) { _ }\n    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,\n        a: ModelOf<Self>, w: @(true), s: @(Self::step(b, item, a))) -> @(true) { _ }\n    fn next(&mut self) -> (item: Option<u32>)\n        needs(&())\n        gives(@(Self::step(self, item, final!(self))))\n    {\n        if h: self.n == 0 { None }\n        else { let k = self.n; self.n = self.n - 1; Some(k) }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}
