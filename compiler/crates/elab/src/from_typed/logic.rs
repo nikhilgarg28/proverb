@@ -969,7 +969,7 @@ impl Types<'_> {
                         else {
                             return unsupported(
                                 node,
-                                "an implementation whose witness does not lower",
+                                "an implementation whose logical members do not lower",
                             );
                         };
                         out.extend(assocs.iter().cloned());

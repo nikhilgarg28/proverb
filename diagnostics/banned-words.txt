@@ -62,6 +62,10 @@ word: HoldCall
 word: RetPlaces
 word: CasePlace
 
+# How the core represents logical trait members.
+text: witness of
+word: dictionary
+
 # Names the compiler invents.
 fresh: %
 fresh: $
