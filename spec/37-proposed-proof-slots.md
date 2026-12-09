@@ -55,7 +55,7 @@ library member whose `needs` states it: indexing any other type
 (`ops.index`), slicing a `str`, and an operator on a type that is not
 built in. Its operator form searches for the proof, and its proof is given
 explicitly by writing the method call with `#`
-(`fn.contract.explicit`), as `v.at(i) # (h)`. `by` after such an
+(`fn.contract.explicit`), as `v.index(i) # (h)`, the `Index` member of RFC 0037. `by` after such an
 operation is an error, P0323, whose help gives the method form. `by`
 after an operation with no obligation is the same error: a comparison,
 `&`, `|`, `^`, `>>`, `!`, logical arithmetic, a call, a field access, a
