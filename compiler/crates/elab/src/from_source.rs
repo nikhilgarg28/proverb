@@ -16,6 +16,9 @@ pub struct Stop {
     /// `"uses"`: it uses one that stops.
     pub stage: &'static str,
     pub why: String,
+    /// A proof of a logic fn's `needs` the search does not find, where the
+    /// call stands (file, node): a user error, not a form left for later.
+    pub unproved: Option<(u32, proverb_typed::NodeId, String)>,
 }
 
 /// The chapter 13 program of a resolved, type-checked package (checked with
@@ -40,6 +43,7 @@ pub fn chapter13_program(
                 return Err(Stop {
                     stage: "typed trees",
                     why: why.what,
+                    unproved: None,
                 });
             }
         }
@@ -56,6 +60,7 @@ pub fn chapter13_program(
                 return Err(Stop {
                     stage,
                     why: format!("the standard library's `{path}`: {why}"),
+                    unproved: None,
                 });
             }
         }
@@ -64,6 +69,7 @@ pub fn chapter13_program(
     elaborate_program_with_origins(&env, &decls).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
+        unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
     })
 }
 
@@ -87,19 +93,29 @@ pub fn std_declarations(
         .cloned()
         .collect();
     let env = Env::of(pointer_width, &trees);
+    let mut items = vec![];
     let mut out: Vec<_> = named
         .into_iter()
         .map(|(_, path, tree)| {
             let outcome = match tree {
                 Err(why) => Err(("typed trees", why.what)),
                 Ok(d) => match elaborate(&env, &d) {
-                    Ok(_) => Ok(d),
+                    Ok(e) => {
+                        items.push(e);
+                        Ok(d)
+                    }
                     Err(e) => Err(("elaboration", e.to_string())),
                 },
             };
             (path, outcome)
         })
         .collect();
+    // A logic fn whose proofs the search does not find is not covered.
+    for (name, why) in crate::from_typed::unfilled(&env, items) {
+        if let Some((_, o)) = out.iter_mut().find(|(k, _)| *k == format!("fn {name}")) {
+            *o = Err(("elaboration", why));
+        }
+    }
     uses_only_covered(&mut out);
     out
 }

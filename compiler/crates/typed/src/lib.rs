@@ -569,11 +569,27 @@ pub enum ExprKind {
     Loop {
         label: Option<String>,
         body: Block,
+        /// What the loop gives at its exits (`ops.loop.gives`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
     },
     While {
         label: Option<String>,
         cond: Box<Expr>,
         body: Block,
+        /// `while h: c` (`ops.loop.named`): `h` proves `c` in `body` and
+        /// `!c` in `els`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
+        /// The code of the exit where the condition is false.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        els: Option<Block>,
+        /// The entries the tail `v # (p)` of `els` passes at that exit;
+        /// empty: each a hole.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
     },
     /// `while` whose condition has a `let` link (`ops.match.while-let`):
     /// the links run before each iteration, and the first that fails
@@ -586,6 +602,12 @@ pub enum ExprKind {
         /// propositions in `body`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<LocalId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        els: Option<Block>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
     },
     For {
         label: Option<String>,
@@ -605,6 +627,10 @@ pub enum ExprKind {
     Break {
         label: Option<String>,
         value: Option<Box<Expr>>,
+        /// One per entry of the loop's `gives`, in order: `break # (p)`
+        /// gives them, and none written is every one a hole.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<Entry>,
     },
     Continue {
         label: Option<String>,
@@ -652,6 +678,16 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+}
+
+/// An entry of a loop's `gives` (`ops.loop.gives`): its proof's type,
+/// `Proof` of a proposition over what is in scope before the loop, and the
+/// local `let _ # (e) = loop ..` binds it to, if any.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoopGive {
+    pub ty: TyId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<LocalId>,
 }
 
 /// What a call passes for one entry of the callee's `needs`.

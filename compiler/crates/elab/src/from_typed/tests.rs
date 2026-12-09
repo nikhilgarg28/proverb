@@ -449,6 +449,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
         K::Break {
             label: None,
             value: None,
+            entries: vec![],
         },
     );
     let lbody = b.block(unit, vec![t::Stmt::Expr(assign), t::Stmt::Expr(brk)], None);
@@ -457,6 +458,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
         K::Loop {
             label: None,
             body: lbody,
+            gives: vec![],
         },
     );
     let tail = b.copy(x);
@@ -492,6 +494,10 @@ fn a_while_loop_breaks_when_its_condition_fails() {
             label: None,
             cond: Box::new(c0),
             body: lbody,
+            name: None,
+            gives: vec![],
+            els: None,
+            else_entries: vec![],
         },
     );
     let body = b.block(unit, vec![t::Stmt::Expr(w)], None);
@@ -512,6 +518,7 @@ fn a_loop_without_break_does_not_exit() {
         K::Loop {
             label: None,
             body: lbody,
+            gives: vec![],
         },
     );
     let body = b.block(i32, vec![], Some(lp));
@@ -2567,10 +2574,23 @@ fn a_logic_if_on_a_proposition_tests_its_decider() {
         .iter()
         .find(|d| d.name == "app::double")
         .expect("defined");
-    let x = c::Tm::Bound { i: 0 };
+    // Each branch under the fact of what the decider returned.
+    let x = |i| c::Tm::Bound { i };
+    let decided = |i| k::nat_op("Nat.beq", x(i), k::nat(0));
+    let bool_ty = || k::c("Bool", &[]);
     let motive = c::Tm::Lam {
-        domain: Box::new(k::c("Bool", &[])),
-        body: Box::new(k::c("Nat", &[])),
+        domain: Box::new(bool_ty()),
+        body: Box::new(c::Tm::Pi {
+            domain: Box::new(k::eq(bool_ty(), decided(1), x(0))),
+            body: Box::new(k::c("Nat", &[])),
+        }),
+    };
+    let arm = |value, body| c::Tm::Lam {
+        domain: Box::new(c::Tm::IsBool {
+            t: Box::new(decided(0)),
+            value,
+        }),
+        body: Box::new(body),
     };
     let value = c::Tm::Lam {
         domain: Box::new(k::c("Nat", &[])),
@@ -2578,9 +2598,10 @@ fn a_logic_if_on_a_proposition_tests_its_decider() {
             k::c("Bool.rec", &[1]),
             [
                 motive,
-                k::nat_op("Nat.add", x.clone(), x.clone()),
-                k::nat(8),
-                k::nat_op("Nat.beq", x, k::nat(0)),
+                arm(false, k::nat_op("Nat.add", x(1), x(1))),
+                arm(true, k::nat(8)),
+                decided(0),
+                k::apps(k::c("Eq.refl", &[1]), [bool_ty(), decided(0)]),
             ],
         )),
     };
@@ -2915,7 +2936,6 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
                 locals: vec![],
                 type_params: vec![],
                 indices: vec![],
-                locals: vec![],
                 fields: vec![t::FieldDecl {
                     name: "n".into(),
                     ty: nat,
@@ -3277,7 +3297,6 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             locals: vec![],
             type_params: vec![],
             indices: vec![],
-            locals: vec![],
             fields: vec![
                 t::FieldDecl {
                     name: "bal".into(),
