@@ -1,0 +1,6 @@
+//~ question: Is any integer shifted by an amount of any unsigned integer type?
+//~ spec: ops.int.bits
+//~ rfc: 0033
+
+fn f(x: u64, n: usize) -> u64 { x << n }
+fn g(x: i8, n: u8) -> i8 { x >> n }

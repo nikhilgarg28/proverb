@@ -183,8 +183,8 @@ There are no wrapping operators.
 r[ops.int.bits]
 `&`, `|`, `^` and unary `!` act on the `W` bits of same-type integer
 operands, interpreted by `D_W` afterwards, and on `bool`, where `&` and
-`|` evaluate both operands. `<<` and `>>` take a `u32` count `n` of any
-value and have their mathematical meaning. `x << n` is `x * 2^n`, an
+`|` evaluate both operands. `<<` and `>>` take a count `n` of any
+unsigned integer type and any value, and have their mathematical meaning. `x << n` is `x * 2^n`, an
 arithmetic operation like `*`: checked, aborting when the result does not
 fit the type, and proved where facts show it fits (`ops.checked.elide`).
 `x >> n` is `floor(x / 2^n)`, which always fits: unsigned right shift
