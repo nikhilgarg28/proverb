@@ -90,6 +90,12 @@ pub struct TyParam {
     pub name: String,
     pub bounds: Vec<TraitRef>,
     pub default: Option<TyId>,
+    /// `T: ?Discard`: a value of the parameter may have no drop.
+    #[serde(default)]
+    pub maybe_linear: bool,
+    /// `T: Copy`: a value of the parameter is copied, not moved.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -181,6 +187,19 @@ pub struct StructDecl {
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
     pub logical: bool,
+    /// Declared `Copy`; a value is copied when its fields are `Copy` at
+    /// its arguments.
+    #[serde(default)]
+    pub copy: bool,
+    /// Declared `!Discard`: a value is never dropped implicitly.
+    #[serde(default)]
+    pub linear: bool,
+    /// Implements `Drop`.
+    #[serde(default)]
+    pub drops: bool,
+    /// The `drop` method of its `Drop` implementation.
+    #[serde(default)]
+    pub drop: Option<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +207,18 @@ pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
     pub logical: bool,
+    /// Declared `Copy`, as for a struct.
+    #[serde(default)]
+    pub copy: bool,
+    /// Declared `!Discard`, as for a struct.
+    #[serde(default)]
+    pub linear: bool,
+    /// Implements `Drop`.
+    #[serde(default)]
+    pub drops: bool,
+    /// The `drop` method of its `Drop` implementation.
+    #[serde(default)]
+    pub drop: Option<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -254,6 +285,33 @@ pub enum UseMode {
     Copy,
 }
 
+/// The closed set of logical operators (chapter 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogicOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Neg,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    /// `===`
+    StrictEq,
+    /// `!==`
+    StrictNe,
+    And,
+    Or,
+    Not,
+    Implies,
+    Iff,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Quantifier {
@@ -265,10 +323,17 @@ pub enum Quantifier {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImplRef {
-    /// A declared implementation at these type arguments.
-    Impl { path: PathId, args: Vec<TyId> },
-    /// The bound of a type parameter in scope.
-    Bound { param: String, r#trait: PathId },
+    /// A declared implementation at these type arguments, with what
+    /// meets each of its own bounds, in declaration order.
+    Impl {
+        path: PathId,
+        args: Vec<TyId>,
+        impls: Vec<ImplRef>,
+    },
+    /// A bound in scope, or one it implies: the requirement as met, in the
+    /// caller's terms (`T: Ord` met by `T: Ord`, or by a bound whose
+    /// trait has `Ord` as a supertrait).
+    Bound(TraitRef, TyId),
     /// One the compiler provides: a tuple's classes, a tuple scope
     /// (RFC 0030), a closure type's trait (RFC 0024).
     Builtin { r#trait: PathId, ty: TyId },
@@ -422,8 +487,8 @@ pub enum ExprKind {
         next: Callee,
         body: Block,
     },
-    /// `with<K> (h, ..) as P { body }` (RFC 0030): one head or several.
-    With {
+    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    Using {
         key: Option<Pat>,
         heads: Vec<Expr>,
         pat: Option<Pat>,
@@ -446,6 +511,12 @@ pub enum ExprKind {
     Abort,
 
     // Logical forms.
+    /// An operator of the logic, used where the role is `Term` or `Prop`;
+    /// never a trait call. Operand types are as typed.
+    LogicOp {
+        op: LogicOp,
+        args: Vec<Expr>,
+    },
     Quant {
         quantifier: Quantifier,
         binders: Vec<LocalId>,
