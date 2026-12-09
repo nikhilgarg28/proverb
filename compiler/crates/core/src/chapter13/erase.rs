@@ -149,6 +149,10 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
         Stmt::LetE { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
             erased_body(k, rest)
         }
+        Stmt::Clear { p, rest } => {
+            no_static(place_ok(p))?;
+            erased_body(k, rest)
+        }
         Stmt::Take { p, rest, .. }
         | Stmt::Put { p, rest, .. }
         | Stmt::Unpack { p, rest }
@@ -202,6 +206,7 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
         | Stmt::Pack { rest, .. }
         | Stmt::Select { rest, .. }
         | Stmt::EndE { rest, .. }
+        | Stmt::Clear { rest, .. }
         | Stmt::Hold { rest, .. }
         | Stmt::Release { rest, .. } => callees(rest, out),
         Stmt::Assign { r, rest, .. } => {

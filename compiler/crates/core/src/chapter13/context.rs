@@ -46,6 +46,11 @@ impl RPlace {
     pub fn prefix_of(&self, b: &RPlace) -> bool {
         self.root == b.root && b.path.starts_with(&self.path)
     }
+
+    /// `core.check.clear`: a local or a field of one.
+    pub fn clearable(&self) -> bool {
+        matches!(self.root, Root::Loc(_)) && self.path.iter().all(|j| matches!(j, RProj::Field(_)))
+    }
 }
 
 /// `core.ctx.content`. An open place records each field's type and whether
