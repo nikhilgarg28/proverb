@@ -51,12 +51,12 @@ def prelude : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
-   ("Lifetime", "lifetime")]
+   ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm")]
 
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -64,7 +64,8 @@ def itemKinds : List String :=
 
 def patternKinds : List String :=
   ["WildPat", "IdentPat", "LitPat", "RefPat", "TuplePat", "PathPat",
-   "TupleStructPat", "StructPat", "RestPat", "WitnessPat"]
+   "TupleStructPat", "StructPat", "RestPat", "WitnessPat", "BindPat", "OrPat", "RangePat",
+   "SlicePat", "ParenPat"]
 
 def isPattern (k : String) : Bool := patternKinds.contains k
 
@@ -683,6 +684,20 @@ def patPath (n : Nat) : M Unit := do
   if segs.isEmpty then return
   notModule (← path segs (f.kind n == "StructPat")) segs.back!
 
+/-- What a single name in a pattern is matched against: a constant or a
+variant (`ops.pat.const`); `none` when the name binds. -/
+def matchedName (tok : Nat) : M (Option Def) := do
+  let c ← read
+  match (← lookup (c.f.text tok) tok (quiet := true)) with
+  | some (.item i) =>
+    let k := c.w.items[i]!.kind
+    if k == "StaticItem" then report "P0108" tok
+    pure (if k == "ConstItem" || k == "StaticItem" then some (Def.item i) else none)
+  | some (.variant i v) =>
+    if !c.w.items[i]!.units[v]! then report "P0108" tok
+    pure (some (Def.variant i v))
+  | _ => pure none
+
 /-- A pattern: the names it binds, with their tokens. The names it matches
 against are recorded as uses (choice 4). -/
 partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × String)) := do
@@ -696,21 +711,72 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
   | "IdentPat" =>
     let some tok := f.child n "Ident" | sub
     let name := f.text tok
-    let matched ← do
-      match (← lookup name tok (quiet := true)) with
-      | some (.item i) =>
-        let k := c.w.items[i]!.kind
-        if k == "StaticItem" then report "P0108" tok
-        pure (if k == "ConstItem" || k == "StaticItem" then some (Def.item i) else none)
-      | some (.variant i v) =>
-        if !c.w.items[i]!.units[v]! then report "P0108" tok
-        pure (some (Def.variant i v))
-      | _ => pure none
-    match matched with
+    match ← matchedName tok with
     | some d =>
       use tok d
       return #[]
     | none => return #[(name, tok, kind)] ++ (← sub)
+  | "BindPat" =>
+    -- `x @ p` (`ops.pat.bind`), or a proof pattern `Arm @ h` when the name
+    -- before `@` is a constructor
+    let parts := f.nodes n
+    let some first := parts[0]? | sub
+    let some tok := f.child first "Ident" | sub
+    let after := parts[1]?
+    match ← matchedName tok with
+    | some d =>
+      use tok d
+      match after with
+      | some a =>
+        if f.kind a == "IdentPat" then
+          if let some h := f.child a "Ident" then return #[(f.text h, h, "held")]
+        pattern a kind
+      | none => return #[]
+    | none =>
+      let own := #[(f.text tok, tok, kind)]
+      let some a := after | return own
+      if f.kind a == "IdentPat" then
+        if let some second := f.child a "Ident" then
+          if (← matchedName second).isNone then
+            report "P0119" n
+            return own
+      return own ++ (← pattern a kind)
+  | "OrPat" =>
+    -- every alternative binds the names of the first (`ops.pat.or`)
+    let alts := f.nodes n
+    let some a0 := alts[0]? | return #[]
+    let first ← pattern a0 kind
+    for alt in alts.extract 1 alts.size do
+      let bound ← pattern alt kind
+      let mut seen : Array String := #[]
+      for (nm, tok, _) in bound do
+        if nm != "_" then
+          if seen.contains nm then report "P0101" tok
+          seen := seen.push nm
+        match first.find? (·.1 == nm) with
+        | some (_, ftok, fk) => use tok (.loc ftok fk)
+        | none => report "P0119" tok
+      for (nm, _, _) in first do
+        if !bound.any (·.1 == nm) then report "P0119" alt
+    return first
+  | "RangePat" =>
+    -- each end is a literal or a constant (`ops.pat.range`)
+    for e in f.nodes n do
+      if f.kind e == "IdentPat" then
+        if let some tok := f.child e "Ident" then
+          match ← matchedName tok with
+          | some d => use tok d
+          | none =>
+            match ← lookup (f.text tok) tok with
+            | some d =>
+              use tok d
+              if let .loc .. := d then report "P0108" tok
+            | none =>
+              notFound (f.text tok) tok
+              use tok .unresolved
+      else
+        let _ ← pattern e kind
+    return #[]
   | "PathPat" =>
     patPath n
     return #[]
@@ -1098,6 +1164,25 @@ partial def letStmt (n : Nat) : M Unit := do
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
 
+/-- `if c { a } else { b }` and `while c { a }`: the `let` links of `c`
+bind in the links after them and in `a`, not in `b` (`ops.match.if-let`);
+`if h: c` binds `h` in `a` and `b`, not in `c` (`ops.match.named`). -/
+partial def conditional (n : Nat) : M Unit := do
+  let f := (← read).f
+  let parts := f.nodes n
+  let (some cond, some first) := (parts[0]?, parts[1]?) | for c in parts do visit c
+  let name := f.child n "Ident"
+  push
+  visit cond
+  if let some h := name then declare (f.text h) (.loc h "held")
+  visit first
+  pop
+  if let some e := parts[2]? then
+    push
+    if let some h := name then declare (f.text h) (.loc h "held")
+    visit e
+    pop
+
 /-- Resolve the head of a for or using before declaring its pattern. A head
 may itself be a block. A using statement binds for the enclosing block. -/
 partial def bindAfterHead (n : Nat) (inBlock : Bool) : M Unit := do
@@ -1175,6 +1260,14 @@ partial def visit (n : Nat) : M Unit := do
     for c in f.nodes n do visit c
     pop
   | "LetStmt" => letStmt n
+  | "IfExpr" | "WhileExpr" => conditional n
+  | "LetExpr" =>
+    -- a `let` link: its value sees what the links before it bind; its
+    -- pattern binds for those after it
+    for c in f.nodes n do
+      if !isPattern (f.kind c) then visit c
+    for c in f.nodes n do
+      if isPattern (f.kind c) then declareAll (← pattern c "let")
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AssumeExpr" =>
     let owner := (← get).trustedBody

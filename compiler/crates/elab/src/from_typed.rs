@@ -898,6 +898,20 @@ impl Types<'_> {
         let mut gives = vec![];
         for g in &f.gives {
             let mut s = logic::Scope::new(&logical, &modeled, names);
+            s.parts = f
+                .result_parts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        *p,
+                        c::Tm::Field {
+                            t: Box::new(c::Tm::Var { x: result.clone() }),
+                            f: i.to_string(),
+                        },
+                    )
+                })
+                .collect();
             gives.push((
                 names[g.local.0 as usize].clone(),
                 self.entry_type(node, g.ty, &mut s)?.0,

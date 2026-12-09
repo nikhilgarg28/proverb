@@ -250,6 +250,7 @@ impl B {
                 needs: vec![],
                 ret,
                 result: None,
+                result_parts: Vec::new(),
                 gives: vec![],
                 attrs: t::FnAttrs::default(),
                 locals: b.locals,
@@ -1697,6 +1698,7 @@ fn a_trait_and_its_implementation_reach_core() {
             needs: vec![],
             ret: i32,
             result: None,
+            result_parts: Vec::new(),
             gives: vec![],
             attrs: t::FnAttrs::default(),
             locals: b.locals,
@@ -2442,6 +2444,50 @@ fn a_gives_proof_at_return_is_found_in_scope() {
             t: c::Tm::Var { x: "h".into() }
         }]
     );
+}
+
+/// `fn split(x: u32) -> (q: u32, o: bool) needs h: @(x < 100)
+/// gives r: @(q < 100) { (x, true) }`: a named part of the result is that
+/// component of the result's snapshot.
+#[test]
+fn a_named_part_of_the_result_is_its_component() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let bool = b.bool();
+    let pair = b.ty(t::Ty::Tuple(vec![u32, bool]));
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let q = b.local("q", u32);
+    let o = b.local("o", bool);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let mq = b.model(q, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mq, hundred]);
+    let r_ty = b.proof_of(lt);
+    let r = b.local("r", r_ty);
+    let first = b.copy(x);
+    let yes = b.e(bool, K::Lit(t::Lit::Bool(true)));
+    let tail = b.e(pair, K::Tuple(vec![first, yes]));
+    let body = b.block(pair, vec![], Some(tail));
+    let mut d = b.func("app::split", vec![(x, t::Mode::Val)], pair, body);
+    let f = fn_decl(&mut d);
+    f.result_parts = vec![q, o];
+    f.needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    f.gives = vec![t::Give { local: r, ty: r_ty }];
+    let p = checks(&[d]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::split").unwrap().1;
+    let text = format!("{:?}", sig.gives);
+    assert!(text.contains("Field") && text.contains("\"0\""), "{text}");
 }
 
 /// `logic fn double(n: Nat) -> Nat { n + n }`, or with `lang` and no body,
