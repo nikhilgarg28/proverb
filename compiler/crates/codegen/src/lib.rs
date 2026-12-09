@@ -2,7 +2,7 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
-pub use entry::{Entry, EntrySource, Executable};
+pub use entry::{Entry, EntrySource, EntrySource13, Executable};
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};

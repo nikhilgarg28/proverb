@@ -99,7 +99,7 @@ partial def RTy.show : RTy → String
   | .erased => "_"
   | .table t => s!"table {t}"
 
-def unsupported (what : String) : String := s!"erasure does not handle {what} yet"
+def unsupported (what : String) : String := s!"the compiler does not support {what} yet"
 
 /-- The runtime type of a closed, normalized core type. -/
 partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
