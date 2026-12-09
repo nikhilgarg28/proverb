@@ -4,8 +4,7 @@
 fn flat(x: Reading, accept: bool) -> u32 {
     let mut visited = false;
     match x {
-        before: Reading::Value(n) if {
-            prove(x === Reading::Value(n)) by before;
+        Reading::Value(n) if {
             visited = true;
             accept
         } => n,
