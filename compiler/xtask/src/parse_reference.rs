@@ -188,6 +188,16 @@ fn generated(count: usize) -> Vec<(String, String)> {
         ",",
         ";",
         "^=",
+        "---proverb\n",
+        "---\n",
+        "----\n",
+        "---toml\n",
+        "--- proverb \r\n",
+        "\n---",
+        "#!run\n",
+        "#![x]\n",
+        "\u{feff}",
+        "[package]\n",
     ];
     let mut seed = 20261209u64;
     (0..count)
