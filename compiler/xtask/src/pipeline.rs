@@ -153,7 +153,7 @@ pub fn pipeline(root: &Path) -> bool {
             for (policy, _, _, _) in compared_policies() {
                 erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
             }
-            // The corpus holds the program as checked: its holes filled.
+            // the corpus holds the program with its holes filled, as checked
             for b in &mut p.bodies {
                 if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {
                     b.1 = f.1.clone();
