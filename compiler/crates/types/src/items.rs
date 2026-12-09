@@ -670,6 +670,31 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
     }
 
+    /// `ModelOf<T>`, which std is still to declare as `<T as Model>::M`:
+    /// that projection of std's `Model` (language item `model`).
+    fn model_of(&mut self, n: Node<'r>) -> Ty {
+        let args = self.args(n);
+        let world = &self.reader.resolved.world;
+        let (Some(id), [arg]) = (world.lang_item("model"), args.as_slice()) else {
+            return self.unknown();
+        };
+        let item = world.item(id);
+        let member = self
+            .reader
+            .tree(item.file)
+            .node(item.node)
+            .child(K::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .find(|m| m.kind() == K::TypeItem)
+            .and_then(|m| m.child(K::Ident));
+        let Some(member) = member else {
+            return self.unknown();
+        };
+        let list = self.interner.mk_list(&[*arg]);
+        self.mk(Kind::Associated(id, member.index(), list))
+    }
+
     fn qualified_type(&mut self, n: Node<'r>) -> Ty {
         let ts = n
             .children()
@@ -1469,6 +1494,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let l = self.interner.mk_list(&[]);
                 self.mk(Kind::Std(s, l))
             }
+            Some(Def::Planned(i)) if PLANNED[i as usize].0 == "ModelOf" => self.model_of(n),
             Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                 // walk the arguments for their errors
                 self.args(n);

@@ -628,9 +628,6 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        if !f.unit_needs.is_empty() {
-            return unsupported(decl, "a `()` entry in `needs`");
-        }
         let type_params = self.type_params(decl, &f.generics, &f.bounds)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         let mut params = Vec::new();
@@ -918,8 +915,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if !sig.unit_needs.is_empty()
-            || !sig.record_needs.is_empty()
+        if !sig.record_needs.is_empty()
             || !sig.record_gives.is_empty()
         {
             return unsupported(n, "a call of a function with `needs` or `gives`");

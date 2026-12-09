@@ -219,16 +219,15 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
   | _ => none
 
 /-- A part's model: its written `Model` implementation's `M`, else its
-structural model. -/
+structural model, else the projection itself. -/
 partial def modelOf (w : World) (s : FnSig) (fuel : Nat) (member : String) (t : Ty) : Option Ty :=
   match w.lang.get? "model" with
   | none => none
   | some model =>
-    if replacedModel w t then
-      match directProjection w s fuel (.assoc model member [t]) with
-      | .assoc .. => none
-      | v => some v
-    else structuralModel w s fuel member t
+    if replacedModel w t then some (directProjection w s fuel (.assoc model member [t]))
+    -- a part whose model is not known here, as a parameter's, is its
+    -- projection
+    else some ((structuralModel w s fuel member t).getD (.assoc model member [t]))
 end
 
 def resolvedType (t : Ty) : B Ty := do
@@ -392,6 +391,13 @@ def modelPending (t : Ty) : B Bool := do
   | .array .. | .slice _ | .param _ | .assoc .. => return true
   | _ => return false
 
+/-- A value where its own model is expected, `x : T` at `<T as Model>::M`,
+stands for it (`types.logical.model`). -/
+def ownModel (found e : Ty) : B Bool := do
+  match ← shallow e with
+  | .assoc key _ [r] => if (← read).w.lang.get? "model" == some key then unify found r else return false
+  | _ => return false
+
 /-- What an expression is found to be, against what it is expected to be
 (`P0200`). An expression that does not return agrees with any. -/
 partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
@@ -419,6 +425,7 @@ partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   -- whose proof is left to search (issues/narrowing-conversions.md)
   if logic && (← intAtNat found e) && (← read).w.lang.contains "int.to_nat" then return
   if (← unify found e) then return
+  if (← ownModel found e) then return
   if logic && (← standsFor found e) then return
   report "P0200" n
 

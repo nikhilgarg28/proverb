@@ -142,7 +142,7 @@ fn structural_model(
 }
 
 /// A part's model: its written `Model` implementation's `M`, else its
-/// structural model.
+/// structural model, else the projection itself.
 fn model_of(
     sigs: &Sigs,
     store: &mut impl Store,
@@ -152,13 +152,14 @@ fn model_of(
     t: Ty,
 ) -> Option<Ty> {
     let model = sigs.model_trait?;
+    let args = store.mk_list(&[t]);
+    let projection = store.mk(Kind::Associated(model, member, args));
     if replaced_model(sigs, store, t) {
-        let args = store.mk_list(&[t]);
-        let p = store.mk(Kind::Associated(model, member, args));
-        let v = walk(sigs, store, own, p, depth + 1);
-        return (!matches!(store.kind(v), Kind::Associated(..))).then_some(v);
+        return Some(walk(sigs, store, own, projection, depth + 1));
     }
-    structural_model(sigs, store, own, depth, member, t)
+    // a part whose model is not known here, as a parameter's, is its
+    // projection: `Option<T>`'s model is `Option<<T as Model>::M>`
+    Some(structural_model(sigs, store, own, depth, member, t).unwrap_or(projection))
 }
 
 /// Whether some implementation of `Model` is written for the type's head:

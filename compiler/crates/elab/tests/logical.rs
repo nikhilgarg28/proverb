@@ -8825,8 +8825,9 @@ fn dependent_logical_signatures_are_checked_in_dependency_order() {
 fn a_model_family_call_cannot_interchange_bool_and_nat() {
     let (_, diagnostics) =
         elaborate(&MODEL_TRAIT.replace("helper<bool>(value)", "helper<u32>(value)"));
+    // the type checker knows `ModelOf<u32>` is `Nat` and rejects it first
     assert!(
-        diagnostics.contains("does not have the required type"),
+        diagnostics.contains("expected `Nat`, found `bool`"),
         "{diagnostics}"
     );
 }
@@ -10989,7 +10990,7 @@ fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
     let logical = "use std::logical::ModelOf;
         enum Envelope { Payload(Option<u32>) }
         logic fn read(x: ModelOf<Envelope>) -> Nat {
-            match x { Envelope::Payload(None) => 7 }
+            match x { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 }
         }";
     let proposition = "prop One() { Intro(n: Nat) => { n === n } }
         logic fn read(h: @One()) -> @(0 === 0) {
