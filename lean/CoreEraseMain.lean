@@ -6,8 +6,10 @@ import Proverb.CoreSpec.Export
 directory (`litmus-chapter13/`) by the model of erasure (`CoreSpec.Erase`)
 and print one JSON line per program: its name and the erased program in
 the canonical form, or erasure's error, once with every generic function
-specialized and once (`shared`, `sharedError`) with every generic instance
-an adapter to its function's shared body. `cargo xtask lean-compare erase`
+specialized, once (`shared`, `sharedError`) with every generic instance
+an adapter to its function's shared body, and once (`threshold`,
+`thresholdError`) specializing the generic functions whose bodies have at
+most `n` statements, `n` being the second argument. `cargo xtask lean-compare erase`
 compares these with the compiler's erasure.
 -/
 open Lean Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -19,7 +21,8 @@ def readJson {α : Type} [FromJson α] (path : System.FilePath) : IO α := do
   | .error e => throw (IO.userError s!"{path}: {e}")
 
 def main (args : List String) : IO UInt32 := do
-  let [dir] := args | IO.eprintln "usage: core-erase <corpus directory>"; return 2
+  let [dir, n] := args | IO.eprintln "usage: core-erase <corpus directory> <threshold>"; return 2
+  let some n := n.toNat? | IO.eprintln "core-erase: the threshold is a number"; return 2
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
   let prelude : Exported ← readJson (dir ++ "/prelude.json")
@@ -31,8 +34,11 @@ def main (args : List String) : IO UInt32 := do
     let out := match Erase.link P with
       | .ok p => ("erased", p.json)
       | .error e => ("error", toJson e)
-    let shared := match Erase.link P (shared := true) with
+    let shared := match Erase.link P .alwaysShare with
       | .ok p => ("shared", p.json)
       | .error e => ("sharedError", toJson e)
-    IO.println (Json.mkObj [("name", toJson f.name), out, shared]).compress
+    let threshold := match Erase.link P (.threshold n) with
+      | .ok p => ("threshold", p.json)
+      | .error e => ("thresholdError", toJson e)
+    IO.println (Json.mkObj [("name", toJson f.name), out, shared, threshold]).compress
   return 0

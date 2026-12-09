@@ -13,11 +13,13 @@ use proverb_core::intern::FxMap;
 
 use super::body::{Lowered, constant, lower, thunk_abi};
 use super::ty::RTy;
-use super::{Compile, Cx, Instance, Kind, Policy, runtime_members, trait_decl, unsupported};
+use super::{
+    Compile, Cx, Instance, Kind, Specialization, runtime_members, trait_decl, unsupported,
+};
 use crate::ir::*;
 use crate::{IntegerValue, Result, map_items};
 
-pub(crate) fn link(cx: &Cx<'_>, policy: Policy<'_>, threads: usize) -> Result<Program> {
+pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
     for (name, sig) in &cx.p.fns {
@@ -46,7 +48,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Policy<'_>, threads: usize) -> Result<Pr
             let inst = &instances[next + i];
             let shared = !inst.types.is_empty()
                 && inst.kind == Kind::Instance
-                && policy(&inst.name, &inst.types) == Compile::Shared;
+                && policy.compile(cx, &inst.name) == Compile::Shared;
             lower(cx, inst, shared).map_err(|mut e| {
                 e.function = Some(inst.name.clone());
                 e

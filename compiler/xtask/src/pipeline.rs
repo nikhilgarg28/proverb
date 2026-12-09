@@ -1,7 +1,7 @@
 //! `cargo xtask pipeline`: the source programs of the litmus corpus and
 //! `examples/` taken through the chapter 13 pipeline (resolution, type
 //! checking, typed trees, elaboration, the chapter 13 checker, erasure under
-//! both policies), counting how far each gets and why it stops there.
+//! each specialization policy), counting how far each gets and why it stops there.
 //!
 //! The programs that erase and have a `main` with no parameters are written
 //! as a chapter 13 corpus (`target/pipeline-corpus/`), so that
@@ -12,11 +12,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::lean_erase::compared_policies;
 use proverb_core::chapter13 as c;
-use proverb_elab::from_typed::{Env, elaborate, elaborate_program};
-use proverb_erase::chapter13::{Checked13, erase_with, share_all, specialize_all};
+use proverb_elab::from_source::chapter13_program;
+use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
 use proverb_resolve::{PackageSource, resolve};
-use proverb_types::{check_with_locals, typed_out};
+use proverb_types::check_with_locals;
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -49,22 +50,16 @@ fn elaborate_source(text: &str) -> Result<c::Program, (&'static str, String)> {
     if checked.errors() > 0 {
         return Err(("type checking", "rejected".into()));
     }
-    let mut decls = vec![];
-    for (_, tree) in typed_out::emit_all(&resolved, &checked) {
-        match tree {
-            Ok(d) => decls.push(d),
-            Err(why) => return Err(("typed trees", why.what)),
-        }
+    chapter13_program(&resolved, &checked, 64).map_err(|s| (s.stage, s.why))
+}
+
+/// The stage name of erasure under a policy.
+fn stage(policy: Specialization) -> &'static str {
+    match policy {
+        Specialization::AlwaysSpecialize => "erasure",
+        Specialization::AlwaysShare => "erasure through shared bodies",
+        Specialization::Threshold(_) => "erasure under the size threshold",
     }
-    // The standard library's declarations that have trees and elaborate
-    // today; operators and trait members name them.
-    let package = decls.len();
-    decls.extend(typed_out::emit_std(&resolved, &checked).into_iter().filter_map(|t| t.1.ok()));
-    let env = Env::of(64, &decls);
-    let mut kept = decls[..package].to_vec();
-    kept.extend(decls[package..].iter().filter(|d| elaborate(&env, d).is_ok()).cloned());
-    let env = Env::of(64, &kept);
-    elaborate_program(&env, &kept).map_err(|e| ("elaboration", e.to_string()))
 }
 
 /// The general shape of a reason: its text up to a colon or a name in
@@ -126,14 +121,8 @@ pub fn pipeline(root: &Path) -> bool {
             let joined = p.clone().after(&prelude);
             let checked =
                 Checked13::new(&joined).map_err(|e| ("the chapter 13 checker", e.to_string()))?;
-            for (policy, label) in [
-                (
-                    &specialize_all as proverb_erase::chapter13::Policy<'_>,
-                    "erasure",
-                ),
-                (&share_all, "erasure through shared bodies"),
-            ] {
-                erase_with(&checked, policy, 1).map_err(|e| (label, e.to_string()))?;
+            for (policy, _, _, _) in compared_policies() {
+                erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
             }
             Ok(p)
         });
@@ -194,7 +183,7 @@ pub fn pipeline(root: &Path) -> bool {
         println!("{n:4}  {stage}: {why}");
     }
     println!(
-        "pipeline: {} programs, {erased} erase under both policies, {runnable} with a runnable main written to {}",
+        "pipeline: {} programs, {erased} erase under every policy, {runnable} with a runnable main written to {}",
         programs.len(),
         out_dir.display()
     );

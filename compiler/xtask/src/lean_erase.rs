@@ -8,6 +8,7 @@
 //! the two compared as JSON values; where both fail, their messages must
 //! agree.
 
+use proverb_erase::chapter13::Specialization;
 use proverb_erase::{
     Arg, Index, Op, Operand, Overflow, Place, Program, Proj, Root, Stmt, StmtId, Type, TypeId,
     Value,
@@ -319,15 +320,42 @@ fn mode(m: proverb_erase::Mode) -> &'static str {
 
 /// The compiler's erasure of a program in the canonical form, or its
 /// error.
-/// With `shared`, every generic instance is an adapter to its function's
-/// shared body.
-pub fn canonical(program: &proverb_core::chapter13::Program, shared: bool) -> Result<J, String> {
-    use proverb_erase::chapter13::{Checked13, erase_with, share_all, specialize_all};
+/// Each generic instance is specialized or an adapter to its function's
+/// shared body as `policy` says.
+pub fn canonical(
+    program: &proverb_core::chapter13::Program,
+    policy: Specialization,
+) -> Result<J, String> {
+    use proverb_erase::chapter13::{Checked13, erase_with};
     let checked = Checked13::new(program).map_err(|e| e.to_string())?;
-    let policy: proverb_erase::chapter13::Policy<'_> =
-        if shared { &share_all } else { &specialize_all };
     let ir = erase_with(&checked, policy, 1).map_err(|e| e.to_string())?;
     Canon { p: &ir }.program()
+}
+
+/// The statement count under which the comparisons' threshold policy
+/// specializes a generic function: small enough that the corpus has generic
+/// functions on both sides of it, so one program mixes specialized
+/// instances with shared bodies.
+pub const COMPARE_THRESHOLD: usize = 3;
+
+/// The policies every comparison runs: the name of each in the Lean
+/// model's output (the program, and its error), and how it is shown.
+pub fn compared_policies() -> [(Specialization, &'static str, &'static str, &'static str); 3] {
+    [
+        (Specialization::AlwaysSpecialize, "erased", "error", ""),
+        (
+            Specialization::AlwaysShare,
+            "shared",
+            "sharedError",
+            " (shared bodies)",
+        ),
+        (
+            Specialization::Threshold(COMPARE_THRESHOLD),
+            "threshold",
+            "thresholdError",
+            " (threshold)",
+        ),
+    ]
 }
 
 pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
@@ -338,7 +366,11 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
         return false;
     }
     let corpus = root.join("litmus-chapter13");
-    let output = match Command::new(&model).arg(&corpus).output() {
+    let output = match Command::new(&model)
+        .arg(&corpus)
+        .arg(COMPARE_THRESHOLD.to_string())
+        .output()
+    {
         Ok(o) if o.status.success() => o,
         Ok(o) => {
             eprintln!(
@@ -404,15 +436,12 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
             return false;
         };
         n += 1;
-        for (shared, ok, error, what) in [
-            (false, "erased", "error", ""),
-            (true, "shared", "sharedError", " (shared bodies)"),
-        ] {
+        for (policy, ok, error, what) in compared_policies() {
             let want: Result<&J, &str> = match (&v[ok], v[error].as_str()) {
                 (J::Null, Some(e)) => Err(e),
                 (j, _) => Ok(j),
             };
-            let got = canonical(program, shared);
+            let got = canonical(program, policy);
             let agree = match (&want, &got) {
                 (Ok(w), Ok(g)) => *w == g,
                 (Err(w), Err(g)) => w == g,
@@ -438,7 +467,7 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
         }
     }
     println!(
-        "erase: {n} programs compared with the Lean model, each specialized and through shared bodies, {bad} disagreements"
+        "erase: {n} programs compared with the Lean model, each specialized, through shared bodies and under a size threshold, {bad} disagreements"
     );
     bad == 0 && n > 0
 }

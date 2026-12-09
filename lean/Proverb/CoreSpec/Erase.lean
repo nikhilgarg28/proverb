@@ -322,6 +322,49 @@ inductive Kind where
   | thunk (trait : String) (member : Nat)
   deriving BEq, Inhabited
 
+/-- Which instances of generic functions are specialized and which go
+through their function's shared body (the compiler's `Specialization`). -/
+inductive Specialization where
+  /-- Every instance is specialized. -/
+  | alwaysSpecialize
+  /-- Every instance goes through the shared body. -/
+  | alwaysShare
+  /-- Specialized when the generic function's body has at most `n`
+  statements (`statementCount`), shared otherwise. -/
+  | threshold (n : Nat)
+  deriving BEq, Repr
+
+mutual
+/-- The number of statements in a body: every statement form counts one,
+with the statements nested in it. -/
+def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
+  | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
+  | .enter _ _ _ _ _ s => 1 + statementCount s
+  | .case _ _ arms => 1 + armsCount arms
+  | .casePlace _ _ _ arms => 1 + placeArmsCount arms
+  | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
+    1 + statementCount body + statementCount rest
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .abort => 1
+def armsCount {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → Nat
+  | [] => 0
+  | (_, _, b) :: r => statementCount b + armsCount r
+def placeArmsCount {Tm LT : Type} : List (String × Stmt Tm LT) → Nat
+  | [] => 0
+  | (_, b) :: r => statementCount b + placeArmsCount r
+end
+
+/-- Whether an instance of the generic function `name` goes through its
+shared body. -/
+def Specialization.shares (s : Specialization) (P : Kernel.Program) (name : String) : Bool :=
+  match s with
+  | .alwaysSpecialize => false
+  | .alwaysShare => true
+  | .threshold n => match P.bodies.lookup name with
+    | some b => statementCount b > n
+    | none => false
+
 /-- A runtime function at closed type arguments. `key` is its IR name. -/
 structure Instance where
   name : String
@@ -1848,13 +1891,15 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except String Low
   let (((ps, result), body), fx) ← (go.run #[]).run { types := s }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
 
-/-- Lower one instance: the work item. `shared` says to compile a generic
-function at its type arguments as an adapter to its shared body. -/
-def lower (inst : Instance) (shared : Bool) : Except String Lowered :=
+/-- Lower one instance: the work item. `policy` says whether a generic
+function at its type arguments is an adapter to its shared body. -/
+def lower (inst : Instance) (policy : Specialization) : Except String Lowered :=
   match inst.kind with
   | .shared => lowerShared P inst
   | .thunk I m => lowerThunk P inst I m
-  | .inst => if shared && !inst.types.isEmpty then lowerAdapter P inst else lowerSpecialized P inst
+  | .inst =>
+    if !inst.types.isEmpty && policy.shares P inst.name then lowerAdapter P inst
+    else lowerSpecialized P inst
 
 end
 
@@ -1862,9 +1907,10 @@ end
 
 
 /-- Every runtime function with no type parameters, and every instance
-they ask for, lowered and linked. With `shared`, every generic instance is
-an adapter to its function's shared body. -/
-def link (P : Kernel.Program) (shared : Bool := false) : Except String IProgram := do
+they ask for, lowered and linked, each generic instance specialized or an
+adapter to its function's shared body as `policy` says. -/
+def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
+    Except String IProgram := do
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
@@ -1879,7 +1925,7 @@ def link (P : Kernel.Program) (shared : Bool := false) : Except String IProgram 
   for _ in [0:100000] do
     if h : next < queue.size then
       let inst := queue[next]
-      let l ← match lower P inst shared with
+      let l ← match lower P inst policy with
         | .ok l => pure l
         | .error e => throw s!"{inst.name}: {e}"
       for c in l.callees do

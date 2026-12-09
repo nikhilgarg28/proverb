@@ -14,9 +14,9 @@ before code.
 Whether an instance is compiled through the shared body or specialized is
 a policy that erasure asks once per instance (generic function and type
 arguments), not a property of the build: the build profile does not pick
-it. Which instances to share is an open owner decision (P1 below);
-changing the policy never changes the shared bodies, the adapters or the
-IR.
+it. The policy is a value, `Specialization`, passed to erasure (P1,
+decided below); changing it never changes the shared bodies or the
+adapters.
 
 ## Plan
 
@@ -95,6 +95,9 @@ IR.
   (c) specialize every instance; share only where the source asks.
   Recommended: (a) now, with a per-function source override as a later
   RFC if measurements call for it.
+  Decided: a policy enum passed to erasure with three values: always
+  specialize, always share, and (a) with its threshold in the value. The
+  driver chooses and passes one later.
 - **W3.** A shared body's locals of parameter type: one slot each (simple,
   more stack) or slots reused across disjoint lifetimes. Recommended: one
   each for now.
@@ -188,3 +191,13 @@ and overflow check, restore on return). The owner plans a live-data
 shadow stack for fibers; the slot stack is built behind those three
 operations so it can later be backed by that stack instead of being a
 third one.
+
+### 2026-12-09, owner decision on P1
+The owner chose a specialization policy value passed to erasure:
+`Specialization::{AlwaysSpecialize, AlwaysShare, Threshold(n)}`, where
+`Threshold(n)` specializes a generic function whose Core body has at most
+`n` statements (every statement form counts one) and shares it otherwise.
+The driver is wired to choose and pass it later. Built in erasure and in
+the Lean model (`Erase.Specialization`); `lean-compare erase` and
+`diff-run --core` run all three, the threshold one at 3 so the corpus has
+generic functions on both sides.

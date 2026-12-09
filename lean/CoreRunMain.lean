@@ -10,8 +10,10 @@ and how the run ends, in the form the compiled program's test harness
 prints (`returns <value>`, `aborts`). A program with no `main` is skipped.
 Each line also carries `erased`: how the run of the program's erased IR
 (`CoreSpec.Erase`, run by `CoreSpec.IRRun`) ends, or why erasure failed,
-and `erasedShared` the same with every generic instance compiled through
-its function's shared body.
+`erasedShared` the same with every generic instance compiled through
+its function's shared body, and `erasedThreshold` with the generic
+functions whose bodies have at most `n` statements specialized, `n` being
+the second argument.
 `cargo xtask diff-run --core` compares the two, and both with the
 compiled programs.
 -/
@@ -33,7 +35,8 @@ def readJson {α : Type} [FromJson α] (path : System.FilePath) : IO α := do
   | .error e => throw (IO.userError s!"{path}: {e}")
 
 def main (args : List String) : IO UInt32 := do
-  let [dir] := args | IO.eprintln "usage: core-run <corpus directory>"; return 2
+  let [dir, n] := args | IO.eprintln "usage: core-run <corpus directory> <threshold>"; return 2
+  let some n := n.toNat? | IO.eprintln "core-run: the threshold is a number"; return 2
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
   let prelude : Exported ← readJson (dir ++ "/prelude.json")
@@ -44,10 +47,11 @@ def main (args : List String) : IO UInt32 := do
     let P := (f.program.after prelude).program env
     let some sig := P.fns.lookup "main" | continue
     if !sig.params.isEmpty || !sig.typeParams.isEmpty || sig.erased then continue
-    let erase := fun shared => match Erase.link P shared with
+    let erase := fun policy => match Erase.link P policy with
       | .ok ir => render (IRRun.run ir)
       | .error e => s!"not erased: {e}"
     let line := Json.mkObj [("name", f.name), ("outcome", render (run P "main")),
-      ("erased", erase false), ("erasedShared", erase true)]
+      ("erased", erase .alwaysSpecialize), ("erasedShared", erase .alwaysShare),
+      ("erasedThreshold", erase (.threshold n))]
     IO.println line.compress
   return 0
