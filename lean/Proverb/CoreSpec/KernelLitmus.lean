@@ -1109,6 +1109,25 @@ def indexBody (proof : KTm) : S :=
     (.assign (loc "r") (.call { callee := .fn "takes_true", indices := [proof] } [] [] [] [])
       (.ret (.copy (loc "r")) []))
 
+/-- `fn get(a: [u32; 4], i: usize; h: @(i < bound)) -> u32`. -/
+def getSig (bound : Nat) : Sig :=
+  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 false)]
+    needs := [{ name := "h", ty := .ty (natLt (intModel 64 false "i") (.nat bound)) }]
+    ret := .owned (.int 32 false) }
+
+/-- `var r: u32; r := copy a[copy i; proof]; return copy r`, the index
+of type `ix`. -/
+def getBody (proof : KTm) (ix : Operand KTm KTy := .copy (loc "i")) : S :=
+  .var "r" (.int 32 false)
+    (.assign (loc "r") (.use (.copy (.elem (loc "a") ix proof)))
+      (.ret (.copy (loc "r")) []))
+
+/-- `fn get(a: [u32; 4], i: i64; h: @True) -> u32`: a signed index. -/
+def signedGetSig : Sig :=
+  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 true)]
+    needs := [{ name := "h", ty := .ty (c "True") }]
+    ret := .owned (.int 32 false) }
+
 /-- A program whose holes and current values are filled in, with what each
 should resolve to, or the rule that rejects. -/
 structure FillCase where
@@ -1120,6 +1139,8 @@ structure FillCase where
 def fillCases : List FillCase := [
   ⟨"a hole is the fact in scope", holeSig true, holeBody (.hole 0), .ok [(0, v "h")]⟩,
   ⟨"a hole with no fact for it", holeSig false, holeBody (.hole 0), .error "elab.hole"⟩,
+  ⟨"an element's bound is the fact in scope", getSig 4, getBody (.hole 0), .ok [(0, v "h")]⟩,
+  ⟨"an element's bound with only a weaker fact", getSig 5, getBody (.hole 0), .error "elab.hole"⟩,
   ⟨"a hole in a call's index is the fact in scope", indexSig, indexBody (.hole 0),
     .ok [(0, v "g")]⟩,
   ⟨"a current value is the local's content", nowSig, nowBody (.now 0 "y"),
@@ -1135,6 +1156,15 @@ def filledCases : List Case := [
   ⟨"a current value filled with the content", nowSig, nowBody (c "Bool.true"), "ok"⟩,
   ⟨"an index filled with the fact in scope", indexSig, indexBody (v "g"), "ok"⟩,
   ⟨"a hole left in a checked program", holeSig true, holeBody (.hole 0), "core.syntax.terms"⟩]
+
+/-- Element places of arrays (`core.check.element`). -/
+def elemCases : List Case := [
+  ⟨"an element in bounds by the fact given", getSig 4, getBody (v "h"), "ok"⟩,
+  ⟨"an element with a weaker bound", getSig 5, getBody (v "h"), "core.check.element"⟩,
+  ⟨"an element whose index is signed", signedGetSig, getBody (v "h"), "core.check.element"⟩,
+  ⟨"an element of a constant index proved by computation", getSig 4,
+    getBody (embed (numeralLe 2 4)) (.const (.int 1 64 false)), "ok"⟩,
+  ⟨"an element bound hole left in a checked program", getSig 4, getBody (.hole 0), "core.syntax.terms"⟩]
 
 /-- Arithmetic of the prelude on numerals, which the kernel computes. -/
 def arithCases : List Case := [
@@ -1157,7 +1187,7 @@ declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  (cases ++ filledCases ++ arithCases).map (fun t =>
+  (cases ++ filledCases ++ arithCases ++ elemCases).map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
