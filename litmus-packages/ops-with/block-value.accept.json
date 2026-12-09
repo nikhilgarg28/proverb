@@ -1,0 +1,15 @@
+{
+  "question": "Is the value of a `with` block the value of its body?",
+  "spec": [
+    "ops.with"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn ok(text: &Vec<u32>) -> usize {\n    let n = with text.lend() as s { s.len() };\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `with` grammar is not implemented; this is paper source."
+  }
+}
