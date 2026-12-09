@@ -372,6 +372,24 @@ def boundSig (bounds : List String) : Sig :=
 /-- `fn main() -> Flag::Out<Pair> { true }` -/
 def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] []) }
 
+/-- `T::Out` for the bound `T: Flag`. -/
+def outOf (T : Ty) : Ty := .assoc "Flag" "Out" [T] []
+
+/-- `fn id_out<T: Flag>(x: T::Out) -> (T::Out; pf: @(result = x))`: a value
+of an associated type of a type parameter has an opaque snapshot type. -/
+def idOutSig : Sig :=
+  { typeParams := [{ name := "T", bounds := ["Flag"] }], params := [("x", .val, outOf (.param "T"))]
+    ret := .owned (outOf (.param "T"))
+    gives := [("pf", .ty (eq (.var "T::Flag::Out") (v "result") (v "x")))] }
+
+def idOutBody : S := .ret (.move (loc "x")) [.term (refl (.var "T::Flag::Out") (v "x"))]
+
+/-- `let r = id_out::<Pair>(true); r`, with the fact at `Pair::Out = bool`. -/
+def idOutCaller (b : Bool) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "id_out", types := [pair] } [.val (.const (.bool b))] [] ["pf"] [])
+      (.ret (.copy (loc "r")) []))
+
 /-- A program-level case: the declarations it changes, its `main`, and the
 rule that rejects it, or `"ok"`. -/
 structure TraitCase where
@@ -407,6 +425,19 @@ def traitCases : List TraitCase := [
     expect := "core.check.trait" },
   { name := "two implementations for one type", impls := [flagImpl, flagImpl], sig := concreteSig,
     body := getOf pair "p", expect := "core.check.trait" },
+  { name := "a value of an associated type of a type parameter",
+    fns := [("pair_get", pairGetSig), ("id_out", idOutSig)],
+    bodies := [("pair_get", pairGetBody), ("id_out", idOutBody)],
+    sig := callerSig, body := retBool true, expect := "ok" },
+  { name := "a fact at an associated type instantiated",
+    fns := [("pair_get", pairGetSig), ("id_out", idOutSig)],
+    bodies := [("pair_get", pairGetBody), ("id_out", idOutBody)],
+    sig := callerSig, body := idOutCaller true, expect := "ok" },
+  { name := "an associated type's snapshot is not the receiver's",
+    fns := [("pair_get", pairGetSig),
+      ("id_out", { idOutSig with gives := [("pf", .ty (eq (.var "T") (v "result") (v "x")))] })],
+    bodies := [("pair_get", pairGetBody), ("id_out", .ret (.move (loc "x")) [.term (refl (.var "T") (v "x"))])],
+    sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
     expect := "fn.erase" }]

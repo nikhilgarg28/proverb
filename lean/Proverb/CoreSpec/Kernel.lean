@@ -290,6 +290,10 @@ structure Impl where
 /-- The logical variable for the bound `a: I`. -/
 def dictName (a I : String) : String := a ++ "::" ++ I
 
+/-- The logical variable for the snapshot type of the associated type
+`a::N` of the bound `a: I` (`core.ty.assoc`): opaque, as `a`'s own is. -/
+def assocName (a I N : String) : String := a ++ "::" ++ I ++ "::" ++ N
+
 /-- A permission record `perm Name(indices) { values; fields }`
 (`perm.record`): its indices with their types, its logical value fields,
 and its permission fields. A value's type may mention the indices; a
@@ -378,8 +382,11 @@ for every trait the argument implements. -/
 def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty)) :
     List (String × KTm) :=
   types.flatMap fun (a, T) =>
-    (a, image T) :: P.traits.filterMap fun t =>
-      (witnessOf P T t.name).map fun w => (dictName a t.name, w)
+    (a, image T) :: P.traits.flatMap fun t =>
+      match witnessOf P T t.name with
+      | some w => (dictName a t.name, w) ::
+          t.assocs.map fun N => (assocName a t.name N, image (.assoc t.name N [T] []))
+      | none => []
 
 def Shape.asType : Option Shape → KTm
   | some (.scalar A) => A
@@ -439,6 +446,12 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts is
     let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
     some (.record n (.ofList shapes))
+  | fuel + 1, .assoc I N ts is =>
+    match normTy P (.assoc I N ts is) with
+    | .assoc I N (.param a :: _) _ =>
+      if implementsTy P (.param a) I then some (.scalar (.var (assocName a I N))) else none
+    | .assoc .. => none
+    | T => shapeOfTy P fuel T
   | _, _ => none
 
 def fuel : Nat := 64
@@ -457,9 +470,11 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
-    (a.name, .ty (.sort 1)) :: a.bounds.filterMap fun I =>
-      (P.traits.find? (·.name == I)).map fun t =>
-        (dictName a.name I, .ty (.app t.interface (.var a.name)))
+    (a.name, .ty (.sort 1)) :: a.bounds.flatMap fun I =>
+      match P.traits.find? (·.name == I) with
+      | some t => (dictName a.name I, .ty (.app t.interface (.var a.name))) ::
+          t.assocs.map fun N => (assocName a.name I N, .ty (.sort 1))
+      | none => []
 
 /-- The type of a permission record at the given indices. -/
 def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
