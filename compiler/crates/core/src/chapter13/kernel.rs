@@ -1099,7 +1099,10 @@ impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: RefCell::new(CheckedLogicEnv::new(program.definitions.clone())),
+            env: RefCell::new(CheckedLogicEnv::with_inductives(
+                &program.inductives,
+                program.definitions.clone(),
+            )),
             scope: vec![],
         }
     }
