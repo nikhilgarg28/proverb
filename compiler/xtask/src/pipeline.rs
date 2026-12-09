@@ -43,16 +43,43 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 /// The program's elaboration, or the stage it stops at and why.
 fn elaborate_source(text: &str) -> Result<c::Program, (&'static str, String)> {
     let resolved = resolve(PackageSource::from_example(text));
+    // The first error, which names what the stage refused.
+    let first = |text: String| {
+        text.lines()
+            .find(|l| l.starts_with("error"))
+            .unwrap_or("rejected")
+            .to_string()
+    };
     if resolved.errors() > 0 {
-        return Err(("resolution", "rejected".into()));
+        return Err(("resolution", first(resolved.render())));
     }
     let checked = check_with_locals(&resolved, 1);
     if checked.errors() > 0 {
-        return Err(("type checking", "rejected".into()));
+        return Err(("type checking", first(checked.render(&resolved))));
     }
     chapter13_program(&resolved, &checked, 64)
         .map(|(p, _)| p)
-        .map_err(|s| (s.stage, s.why))
+        .map_err(|s| {
+            if s.stage != "typed trees" {
+                return (s.stage, s.why);
+            }
+            // The source the typed trees refused, for the census.
+            let at = proverb_types::typed_out::emit_all(&resolved, &checked)
+                .into_iter()
+                .find_map(|(file, tree)| tree.err().map(|e| (file, e)))
+                .map(|(file, e)| {
+                    let f = &resolved.world.files[file as usize];
+                    let text = f.parsed.tree.node(e.node).text(&f.text);
+                    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    text.chars().take(60).collect::<String>()
+                });
+            match at {
+                Some(text) if std::env::var_os("PIPELINE_VERBOSE").is_some() => {
+                    (s.stage, format!("{} (at `{text}`)", s.why))
+                }
+                _ => (s.stage, s.why),
+            }
+        })
 }
 
 /// The stage name of erasure under a policy.
