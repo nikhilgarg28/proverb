@@ -99,6 +99,11 @@ inductive Arg (Tm LT : Type) where
   | val (o : Operand Tm LT)
   | shr (p : Place Tm LT)
   | mut (p : Place Tm LT)
+  /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
+  RFC 0024). -/
+  | shrs (ps : List (Place Tm LT))
+  /-- `&mut (p, ..)` -/
+  | muts (ps : List (Place Tm LT))
 
 /-- `a ::= t | k | &k | &mut k | &p | &mut p` (`core.syntax.places`): a
 logical argument is a term, a permission variable by value or borrowed, or

@@ -817,9 +817,71 @@ impl<'k, 'p> Checker<'k, 'p> {
                     ws.push((rp.clone(), var(&fv)));
                     used.push((rp, Mode::Mut));
                 }
+                (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
+                    let parts = self.parts(&s, x, places, false)?;
+                    let t = Ty::Tuple {
+                        elems: parts.iter().map(|e| e.1.clone()).collect(),
+                    };
+                    need!(
+                        k.conv_ty(&t, &k.subst_ty(&inst, p)),
+                        "core.check.call: the argument for {x} has another type"
+                    );
+                    let v = k.tuple(&t, parts.iter().map(|e| e.2.clone()).collect());
+                    inst = inst.bind(x, v);
+                    used.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
+                }
+                (Some(Arg::Muts { ps: places }), Some((x, (Mode::Mut, p)))) => {
+                    let parts = self.parts(&s, x, places, true)?;
+                    let t = Ty::Tuple {
+                        elems: parts.iter().map(|e| e.1.clone()).collect(),
+                    };
+                    need!(
+                        k.conv_ty(&t, &k.subst_ty(&inst, p)),
+                        "core.check.call: the argument for {x} has another type"
+                    );
+                    let v = k.tuple(&t, parts.iter().map(|e| e.2.clone()).collect());
+                    let fv = self.fresh(&s)?;
+                    s = s.add_logic([(fv.clone(), k.snap(&t))]);
+                    inst = inst.bind(x, v).bind(&final_name(x), var(&fv));
+                    for (i, (rp, _, _)) in parts.into_iter().enumerate() {
+                        ws.push((rp.clone(), k.part(&var(&fv), &RProj::Field(i.to_string()))));
+                        used.push((rp, Mode::Mut));
+                    }
+                }
                 _ => fail!("core.check.call: the arguments do not match the parameters"),
             }
         }
+    }
+
+    /// The parts of a tuple of places (`PartsOk`): each whole, and readable,
+    /// or writable when `exclusive`.
+    fn parts(
+        &self,
+        s: &State,
+        x: &str,
+        places: &[Place],
+        exclusive: bool,
+    ) -> Chk<Vec<(RPlace, Ty, Tm)>> {
+        let mut parts = vec![];
+        for place in places {
+            let (rp, t, c) = self.place(s, place)?;
+            let Content::Whole(v) = c else {
+                fail!("core.check.place-tuple: a part passed for {x} is not whole")
+            };
+            if exclusive {
+                need!(
+                    self.can_write(s, &rp),
+                    "core.check.hold: a part passed for {x} is held, or is not exclusive"
+                );
+            } else {
+                need!(
+                    self.can_read(s, &rp),
+                    "core.check.hold: a part passed for {x} is held by &mut"
+                );
+            }
+            parts.push((rp, t, v));
+        }
+        Ok(parts)
     }
 
     /// `LArgsOk`.
@@ -1328,10 +1390,10 @@ impl<'k, 'p> Checker<'k, 'p> {
     // -- Right-hand sides -----------------------------------------------------
 
     /// The result of an accessor as one term.
-    fn result_term(&self, ts: Vec<Tm>) -> Tm {
+    fn result_term(&self, t: &Ty, ts: Vec<Tm>) -> Tm {
         match <[Tm; 1]>::try_from(ts) {
             Ok([t]) => t,
-            Err(_) => self.k.tuple(),
+            Err(ts) => self.k.tuple(t, ts),
         }
     }
 
@@ -1523,8 +1585,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                 Ok((ty.clone(), k.variant(ty, v, values), s1))
             }
             RVal::Tuple { elems } => {
-                let (types, _, s1) = self.operands(s, elems)?;
-                Ok((Ty::Tuple { elems: types }, k.tuple(), s1))
+                let (types, ts, s1) = self.operands(s, elems)?;
+                let t = Ty::Tuple { elems: types };
+                let v = k.tuple(&t, ts);
+                Ok((t, v, s1))
             }
             RVal::Array { elem, elems } => {
                 let (types, _, s1) = self.operands(s, elems)?;
@@ -1642,7 +1706,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             ) => {
                 let ts = Self::yielded_whole(&l.content)?;
                 let s1 = self.writes_all(s.drop_hold(x), writes)?;
-                let inst = inst.bind(&final_name(result), self.result_term(ts));
+                let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
                 Ok(self.gives(s1, inst, zs, finals)?.0)
             }
             _ => fail!("core.check.release: malformed hold"),
@@ -2368,11 +2432,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                     .zip(ts.iter().zip(&fvs))
                     .map(|(rp, (t, fv))| if rp.1 { var(fv) } else { t.clone() })
                     .collect();
+                let tuple_ty = Ty::Tuple {
+                    elems: cs.iter().map(|c| c.1.clone()).collect(),
+                };
                 let inst0 = Inst {
                     types: vec![],
                     terms: vec![
-                        (final_name(&sig.result), self.result_term(finals)),
-                        (sig.result.clone(), self.result_term(ts)),
+                        (final_name(&sig.result), self.result_term(&tuple_ty, finals)),
+                        (sig.result.clone(), self.result_term(&tuple_ty, ts)),
                     ],
                 };
                 self.leaves(sig, &s2, inst0, gives)
@@ -2466,7 +2533,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                         .zip(cs)
                         .map(|(e, c)| (e.clone(), k.snap(&k.subst_ty(&inst, &c.1)))),
                 );
-                let result = self.result_term(es.iter().map(|e| var(e)).collect());
+                let result = self.result_term(
+                    &self.yielded_local(&inst, cs, &es).ty,
+                    es.iter().map(|e| var(e)).collect(),
+                );
                 let (finals, plain): (Vec<_>, Vec<_>) = fs
                     .gives
                     .iter()
