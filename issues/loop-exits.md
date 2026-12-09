@@ -22,7 +22,7 @@ with every proof explicitly capturable.
 | L3 | How does a `break` pass proofs? | (a) `break # (p)` / `break e # (p)`, as `return e # (p)`; holes otherwise; (b) holes only | (a) |
 | L4 | Which loops take `gives`? | (a) `while`, `while let`, `for` and `loop`; (b) `while` only | (a) |
 | L5 | May a loop's `gives` hold permissions? | (a) proofs only; (b) what a function's `gives` holds: proofs and permissions, each exit passing them found by exact type or explicitly | (b) |
-| L6 | How is an explicit proof given at the condition-false exit? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) `while c gives(..) { .. } else # (p)` (also `for`): a proof slot only, no code, checked where the condition is false | (b) |
+| L6 | How does the condition-false exit pass proofs and a value? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) `else # (p)`, a proof slot only; (c) an `else` block after the body of `while`/`for`, run only at that exit, giving the loop's value and its `gives` entries on its tail (`v # (p)`), as a `break` does; no `else` means `()`; `loop` takes none | (c) |
 | L7 | How are a loop's entries bound? | (a) as a call's: `let r # (e) = loop gives(..) { .. };`, `let _ # (e) = while ..;`, unbound entries unnamed facts; the block's names label entries for `break # {h: p}`; (b) the block's names bind after the loop directly | (a) |
 | L8 | How does a `for` loop state a fact about its position (the processed prefix), which most loop postconditions need? | (a) `for x in &mut it` advances a named iterator in place; kept bindings and `gives` mention its model (`r.start`, `it.pos`); `a..b` is a std `Range<T>` with `next` contracts, `&mut I: Iterator`, `ops.for.lend` only when `&mut p` is not an `Iterator`; (b) no change: such loops are written as `while` over a counter | (a) |
 
@@ -71,3 +71,9 @@ proof when search fails. L6 now recommends (b), `else # (p)` after the
 body, a slot like `break # (p)`; the rewrite into `loop` is no longer
 the answer. L8 gets a detailed design in the RFC ("A named iterator in
 place").
+
+### 2026-12-09, a full `else` block
+
+The owner asked that the loop `else` be a full block giving what a
+`break` gives, value and `gives` entries. L6 now recommends (c). The
+RFC's iterator section is the complete example he asked for.
