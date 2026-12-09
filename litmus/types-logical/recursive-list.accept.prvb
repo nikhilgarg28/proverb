@@ -1,0 +1,10 @@
+//~ question: May a logical enum mention itself directly in a variant?
+//~ spec: types.logical.recursive, types.logical.recursive.uniform, core.decl.inductive
+//~ rfc: 0030
+
+#[derive(Logical)]
+enum List<A> { Nil, Cons(A, List<A>) }
+
+logic fn two() -> List<Nat> { List::Cons(1, List::Cons(2, List::Nil)) }
+
+fn main() {}

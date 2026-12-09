@@ -1,0 +1,12 @@
+//~ question: Does every logical enum have a size, smaller in each recursive field?
+//~ spec: types.logical.size
+//~ rfc: 0030
+
+#[derive(Logical)]
+enum List<A> { Nil, Cons(A, List<A>) }
+
+logic fn tail_smaller(x: Nat, t: List<Nat>) -> @(List::size(t) < List::size(List::Cons(x, t))) {
+    List::size_field_Cons_1(x, t)
+}
+
+fn main() {}

@@ -1,0 +1,18 @@
+//~ question: Is a recursive call on an element reached through a nested type structural?
+//~ spec: logic.fn.total.nested
+//~ rfc: 0030
+
+#[derive(Logical)]
+enum List<A> { Nil, Cons(A, List<A>) }
+
+#[derive(Logical)]
+enum Tree { Node(Nat, List<Tree>) }
+
+logic fn first_depth(t: Tree) -> Nat {
+    match t {
+        Tree::Node(_, List::Nil) => 0,
+        Tree::Node(_, List::Cons(k, _)) => 1 + first_depth(k), //~ error[P0312]: this recursive call is on a part reached through `List`
+    }
+}
+
+fn main() {}
