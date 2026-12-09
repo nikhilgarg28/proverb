@@ -259,7 +259,7 @@ fn a_parameter_is_returned() {
         }
     );
     assert_eq!(
-        p.fns[0].1.params,
+        p.fns.iter().find(|f| f.0 == "app::id").unwrap().1.params,
         vec![(
             "x".to_string(),
             (
@@ -940,4 +940,59 @@ fn a_struct_pattern_reads_fields_in_place() {
     let body = b.block(i32, vec![], Some(m));
     decls.push(b.func("app::px", vec![(p0, t::Mode::Shr)], i32, body));
     checks(&decls);
+}
+
+/// `fn ignore<T>(x: T, y: (T, i32)) {}`: each value of a type parameter is
+/// ended by the drop its class provides; the tuple is opened and its part
+/// dropped (`elab.table`, `core.ctx.drop`).
+#[test]
+fn values_of_a_type_parameter_are_dropped_at_the_return() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let i32 = b.i32();
+    let pair = b.ty(t::Ty::Tuple(vec![tp, i32]));
+    let unit = b.unit();
+    let x = b.local("x", tp);
+    let y = b.local("y", pair);
+    let body = b.block(unit, vec![], None);
+    let mut d = b.func(
+        "app::ignore",
+        vec![(x, t::Mode::Val), (y, t::Mode::Val)],
+        unit,
+        body,
+    );
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    }];
+    let p = checks(&[d]);
+    let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+    assert!(text.contains("unpack"), "{text}");
+}
+
+/// The same parameter returned is moved, not dropped.
+#[test]
+fn a_value_of_a_type_parameter_returned_is_not_dropped() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let x = b.local("x", tp);
+    let tail = b.mov(x);
+    let body = b.block(tp, vec![], Some(tail));
+    let mut d = b.func("app::id", vec![(x, t::Mode::Val)], tp, body);
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    }];
+    let p = checks(&[d]);
+    let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
+    assert!(!text.contains(DROP), "{text}");
 }
