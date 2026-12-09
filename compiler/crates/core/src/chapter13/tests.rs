@@ -17,7 +17,12 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     let prelude_json = read(&corpus().join("prelude.json"));
     let prelude: Program = serde_json::from_value(prelude_json.clone()).expect("the prelude reads");
     assert_eq!(serde_json::to_value(&prelude).unwrap(), prelude_json);
-    assert!(prelude.steps.iter().any(|(name, _)| name == "Deed::create"));
+    assert!(
+        prelude
+            .trusted
+            .iter()
+            .any(|(name, _)| name == "Deed::create")
+    );
     let mut count = 0;
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
@@ -45,13 +50,13 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         let whole = fixture.program.after(&prelude);
         assert!(
-            whole.bodies.len() + whole.step_defs.len() > 0,
+            whole.bodies.len() + whole.erased_fns.len() > 0,
             "{}",
             path.display()
         );
         count += 1;
     }
-    assert_eq!(count, 153);
+    assert_eq!(count, 161);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
