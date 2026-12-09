@@ -206,7 +206,7 @@ where
     logic fn add_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn add_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
-        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final(self)) === self + rhs));
+        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs));
 }
 ```
 

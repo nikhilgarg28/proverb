@@ -178,7 +178,7 @@ integer implementation.
 
 **Compound assignment** (`ops.trait.assign`) has ten `OpAssign` traits,
 as Rust. `x += e` calls `AddAssign::add_assign(&mut x, e)`, which has its
-own bound and gives `final(self) === self + rhs`. `AddAssign` requires
+own bound and gives `final!(self) === self + rhs`. `AddAssign` requires
 `Add<Rhs, Output = Self>` so that the `+` in its `gives` has a meaning.
 It works on any place that may be borrowed mutably, including a large
 value behind `&mut`.
