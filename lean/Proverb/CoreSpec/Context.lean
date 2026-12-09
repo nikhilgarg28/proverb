@@ -173,6 +173,12 @@ structure Logic (Tm LT : Type) where
   given, a natural: what an index stands for in a path and in the
   propositions below (`core.check.element`). -/
   indexModel : Nat → Tm → Tm
+  /-- The value a primitive operation computes, over its parameters `x..`
+  of the types given, where the logic states it (`core.check.prim`): a
+  comparison's is its decider, a `Bool` that is `true` exactly when the
+  comparison holds of the operands' models. `none` leaves the result a
+  fresh variable. -/
+  primValue : Intrinsic → List (String × CTy Tm LT) → Option Tm
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -196,6 +202,15 @@ def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
 def withPath (t : Tm) : List (RProj Tm) → Tm → Tm
   | [], v => v
   | j :: π, v => K.withPart t j (withPath (K.part t j) π v)
+
+/-- The content of the result `r` of a call of a function with the
+signature `fs`, its parameters bound by `σ`: the value a primitive
+operation computes, where the logic states one, and otherwise `r`
+(`core.check.call`, `core.check.prim`). -/
+def callResult (fs : FnSig Tm LT) (σ : Inst Tm LT) (r : String) : Tm :=
+  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2))) with
+  | some v => K.substTm σ v
+  | none => K.var r
 
 /-- The fields of a struct value as arguments for the sibling names its
 field types mention (`core.check.unpack`). -/

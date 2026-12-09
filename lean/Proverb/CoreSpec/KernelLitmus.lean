@@ -710,7 +710,43 @@ def primCases : List TraitCase :=
         (.ret (.copy (loc "r")) [])),
       expect }
   let sumXY := natLt (apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]) (.nat 256)
-  [ call "a proved addition called with a proof over its operands" sumXY "ok",
+  -- `fn main(x: u8, y: u8) -> u8 { c := cmp(copy x, copy y); case c of
+  -- { true => r := op(copy x, copy y; <proof from h>); return copy r | false => return 0 } }`:
+  -- a comparison's result is its decider, so each arm knows it as a fact
+  -- (`core.check.prim`, `core.check.case`).
+  let branch (name : String) (cmp : Intrinsic) (opSig : Sig) (proof : KTm) (expect : String)
+      (cmpSig : Option Sig := none) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("cmp", cmpSig.getD (primSig cmp [u8, u8] .bool)), ("op", opSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8 },
+      body := .var "c" .bool (.assign (loc "c")
+        (.call { callee := .fn "cmp" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [] [] [])
+        (.case (.copy (loc "c")) "h"
+          [("true", none, .var "r" u8 (.assign (loc "r")
+              (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term proof] [] [])
+              (.ret (.copy (loc "r")) []))),
+           ("false", none, .ret (.const (.int 0 8 false)) [])])),
+      expect }
+  let (mx, my) := (intModel 8 false "x", intModel 8 false "y")
+  -- `fn op(a0: u8, a1: u8; pf: @(a0 < a1)) -> u8`, trusted.
+  let ltSig : Sig :=
+    { params := [("a0", .val, u8), ("a1", .val, u8)], ret := .owned u8,
+      needs := [{ name := "pf", ty := .ty (natLt (intModel 8 false "a0") (intModel 8 false "a1")) }] }
+  let divSig := primSig (.arith .div .proved) [u8, u8] u8 nonZero
+  let neProof := apps (c "Nat.beq.refute") [mx, my, apps (c "Bool.not.true") [apps (c "Nat.beq") [mx, my], v "h"]]
+  let ltSound := apps (c "Nat.ble.sound") [.app (c "Nat.succ") mx, my, v "h"]
+  [ branch "a branch on less-than knows the order" (.cmp .lt) ltSig ltSound "ok",
+    branch "a branch on at-most does not know the strict order" (.cmp .le) ltSig ltSound "core.check.call",
+    branch "a branch on less-than through an ordinary function knows nothing" (.cmp .lt) ltSig ltSound
+      "core.check.call" (cmpSig := some { params := [("a0", .val, u8), ("a1", .val, u8)], ret := .owned .bool }),
+    branch "a branch on not-equal knows the operands differ" (.cmp .ne)
+      { ltSig with needs := [{ name := "pf", ty := .ty (notProp (eq (c "Nat") (intModel 8 false "a0") (intModel 8 false "a1"))) }] }
+      neProof "ok",
+    branch "a branch on not-equal does not know the divisor is nonzero" (.cmp .ne) divSig neProof "core.check.call",
+    branch "a branch on greater-than knows the swapped order" (.cmp .gt)
+      { ltSig with needs := [{ name := "pf", ty := .ty (natLt (intModel 8 false "a1") (intModel 8 false "a0")) }] }
+      (apps (c "Nat.ble.sound") [.app (c "Nat.succ") my, mx, v "h"]) "ok",
+    call "a proved addition called with a proof over its operands" sumXY "ok",
     call "a proved addition called with a proof over other values"
       (natLt (apps (c "Nat.add") [intModel 8 false "y", intModel 8 false "y"]) (.nat 256)) "core.check.call",
     prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),

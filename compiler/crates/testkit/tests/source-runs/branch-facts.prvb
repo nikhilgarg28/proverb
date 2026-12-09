@@ -1,0 +1,25 @@
+// A branch on a comparison knows it: the proofs a division and a
+// subtraction owe come from the condition.
+//~ exit 42
+fn safe_div(a: u32, b: u32) -> u32 {
+    if b != 0u32 { a / b } else { 0u32 }
+}
+
+fn pred(n: u32) -> u32 {
+    if n > 0u32 { n - 1u32 } else { 0u32 }
+}
+
+fn gap(n: u32, m: u32) -> u32 {
+    if n <= m { m - n } else { 0u32 }
+}
+
+fn main() -> u32 {
+    if safe_div(84u32, 2u32) == 42u32 && safe_div(1u32, 0u32) == 0u32
+        && pred(43u32) == 42u32 && pred(0u32) == 0u32
+        && gap(2u32, 44u32) == 42u32 && gap(5u32, 1u32) == 0u32
+    {
+        42u32
+    } else {
+        1u32
+    }
+}
