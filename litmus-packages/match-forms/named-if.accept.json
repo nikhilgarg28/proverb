@@ -1,0 +1,15 @@
+{
+  "question": "Does a named `if` give a proof of its condition in its branch and of the negation in the `else`?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pos(n: u32) -> u32 needs(h: @(n > 0)) { n }\nfn zero(n: u32) -> u32 needs(h: @(!(n > 0))) { 0 }\nfn f(n: u32) -> u32 {\n    if h: n > 0 { pos(n)#(h) } else { zero(n)#(h) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
+  }
+}
