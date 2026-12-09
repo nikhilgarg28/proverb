@@ -7,8 +7,9 @@ only the current rules; the history lives here.
 
 ### What a loop's exits prove ([RFC 0040](design/rfcs/0040-loop-exits.md))
 
-- `while h: c` names the condition: `@C` in the body, `@!C` after a loop
-  no `break` leaves (`ops.loop.named`).
+- `while h: c` names the condition: `@C` in the body, `@!C` in the loop's
+  `else` block; a loop's names are never in scope after it
+  (`ops.loop.named`).
 - `while`, `while let`, `for` and `loop` take a `gives` of proofs and
   permissions, proved at every exit; a loop binds them like a call
   (`let r # (e) = loop ..;`), `break v # (p)` passes them, and an `else`
