@@ -846,16 +846,16 @@ def primCases : List TraitCase :=
       (primSig (.arith .mul .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
       (expect := "core.check.prim"),
     prim "a proved shift owing a * 2^n < 2^8"
-      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), apps (c "Nat.pow") [.nat 2, intModel 32 false "a1"]]) (.nat 256))))
+      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), .app (c "pow2") (intModel 32 false "a1")]) (.nat 256))))
       (expect := "ok"),
     prim "a proved shift owing only a < 2^8"
       (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (intModel 8 false "a0") (.nat 256))))
       (expect := "core.check.prim"),
     prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
-      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (apps (c "Nat.pow") [.nat 2, intModel 32 false "a1"])]))))
+      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
       (expect := "ok"),
     prim "a proved signed shift owing the range of i16"
-      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (apps (c "Nat.pow") [.nat 2, intModel 32 false "a1"])]))))
+      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
       (expect := "core.check.prim"),
     prim "a proved conversion from i8 to u8 owing 0 <= x"
       (primSig (.convert .proved) [.int 8 true] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 8 true "a0")])))

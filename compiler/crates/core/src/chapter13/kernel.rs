@@ -340,9 +340,9 @@ pub fn int_of_nat(n: Tm) -> Tm {
     app(c("Int.ofNat", &[]), n)
 }
 
-/// `2^n` of a `Nat` term, the kernel's `Nat.pow 2 n`.
+/// `pow2 n`, the prelude's power of two of a `Nat` term.
 pub fn pow2_of(n: Tm) -> Tm {
-    apps(c("Nat.pow", &[]), [nat(2), n])
+    app(c("pow2", &[]), n)
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
