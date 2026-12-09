@@ -1043,6 +1043,9 @@ impl<'a> Emit<'a> {
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| !c.is_token());
         let init = match init {
+            // `let p = &e`: `e`'s place, which `p` binds in `&` mode
+            // (`values.alias`, `ops.pat.modes`)
+            Some(e) if e.kind() == K::RefExpr => Some(self.scrutinee(e, false)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -2397,7 +2400,7 @@ impl<'a> Emit<'a> {
     fn match_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let scrut = n
             .children()
-            .find(|c| is_expr(c.kind()))
+            .find(|c| is_expr(c.kind()) || c.kind() == K::RefExpr)
             .ok_or_else(|| Unsupported {
                 node: n.index(),
                 what: "a `match` with nothing to match".into(),

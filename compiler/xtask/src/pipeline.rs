@@ -119,12 +119,18 @@ pub fn pipeline(root: &Path) -> bool {
             .unwrap_or(path)
             .to_string_lossy()
             .to_string();
-        let result = elaborate_source(&text).and_then(|p| {
+        let result = elaborate_source(&text).and_then(|mut p| {
             let mut joined = p.clone().after(&prelude);
             let checked = Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
                 .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
             for (policy, _, _, _) in compared_policies() {
                 erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
+            }
+            // the corpus holds the program with its holes filled, as checked
+            for b in &mut p.bodies {
+                if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {
+                    b.1 = f.1.clone();
+                }
             }
             Ok(p)
         });
