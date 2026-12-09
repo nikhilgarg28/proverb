@@ -1,0 +1,51 @@
+error[P0246]: a slice pattern is not a pattern of logical code
+  --> app/main.prvb:39:50
+   |
+39 | logic fn slices(v: &[u32]) -> Prop { matches!(v, [_, ..]) }
+   |                                                  ^^^^^^^ here
+   |
+   = `matches!` in logical code matches a model, which is not borrowed, has no slices and holds no proofs
+
+error[P0246]: a string literal is not a pattern of logical code
+  --> app/main.prvb:40:49
+   |
+40 | logic fn strings(s: &str) -> Prop { matches!(s, "a") }
+   |                                                 ^^^ here
+   |
+   = `matches!` in logical code matches a model, which is not borrowed, has no slices and holds no proofs
+
+error[P0246]: a binding mode is not a pattern of logical code
+  --> app/main.prvb:41:59
+   |
+41 | logic fn modes(m: Option<u32>) -> Prop { matches!(m, Some(mut x)) }
+   |                                                           ^^^^^ here
+   |
+   = `matches!` in logical code matches a model, which is not borrowed, has no slices and holds no proofs
+
+error[P0244]: a `let` can be named only when its value is a place
+  --> app/main.prvb:44:8
+   |
+44 |     if h: let Some(x) = make() { x } else { 0 }
+   |        ^ named here
+   |                         ------ the value is not a place
+   |
+   = `h: let p = e` names a proof that `e` has the shape `p`, which needs a place
+help: bind the value first: `let v = e;`, then name `let p = v`
+
+error[P0241]: no value reaches the rest of `matches!`
+  --> app/main.prvb:47:46
+   |
+47 | fn cannot_fail(n: u32) -> bool { matches!(n, k) }
+   |                                              ^ this pattern matches every value
+help: bind the value with `let p = e;`
+
+error[P0244]: this arm's guard states no proposition, so a name cannot prove it
+  --> app/main.prvb:51:9
+   |
+51 |         h: Shape::Dot(a) if check(a) => a,
+   |         ^ named here
+   |                             -------- a guard the name would leave out
+   |
+   = `h: p =>` names a proof that the scrutinee has the shape `p`, which needs a place
+help: remove the name
+

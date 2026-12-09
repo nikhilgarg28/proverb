@@ -1,0 +1,55 @@
+// `matches!` and named `let` forms (`logic.matches`, `ops.matches`,
+// `ops.match.named.let`, RFC 0039).
+enum Shape { Dot(u32), Line(u32, u32), Empty }
+
+fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) { x }
+fn some(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }
+fn make() -> Option<u32> { None }
+
+logic fn is_line(s: Shape) -> Prop { matches!(s, Shape::Line(a, b) if a < b) }
+logic fn small(n: Nat) -> Prop { matches!(n, 0..=9 | 20) }
+
+fn runtime(s: &Shape) -> bool { matches!(s, Shape::Dot(_) | Shape::Empty) }
+
+fn named_if(m: Option<u32>) -> u32 {
+    if h: let Some(x) = m { get(m, x)#(h) } else { 0 }
+}
+
+fn named_while(m: Option<u32>) -> u32 {
+    let mut n = 0;
+    while h: let Some(_) = m { n = some(m)#(h); break; }
+    n
+}
+
+fn named_else(m: Option<u32>) -> u32 {
+    h: let Some(x) = m else { return 0; };
+    get(m, x)#(h)
+}
+
+fn named_guard(s: Shape) -> u32 {
+    match s {
+        h: Shape::Line(a, b) if a < b => a,
+        r: Shape::Dot(0..=9) => 1,
+        _ => 0,
+    }
+}
+
+// errors
+
+logic fn slices(v: &[u32]) -> Prop { matches!(v, [_, ..]) }
+logic fn strings(s: &str) -> Prop { matches!(s, "a") }
+logic fn modes(m: Option<u32>) -> Prop { matches!(m, Some(mut x)) }
+
+fn named_value() -> u32 {
+    if h: let Some(x) = make() { x } else { 0 }
+}
+
+fn cannot_fail(n: u32) -> bool { matches!(n, k) }
+
+fn guard_states_nothing(s: Shape) -> u32 {
+    match s {
+        h: Shape::Dot(a) if check(a) => a,
+        _ => 0,
+    }
+}
+fn check(a: u32) -> bool { a > 0 }
