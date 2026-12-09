@@ -45,7 +45,7 @@ ops-assert/assert-is-ordinary-code.accept.prvb: abort
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-try/try-past-linear.reject.prvb: Error step redeem
-ops-union/union-known-variant.accept.prvb: Empty Full
+ops-union/union-known-variant.accept.prvb: Full Empty
 ops-union/union-unknown-variant.reject.prvb: Full
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/struct-with-indices.reject.prvb: P0017
