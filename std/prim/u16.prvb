@@ -14,41 +14,41 @@ impl u16 {
     pub const MAX: u16 = 65535u16;
 
     // Arithmetic that does not abort (`ops.int.variants`).
+    #[attr(Lang { item: "intrinsic.add.wrapping.u16" })]
     pub fn wrapping_add(self, b: u16) -> (r: u16)
-        gives(@(r === (self + b) % pow2(16)))
-    { .. }
+        gives(@(r === (self + b) % pow2(16)));
     pub fn checked_add(self, b: u16) -> (r: Option<u16>)
         gives(@(match r { Some(v) => v === self + b, None => self + b >= pow2(16) }))
     { .. }
+    #[attr(Lang { item: "intrinsic.add.overflowing.u16" })]
     pub fn overflowing_add(self, b: u16) -> (r: u16, o: bool)
-        gives(@(r === (self + b) % pow2(16) && (o <==> self + b >= pow2(16))))
-    { .. }
+        gives(@(r === (self + b) % pow2(16) && (o <==> self + b >= pow2(16))));
     pub fn saturating_add(self, b: u16) -> (r: u16)
         gives(@((self + b < pow2(16) ==> r === self + b) && (self + b >= pow2(16) ==> r === 65535)))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.sub.wrapping.u16" })]
     pub fn wrapping_sub(self, b: u16) -> (r: u16)
-        gives(@(r === (self + pow2(16) - b) % pow2(16)))
-    { .. }
+        gives(@(r === (self + pow2(16) - b) % pow2(16)));
     pub fn checked_sub(self, b: u16) -> (r: Option<u16>)
         gives(@(match r { Some(v) => v + b === self, None => self < b }))
     { .. }
+    #[attr(Lang { item: "intrinsic.sub.overflowing.u16" })]
     pub fn overflowing_sub(self, b: u16) -> (r: u16, o: bool)
-        gives(@(r === (self + pow2(16) - b) % pow2(16) && (o <==> self < b)))
-    { .. }
+        gives(@(r === (self + pow2(16) - b) % pow2(16) && (o <==> self < b)));
     pub fn saturating_sub(self, b: u16) -> (r: u16)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.mul.wrapping.u16" })]
     pub fn wrapping_mul(self, b: u16) -> (r: u16)
-        gives(@(r === (self * b) % pow2(16)))
-    { .. }
+        gives(@(r === (self * b) % pow2(16)));
     pub fn checked_mul(self, b: u16) -> (r: Option<u16>)
         gives(@(match r { Some(v) => v === self * b, None => self * b >= pow2(16) }))
     { .. }
+    #[attr(Lang { item: "intrinsic.mul.overflowing.u16" })]
     pub fn overflowing_mul(self, b: u16) -> (r: u16, o: bool)
-        gives(@(r === (self * b) % pow2(16) && (o <==> self * b >= pow2(16))))
-    { .. }
+        gives(@(r === (self * b) % pow2(16) && (o <==> self * b >= pow2(16))));
     pub fn saturating_mul(self, b: u16) -> (r: u16)
         gives(@((self * b < pow2(16) ==> r === self * b) && (self * b >= pow2(16) ==> r === 65535)))
     { .. }
@@ -69,18 +69,18 @@ impl u16 {
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.bits`). The wrapping forms shift by the amount modulo the
     // width.
+    #[attr(Lang { item: "intrinsic.shl.wrapping.u16" })]
     pub fn wrapping_shl(self, n: u32) -> (r: u16)
-        gives(@(r === shl(self, n % 16) % pow2(16)))
-    { .. }
+        gives(@(r === shl(self, n % 16) % pow2(16)));
     pub fn checked_shl(self, n: u32) -> (r: Option<u16>)
         gives(@(match r { Some(v) => n < 16 && v === shl(self, n) % pow2(16), None => n >= 16 }))
     { .. }
+    #[attr(Lang { item: "intrinsic.shl.overflowing.u16" })]
     pub fn overflowing_shl(self, n: u32) -> (r: u16, o: bool)
-        gives(@(r === shl(self, n % 16) % pow2(16) && (o <==> n >= 16)))
-    { .. }
+        gives(@(r === shl(self, n % 16) % pow2(16) && (o <==> n >= 16)));
+    #[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
     pub fn wrapping_shr(self, n: u32) -> (r: u16)
-        gives(@(r === shr(self, n % 16)))
-    { .. }
+        gives(@(r === shr(self, n % 16)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u16>)
         gives(@(match r { Some(v) => n < 16 && v === shr(self, n), None => n >= 16 }))
     { .. }
@@ -396,7 +396,8 @@ impl BitXorAssign<u16> for u16 {
 impl Not for u16 {
     type Output = u16;
     logic fn not_ok(a: Nat) -> Prop { true }
-    logic fn not_value(a: Nat) -> Nat { pow2(16) - 1 - a }
+    // the complement within the width, in `Nat` (`Nat - Nat` is `Int`)
+    logic fn not_value(a: Nat) -> Nat { a ^ 65535 }
     fn not<A: Assurance>(self) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
@@ -471,7 +472,7 @@ impl u16 {
     pub logic fn bitxor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
         unfold!(Self::bitxor_assign_ok(a, b))
     }
-    pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === pow2(16) - 1 - a) {
+    pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === a ^ 65535) {
         unfold!(Self::not_value(a))
     }
 }
