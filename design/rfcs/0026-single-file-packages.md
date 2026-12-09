@@ -1,6 +1,6 @@
 # RFC 0026: Single-file packages
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/single-file-packages.md
 - **Supersedes:** none
 

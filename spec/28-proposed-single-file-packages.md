@@ -1,10 +1,11 @@
 # 28. Proposed: single-file packages (RFC 0026)
 
-**Every rule in this chapter is proposed by
-[RFC 0026](../design/rfcs/0026-single-file-packages.md). None is accepted
-and none is implemented.** If the RFC is accepted, these rules move to
-chapter 17 after `pkg.root`, and `pkg.root` is revised as given at the end
-of this chapter.
+**Every rule in this chapter is from
+[RFC 0026](../design/rfcs/0026-single-file-packages.md), which the owner
+accepted on 2026-12-09. None is implemented yet.** These rules are to move
+to chapter 17 after `pkg.root`, and the rules listed at the end of this
+chapter are revised as given there; where a rule still shows its earlier
+text in its own chapter, the revision here governs.
 
 r[pkg.script]
 A package command given a path to a `.prvb` file treats that file as a

@@ -1,7 +1,8 @@
 # Single-file packages
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0026 on 2026-12-09, recorded on PR #130
 - **Blocks:** RFC 0026; removing the compiler's loose-source mode
 - **Rules:** `pkg.script`, `pkg.script.frontmatter`, `pkg.script.manifest`, `pkg.script.modules`, `pkg.script.lock`, `pkg.root`
 
@@ -30,3 +31,8 @@ single-file scripts after Rust's. Recommendations were given for S1 to S5
 beside Rust's choices; the owner chose Rust's rule for S1 and S2,
 `---proverb` for S4, and the recommendations for S3 and S5. RFC 0026
 drafted.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0026 (2026-12-09, 03:46 UTC) together with RFCs
+0025, 0026 and 0027, with no further decision.
