@@ -181,6 +181,10 @@ pub struct FnSig {
     pub generics: Vec<Generic>,
     /// Opaque logical results of sealed, trusted std declarations.
     pub logical_results: Vec<Generic>,
+    /// The type each logical parameter in `generics` is a value of, its
+    /// first bound (`p: Prop`), in the same order; `None` for others.
+    #[serde(default)]
+    pub logical_tys: Vec<Option<Ty>>,
     /// `self`, `&self` or `&mut self`, and the deed of `self`
     pub receiver: Option<(Mode, u32)>,
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
@@ -334,6 +338,10 @@ pub struct Sigs {
     /// (`types.logical.model.replace`)
     #[serde(skip)]
     pub model_trait: Option<ItemId>,
+    /// std's `List` (lang item `list`): the model of array and slice
+    /// contents
+    #[serde(skip)]
+    pub list_adt: Option<ItemId>,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
@@ -2158,6 +2166,7 @@ pub(crate) fn collect_with_cache(
             || f.params.iter().any(|p| has_deed_record(p.ty));
     }
     sigs.model_trait = resolved.world.lang_item("model");
+    sigs.list_adt = resolved.world.lang_item("list");
     (sigs, reuse)
 }
 
@@ -2611,6 +2620,9 @@ fn merge(
                 }
                 f.self_ty = f.self_ty.map(&mut mv);
                 f.written_receiver = f.written_receiver.map(&mut mv);
+                for t in f.logical_tys.iter_mut().flatten() {
+                    *t = mv(*t);
+                }
                 for b in &mut f.bounds {
                     b.receiver = mv(b.receiver);
                     for t in &mut b.arguments {
@@ -3214,6 +3226,16 @@ fn function(
             })
         })
         .collect();
+    let logical_tys = generics
+        .iter()
+        .map(|g| {
+            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
+                return None;
+            }
+            let bound = reader.tree(file).node(*g.bound_nodes.first()?);
+            Some(lower.ty(bound.child(K::PathType)?))
+        })
+        .collect();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
@@ -3224,6 +3246,7 @@ fn function(
         visibility_file: file,
         generics,
         logical_results,
+        logical_tys,
         receiver,
         written_receiver,
         params,

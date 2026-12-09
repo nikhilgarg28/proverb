@@ -231,6 +231,49 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// `a[i]` in logical code: a call of std's `List::get` on the list `a`
+    /// is, or an array's or slice's model, at a `Nat`, its proof that `i`
+    /// is within the list to be found (`logic.index`).
+    fn logic_index(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let parts: Vec<Node<'a>> = n.children().filter(|c| super::is_expr(c.kind())).collect();
+        let [base, idx] = parts[..] else {
+            return unsupported(n, "an index with no base or no index");
+        };
+        if idx.kind() == K::RangeExpr {
+            return unsupported(n, "a range of a list in logical code");
+        }
+        let Some(function) = self
+            .resolved
+            .world
+            .lang_item("list.get")
+            .and_then(|item| self.sigs.fn_of_item.get(&item).copied())
+        else {
+            return unsupported(n, "an index in logical code without std's `List`");
+        };
+        let list = self.term(base)?;
+        let elem = match &self.tys[list.ty.0 as usize] {
+            t::Ty::Adt { args, .. } if args.len() == 1 => args[0],
+            _ => return unsupported(base, "an index of something other than a list"),
+        };
+        let index = self.term(idx)?;
+        let item = self.path(fn_path(self.resolved, self.sigs, function));
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: elem,
+            role: self.role(elem),
+            kind: t::ExprKind::Call {
+                callee: t::Callee {
+                    item,
+                    types: vec![elem],
+                    logical: Vec::new(),
+                    impls: Vec::new(),
+                },
+                args: vec![list, index],
+                needs: vec![t::Entry::Hole],
+            },
+        })
+    }
+
     fn term_as_written(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
             K::ParenExpr => {
@@ -248,7 +291,27 @@ impl<'a> Emit<'a> {
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::PathExpr | K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
-            K::CallExpr | K::MethodCall => self.logic_call(n)?,
+            K::CallExpr | K::MethodCall => {
+                let kind = self.logic_call(n)?;
+                // a lemma's proof: its proposition is the callee's result
+                // over these arguments, which elaboration reads from the
+                // callee's signature, as for a `_` argument
+                if self
+                    .body
+                    .exprs
+                    .get(&n.index())
+                    .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+                {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::StructExpr => self.logic_struct(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::MatchesExpr => self.matches_form(n)?,
@@ -256,6 +319,7 @@ impl<'a> Emit<'a> {
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
             K::Hole => return self.hole(n),
+            K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
@@ -265,6 +329,20 @@ impl<'a> Emit<'a> {
             role: self.role(ty),
             kind,
         })
+    }
+
+    /// A proof type whose proposition is a hole at `Prop`, to be read
+    /// from the callee's signature.
+    fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
+        let prop = self.intern(t::Ty::Prop);
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Hole,
+        });
+        self.intern(t::Ty::Proof(id))
     }
 
     /// `_` where a proof is expected: a proof found later, of a
@@ -569,12 +647,10 @@ impl<'a> Emit<'a> {
         let e = self.expr(n);
         self.logic = was;
         let mut e = e?;
-        if self.view.kind(checked).logical() {
+        // a logical value, of a built-in or a declared logical type
+        let Some(model) = self.model_ty(n, checked)? else {
             e.role = self.role(e.ty);
             return Ok(e);
-        }
-        let Some(model) = self.model_ty(n, checked)? else {
-            return unsupported(n, "a value whose model is not computed yet");
         };
         Ok(t::Expr {
             node: t::NodeId(n.index()),
@@ -593,6 +669,31 @@ impl<'a> Emit<'a> {
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
+            Kind::Adt(id, _) if self.sigs.adts.get(&id).is_some_and(|a| a.logical) => {
+                return Ok(None);
+            }
+            // array and slice contents: std's `List` of the elements'
+            // models (`types.logical.model.structural`)
+            Kind::Array(e, _) | Kind::Slice(e) => {
+                let Some(list) = self.resolved.world.lang_item("list") else {
+                    return unsupported(at, "a value whose model is not computed yet");
+                };
+                let elem = match self.model_ty(at, e)? {
+                    Some(m) => m,
+                    None => self.ty(at, e)?,
+                };
+                t::Ty::Adt {
+                    path: self.path(super::item_path(self.resolved, list)),
+                    args: vec![elem],
+                    indices: Vec::new(),
+                }
+            }
+            // a parameter's model, `Self`'s included, is its projection
+            // `<T as Model>::M` (`types.logical.model.structural`)
+            Kind::Param(_) => match self.model_projection(at, ty)? {
+                Some(m) => m,
+                None => return unsupported(at, "a value whose model is not computed yet"),
+            },
             // a struct or enum's structural model: the same declaration
             // over its arguments' models (`types.logical.model.structural`)
             Kind::Adt(item, l) => {
@@ -614,6 +715,37 @@ impl<'a> Emit<'a> {
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };
         Ok(Some(self.intern(m)))
+    }
+
+    /// `<T as Model>::M` of std's `Model` (language item `model`).
+    fn model_projection(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::Ty>> {
+        let world = &self.resolved.world;
+        let Some(id) = world.lang_item("model") else {
+            return Ok(None);
+        };
+        let item = world.item(id);
+        let file = world.file(item.file);
+        let name = file
+            .parsed
+            .tree
+            .node(item.node)
+            .child(K::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .find(|m| m.kind() == K::TypeItem)
+            .and_then(|m| m.child(K::Ident))
+            .map(|m| m.text(&file.text).to_string());
+        let Some(name) = name else {
+            return Ok(None);
+        };
+        let path = self.path(super::item_path(self.resolved, id));
+        let arg = self.ty(at, ty)?;
+        Ok(Some(t::Ty::Assoc {
+            r#trait: path,
+            name,
+            args: vec![arg],
+            indices: Vec::new(),
+        }))
     }
 
     /// A call of a logic function: a logical argument is a term, a

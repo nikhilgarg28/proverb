@@ -6580,7 +6580,7 @@ fn logical_enum_matches_reject_missing_wrong_or_leaked_evidence() {
             "P0200",
         ),
         (
-            // the type checker finds the second arm unreachable first
+            // the type checker finds the repeated arm unreachable first
             "logic fn f(x:ModelOf<E>)->Nat { match x { E::Some(n)=>n, E::Some(m)=>m, _=>0 } }",
             "P0241",
         ),
@@ -9449,8 +9449,8 @@ fn integer_max_uses_the_primitive_comparison_certificate() {
     proverb_core::check_program(&core.program).unwrap();
     for rejected in [
         source.replace(
-            "using unfold!(Self::below(b,a));\n        a <= b",
-            "using unfold!(Self::below(b,a));\n        b <= a",
+            "using unfold!(Self::le(b,a));\n        a <= b",
+            "using unfold!(Self::le(b,a));\n        b <= a",
         ),
         source.replace(" { b } else { a }", " { a } else { b }"),
     ] {
@@ -10414,7 +10414,7 @@ fn generic_call_requirements_use_the_selected_trait_witness() {
         .unwrap();
     let client = r#"
         fn ordered<T: Copy + Order>(a:T,b:T)->(r:T)
-            needs(@(T::below(a,b))) gives(@(T::below(a,r))) { b }
+            needs(@(T::le(a,b))) gives(@(T::le(a,r))) { b }
         fn diagonal<T: Copy + Order>(x:T,y:T)->T {
             let proof = T::refl(x);
             ordered<T>(x,x)

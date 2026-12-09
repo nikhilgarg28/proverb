@@ -224,6 +224,11 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
   | .char => some .nat
   | .bool => some .bool
   | .tuple ts => (parts ts).map .tuple
+  -- array and slice contents: std's `List` of the elements' models
+  | .array e _ | .slice e => do
+    let list ← w.lang.get? "list"
+    let e ← modelOf w s fuel member e
+    some (.adt list [e])
   | .adt k ts =>
     match w.adts[k]? with
     | some a => if hasClass w a.file a.node "Logical" then some t else (parts ts).map (.adt k)
@@ -1516,6 +1521,19 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "StructExpr" => structLit n exp
   | "IndexExpr" =>
     let base ← expr parts[0]! none
+    let i := parts[1]!
+    -- in logical code an array, a slice or std's `List` is indexed by a
+    -- `Nat`, as `List`'s `get` (`logic.index`)
+    let w := (← read).w
+    if (← get).logic && f.kind i != "RangeExpr" && w.lang.contains "list.get" then
+      let elem ← match ← shallow base with
+        | .array e _ | .slice e => pure (some e)
+        | .adt k [e] => pure (if w.lang.get? "list" == some k then some e else none)
+        | _ => pure none
+      if let some e := elem then
+        let _ ← expr i (some .nat)
+        expect n e exp
+        return e
     -- arrays and slices are indexed by `usize`; what else is indexed, and
     -- by what, is its `Index` implementation's (`ops.index`)
     let (idx, t) ← match ← shallow base with
@@ -1523,7 +1541,6 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | .slice e => pure (Ty.int "usize", e)
       | .error => pure (Ty.unknown, Ty.error)
       | _ => pure (Ty.unknown, Ty.unknown)
-    let i := parts[1]!
     if f.kind i == "RangeExpr" && idx == .int "usize" then
       for endpoint in f.nodes i do
         let _ ← expr endpoint (some idx)

@@ -161,7 +161,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let mut type_params = e.type_params(decl, &scope, &own)?;
+    let mut type_params = e.type_params(decl, &scope, &own, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -220,7 +220,7 @@ pub fn emit_impl(
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     let path = e.path(impl_path(resolved, sigs, id));
-    let type_params = e.type_params(decl, &imp.generics, &imp.bounds)?;
+    let type_params = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
     let r#trait = match &imp.interface {
         None => None,
         Some((Def::Item(interface), _)) => {
@@ -642,8 +642,25 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        let type_params = self.type_params(decl, &f.generics, &f.bounds)?;
+        let type_params = self.type_params(decl, &f.generics, &f.bounds, true)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
+        // the logical parameters, `<p: Prop>`: locals at their types, which
+        // the signature's terms name
+        let mut generic = Vec::new();
+        for (g, lt) in f.generics.iter().zip(&f.logical_tys) {
+            if g.kind != GenericKind::Logical {
+                continue;
+            }
+            if g.default.is_some() {
+                return unsupported(decl, "a logical parameter with a default");
+            }
+            let Some(lt) = lt else {
+                return unsupported(decl, "a declaration with a logical index parameter");
+            };
+            let ty = self.ty(decl, *lt)?;
+            let local = self.declare(tree.node(g.decl), &g.name, ty, false);
+            generic.push((local, None));
+        }
         let mut params = Vec::new();
         if let Some((m, token)) = f.receiver {
             let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
@@ -710,7 +727,7 @@ impl<'a> Emit<'a> {
         };
         Ok(t::FnDecl {
             type_params,
-            generic: Vec::new(),
+            generic,
             params,
             needs,
             ret,
@@ -860,9 +877,17 @@ impl<'a> Emit<'a> {
         decl: Node<'_>,
         generics: &[crate::items::Generic],
         bounds: &[crate::items::TraitApplication],
+        logical_ok: bool,
     ) -> R<Vec<t::TyParam>> {
         let mut type_params = Vec::new();
+        // a generic's position among the type parameters
+        let mut position = Vec::new();
         for g in generics {
+            if logical_ok && g.kind == GenericKind::Logical && g.opaque_index.is_none() {
+                position.push(None);
+                continue;
+            }
+            position.push(Some(type_params.len()));
             if g.kind != GenericKind::Type {
                 return unsupported(decl, "a declaration with a logical or const parameter");
             }
@@ -883,7 +908,15 @@ impl<'a> Emit<'a> {
                 return unsupported(decl, "a bound on a type that is not a parameter");
             };
             let r = self.trait_ref(decl, b)?;
-            type_params[i as usize].bounds.push(r);
+            let Some(tp) = position
+                .get(i as usize)
+                .copied()
+                .flatten()
+                .and_then(|p| type_params.get_mut(p))
+            else {
+                return unsupported(decl, "a bound on a parameter out of place");
+            };
+            tp.bounds.push(r);
         }
         Ok(type_params)
     }
@@ -922,6 +955,14 @@ impl<'a> Emit<'a> {
         Ok((sig, callee))
     }
 
+    /// Whether the call at `n` is of a logic function.
+    fn calls_logic_fn(&self, n: Node<'_>) -> bool {
+        self.body
+            .calls
+            .get(&n.index())
+            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].logic)
+    }
+
     /// The function a call calls, a logic function included.
     fn any_callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
         let body = self.body;
@@ -936,7 +977,51 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call whose implementations this stage did not find");
         };
         let item = self.path(fn_path(self.resolved, self.sigs, call.function));
-        let types = self.ty_list(n, &call.arguments)?;
+        // a type argument per type parameter; a logical parameter's
+        // argument is a hole at its type, which elaboration infers from
+        // the arguments' types
+        let logical_at = |i: usize| {
+            sig.generics
+                .get(i)
+                .is_some_and(|g| g.kind == GenericKind::Logical)
+        };
+        if sig.generics.iter().any(|g| g.kind == GenericKind::Const)
+            || (call.arguments.len() != sig.generics.len()
+                && sig.generics.iter().any(|g| g.kind != GenericKind::Type))
+        {
+            return unsupported(n, "a call of a function with a const parameter");
+        }
+        let mut types = Vec::new();
+        let mut all = Vec::new();
+        for (i, &a) in call.arguments.iter().enumerate() {
+            if logical_at(i) {
+                all.push(self.intern(t::Ty::Prop));
+            } else {
+                let ty = self.ty(n, a)?;
+                types.push(ty);
+                all.push(ty);
+            }
+        }
+        let mut logical = Vec::new();
+        for (i, g) in sig.generics.iter().enumerate() {
+            if g.kind != GenericKind::Logical {
+                continue;
+            }
+            let Some(Some(lt)) = sig.logical_tys.get(i) else {
+                return unsupported(n, "a call of a function with a logical index parameter");
+            };
+            let ty = self.ty_with(n, *lt, &all)?;
+            logical.push(t::Expr {
+                node: t::NodeId(n.index()),
+                ty,
+                role: if self.tys[ty.0 as usize] == t::Ty::Prop {
+                    t::Role::Prop
+                } else {
+                    t::Role::Term
+                },
+                kind: t::ExprKind::Hole,
+            });
+        }
         let impls = found
             .iter()
             .map(|c| self.impl_ref(n, c))
@@ -946,7 +1031,7 @@ impl<'a> Emit<'a> {
             t::Callee {
                 item,
                 types,
-                logical: Vec::new(),
+                logical,
                 impls,
             },
         ))
@@ -1919,6 +2004,14 @@ impl<'a> Emit<'a> {
                 Some(lit) => t::ExprKind::Lit(lit?),
                 None => self.prefix(n)?,
             },
+            // a call of a logic function in run-time code, a lemma's
+            // included, is logical code: its value is a term or a proof
+            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
