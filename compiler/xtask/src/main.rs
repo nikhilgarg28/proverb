@@ -6,6 +6,7 @@ mod configuration_reference;
 mod lean_erase;
 mod messages;
 mod parse_reference;
+mod pipeline;
 mod proof_control;
 mod proof_kernel;
 mod proof_loop;
@@ -98,7 +99,15 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
-        Some("diff-run") if args.iter().any(|a| a == "--core") => runtime::compare_core(&root),
+        Some("diff-run") if args.iter().any(|a| a == "--core") => {
+            let corpus = args
+                .iter()
+                .position(|a| a == "--corpus")
+                .and_then(|i| args.get(i + 1))
+                .map(|d| root.join(d));
+            runtime::compare_core(&root, corpus.as_deref())
+        }
+        Some("pipeline") => pipeline::pipeline(&root),
         Some("diff-run") => runtime::compare(
             &root,
             flag(&args, "--fuzz")

@@ -104,14 +104,15 @@ pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
 /// (sanitized, optimized and not). The outcomes must agree. A program the
 /// model cannot run (it reaches a declaration with no body) is reported and
 /// skipped.
-pub fn compare_core(root: &Path) -> bool {
+/// `corpus`: a chapter 13 corpus directory, `litmus-chapter13/` by default.
+pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
     use proverb_core::chapter13::{Fixture, Program};
     let runner = root.join("lean/.lake/build/bin/core-run");
     if !runner.is_file() {
         eprintln!("error: this comparison requires `cd lean && lake build core-run`");
         return false;
     }
-    let corpus = root.join("litmus-chapter13");
+    let corpus = corpus.map_or_else(|| root.join("litmus-chapter13"), Path::to_path_buf);
     let output = match Command::new(&runner).arg(&corpus).output() {
         Ok(o) if o.status.success() => o,
         Ok(o) => {
