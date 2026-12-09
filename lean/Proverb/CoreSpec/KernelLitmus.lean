@@ -398,6 +398,8 @@ structure TraitCase where
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
   statics : List StaticDecl := []
+  /-- Declarations that replace the base program's of the same name. -/
+  enums : List EnumDecl := []
   sig : Sig
   body : S
   expect : String
@@ -448,7 +450,8 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
     traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
-    statics := P.statics ++ t.statics }
+    statics := P.statics ++ t.statics
+    enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums }
 
 /-- `static LIMIT: u8 = 5`. -/
 def limit (init : Const := .int 5 8 false) (mutable := false) : StaticDecl :=
@@ -461,11 +464,15 @@ def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
 
 def opt : Ty := .named "Opt" [] []
 
-/-- `fn sink(o: Opt) -> bool`, which consumes its argument. -/
-def sinkSig : Sig := { params := [("o", .val, opt)], ret := .owned .bool }
+/-- `fn sink(o: T) -> bool`, which consumes its argument. -/
+def sinkSig (t : Ty := opt) : Sig := { params := [("o", .val, t)], ret := .owned .bool }
 
-/-- `fn spend(c: bool, o: Opt) -> bool`. -/
-def spendSig : Sig := { params := [("c", .val, .bool), ("o", .val, opt)], ret := .owned .bool }
+/-- `fn spend(c: bool, o: T) -> bool`. -/
+def spendSig (t : Ty := opt) : Sig :=
+  { params := [("c", .val, .bool), ("o", .val, t)], ret := .owned .bool }
+
+/-- `Opt` declared with no cleanup. -/
+def plainOpt : EnumDecl := { name := "Opt", variants := [("None", []), ("Some", [.bool])], plain := true }
 
 /-- `var r: bool; join j = return r in case c { true => r := sink(move o); jump j
 | false => <other>; jump j }` -/
@@ -486,7 +493,26 @@ def joinCases : List TraitCase := [
   { name := "a local moved on one path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig,
     body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
-    expect := "core.check.join" }]
+    expect := "core.check.join" },
+  { name := "a plain enum moved on one path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig,
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a tuple of plain types moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.tuple [.bool, opt]))], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig (.tuple [.bool, opt]),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a tuple holding a type with cleanup moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.tuple [.bool, opt]))], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [.bool, opt]),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "core.check.join" },
+  { name := "an array of a plain enum moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.array opt (.lit 2)))], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig (.array opt (.lit 2)),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" }]
 
 /-- Statics (`core.check.static`): their content is their initializer's
 term; a string literal is a static of type `str`, never an operand. -/
