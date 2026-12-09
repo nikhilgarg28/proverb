@@ -866,7 +866,7 @@ mod tests {
             serde_json::Value::String(source.to_string())
         )
     }
-    const CHAINED: &str = "fn f(a: u32, b: u32, c: u32) -> bool { a < b < c }\n";
+    const CHAINED: &str = "fn f(a: u32, b: u32, c: u32) -> bool { a < b > c }\n";
     const FINE: &str = "fn f() {}\n";
 
     #[test]
@@ -884,7 +884,7 @@ mod tests {
             at,
             &case(
                 CHAINED,
-                r#"{"path":"app/main.prvb","contains":"comparison","stage":"syntax"}"#,
+                r#"{"path":"app/main.prvb","contains":"one chain","stage":"syntax"}"#,
             ),
         );
         assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);
@@ -907,7 +907,7 @@ mod tests {
             at,
             &case(
                 FINE,
-                r#"{"path":"app/main.prvb","contains":"comparison","stage":"syntax"}"#,
+                r#"{"path":"app/main.prvb","contains":"one chain","stage":"syntax"}"#,
             ),
         );
         assert!(
@@ -922,7 +922,7 @@ mod tests {
             at,
             &case(
                 CHAINED,
-                r#"{"path":"app/main.prvb","contains":"comparison"}"#,
+                r#"{"path":"app/main.prvb","contains":"one chain"}"#,
             ),
         );
         assert!(

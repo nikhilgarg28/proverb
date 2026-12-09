@@ -27,10 +27,10 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard evaluate normal (.any []) matches .ok false
 #guard evaluate normal (.any [.literal true, .atom (.flag "typo")]) matches .error (.unknown _)
 #guard evaluate normal (.atom (.value "feature" "typo")) matches .error (.unknown _)
-#guard selectAttributes normal .field [.cfgAttr (.literal true) [.cfg (.literal false)]]
+#guard selectAttributes normal .field [.when (.literal true) [.cfg (.literal false)]]
   matches .ok ⟨_, false⟩
 #guard selectAttributes normal .contract [.cfg (.literal true)] matches .error .badPlacement
-#guard selectAttributes normal .module [.cfgAttr (.literal false) [.cfg (.atom (.flag "typo"))]]
+#guard selectAttributes normal .module [.when (.literal false) [.cfg (.atom (.flag "typo"))]]
   matches .error (.unknown _)
 #guard
   selectForm normal true (.form .module "inactive" [.cfg (.literal false)] {}
@@ -39,17 +39,21 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
   selectForm normal true (.form .expression "if" [] {} [.cfgValue (.literal false),
     .form .expression "body" [] {} []]) matches .ok (some (.form _ _ _ _
       [.boolValue false, .form _ "body" _ _ []]))
-#guard selectForm normal true (.form .function "hidden" [.test] {} []) matches .ok none
-#guard selectForm testing true (.form .function "registered" [.test] {terminates := true} [])
+#guard selectForm normal true (.form .function "hidden" [.test .no] {} []) matches .ok none
+#guard selectForm testing true (.form .function "registered" [.test .no] {terminates := true} [])
   matches .ok (some (.form _ _ _ true []))
-#guard selectForm testing true (.form .localFunction "lost" [.test] {terminates := true} [])
+-- an ignored test is still a test: it is discovered and checked
+#guard selectForm testing true
+  (.form .function "slow" [.test (.yes (some "slow"))] {terminates := true} [])
+  matches .ok (some (.form _ _ _ true []))
+#guard selectForm testing true (.form .localFunction "lost" [.test .no] {terminates := true} [])
   matches .error .invalidTest
-#guard selectForm testing true (.form .function "takesArgs" [.test]
+#guard selectForm testing true (.form .function "takesArgs" [.test .no]
     {ordinaryParameters := 1, terminates := true} []) matches .error .invalidTest
-#guard selectForm testing true (.form .function "wrongReturn" [.test] {} [])
+#guard selectForm testing true (.form .function "wrongReturn" [.test .no] {} [])
   matches .error .invalidTest
 
-#guard selectForm testing true (.form .function "unsatisfied" [.test]
+#guard selectForm testing true (.form .function "unsatisfied" [.test .no]
     { needsHarnessInput := true, terminates := true } []) matches .error .invalidTest
 #guard childOutcome .success (.report .passed) == .passed
 #guard childOutcome .success (.report (.failed "custom")) == .failed "custom"
