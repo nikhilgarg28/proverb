@@ -2176,3 +2176,56 @@ fn a_written_proof_and_a_root_pass_to_the_callee() {
         ]
     );
 }
+
+/// `trait Eqish: Model {}` and `impl Eqish for Point {}`: every
+/// type has a model, so neither the supertrait nor the bound asks for an
+/// implementation of `Model`.
+#[test]
+fn a_model_supertrait_or_bound_asks_nothing() {
+    let mut decls = vec![point_and_shape().remove(0)];
+    let mut b = B::default();
+    let me = b.path("app::Eqish");
+    let model = b.path(MODEL);
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Trait(t::TraitDecl {
+            type_params: vec![],
+            supertraits: vec![t::TraitRef {
+                r#trait: model,
+                args: vec![],
+            }],
+            assocs: vec![],
+            members: vec![],
+        }),
+    });
+    let mut b = B::default();
+    let me = b.path("app::impl#2");
+    let eqish = b.path("app::Eqish");
+    let point = b.adt("app::Point");
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Impl(t::ImplDecl {
+            type_params: vec![],
+            r#trait: Some(t::TraitRef {
+                r#trait: eqish,
+                args: vec![],
+            }),
+            self_ty: point,
+            assoc_tys: vec![],
+            members: vec![],
+        }),
+    });
+    let p = checks(&decls);
+    assert!(p.traits.iter().all(|t| t.supers.is_empty()));
+    assert_eq!(p.impls.len(), 1);
+}
