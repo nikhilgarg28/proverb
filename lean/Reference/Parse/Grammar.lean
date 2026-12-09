@@ -1252,8 +1252,8 @@ partial def parenExpr : P Unit := do
 
 partial def literal : P Unit := do
   let m ← openN
-  discard <| eat "Minus"
-  bump
+  if (← eat "Minus") && !(← atAny ["Int", "Float"]) then expected
+  else bump
   discard <| close m "Lit"
 
 partial def atom : P Nat := do
