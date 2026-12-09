@@ -1,0 +1,16 @@
+{
+  "question": "Does a `by` ending a compound assignment belong to the assignment?",
+  "spec": [
+    "ops.by.group",
+    "ops.by.ops"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn bump(n: u32, h: @(n + 1 < pow2(32))) -> u32 {\n    let mut x = n;\n    x += 1 by h;\n    x\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

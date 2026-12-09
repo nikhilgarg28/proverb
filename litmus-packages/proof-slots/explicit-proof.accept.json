@@ -1,0 +1,16 @@
+{
+  "question": "Is a proof given with `by` used for an addition, with nothing searched?",
+  "spec": [
+    "ops.by",
+    "ops.by.prop"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn sum(a: u32, b: u32, fits: @(a + b < pow2(32))) -> u32 {\n    a + b by fits\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

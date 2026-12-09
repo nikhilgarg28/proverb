@@ -1,0 +1,19 @@
+{
+  "question": "Is an explicit proof rejected for an operation whose operand is a call?",
+  "spec": [
+    "ops.by.operands"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn seven() -> (r: u32) gives(@(r === 7)) { 7 }\nfn f(h: @(8 < pow2(32))) -> u32 {\n    seven() + 1 by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "bind it to a local"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
