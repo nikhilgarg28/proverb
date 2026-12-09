@@ -36,13 +36,6 @@ error[P0010]: the value of a `let .. else` cannot end with `}`
    |                                            ^^^^ read as the `else` of what comes before
 help: put the value in parentheses
 
-error[P0010]: a named branch tests a Boolean condition, with no `let`
-  --> patterns.prvb:21:8
-   |
-21 |     if h: let Some(x) = m { x } else { 0 }
-   |        ^^ a name for a condition with a `let`
-help: name the arms of a `match` instead: `h: pattern => ..`
-
 error[P0010]: expected a pattern after `|`, found `=>`
   --> patterns.prvb:24:19
    |

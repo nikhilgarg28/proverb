@@ -291,8 +291,12 @@ def atGenericArg : P Bool := do
 
 def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using"]
 
+/-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
+def namedLet : P Bool := do
+  return (← at_ "Ident") && (← nth 1) == "Colon" && (← nth 2) == "Let"
+
 def atStmtStart : P Bool := do
-  return (← atAny ["Let", "Rewrite"]) || (← atItemInBlock) || (← atExprStart)
+  return (← atAny ["Let", "Rewrite"]) || (← namedLet) || (← atItemInBlock) || (← atExprStart)
 
 /-- Whether the current token cannot be inside a list closed by `c`. -/
 def givesUpList (c : String) : P Bool := do
@@ -1536,7 +1540,12 @@ partial def atom : P Nat := do
     close m "MatchExpr"
   | "While" =>
     bump
+    -- `while h: let p = e` names the fact of its `let` (`ops.match.named.let`)
+    let named := (← at_ "Ident") && (← nth 1) == "Colon"
+    let nameAt := (← tok 0).start
+    if named then bumpN 2
     condition
+    if named && !(← get).hadLet then fail EXPECTED nameAt
     body
     close m "WhileExpr"
   | "Loop" => bump; body; close m "LoopExpr"
@@ -1686,14 +1695,13 @@ partial def body : P Unit := do
   if ← at_ "LBrace" then discard block else expected
 
 /-- `if c { a } else { b }`, and `if h: c`, which names the proof of its
-test and takes no `let` (`ops.match.named`). -/
+test (`ops.match.named`, `ops.match.named.let`). -/
 partial def ifExpr : P Unit := do
   bump
   let named := (← at_ "Ident") && (← nth 1) == "Colon"
   let nameAt := (← tok 0).start
   if named then bumpN 2
   condition
-  if named && (← get).hadLet then fail EXPECTED nameAt
   body
   if ← eat "Else" then
     if ← at_ "If" then
@@ -1808,6 +1816,10 @@ partial def stmt : P Unit := do
     return
   let m ← openN
   attributes
+  -- `h: let p = e else { .. };` names the fact of the `let`
+  let named ← namedLet
+  let nameAt := (← tok 0).start
+  if named then bumpN 2
   match ← nth 0 with
   | "Let" =>
     bump
@@ -1829,6 +1841,8 @@ partial def stmt : P Unit := do
         if (← tokBefore).kind == "RBrace" then fail EXPECTED (← tok 0).start
         bump
         body
+      else if named then fail EXPECTED nameAt
+    else if named then fail EXPECTED nameAt
     endOfStmt
     discard <| close m "LetStmt"
   | "Rewrite" =>
