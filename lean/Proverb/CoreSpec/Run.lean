@@ -220,6 +220,15 @@ def ofPrim : Prim.Result → M (List Cell)
   | .abort => throw .abort
   | .undefined why => stuck why
 
+/-- The function of the `Drop` implementation of a struct or enum type,
+with the type's arguments (`core.check.drop-def`). -/
+def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.Ty)
+  | .named n ts _ =>
+    match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
+    | some (some f), _ | _, some (some f) => some (f, ts)
+    | _, _ => none
+  | _ => none
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -326,14 +335,38 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (operands : List (List Cell)) :
   let value ← ofPrim (← one false)
   if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value
 
+/-- End the whole value at `b` (`core.ctx.drop`): nothing for a plain
+type; the function of its `Drop` implementation, which ends what of the
+value is left (`core.check.drop-def`); else the end of each field or
+element, in order, and for an enum of the fields of the variant it holds. -/
+partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
+  let .at l T _ := b | stuck "a drop of a tuple of places"
+  if isPlain P T || (← sizeM P T) == 0 then return
+  if let some (f, ts) := dropFnOf P T then
+    let _ ← callFn P f ts [b]
+    return
+  if let some fs := fieldsOf P T then
+    for (f, _) in fs do
+      let (off, U) ← component P T f
+      dropAt P (.at ⟨l.block, l.off + off⟩ U none)
+    return
+  let some vs := variantsOf P T | stuck "a drop of a value of this type"
+  let [.tag i] ← readCells l 1 | stuck "a drop of an enum with no tag"
+  let some (_, us) := vs[i]? | stuck "a tag out of range"
+  let mut off := 1
+  for U in us do
+    dropAt P (.at ⟨l.block, l.off + off⟩ U none)
+    off := off + (← sizeM P U)
+
 /-- Run a function at type arguments with its parameters bound. -/
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
   tick
   let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
-  -- `drop<T>` (`core.ctx.drop`) ends a whole value. The core has no type
-  -- that implements `Drop` yet, so at every type the drop does nothing
-  -- that can be seen: the value is simply no longer used.
-  if sig.intrinsic == some .drop then return .ret []
+  -- `drop<T>` (`core.ctx.drop`) ends a whole value.
+  if sig.intrinsic == some .drop then
+    let [b] := args | stuck "a drop of other than one value"
+    dropAt P b
+    return .ret []
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     return .ret (← prim i R (← args.mapM (read P)))
@@ -342,6 +375,7 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     types := (sig.typeParams.map TyParam.name).zip types
     names := (sig.params.map Prod.fst).zip args }
   exec P fr body
+
 
 /-- A call: its arguments bound in the caller's frame, then the callee run.
 `none` for a call P of an erased function. -/

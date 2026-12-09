@@ -207,6 +207,16 @@ impl Cx<'_> {
         .impl_at(recv, i, args)
     }
 
+    /// Core's classes over the program's declarations, at closed types.
+    pub(crate) fn classes(&self) -> c::kernel::Classes<'_> {
+        c::kernel::Classes {
+            structs: &self.p.structs,
+            enums: &self.p.enums,
+            scope: &[],
+            norm: &|t: &Ty| t.clone(),
+        }
+    }
+
     /// The runtime type of a closed, normalized core type.
     pub(crate) fn rty(&self, t: &Ty) -> Result<RTy> {
         let all = |ts: &[Ty]| ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>();
