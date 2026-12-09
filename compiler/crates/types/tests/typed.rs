@@ -83,7 +83,13 @@ fn litmus_coverage_is_as_recorded() {
         for (_, tree) in typed_out::emit_all(&resolved, &checked) {
             match tree {
                 Ok(_) => trees += 1,
-                Err(why) => *reasons.entry(why.what).or_default() += 1,
+                Err(why) => {
+                    // `TYPED_WHY=<reason>` prints where each declaration with that reason stops
+                    if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
+                        eprintln!("{}: node {}", path.display(), why.node);
+                    }
+                    *reasons.entry(why.what).or_default() += 1
+                }
             }
         }
     }
