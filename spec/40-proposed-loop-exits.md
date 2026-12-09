@@ -1,12 +1,14 @@
 # 40. Proposed: what a loop's exits prove (RFC 0040)
 
 **Every rule in this chapter is from
-[RFC 0040](../design/rfcs/0040-loop-exits.md), which is proposed. None is
-accepted or implemented.** When it is built, `ops.loop.named` and
-`ops.loop.gives` move to chapter 6 after `ops.loop`, and
-`logic.facts.loop-exit`, `ops.match.while-let`, `syntax.expr` and
-`syntax.lex.contextual` are revised as given at the end
-of this chapter.
+[RFC 0040](../design/rfcs/0040-loop-exits.md), which the owner accepted on
+2026-12-09. None is implemented yet.** When it is built, `ops.loop.named`
+and `ops.loop.gives` move to chapter 6 after `ops.loop`, `ops.for.place`
+after `ops.for.iter`, and `logic.facts.loop-exit`, `ops.match.while-let`,
+`ops.for.kept`, `ops.for.facts`, `syntax.expr` and
+`syntax.lex.contextual` are revised as given at the end of this chapter.
+The std side of `ops.for.place` (`Iterator::step`, `Range<T>`, the slice
+iterator) is a separate std design.
 
 r[ops.loop.named]
 `while h: c { body }`, with `c` a Boolean expression and no `let` link,
@@ -188,6 +190,46 @@ let _ # (d) = loop gives(d: Deed<C>(a, s)) {
 };
 ```
 
+r[ops.for.place]
+`for x in &mut it { body } else { b }`, where `it` is a place whose type
+implements `Iterator`, loops over `it` itself:
+
+```
+loop {
+    match it.next() { Some(x) => { body }, None => break { b } }
+}
+```
+
+`it` stays in scope; the loop holds it exclusively while it runs, and
+kept bindings and the loop's `gives` may mention it, so a fact about the
+loop's position is stated over `it`'s model. `ops.for.lend` applies to
+`for x in &mut p` only when the type of `p` does not implement
+`Iterator`. What each step knows is what `next`'s contract gives:
+`Iterator::step(it₀, Some(x), it)` in the body and
+`Iterator::step(it₀, None, it)` at the exit when the iteration ends
+(`gen.std.iter`), `it₀` being `it` at the call.
+
+`for x # (st) in ..` names that proof, as `let r # (st) = it.next();`
+names a call's (`fn.contract.explicit`); `# {e: st}` binds by name. Like
+`h` in `while h: c`, `st` proves the `Some` step in the body and the
+`None` step in `b` and after a loop that no `break` leaves; after a loop
+that a `break` leaves it is out of scope. A `let` link takes the same
+form, binding its call's `gives` (`while let Some(x) # (st) = it.next()`),
+and the built-in range loop names its fact the same way
+(`for i # (st) in a..b`, `st: @(a <= i && i < b)`). Without `#` these
+facts are known unnamed.
+
+```
+let mut r = 0..v.len();
+let mut s: Nat = 0;
+let mut inv: @(s === sum(v, r.start) && r.start <= r.end && r.end === v.len()) = _;
+for i # (st) in &mut r {      // st: Range::step(r₀, Some(i), r)
+    s = s + v[i];
+    let u = unfold!(sum(v, i + 1));
+    inv = _;
+}                             // st: Range::step(r₀, None, r), so r.start === v.len()
+```
+
 ## Revised rules
 
 `logic.facts.loop-exit`, revised: its last sentence reads "After a loop
@@ -213,3 +255,11 @@ in `while a < gives(x)` it is a call).
 `ops.match.while-let`, revised: its sentence "This rule gives no other
 fact after the loop" reads "This rule gives no other fact after the loop;
 a loop's `gives` does (`ops.loop.gives`)".
+
+`ops.for.kept`, revised: its last sentence reads "A loop that keeps a
+fact about its position is written over a named iterator
+(`ops.for.place`) or as a `while` over an ordinary `let mut` counter."
+
+`ops.for.facts`, revised: its last sentence reads "A loop that must keep
+a fact about its position iterates a named iterator in place
+(`ops.for.place`)."

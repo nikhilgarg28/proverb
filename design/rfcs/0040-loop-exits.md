@@ -1,6 +1,6 @@
 # RFC 0040: What a loop's exits prove
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/loop-exits.md
 - **Supersedes:** none
 
@@ -25,7 +25,7 @@ its condition ended, keeping the language self-consistent and every proof
 explicitly capturable. Core needs nothing new: a loop's exit is a join
 point with parameters (`core.check.loop`), and each proof is one.
 
-Accepting this RFC authorizes the proposed chapter 40 and its 20 package
+Accepting this RFC authorizes the proposed chapter 40 and its 27 package
 examples. Nothing has run; every example is `unparsed`, since the parser
 reads neither `while h:` nor a loop's `gives` yet.
 
@@ -483,6 +483,7 @@ exists. This is `core.check.loop` as it stands.
 | Rule | Examples |
 |---|---|
 | `ops.loop.gives` | `litmus-packages/loop-exits/body-local.reject.json`, `litmus-packages/loop-exits/break-explicit.accept.json`, `litmus-packages/loop-exits/break-proofs-without-gives.reject.json`, `litmus-packages/loop-exits/break-value.accept.json`, `litmus-packages/loop-exits/continue-not-exit.accept.json`, `litmus-packages/loop-exits/else-explicit.accept.json`, `litmus-packages/loop-exits/else-on-loop.reject.json`, `litmus-packages/loop-exits/else-value.accept.json`, `litmus-packages/loop-exits/break-value-needs-else.reject.json`, `litmus-packages/loop-exits/for-gives.accept.json`, `litmus-packages/loop-exits/gives-disjunction.accept.json`, `litmus-packages/loop-exits/gives-name-in-body.reject.json`, `litmus-packages/loop-exits/gives-unproved-break.reject.json`, `litmus-packages/loop-exits/inner-break.reject.json`, `litmus-packages/loop-exits/kept-at-exit.accept.json`, `litmus-packages/loop-exits/loop-gives.accept.json`, `litmus-packages/loop-exits/no-exit.accept.json`, `litmus-packages/loop-exits/stale-before-loop.reject.json`, `litmus-packages/loop-exits/unnamed-entry.accept.json`, `litmus-packages/loop-exits/while-let-gives.accept.json`, `litmus-packages/loop-exits/wrong-explicit.reject.json` |
+| `ops.for.place` | `litmus-packages/loop-exits/for-place-kept.accept.json`, `litmus-packages/loop-exits/for-place-step-named.accept.json`, `litmus-packages/loop-exits/for-place-step-after-break.reject.json` |
 | `ops.loop.named` | `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/while-let-exit.accept.json` |
 
 ## Revised rules
