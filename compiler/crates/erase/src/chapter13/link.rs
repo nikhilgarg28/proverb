@@ -21,7 +21,7 @@ pub(crate) fn link(cx: &Cx<'_>, threads: usize) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
     for (name, sig) in &cx.p.fns {
-        if sig.erased || !sig.type_params.is_empty() {
+        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
             continue;
         }
         let key = (name.clone(), vec![]);
@@ -363,8 +363,14 @@ impl<'a, 'p> Types<'a, 'p> {
                     Value::Use(o)
                     | Value::CharConversion(o)
                     | Value::FloatBitConversion(o)
-                    | Value::ArrayRepeat(o) => operand(o),
-                    Value::Prim(_, a, b) => {
+                    | Value::ArrayRepeat(o)
+                    | Value::Not(o)
+                    | Value::Neg(_, o) => operand(o),
+                    Value::Convert(_, o, t) => {
+                        operand(o);
+                        *t = ty(*t)?;
+                    }
+                    Value::Prim(_, _, a, b) => {
                         operand(a);
                         operand(b);
                     }

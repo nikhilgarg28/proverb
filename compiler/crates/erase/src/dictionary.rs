@@ -1948,6 +1948,7 @@ impl Runtime<'_> {
                 };
                 Value::Prim(
                     op,
+                    super::lower::legacy_overflow(op),
                     self.scalar_operand(plan, f, a, &mut ss)?,
                     self.scalar_operand(plan, f, b, &mut ss)?,
                 )
@@ -2051,6 +2052,7 @@ impl Runtime<'_> {
                         cond,
                         Value::Prim(
                             Op::Eq,
+                            Overflow::Checked,
                             tag.clone(),
                             Operand::U32(i.try_into().map_err(|_| err("too many enum branches"))?),
                         ),
