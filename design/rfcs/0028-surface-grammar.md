@@ -16,12 +16,19 @@ records the owner's eleven choices of 2026-12-09
 Most rules state what the parser already does. Two are changes:
 
 - the attributes are a closed set, and an unknown one is an error rather
-  than ignored (`syntax.attr`);
+  than ignored (`syntax.attr`). Three attributes fold into others:
+  `#[ignore]` into `#[test(ignore)]`, `#[cfg_attr(p, a)]` into
+  `#[cfg(p => a)]`, and `#[model(derive(..))]` into
+  `#[derive(Model(derive(..)))]`, by a new rule that a derive may take
+  arguments (`gen.derive.args`);
 - `@true` and `@false` are proof types (`syntax.type.proof`).
 
 It also revises `logic.facts.flow` to say what an `else` branch knows:
 the negation of its condition, and for `else if d`, `!c && d`. The
 checker already does this; the rule did not say so.
+
+It revises `cfg.helpers`, `test.selection`, `gen.derive.model` and
+`gen.derive.model.relations` for the folded attributes.
 
 It also corrects `text.search`'s example, which wrote a quantifier as
 `forall j: Nat.`, the only place the specification does.
@@ -34,14 +41,15 @@ The grammar is the one parser that remains after RFC 0026 removes loose
 mode, so visibility, `use` and `mod` follow chapter 16, not the legacy
 mode's `pub(mod)` and `pub(pkg)`.
 
-Accepting this RFC authorizes chapter 30, the two revisions, and the 61
+Accepting this RFC authorizes chapter 30, the new rule `gen.derive.args`, the revisions, and the 68
 package examples under `litmus-packages/surface-grammar/`. Nothing here
 has run beyond the checker's parse: 31 rejections are parser errors, and
 `cargo xtask check` confirms that each one's first parser message is the
-expected one. The 27 acceptances parse, except `proof-of-true`, which is
-marked `unparsed` until the change is built. Three rejections belong to
-later stages (an unknown attribute, a body to come, an unknown fact) and
-are not run.
+expected one. The 30 acceptances parse, except `proof-of-true`, which is
+marked `unparsed` until the change is built. Seven rejections belong to
+later stages (an unknown attribute, the three folded attributes, a derive
+argument that is not taken, a body to come, an unknown fact) and are not
+run.
 
 ## Motivation
 
@@ -86,9 +94,20 @@ The owner's choices, as numbered on the issue:
 5. **Strings** stay on one line (`syntax.lex.strings`).
 6. **Attributes** are a closed set (`syntax.attr`). The owner named
    `derive`, `cfg`, `test` and `attr(..)`. The set is every attribute the
-   specification defines, so it also holds `cfg_attr`, `ignore`, `path`,
-   `decreases` and `model`, which chapters 5, 7, 16 and 19 already define.
-   `wrap(..)` joins if the macros RFC is accepted.
+   specification defines, so it also holds `path` and `decreases`, which
+   chapters 16 and 5 define. The owner then folded the three others the
+   specification defined into these:
+   - `#[ignore]` and `#[ignore = ".."]` become `#[test(ignore)]` and
+     `#[test(ignore = "..")]` (`test.selection`);
+   - `#[cfg_attr(p, a)]` becomes `#[cfg(p => a)]` (`cfg.helpers`): one
+     attribute selects code, or attributes after `=>`;
+   - `#[model(derive(..))]` becomes `#[derive(Model(derive(..)))]`. The
+     owner asked for a general form, since deriving on generated types is
+     common: a derive may take arguments, and a derive that generates a
+     type takes `derive(..)` for it (`gen.derive.args`).
+
+   The old spellings are errors that name the new ones. `wrap(..)` joins
+   if the macros RFC is accepted.
 7. **`..` as a body or member list** (`syntax.body-to-come`): part of the
    language, allowed only in `std`.
 8. **`@true` and `@false`** are proof types (`syntax.type.proof`).
@@ -121,6 +140,9 @@ of the tree is written against them in the build.
 | `syntax.lex.format` | `litmus-packages/surface-grammar/format-empty-hole.reject.json`, `litmus-packages/surface-grammar/format-holes.accept.json` |
 | `syntax.expr.generic-args` | `litmus-packages/surface-grammar/generic-arguments-or-comparison.accept.json`, `litmus-packages/surface-grammar/turbofish.reject.json` |
 | `syntax.trait-impl` | `litmus-packages/surface-grammar/impl-without-body.reject.json`, `litmus-packages/surface-grammar/statement-in-trait.reject.json`, `litmus-packages/surface-grammar/traits-and-impls.accept.json` |
+| `gen.derive.args` | `litmus-packages/surface-grammar/derive-arguments-unknown.reject.json`, `litmus-packages/surface-grammar/derive-on-model.accept.json`, `litmus-packages/surface-grammar/model-attribute-gone.reject.json` |
+| `cfg.helpers` | `litmus-packages/surface-grammar/cfg-adds-attributes.accept.json`, `litmus-packages/surface-grammar/cfg-attr-gone.reject.json` |
+| `test.selection` | `litmus-packages/surface-grammar/ignore-attribute-gone.reject.json`, `litmus-packages/surface-grammar/test-ignore.accept.json` |
 | `syntax.attr` | `litmus-packages/surface-grammar/known-attributes.accept.json`, `litmus-packages/surface-grammar/two-derive-lists.reject.json`, `litmus-packages/surface-grammar/unknown-attribute.reject.json` |
 | `syntax.stmt` | `litmus-packages/surface-grammar/missing-semicolon.reject.json`, `litmus-packages/surface-grammar/statements.accept.json` |
 | `syntax.lex.names` | `litmus-packages/surface-grammar/names.accept.json`, `litmus-packages/surface-grammar/reserved-word.reject.json`, `litmus-packages/surface-grammar/underscore-name.reject.json` |
@@ -141,6 +163,10 @@ of the tree is written against them in the build.
 |---|---|
 | `logic.facts.flow` | The `else` branch knows the negation; `else if d` knows `!c && d`; neither fact outlives the conditional. Text in chapter 30. |
 | `text.search` | Its example's quantifiers are written `forall |j: Nat| ..`. |
+| `cfg.helpers` | `#[cfg(p => attributes)]` replaces `#[cfg_attr(p, attributes)]`. Text in chapter 30. |
+| `test.selection` | Ignored tests are marked `#[test(ignore)]` or `#[test(ignore = "reason")]`. |
+| `gen.derive.model` | Its pointer to `#[model(derive(..))]` reads `#[derive(Model(derive(..)))]`. |
+| `gen.derive.model.relations` | The relations are asked for with `#[derive(Model(derive(PartialEquiv, Equiv)))]` (`gen.derive.args`). |
 
 ## Interactions
 
@@ -152,13 +178,19 @@ of the tree is written against them in the build.
 | Erasure and runtime behavior | None. |
 | Modules, compilation and caching | An unknown attribute is reported where it is written, by name resolution. A crate that used one compiles no longer; none in the repository does. |
 | C interoperability | None. |
-| Diagnostics | One new error, for an unknown attribute, naming it and the nearest known one. Every other error in the examples exists today. |
+| Diagnostics | New errors: an unknown attribute, naming it and the nearest known one; each folded attribute, naming its new form; a derive argument that is not taken. Every other error in the examples exists today. |
+| Generics and derives | A derive may take arguments (`gen.derive.args`). `Model` is the only derive that takes one today. Deriving on any generated type, such as a shape, uses the same `derive(..)` argument. |
 | Trust model and Lean model | No trust change. Parsing gains a Lean model, a grammar-to-tree reference compared with the parser by `cargo xtask lean-compare parse`, as the lexer already is. This replaces the Parse row of `design/lean-references.md`, which had property tests only. |
 
 ## Alternatives
 
 - **Keep the grammar in GRAMMAR.md.** Nothing would be decided, and the
   Lean model would be written from the parser it is meant to check.
+- **Keep `cfg_attr`, `ignore` and `model`** as Rust has them. The owner
+  chose fewer attributes, each with one job, since Proverb's attributes and
+  macros already differ from Rust's.
+- **A `model` argument list outside `derive`.** It would need a rule for
+  each derive that generates a type; `derive(..)` arguments are one rule.
 - **Open attributes** (keep ignoring unknown ones). A misspelt `#[tset]`
   silently removes a test.
 - **Reserve every contextual word.** Simpler to lex, but `take`, `needs`,
@@ -193,7 +225,11 @@ Implementation sequence, in one build PR after acceptance:
 1. `@true` and `@false` in the parser; drop `proof-of-true`'s `unparsed`
    mark.
 2. Ranges that do not chain (`ops.precedence.chain`), a parser fix.
-3. The unknown-attribute error in name resolution, with its page.
+3. The unknown-attribute error in name resolution, with its page; the
+   folded forms `test(ignore)`, `cfg(p => a)` and derive arguments, and
+   the errors for the old spellings, in the parser and in `configuration.rs`,
+   with the repository's uses (driver tests, `design/derivation.md`)
+   moved to the new forms.
 4. The `else` facts in elaboration, with the Lean elaboration model.
 5. The Lean grammar-to-tree model and `cargo xtask lean-compare parse` on
    trees, on the repository's texts and generated programs.

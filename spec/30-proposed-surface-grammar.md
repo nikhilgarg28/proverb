@@ -122,16 +122,33 @@ the ones the specification defines; any other is an error, not ignored:
 
 | Attribute | Rule |
 |---|---|
-| `#[derive(..)]`, at most one list | `gen.derive` |
-| `#[cfg(..)]`, `#[cfg_attr(..)]` | `cfg.placement` |
-| `#[test]`, `#[ignore]`, `#[ignore = ".."]` | `test.declaration`, `test.selection` |
+| `#[derive(..)]`, at most one list; a derive may take arguments | `gen.derive`, `gen.derive.args` |
+| `#[cfg(p)]`, `#[cfg(p => attributes)]` | `cfg.placement`, `cfg.helpers` |
+| `#[test]`, `#[test(ignore)]`, `#[test(ignore = "..")]` | `test.declaration`, `test.selection` |
 | `#[path = ".."]` | `mod.path` |
 | `#[decreases(..)]` | `logic.fn.total` |
-| `#[model(derive(..))]` | chapter 7 |
 | `#[attr(..)]` | RFC 0018's declaration attributes, such as `#[attr(Lang { item: ".." })]` |
+
+*(change)* `#[cfg_attr(p, a)]`, `#[ignore]` and `#[model(derive(..))]` are
+not attributes. Each is an error that names its new form:
+`#[cfg(p => a)]`, `#[test(ignore)]` and `#[derive(Model(derive(..)))]`.
 
 A future accepted RFC adds to this table; until then an attribute outside
 it is rejected where it is written.
+
+r[gen.derive.args]
+A derive in a `#[derive(..)]` list may take arguments in parentheses after
+its name. A derive that generates a type takes `derive(..)`, the derives to
+apply to the generated type, so a type made by a derive can itself derive.
+`Model` is such a derive: `#[derive(Model(derive(PartialEquiv, Equiv)))]`
+asks for those relations on the structural model
+(`gen.derive.model.relations`). An argument a derive does not take is an
+error, as is `derive(..)` given to a derive that generates no type.
+
+```
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Clone)]
+struct Point { x: u32, y: u32 }
+```
 
 r[syntax.fn]
 A function is:
@@ -403,3 +420,20 @@ operand of `&&` is checked knowing the left is true; the right operand of
 
 `text.search`: the example's quantifiers `forall j: Nat. ..` are written
 `forall |j: Nat| ..`, the only spelling of a quantifier.
+
+`cfg.helpers`: its attribute is written `#[cfg(predicate => attributes...)]`,
+not `#[cfg_attr(predicate, attributes...)]`: "The attribute
+`#[cfg(predicate => attributes...)]` supplies its listed attributes in place
+when the predicate is true and supplies none when it is false. Supplied
+attributes, including a nested `cfg(.. => ..)`, must use supported syntax
+and be valid for that position." The rest of the rule reads `cfg` with
+attributes where it read `cfg_attr`.
+
+`test.selection`: "Mark ignored tests with `#[test(ignore)]` or
+`#[test(ignore = "reason")]`", in place of `#[ignore]` and
+`#[ignore = "reason"]`.
+
+`gen.derive.model` and `gen.derive.model.relations`: the relations are asked
+for with `#[derive(Model(derive(PartialEquiv, Equiv)))]` (`gen.derive.args`),
+in place of a separate `#[model(derive(PartialEquiv, Equiv))]`. The example
+becomes `#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Clone)]`.
