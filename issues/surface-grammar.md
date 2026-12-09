@@ -61,3 +61,11 @@ The parser reads a match arm `h: pattern => ..`, and elaboration gives
 (`compiler/crates/elab/tests/named-enum-arm.prvb`). No rule defines it.
 Options: (a) keep it and state its meaning in `ops.match.facts` when RFC
 0029 is built; (b) remove it. Recommended: (a).
+
+### 2026-12-09, G1 decided
+
+The owner decided named branches together with named `if` branches, now:
+a name proves only its own branch's test, and the negation in later
+branches of an if chain. RFC 0029 states it as `ops.match.named` (M11 on
+[match-forms](match-forms.md)); chapter 30 reads `name :` after `if` and
+before a match arm's pattern.
