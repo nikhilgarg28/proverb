@@ -1,0 +1,13 @@
+{
+  "question": "Does `if matches!(..)` make the logical `matches!` known in its branch, and can it be named?",
+  "spec": [
+    "ops.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn f(m: Option<u32>) -> u32 {\n    if matches!(m, Some(_)) { get(m) } else { 0 }\n}\nfn g(m: Option<u32>) -> u32 {\n    if h: matches!(m, Some(_)) { get(m)#(h) } else { 0 }\n}\n"
+  }
+}

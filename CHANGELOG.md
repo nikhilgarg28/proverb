@@ -5,6 +5,37 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
+### What a loop's exits prove ([RFC 0040](design/rfcs/0040-loop-exits.md))
+
+- `while h: c` names the condition: `@C` in the body, `@!C` in the loop's
+  `else` block; a loop's names are never in scope after it
+  (`ops.loop.named`).
+- `while`, `while let`, `for` and `loop` take a `gives` of proofs and
+  permissions, proved at every exit; a loop binds them like a call
+  (`let r # (e) = loop ..;`), `break v # (p)` passes them, and an `else`
+  block after a `while` or `for` body runs at the condition-false exit,
+  giving the loop's value and entries (`ops.loop.gives`).
+- `for x # (st) in &mut it` iterates a named iterator in place, so kept
+  bindings can state facts about the loop's position; `st` names each
+  step's `next` proof (`ops.for.place`). There is no loop-invariant
+  construct: kept bindings serve.
+
+### `matches!`, and named arms of any shape ([RFC 0039](design/rfcs/0039-logical-matches.md))
+
+- `matches!(e, p)` and `matches!(e, p if c)`: a proposition in logic, a
+  `bool` at run time (`logic.matches`, `ops.matches`). As a condition the
+  run-time form makes the proposition known.
+- A proof of `matches!` is used through its meaning, a logical `match`:
+  excluded arms close with `unreachable(_)`, the selected arm knows its
+  guard (`logic.matches.use`). Arms of a match on a run-time place see
+  their facts refined (`logic.match.refine`); a hole takes a goal at `v`
+  for a known `x === v` with `v` closed or constructor-headed
+  (`logic.hole`).
+- Named arms may hold `_`, `..`, `@`, ranges and alternatives, proving a
+  `matches!` with each name tied; a fully named arm proves `s === p`
+  (was `s == p`) (`ops.match.named`). Every arm knows its proposition
+  (`ops.match.facts`).
+
 ### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
 
 - `abort &k` borrows the root permission `Abort`; `absurd t` ends a path

@@ -1,0 +1,20 @@
+{
+  "question": "Is an `else` block on a `loop`, which has no condition-false exit, rejected?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {\n    let mut i = 0;\n    loop gives(@(i > 0)) {\n        i = i + 1;\n        break;\n    } else { () # (prove!(i > 0)) };\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no exit where a condition is false"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
+  }
+}
