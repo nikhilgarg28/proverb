@@ -7,7 +7,7 @@ trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not 
 trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
-trait std::iter::Iterator	uses: it uses `std::iter::Iterator::next`, which is not covered
+trait std::iter::Iterator	uses: it uses `std::iter::Iterator::within_start`, which is not covered
 trait std::iter::Consume	uses: it uses `std::iter::Iterator`, which is not covered
 trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
 trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
@@ -408,6 +408,9 @@ fn std::cmp::PartialOrd::gt	uses: it uses `std::cmp::PartialOrd`, which is not c
 fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
 fn std::iter::Iterator::step	uses: it uses `std::iter::Iterator`, which is not covered
+fn std::iter::Iterator::within	uses: it uses `std::iter::Iterator`, which is not covered
+fn std::iter::Iterator::within_start	typed trees: a value whose model is not computed yet
+fn std::iter::Iterator::within_step	typed trees: a value whose model is not computed yet
 fn std::iter::Iterator::next	typed trees: a value whose model is not computed yet
 fn std::iter::Consume::into_iter	uses: it uses `std::iter::Consume`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
@@ -517,29 +520,65 @@ fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const par
 fn std::ops::impl#1::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#2::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#2::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#2::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#2::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#2::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#2::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#3::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#3::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#3::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#3::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#3::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#3::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#4::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#4::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#4::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#4::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#4::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#4::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#5::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#5::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#5::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#5::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#5::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#5::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#6::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#6::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#6::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#6::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#6::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#6::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#7::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#7::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#7::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#7::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#7::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#7::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#8::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#8::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#8::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#8::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#8::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#8::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#9::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#9::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#9::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#9::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#9::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#9::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#10::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#10::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#10::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#10::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#10::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#10::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#11::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#11::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#11::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#11::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#11::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#11::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#12::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#12::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#12::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#12::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#12::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#12::next	typed trees: a field of a value that is not a place
 fn std::ops::impl#13::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#13::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#13::within	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#13::within_start	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#13::within_step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#13::next	typed trees: a field of a value that is not a place
 fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
 fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
