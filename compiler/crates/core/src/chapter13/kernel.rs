@@ -408,6 +408,15 @@ impl Ty {
         matches!(self, Ty::Slice { .. } | Ty::Str)
     }
 
+    /// A value of the type is copied by a read (`core.check.copy`).
+    pub fn is_copy(&self) -> bool {
+        match self {
+            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
+            Ty::Tuple { elems } => elems.is_empty(),
+            _ => false,
+        }
+    }
+
     pub fn is_logical(&self) -> bool {
         matches!(self, Ty::Logical { .. })
     }
@@ -1276,11 +1285,7 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn copy(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
-            _ => false,
-        }
+        t.is_copy()
     }
 
     pub fn plain(&self, t: &Ty) -> bool {
