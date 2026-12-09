@@ -102,6 +102,8 @@ name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
 ops-for/for-lend-holds.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-int/as-narrowing-fact.reject.prvb:5 P0312: not yet: this operation in a proposition
+ops-int/left-shift-loses-bits.reject.prvb:6 P0312: not yet: this part of a proposition
+ops-int/right-shift-past-width.reject.prvb:6 P0312: reported
 ops-int/shift-by-usize.reject.prvb:5 P0200: reported
 ops-int/shift-on-bool.reject.prvb:5 P0206: reported
 ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported

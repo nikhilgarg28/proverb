@@ -1,0 +1,7 @@
+//~ question: Is a left shift whose result does not fit an overflow, not a dropped bit?
+//~ spec: ops.int.bits
+//~ rfc: 0031
+
+fn left() -> (r: i8) gives(@(r === -128)) {
+    64i8 << 1u32                //~ error[P0312]: cannot prove the result contract
+}
