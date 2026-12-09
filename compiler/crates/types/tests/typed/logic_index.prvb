@@ -1,0 +1,14 @@
+use std::logical::{List, len};
+
+// `a[i]` in logical code: std's `List::get` of the array's or slice's
+// model, at a `Nat`, with its proof that `i` is within the list to be
+// found. A `usize` index is read as its model.
+fn bytes(b: [u8; 4], s: &[u32], k: usize) -> (r: u32)
+    gives(@(forall |i: Nat| i < 4 ==> b[i] === r % 256))
+    gives(@(k < 4 ==> s[k] === r))
+{ loop {} }
+
+// a logical list is indexed the same way; an `Int` index is converted
+logic fn at(l: List<Nat>, j: Int) -> Nat
+    needs(@(0 <= j && j < len(l)))
+{ l[j] }
