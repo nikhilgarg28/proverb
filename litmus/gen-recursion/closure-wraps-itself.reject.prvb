@@ -1,0 +1,7 @@
+//~ question: Is a function rejected when it calls itself with a closure that wraps its own closure?
+//~ spec: gen.recursion, elab.closure.param
+//~ rfc: 0024
+
+fn repeat(n: u32, f: |u32| -> u32, x: u32) -> u32 {
+    if n == 0u32 { f(x) } else { repeat(n - 1u32, |v| f(f(v)), x) } //~ error[P0237]: repeat<F> needs repeat<K<F>> for the closure written here, which needs repeat<K<K<F>>>, without end
+}

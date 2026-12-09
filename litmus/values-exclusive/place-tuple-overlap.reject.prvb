@@ -1,0 +1,11 @@
+//~ question: Is a tuple of places whose parts overlap rejected?
+//~ spec: core.check.place-tuple
+//~ rfc: 0024
+
+struct Pair { a: u32, b: u32 }
+
+fn order(t: &mut (u32, u32)) {}
+
+fn bad(p: &mut Pair) {
+    order((&mut p.a, &mut p.a)); //~ error[P0307]: the parts of a tuple of places overlap
+}

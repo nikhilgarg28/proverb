@@ -1,0 +1,9 @@
+//~ question: May a tuple of places mix `&` and `&mut` parts where one place is expected?
+//~ spec: core.check.place-tuple
+//~ rfc: 0024
+
+fn order(t: &mut (u32, u32)) {}
+
+fn bad(x: &u32, y: &mut u32) {
+    order((&x, &mut y)); //~ error[P0202]: every part of a tuple of places passed by &mut is passed by &mut
+}
