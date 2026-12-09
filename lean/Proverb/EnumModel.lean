@@ -67,4 +67,100 @@ def cases : List (List Term) → Term → List Term → Term → Except String T
 termination_by vs => vs.length
 decreasing_by simp [List.length_map]
 
+/-- A snapshot shape with its kernel types: each node's type, and a
+record's fields and marker or an enum's variants. -/
+inductive Lowered where
+  | scalar (ty : Term)
+  | record (ty : Term) (fields : List Lowered) (tail : Term)
+  | enum (ty : Term) (variants : List (List Lowered))
+  deriving Inhabited
+
+def Lowered.ty : Lowered → Term
+  | .scalar t | .record t _ _ | .enum t _ => t
+
+/-- The same shape under `n` more binders. -/
+partial def Lowered.shift (n : Nat) : Lowered → Lowered
+  | .scalar t => .scalar (RuntimeModel.shift n t)
+  | .record t fs tail => .record (RuntimeModel.shift n t) (fs.map (·.shift n)) (RuntimeModel.shift n tail)
+  | .enum t vs => .enum (RuntimeModel.shift n t) (vs.map (·.map (·.shift n)))
+
+/-- The head of an application and its arguments. -/
+def spine (t : Term) : Term × List Term :=
+  let rec go : Term → List Term → Term × List Term
+    | .app f a, acc => go f (a :: acc)
+    | h, acc => (h, acc)
+  go t []
+
+/-- The body of a binder with its variable replaced by `value`, a term
+outside the binder. -/
+def instantiate (value : Term) : Term → Term :=
+  let rec go (depth : Nat) : Term → Term
+    | .bound i => if i == depth then RuntimeModel.shift depth value
+        else if i > depth then .bound (i - 1) else .bound i
+    | .app f a => .app (go depth f) (go depth a)
+    | .lam d b => .lam (go depth d) (go (depth + 1) b)
+    | .pi d b => .pi (go depth d) (go (depth + 1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth + 1) b)
+    | t => t
+  go 0
+
+/-- The field types of a constructor type after its parameters. A field's
+type mentions no earlier field, so taking off a field's binder only lowers
+the indices of the outer variables. -/
+partial def fieldsOf : Term → List Term
+  | .pi d b => d :: fieldsOf (instantiate unitValue b)
+  | _ => []
+
+/-- The constructors of the inductive type that `r` names, each with its
+field types at `r`'s arguments, and those arguments. -/
+def ctorsAt (inds : List ProofKernel.Inductive) (r : Term) :
+    Except String (List (String × List Term) × List Term) := do
+  let (.constant name _, args) := spine r | throw "a model whose type is not an inductive type"
+  let some ind := inds.find? (·.name == name)
+    | throw s!"a model at {name}, which is not an inductive type"
+  unless args.length == ind.params do throw s!"a model at {name} with the wrong number of arguments"
+  let ctors ← ind.ctors.mapM fun k => do
+    let mut ty := k.type
+    for a in args do
+      let .pi _ body := ty | throw s!"the constructor {k.name} has too few parameters"
+      ty := instantiate a body
+    pure (k.name, fieldsOf ty)
+  return (ctors, args)
+
+/-- The model of `v`, a snapshot of shape `x`, at the type `r`
+(`KTm.model`): an integer snapshot's value, any other scalar itself, and
+a struct or enum value the constructor of `r` for its variant applied to
+`r`'s arguments and the fields' models. -/
+partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term → Term → Except String Term
+  | .scalar ty, v, r => match spine ty with
+    | (.constant "PSigma" [1, 0], [a, b]) =>
+      pure (if a == r then apps (.constant "PSigma.fst" [1, 0]) [a, b, v] else v)
+    | _ => pure v
+  | .record _ fields tail, v, r => do
+    let (ctors, args) ← ctorsAt inds r
+    let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"
+    unless rs.length == fields.length do throw s!"the model {ctor} has a different number of fields"
+    let types := fields.map (·.ty)
+    let mut parts := args
+    for ((f, r), i) in (fields.zip rs).zipIdx do
+      parts := parts ++ [← modelTerm inds f (← RuntimeModel.project types tail v i) r]
+    return apps (.constant ctor []) parts
+  | .enum _ variants, v, r => do
+    let (ctors, args) ← ctorsAt inds r
+    unless ctors.length == variants.length do
+      throw "the model of an enum at a type with other constructors"
+    let mut arms := []
+    for ((ctor, rs), fields) in ctors.zip variants do
+      unless rs.length == fields.length do throw s!"the model {ctor} has a different number of fields"
+      -- `fun c0 .. cn => ctor args (model c0) .. (model cn)`
+      let n := fields.length
+      let mut parts := args.map (RuntimeModel.shift n)
+      for ((f, r), j) in (fields.zip rs).zipIdx do
+        parts := parts ++ [← modelTerm inds (f.shift n) (.bound (n - 1 - j)) (RuntimeModel.shift n r)]
+      let mut arm := apps (.constant ctor []) parts
+      for (f, j) in fields.zipIdx.reverse do
+        arm := .lam (RuntimeModel.shift j f.ty) arm
+      arms := arms ++ [arm]
+    cases (variants.map (·.map (·.ty))) r arms v
+
 end Proverb.EnumModel
