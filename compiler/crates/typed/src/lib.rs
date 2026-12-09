@@ -574,13 +574,17 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Prove(Box<Expr>),
+    /// `unfold!(f(args))`: a proof of `f(args) === ?`, the right side
+    /// a hole, the callee's body at the arguments. `call` is the logic
+    /// call term; the type is `Proof(t)`, `terms[t]` that equation.
     Unfold {
-        item: PathId,
-        body: Box<Expr>,
+        call: Box<Expr>,
     },
     Assume(Box<Expr>),
     Model(Box<Expr>),
     Snap(Box<Expr>),
+    /// `final!(x)`: the model of what `x` holds when its exclusive borrow
+    /// ends.
     Final(LocalId),
     Take(Box<Expr>),
     /// `_` where a proof is expected: the proof is found later (the

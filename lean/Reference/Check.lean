@@ -1228,6 +1228,14 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     byCheck parts[0]! parts[1]?
     return t
   | "Block" => block n exp res
+  -- `final!(x)`: what `x` holds when its exclusive borrow ends, of the
+  -- type it holds (`logic.forms`)
+  | "FinalExpr" =>
+    let t ← match parts[0]? with
+      | some e => expr e none
+      | none => pure .unknown
+    expect n t exp
+    return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
     let t ← pathValue n
@@ -1403,6 +1411,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           if f.kind w != "ComputeProof" then let _ ← expr w (some .proof)
       else if f.kind n == "AssumeExpr" then
         if let some p := parts[0]? then let _ ← expr p (some .prop)
+      -- `unfold!(f(args))`: the call is logical code
+      else if let some c := parts[0]? then let _ ← expr c none
     -- The proof stage checks its proposition. A proof cannot supply a
     -- concrete runtime value, even when its enclosing body is trusted.
     if let some t := exp then
