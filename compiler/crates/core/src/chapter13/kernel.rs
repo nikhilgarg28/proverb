@@ -13,7 +13,7 @@
 
 use super::context::RProj;
 use super::{
-    Callee, Const, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape,
+    Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape,
     StructDecl, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
@@ -447,6 +447,69 @@ pub struct Kernel<'p> {
     pub program: &'p Program,
     env: RefCell<Result<CheckedLogicEnv, String>>,
     pub scope: Vec<TyParam>,
+}
+
+/// *Plain* (chapter 13): a primitive, a pointer, a function pointer, or a
+/// struct, enum, tuple or array of plain types declared with no cleanup and
+/// holding no permission (`Kernel.isPlain`). A type parameter is never
+/// plain. `norm` replaces associated types where it can.
+pub fn is_plain(
+    structs: &[StructDecl],
+    enums: &[EnumDecl],
+    norm: &dyn Fn(&Ty) -> Ty,
+    t: &Ty,
+) -> bool {
+    plain_fuel(structs, enums, norm, 64, t)
+}
+
+fn plain_fuel(
+    structs: &[StructDecl],
+    enums: &[EnumDecl],
+    norm: &dyn Fn(&Ty) -> Ty,
+    fuel: u32,
+    t: &Ty,
+) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    let plain = |u: &Ty| plain_fuel(structs, enums, norm, n, u);
+    match norm(t) {
+        Ty::Bool
+        | Ty::Int { .. }
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Ptr { .. }
+        | Ty::FnPtr { .. }
+        | Ty::ExternFn { .. }
+        | Ty::Never => true,
+        Ty::Tuple { elems } => elems.iter().all(plain),
+        Ty::Array { elem, .. } => plain(&elem),
+        Ty::Logical {
+            ty: LogicalTy::Perm { .. },
+        } => false,
+        Ty::Logical { .. } => true,
+        Ty::Named { name, args, .. } => {
+            let sigma = |ps: &[TyParam]| {
+                ps.iter()
+                    .map(|q| q.name.clone())
+                    .zip(args.iter().cloned())
+                    .collect::<Vec<_>>()
+            };
+            if let Some(d) = structs.iter().find(|d| d.name == name) {
+                let s = sigma(&d.type_params);
+                d.plain && d.fields.iter().all(|f| plain(&f.1.subst(&s, &[])))
+            } else if let Some(d) = enums.iter().find(|d| d.name == name) {
+                let s = sigma(&d.type_params);
+                d.plain
+                    && d.variants
+                        .iter()
+                        .all(|v| v.1.iter().all(|u| plain(&u.subst(&s, &[]))))
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
 }
 
 impl<'p> Kernel<'p> {
@@ -1295,58 +1358,20 @@ impl<'p> Kernel<'p> {
     /// or array of plain types declared with no cleanup and holding no
     /// permission (`Kernel.isPlain`). A type parameter is never plain.
     pub fn plain(&self, t: &Ty) -> bool {
-        self.plain_fuel(64, t)
+        is_plain(&self.program.structs, &self.program.enums, &|t| self.norm_ty(t), t)
     }
 
-    fn plain_fuel(&self, fuel: u32, t: &Ty) -> bool {
-        let Some(n) = fuel.checked_sub(1) else {
-            return false;
-        };
-        match self.norm_ty(t) {
-            Ty::Bool
-            | Ty::Int { .. }
-            | Ty::Char
-            | Ty::Float { .. }
-            | Ty::Ptr { .. }
-            | Ty::FnPtr { .. }
-            | Ty::ExternFn { .. }
-            | Ty::Never => true,
-            Ty::Tuple { elems } => elems.iter().all(|u| self.plain_fuel(n, u)),
-            Ty::Array { elem, .. } => self.plain_fuel(n, &elem),
-            Ty::Logical {
-                ty: LogicalTy::Perm { .. },
-            } => false,
-            Ty::Logical { .. } => true,
-            Ty::Named { name, args, .. } => {
-                let p = &self.program;
-                let sigma = |ps: &[TyParam]| {
-                    ps.iter()
-                        .map(|q| q.name.clone())
-                        .zip(args.iter().cloned())
-                        .collect::<Vec<_>>()
-                };
-                if let Some(d) = p.structs.iter().find(|d| d.name == name) {
-                    let s = sigma(&d.type_params);
-                    d.plain
-                        && d.fields
-                            .iter()
-                            .all(|f| self.plain_fuel(n, &f.1.subst(&s, &[])))
-                } else if let Some(d) = p.enums.iter().find(|d| d.name == name) {
-                    let s = sigma(&d.type_params);
-                    d.plain
-                        && d.variants
-                            .iter()
-                            .all(|v| v.1.iter().all(|u| self.plain_fuel(n, &u.subst(&s, &[]))))
-                } else {
-                    false
-                }
-            }
+    /// `core.ctx.drop`: a `drop` exists for the type. Today that is a type
+    /// parameter in scope that is not marked `?Discard` (`Kernel.isDroppable`);
+    /// a type implementing `Drop` is not yet in the core.
+    pub fn droppable(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Param { name } => self
+                .scope
+                .iter()
+                .any(|q| q.name == *name && !q.maybe_linear),
             _ => false,
         }
-    }
-
-    pub fn droppable(&self, _t: &Ty) -> bool {
-        false
     }
 
     /// The fields of a struct type, or the components of a tuple by position.
