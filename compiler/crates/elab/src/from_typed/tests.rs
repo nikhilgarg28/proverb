@@ -510,7 +510,7 @@ fn a_loop_without_break_does_not_exit() {
     let c::Stmt::Loop { rest, .. } = body_of(&p, "app::ever") else {
         panic!("a loop")
     };
-    assert_eq!(**rest, c::Stmt::Abort);
+    assert!(matches!(**rest, c::Stmt::Absurd { .. }), "{rest:?}");
 }
 
 /// `let x = 1; let x = x; x`: the shadowing local gets a name of its own.

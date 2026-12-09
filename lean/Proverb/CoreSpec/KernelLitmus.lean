@@ -272,7 +272,7 @@ def erasedCallsRuntime : S :=
     (.endE "r" erasedRound))
 
 /-- Planted: an erased body that aborts. -/
-def erasedAborts : S := .abort
+def erasedAborts : S := .abort "k"
 
 /-- A runtime function that takes the address of an erased one. -/
 def addressSig : Sig := { params := [], ret := .owned .bool }
@@ -302,14 +302,17 @@ def peekBody (planted : Bool) : S :=
   .casePlace false (loc "o") "h"
     [("None", if planted then readPayload else retBool false), ("Some", readPayload)]
 
+/-- `ab: &Abort`, the root permission an `abort` borrows (`core.check.abort`). -/
+def abortNeeds : NeedsParam KTy := { name := "ab", mode := .shr, ty := .root .abort, perm := true }
+
 /-- `fn look(o: &Opt) -> (bool; pf: @(o = Some(result)))`: the payload read
 through `o@Some.0` is the arm's name `h.0`, so `h` is the proof. -/
 def lookSig : Sig :=
-  { params := [("o", .shr, optTy)], ret := .owned .bool
+  { params := [("o", .shr, optTy)], needs := [abortNeeds], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") (some_ (v "result"))))] }
 def lookBody : S :=
   .casePlace false (loc "o") "h"
-    [("None", .abort),
+    [("None", .abort "ab"),
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
@@ -325,11 +328,11 @@ def peekJoinBody : S :=
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
-  { params := [("o", .val, optTy)], ret := .owned .bool
+  { params := [("o", .val, optTy)], needs := [abortNeeds], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") expected))] }
 def unwrapOptBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", none, .abort), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
+    [("None", none, .abort "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
 
 /-- `fn wrap(b: bool) -> (Opt; pf: @(result = Some(b)))` -/
 def wrapOptSig : Sig :=
@@ -828,7 +831,19 @@ def cases : List Case := [
   ⟨"the arm's equation proves the payload", unwrapOptSig (some_ (v "result")), unwrapOptBody, "ok"⟩,
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
   ⟨"a variant built, with its value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) (some_ (v "b"))), "ok"⟩,
-  ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩] ++ tupleCases
+  ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩,
+  ⟨"an abort that borrows Abort", { callerSig with needs := [abortNeeds] }, .abort "ab", "ok"⟩,
+  ⟨"an abort with no permission", callerSig, .abort "ab", "core.check.abort"⟩,
+  ⟨"an abort that borrows another permission",
+    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .perm "Token" .nil, perm := true }] },
+    .abort "ab", "core.check.abort"⟩,
+  ⟨"an abort that borrows Heap",
+    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .root .heap, perm := true }] },
+    .abort "ab", "core.check.abort"⟩,
+  ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
+    .absurd (v "no"), "ok"⟩,
+  ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
+    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases
 
 /-- The base program with this file's declarations after its own: `Pair`,
 `check`, the record `Box` and a linear permission type `Token`. -/

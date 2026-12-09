@@ -2724,7 +2724,30 @@ impl<'k, 'p> Checker<'k, 'p> {
                 };
                 self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
-            Stmt::Abort => Ok(None),
+            Stmt::Abort { k: p } => {
+                let Some(pv) = lookup(&s.perms, p.as_str()) else {
+                    fail!(Rule::CheckAbort, "no permission {p} in L")
+                };
+                need!(
+                    k.is_abort(&pv.ty),
+                    Rule::CheckAbort,
+                    "the permission {p} is not Abort"
+                );
+                need!(
+                    !s.perm_held(p, true),
+                    Rule::CheckHold,
+                    "the permission {p} is held by &mut"
+                );
+                Ok(None)
+            }
+            Stmt::Absurd { t } => {
+                need!(
+                    k.has_type(&s.logic, t, &k.false_prop()),
+                    Rule::CheckAbsurd,
+                    "the term does not prove False"
+                );
+                Ok(None)
+            }
             Stmt::EndE { x, rest } => {
                 let Some(l) = s.lookup(x) else {
                     fail!(Rule::CheckEnd, "no local {x}")

@@ -181,7 +181,8 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
             Rule::FnEraseBody,
             "a loop in an erased body",
         )),
-        Stmt::Abort => Err(CoreError::new(Rule::FnEraseBody, "abort in an erased body")),
+        Stmt::Absurd { .. } => Ok(()),
+        Stmt::Abort { .. } => Err(CoreError::new(Rule::FnEraseBody, "abort in an erased body")),
         Stmt::RetPlaces { .. } => Err(CoreError::new(
             Rule::FnEraseSignature,
             "an erased function yields no places",

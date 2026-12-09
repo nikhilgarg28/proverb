@@ -689,6 +689,9 @@ enum Frame {
         l: String,
         listed: Vec<(String, String)>,
         exit_listed: Vec<(String, String)>,
+        /// `[(z, @False)]` for a loop no `break` leaves, so the code after
+        /// it ends with `absurd z` (`core.check.absurd`); otherwise empty.
+        exit_params: Vec<(String, c::LogicalTy)>,
         body: Closed,
     },
 }
@@ -724,6 +727,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     l,
                     listed,
                     exit_listed,
+                    exit_params,
                     body: (b, bchain),
                 } => (
                     c::Stmt::Loop {
@@ -732,7 +736,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         params: vec![],
                         inits: vec![],
                         exit_listed,
-                        exit_params: vec![],
+                        exit_params,
                         body: Box::new(b),
                         rest,
                     },
@@ -1552,10 +1556,10 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
-            K::Abort => {
-                self.end_with(c::Stmt::Abort, vec![]);
-                Ok(())
-            }
+            // `abort()` borrows the root permission `Abort`
+            // (`ops.abort.authority`), which a call finds among its
+            // `needs` once contracts are elaborated.
+            K::Abort => unsupported(e.node, "aborting"),
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
@@ -1742,15 +1746,34 @@ impl<'a> Body<'a> {
             .map(|x| (x.clone(), self.fresh("v")))
             .collect();
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
+        // No `break` leaves the loop, so its exit takes a proof of `False`
+        // that nothing can give, and the code after it is that dead end.
+        let never = cx.breaks.is_empty().then(|| self.fresh("never"));
+        let exit_params = never
+            .iter()
+            .map(|z| {
+                let r#type = c::Tm::Const {
+                    name: "False".into(),
+                    levels: vec![],
+                };
+                (z.clone(), c::LogicalTy::Ty { r#type })
+            })
+            .collect();
         self.push(Frame::Loop {
             l,
             listed,
             exit_listed,
+            exit_params,
             body: stmt,
         });
         self.seg.flow = flow;
-        if cx.breaks.is_empty() {
-            self.end_with(c::Stmt::Abort, vec![]);
+        if let Some(z) = never {
+            self.end_with(
+                c::Stmt::Absurd {
+                    t: c::Tm::Var { x: z },
+                },
+                vec![],
+            );
         }
         Ok(())
     }
@@ -2430,8 +2453,7 @@ impl<'a> Body<'a> {
         let Some(first) = rows.first() else {
             // No row matches here: the match is exhaustive, so no value
             // reaches this path.
-            self.end_with(c::Stmt::Abort, vec![]);
-            return Ok(());
+            return unsupported(self.at, "a match whose last case is unreachable");
         };
         if first.cols.is_empty() {
             return self.leaf(rows, arms, exits, end, depth, dest, arrivals);

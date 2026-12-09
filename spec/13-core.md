@@ -121,7 +121,8 @@ s ::= var x: T; s                             declare a place, uninitialized
     | continue L(t..) | break L(t..)
     | return (o..; t..)                       return an owned result
     | return places (p..; t..)                 yield accessor components without moving them
-    | abort
+    | abort &k                                end the process; k is a permission of type Abort
+    | absurd t                                t proves False; no run reaches this point
     | end x; s                                the local x leaves scope; it must be moved-out or plain
     | hold x = M p apart (t..); s             hold the place p by mode M; x names it until released
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
@@ -682,6 +683,18 @@ moved-out only after any explicit enclosing `!Discard` obligation has been
 consumed. After that consumption, plain remaining fields may be ended
 without runtime cleanup; nonplain fields retain their obligations.
 
+r[core.check.abort]
+`abort &k` requires a permission `k` in `L` of the root type `Abort`
+(`perm.root`, `ops.abort.authority`), not held by `&mut`. It borrows `k`
+and does not consume it.
+
+r[core.check.absurd]
+`absurd t` requires `t : @False` by the kernel. It ends the path as a
+result of type `!` does; nothing is compiled for it. A loop that no
+`break` leaves declares an exit parameter `@False`, which no `break` can
+supply, so the statement after it is `absurd` of that parameter. Source
+`unreachable(p)` (`logic.unreachable`) lowers to `absurd p`.
+
 r[core.check.end]
 `end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in
 force on `x` or a part of it. It also accepts an open place whose enclosing
@@ -811,7 +824,7 @@ The remaining forms step as follows.
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
 | A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs |
-| `abort` | Go to the abort state |
+| `abort &k` | Go to the abort state |
 
 r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the

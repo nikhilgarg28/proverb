@@ -91,6 +91,8 @@ inductive KTy where
   | ty (type : KTm)
   | snap (s : Shape)
   | perm (name : String) (indices : KTms)
+  /-- A root permission type (`perm.root`). -/
+  | root (r : RootPerm)
   | none
   deriving DecidableEq, Inhabited
 
@@ -165,12 +167,14 @@ def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .ty A => .ty (A.subst σ)
   | .snap s => .snap (s.subst σ)
   | .perm n is => .perm n (is.subst σ)
+  | .root r => .root r
   | .none => .none
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
   | .snap s => s.anyVar p
   | .perm _ is => is.anyVar p
+  | .root _ => false
   | .none => false
 
 /-! ## Kernel vocabulary -/
@@ -340,8 +344,6 @@ structure Program where
   /-- Erased functions that must have a body (RFC 0023). They call each
   other with no cycle (`fn.erase.body`). -/
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
-  /-- Root permission types (`perm.root`). -/
-  roots : List String := []
   /-- The bodies of the functions that have one. -/
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
@@ -607,6 +609,7 @@ def lowerTy (L : List (String × KTy)) (names : List String) (depth : Nat) :
   | .ty A => lower L names depth A
   | .snap s => lowerShape L names depth s
   | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
+  | .root _ => throw "a root permission type is not a type of the kernel"
   | .none => throw "a type that is not represented in the kernel logic"
 
 /-- The context as a telescope: the names bound, outermost first, and the
@@ -661,6 +664,7 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     let js ← js.toList.mapM (lower L names 0)
     unless is.length == js.length do throw "permission types with different numbers of indices"
     for (i, j) in is.zip js do sameTerm P types i j
+  | .root r, .root r' => unless r == r' do throw "different root permission types"
   | _, _ =>
     let a ← lowerTy L names 0 A
     let b ← lowerTy L names 0 B
@@ -685,7 +689,10 @@ def logic (P : Program) : Logic KTm KTy where
     | some s => .snap s
     | none => .none
   isPerm
-    | .perm _ _ => true
+    | .perm _ _ | .root _ => true
+    | _ => false
+  isAbort
+    | .root .abort => true
     | _ => false
   isLinear
     | .perm n _ =>
@@ -698,6 +705,7 @@ def logic (P : Program) : Logic KTm KTy where
       match P.records.find? (·.name == n) with
       | some r => .snap (r.shape is.toList)
       | none => .snap (.scalar unitTy)
+    | .root _ => .snap (.scalar unitTy)
     | _ => .none
   subst σ A := A.subst (typeTerms P (image P) σ.types ++ σ.terms)
   substTm σ t := t.subst (typeTerms P (image P) σ.types ++ σ.terms)
@@ -757,6 +765,7 @@ def logic (P : Program) : Logic KTm KTy where
     | _, some (.enum n vs) =>
       .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
     | _, _ => .none
+  falseProp := .ty (c "False")
   inBounds _ _ := .none
   rangeIn _ _ _ := .none
   ne _ _ := .none
@@ -847,8 +856,8 @@ partial def isErasable (P : Program) : Ty → Bool
     | none => false
   | _ => false
 
-def isRoot (P : Program) : KTy → Bool
-  | .perm n _ => P.roots.contains n
+def isRoot (_ : Program) : KTy → Bool
+  | .root _ => true
   | _ => false
 
 /-- A signature with type parameters replaced by types, and the logical
