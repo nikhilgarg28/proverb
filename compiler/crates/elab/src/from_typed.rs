@@ -1077,6 +1077,11 @@ enum Frame {
     Unpack {
         p: c::Place,
     },
+    /// Open a whole owned `!Discard` struct and consume its obligation
+    /// (`core.check.destruct`): a by-value pattern takes it apart.
+    Destruct {
+        p: c::Place,
+    },
     /// A fact: `let x: @P := t`.
     LetE {
         x: String,
@@ -1113,6 +1118,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
@@ -1367,6 +1373,22 @@ impl<'a> Body<'a> {
     /// Core's plain (`core.ctx`) in this function.
     fn plain(&self, t: &c::Ty) -> bool {
         self.tys.env.classes(&self.scope).plain(t)
+    }
+
+    /// A struct declared `!Discard`, which only `destruct` takes apart.
+    fn linear_struct(&self, ty: &t::TyId) -> bool {
+        match self.tys.d.ty(*ty) {
+            t::Ty::Adt { path, .. } => {
+                let name = self.tys.d.path_of(*path);
+                self.tys
+                    .env
+                    .adts
+                    .0
+                    .iter()
+                    .any(|s| s.name == name && s.linear)
+            }
+            _ => false,
+        }
     }
 
     /// Core's Copy (`core.check.copy`) in this function.
@@ -2960,7 +2982,15 @@ impl<'a> Body<'a> {
     /// matched value's own (a temporary, or a local moved in).
     fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
-        Ok(match &scrutinee.kind {
+        let (place, by_value) = match &scrutinee.kind {
+            // An owned `!Discard` struct taken apart by a pattern is taken
+            // apart by value, which consumes it (`values.open.owned`).
+            K::Local(x)
+                if self.linear_struct(&scrutinee.ty)
+                    && self.owned.contains_key(&self.names[x.0 as usize]) =>
+            {
+                (self.place(scrutinee)?, true)
+            }
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 (self.place(scrutinee)?, false)
             }
@@ -3585,9 +3615,24 @@ impl<'a> Body<'a> {
             Step::Product(fields) => {
                 if col.by_value {
                     let at = mem::replace(&mut self.at, col.pat.node);
-                    self.push(Frame::Unpack {
-                        p: col.place.clone(),
-                    });
+                    // Taking a `!Discard` struct apart by value consumes
+                    // it (`core.check.destruct`); any other is opened.
+                    let p = col.place.clone();
+                    if self.linear_struct(&col.ty) {
+                        let c::Place::Loc { x } = &p else {
+                            return unsupported(
+                                col.pat.node,
+                                "taking apart a `!Discard` struct inside another value",
+                            );
+                        };
+                        // It is open now, every field whole.
+                        if self.seg.flow.whole.remove(x) {
+                            self.seg.flow.open.insert(x.clone(), Opened::new());
+                        }
+                        self.push(Frame::Destruct { p });
+                    } else {
+                        self.push(Frame::Unpack { p });
+                    }
                     self.at = at;
                 }
                 let rows = self.expand(rows, &col, &fields)?;
