@@ -406,7 +406,7 @@ def recordProgram (base : Program) (which : DeedRecordCase) : Program :=
         .endE "holder"]).foldr (· ·) (.jump "after" [])
       .join "after" [] []
         ((if which == .escaped then .unpack (.loc "holder") else id) finish)
-        (.case (.const (.bool true)) "which" [("true", [], arm), ("false", [], arm)])
+        (.case (.const (.bool true)) "which" [("true", none, arm), ("false", none, arm)])
     else seq (setup ++ operations)
   { base with
     structs := [{ name := "Holder", indices := ["x"], plain := true
@@ -749,7 +749,7 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
   let output : S → S := .var "output" u32
   let constant : S → S := .assign (.loc "output") (.use number)
   let arms (yes no : S) : S :=
-    .case (.const (.bool true)) "which" [("true", [], yes), ("false", [], no)]
+    .case (.const (.bool true)) "which" [("true", none, yes), ("false", none, no)]
   let on (steps : List (S → S)) (last : S := .jump "after" []) : S := steps.foldr (· ·) last
   -- `output` is written on a path to the join, so the join lists it.
   let choose (yes no : S) : S → S := fun rest =>

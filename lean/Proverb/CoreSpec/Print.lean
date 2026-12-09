@@ -241,7 +241,7 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .case o h arms =>
       indent d ++ "case " ++ operand o ++ " as " ++ h ++ " of {\n"
         ++ String.join (arms.map fun (v, xs, s) =>
-          arm (v ++ (match xs with | [] => "" | _ => "(" ++ commas xs ++ ")")) s)
+          arm (v ++ (match xs with | none => "" | some xs => "(" ++ commas xs ++ ")")) s)
         ++ indent d ++ "}\n"
   | .casePlace x p h arms =>
       indent d ++ "case " ++ (if x then "&mut " else "&") ++ place p ++ " as " ++ h ++ " of {\n"

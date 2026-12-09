@@ -819,8 +819,12 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     let c::Stmt::Case { arms, .. } = &**rest else {
         panic!("a case by value: {rest:?}")
     };
-    assert_eq!(arms[0].1.0.len(), 1, "Dot binds its payload");
-    assert!(arms[1].1.0.is_empty(), "Empty binds nothing");
+    assert_eq!(
+        arms[0].1.0.as_ref().map(Vec::len),
+        Some(1),
+        "Dot binds its payload"
+    );
+    assert!(arms[1].1.0.is_none(), "Empty binds nothing");
     // `s` is moved in the `Dot` arm only; its enum is plain, so the join
     // after the match takes it as unavailable (`values.open.join`).
     check_program(&p).expect("a plain scrutinee merges at the join");

@@ -1247,8 +1247,8 @@ impl<'a> Body<'a> {
             o,
             h,
             arms: vec![
-                ("true".into(), (vec![], s1.0)),
-                ("false".into(), (vec![], s2.0)),
+                ("true".into(), (None, s1.0)),
+                ("false".into(), (None, s2.0)),
             ],
         };
         let children = vec![s1.1, s2.1];
@@ -1382,8 +1382,8 @@ impl<'a> Body<'a> {
             o,
             h,
             arms: vec![
-                ("true".into(), (vec![], s1.0)),
-                ("false".into(), (vec![], s2.0)),
+                ("true".into(), (None, s1.0)),
+                ("false".into(), (None, s2.0)),
             ],
         };
         self.end_with(case, vec![s1.1, s2.1]);
@@ -2088,7 +2088,13 @@ impl<'a> Body<'a> {
                     Some(o) => c::Stmt::Case {
                         o,
                         h,
-                        arms: outs.into_iter().map(|(v, b, s)| (v, (b, s))).collect(),
+                        // A match arm moves the scrutinee only where it binds a
+                        // payload (`values.match.move`); one that binds
+                        // nothing leaves it (`V =>`).
+                        arms: outs
+                            .into_iter()
+                            .map(|(v, b, s)| (v, ((!b.is_empty()).then_some(b), s)))
+                            .collect(),
                     },
                     None => c::Stmt::CasePlace {
                         exclusive: false,
@@ -2198,8 +2204,8 @@ impl<'a> Body<'a> {
                 o,
                 h,
                 arms: vec![
-                    ("true".into(), (vec![], pass.0)),
-                    ("false".into(), (vec![], fail.0)),
+                    ("true".into(), (None, pass.0)),
+                    ("false".into(), (None, fail.0)),
                 ],
             },
             vec![pass.1, fail.1],
