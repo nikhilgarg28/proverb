@@ -61,6 +61,16 @@ structure PS where
   count : Nat := 0
   /-- whether the innermost list of positional patterns has had its `..` -/
   restSeen : Bool := false
+  /-- elements of the innermost list of positional patterns, and whether a
+  `,` follows the last -/
+  patCount : Nat := 0
+  patTrailing : Bool := false
+  /-- whether the expression about to be read is a link of the condition
+  of `if` or `while`, where `let p = e` may stand (`ops.match.if-let`) -/
+  link : Bool := false
+  /-- whether the expression read last is a `let` link, or links joined by
+  `&&` one of which is -/
+  hadLet : Bool := false
 
 abbrev P := ExceptT PErr (StateM PS)
 
@@ -79,10 +89,12 @@ def UNCLOSED := 11
 def STRAY := 12
 def MISSING_SEMI := 13
 def CHAINED := 14
+def CHAINED_RANGE := 19
 def TURBOFISH := 15
 def RUST_WORD := 16
 def OLD_SPELLING := 17
 def BAD_CONFIGURATION := 18
+def PROOF_ENDS := 21
 def BAD_FORMAT := 7
 
 -- Reading.
@@ -250,11 +262,22 @@ def atTypeStart : P Bool := do
 
 def atTypeElement : P Bool := return (← atTypeStart) || (← atAttribute)
 
+/-- Whether the token `n` ahead can begin the end of a range pattern
+(`ops.pat.range`). -/
+def atRangeEndStart (n : Nat) : P Bool := do
+  match ← nth n with
+  | "Int" | "Float" | "Char" | "Ident" | "SelfUpper" => pure true
+  | "Minus" => return ["Int", "Float"].contains (← nth (n + 1))
+  | "ColonColon" => return (← nth (n + 1)) == "Ident"
+  | _ => pure false
+
 def atPatStart : P Bool := do
   return (← atAny ["Ident", "Underscore", "Int", "Float", "Str", "Char", "True", "False",
-      "Minus", "Mut", "Amp", "LParen", "SelfUpper"]) || (← anchored)
+      "Minus", "Mut", "Amp", "LParen", "LBracket", "SelfUpper", "DotDotEq"])
+    || ((← at_ "DotDot") && (← atRangeEndStart 1)) || (← anchored)
 
-def atPatternElement : P Bool := return (← atPatStart) || (← atAttribute)
+def atPatternElement : P Bool :=
+  return (← atPatStart) || (← at_ "DotDot") || (← atAttribute)
 
 def atExprStart : P Bool := do
   return (← atAny ["Ident", "Int", "Float", "Str", "FormatStart", "Char", "Underscore",
@@ -515,16 +538,42 @@ partial def derive : P Unit := do
   bump
   let o ← tok 0
   bumpN 3
+  deriveList
+  if !(← eat "RBracket") then unclosed o
+  discard <| close m "Bounds"
+
+/-- The derives of a list and its `)`. A derive named by a path may take
+arguments (`gen.derive.args`). -/
+partial def deriveList : P Unit := do
   repeat
     if ← atAny ["RParen", "RBracket", "Eof"] then break
     let b ← openN
     discard <| eat "Bang"
-    discard tyNoArrow
+    if (← atAny ["Ident", "SelfUpper"]) || (← anchored) then
+      let t ← openN
+      pathTypeHere false
+      discard <| close t "PathType"
+      if ← at_ "LParen" then deriveArgs
+    else discard tyNoArrow
     discard <| close b "Bound"
     if !(← eat "Comma") then break
   expect "RParen"
-  if !(← eat "RBracket") then unclosed o
-  discard <| close m "Bounds"
+
+/-- `(derive(A, B))`: each argument a name with an optional list of derives. -/
+partial def deriveArgs : P Unit := do
+  let m ← openN
+  bump
+  repeat
+    if !(← at_ "Ident") then break
+    let a ← openN
+    bump
+    if ← at_ "LParen" then
+      bump
+      deriveList
+    discard <| close a "DeriveArg"
+    if !(← eat "Comma") then break
+  expect "RParen"
+  discard <| close m "DeriveArgs"
 
 partial def useItem : P String := do
   bump
@@ -590,7 +639,7 @@ partial def function : P String := do
   if ← eat "Arrow" then ret
   repeat
     if ← at_ "Where" then whereClause
-    else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "cfg_attr")) then
+    else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "when")) then
       let saved ← get
       let start := (← tok 0).start
       attributes
@@ -941,6 +990,10 @@ partial def tyNoArrow : P Nat := do
     | "At" =>
       bump
       if ← at_ "LParen" then parenExpr
+      else if ← atAny ["True", "False"] then
+        let l ← openN
+        bump
+        discard <| close l "Lit"
       else if (← at_ "Ident") || (← anchored) then
         let p ← openN
         pathTypeHere
@@ -980,8 +1033,8 @@ partial def tyNoArrow : P Nat := do
   close m kind
 
 /-- `a::B<T>::C(t, u)`: a path, each part with its type arguments, then the
-logical indices of a permission or dependent type. -/
-partial def pathTypeHere : P Unit := do
+logical indices of a permission or dependent type, if `values`. -/
+partial def pathTypeHere (values : Bool := true) : P Unit := do
   discard <| eat "ColonColon"
   repeat
     let seg ← openN
@@ -992,7 +1045,7 @@ partial def pathTypeHere : P Unit := do
     bump
     -- `::<` is Rust's spelling of type arguments
     if ← at_ "Lt" then fail TURBOFISH ((← prevEnd) - 2)
-  if ← at_ "LParen" then args "ValueArgs"
+  if values && (← at_ "LParen") then args "ValueArgs"
 
 partial def genericArgs : P Unit := list "Gt" "GenericArgs" atGenericArg genericArg
 
@@ -1005,40 +1058,98 @@ partial def genericArg : P Unit := do
 
 -- Patterns.
 
-/-- A pattern; `P @ name` names the proof a constructor was built from. -/
-partial def pat : P Unit := do
-  let inner ← patInner
-  if ← at_ "At" then
-    let m ← openBefore inner
-    bump
+/-- A pattern with alternatives at its top, `p | q` (`ops.pat.or`). -/
+partial def patTop : P Unit := do
+  let first ← pat
+  if (← at_ "Pipe") && !(← joint 0) then
+    let m ← openBefore first
+    while (← at_ "Pipe") && !(← joint 0) do
+      bump
+      if ← atPatStart then discard pat else expected
+    discard <| close m "OrPat"
+
+/-- One alternative. After a single name, `x @ p` binds the value `p`
+matches (`ops.pat.bind`); after any other pattern, `@` names a proof. -/
+partial def pat : P Nat := do
+  let (inner, kind) ← patRange
+  if !(← at_ "At") then return inner
+  let m ← openBefore inner
+  bump
+  if kind == "IdentPat" then
+    if ← atPatStart then discard pat else expected
+    close m "BindPat"
+  else
     if !(← eat "Ident") then
       if !(← eat "Underscore") then expected
-    discard <| close m "WitnessPat"
+    close m "WitnessPat"
+
+/-- A pattern, or a range (`ops.pat.range`), each end a literal or a path. -/
+partial def patRange : P (Nat × String) := do
+  if ← atAny ["DotDot", "DotDotEq"] then
+    let m ← openN
+    bump
+    if ← atRangeEndStart 0 then rangeEnd else expected
+    return (← close m "RangePat", "RangePat")
+  let (start, kind) ← patInner
+  if (← atAny ["DotDot", "DotDotEq"]) && ["LitPat", "IdentPat", "PathPat"].contains kind then
+    let m ← openBefore start
+    let inclusive ← at_ "DotDotEq"
+    bump
+    if ← atRangeEndStart 0 then rangeEnd
+    else if inclusive then expected
+    return (← close m "RangePat", "RangePat")
+  return (start, kind)
+
+partial def rangeEnd : P Unit := do
+  let (_, kind) ← patInner
+  if !["LitPat", "IdentPat", "PathPat"].contains kind then expected
 
 partial def patternElement : P Unit := do
   if ← atAttribute then
     let a ← openN
     attributes
-    pat
+    patTop
     discard <| close a "AttributedForm"
-  else pat
+  else patTop
 
-/-- `(p, .., q)` after a tuple struct or a variant: `..` at most once. -/
-partial def positionalPatterns : P Unit := do
-  let outer := (← get).restSeen
-  modify fun s => { s with restSeen := false }
-  listHere "RParen" (return (← at_ "DotDot") || (← atPatternElement)) do
-    if !(← at_ "DotDot") then
+/-- `(p, .., q)` or `[p, .., q]`: `..` at most once, and in a slice
+`rest @ ..` binds the parts it stands for. Whether the list is one pattern
+with no `,` and no `..`, which in parentheses is that pattern. -/
+partial def positionalPatterns (close_ : String) : P Bool := do
+  let outer := ((← get).restSeen, (← get).patCount, (← get).patTrailing)
+  modify fun s => { s with restSeen := false, patCount := 0, patTrailing := false }
+  listHere close_ atPatternElement do
+    modify fun s => { s with patCount := s.patCount + 1 }
+    let bindsRest := ((← at_ "Ident") && (← nth 1) == "At" && (← nth 2) == "DotDot")
+      || ((← at_ "Mut") && (← nth 1) == "Ident" && (← nth 2) == "At" && (← nth 3) == "DotDot")
+    let bareRest := (← at_ "DotDot") && !(← atRangeEndStart 1)
+    if !bindsRest && !bareRest then
       patternElement
-      return
-    let m ← openN
-    if (← get).restSeen then expected
-    modify fun s => { s with restSeen := true }
-    bump
-    discard <| close m "RestPat"
-  modify fun s => { s with restSeen := outer }
+    else
+      let m ← openN
+      if (← get).restSeen then expected
+      modify fun s => { s with restSeen := true }
+      if bindsRest then
+        let n ← openN
+        discard <| eat "Mut"
+        bump
+        discard <| close n "IdentPat"
+        bump
+        let r ← openN
+        bump
+        discard <| close r "RestPat"
+        discard <| close m "BindPat"
+      else
+        bump
+        discard <| close m "RestPat"
+    let trailing ← at_ "Comma"
+    modify fun s => { s with patTrailing := trailing }
+  let st ← get
+  let paren := st.patCount == 1 && !st.patTrailing && !st.restSeen
+  modify fun s => { s with restSeen := outer.1, patCount := outer.2.1, patTrailing := outer.2.2 }
+  return paren
 
-partial def patInner : P Nat := do
+partial def patInner : P (Nat × String) := do
   let m ← openN
   let k ← do if ← anchored then pure "Ident" else nth 0
   let kind ← match k with
@@ -1050,11 +1161,14 @@ partial def patInner : P Nat := do
     | "Amp" =>
       bump
       discard <| eat "Mut"
-      pat
+      discard pat
       pure "RefPat"
     | "LParen" =>
-      listHere "RParen" atPatternElement patternElement
-      pure "TuplePat"
+      -- `(p)` is `p` in brackets; `()`, `(p,)` and `(p, q)` are tuples
+      if ← positionalPatterns "RParen" then pure "ParenPat" else pure "TuplePat"
+    | "LBracket" =>
+      discard <| positionalPatterns "RBracket"
+      pure "SlicePat"
     | "Ident" | "SelfUpper" =>
       let absolute ← eat "ColonColon"
       -- before the body of a `using`, a `{` is the body's
@@ -1067,9 +1181,9 @@ partial def patInner : P Nat := do
           bump
           expect "Ident"
         match ← nth 0 with
-        | "LParen" => positionalPatterns; pure "TupleStructPat"
+        | "LParen" => discard <| positionalPatterns "RParen"; pure "TupleStructPat"
         | "LBrace" =>
-          if ← noStruct then return ← close m "PathPat"
+          if ← noStruct then return (← close m "PathPat", "PathPat")
           listHere "RBrace" (return (← atAny ["Ident", "DotDot"]) || (← atAttribute)) do
             let f ← openN
             attributes
@@ -1077,12 +1191,12 @@ partial def patInner : P Nat := do
               discard <| close f "RestPat"
               return
             bump
-            if ← eat "Colon" then pat
+            if ← eat "Colon" then patTop
             discard <| close f "FieldPat"
           pure "StructPat"
         | _ => pure "PathPat"
     | _ => expected
-  close m kind
+  return (← close m kind, kind)
 
 -- Expressions.
 
@@ -1095,6 +1209,27 @@ partial def headExpr : P Unit := do
   expr
   setNoStruct before
 
+/-- The condition of `if` or `while`: links joined by `&&`, each a Boolean
+expression or `let p = e` (`ops.match.if-let`). -/
+partial def condition : P Unit := do
+  let before ← noStruct
+  setNoStruct true
+  modify fun s => { s with link := true }
+  expr
+  modify fun s => { s with link := false }
+  setNoStruct before
+
+/-- `let p = e`, which stands only as a link of a condition. -/
+partial def letLink (link : Bool) : P Nat := do
+  if !link then fail EXPECTED (← tok 0).start
+  let m ← openN
+  bump
+  patTop
+  expect "Eq"
+  -- above `&&`, so that `&&` and `||` end the value
+  discard <| exprBp 13
+  close m "LetExpr"
+
 partial def exprInBrackets : P Unit := do
   let before ← enterBrackets
   expr
@@ -1106,12 +1241,18 @@ partial def exprBp (min : Nat) : P Nat := do
     attributes
     discard <| exprBp min
     return ← close a "AttributedForm"
-  let mut lhs ← prefixExpr
-  let mut compared := false
+  -- a range is not a bound of a range (`ops.precedence.chain`)
+  let mut ranged ← atAny ["DotDot", "DotDotEq"]
+  -- a `let` link stands at the top of a condition, or after `&&` there
+  let link := (← get).link
+  modify fun s => { s with link := false }
+  let mut hasLet ← at_ "Let"
+  let mut lhs ← if hasLet then letLink link else prefixExpr
   repeat
     let some op ← infixOp | break
     if op.left < min || (op.cls == "Cast" && (← get).noCast) then break
-    let opStart := (← tok 0).start
+    let and_ := op.cls == "Other" && (← at_ "Amp") && op.tokens == 2
+    if !and_ && (hasLet || (← nth op.tokens) == "Let") then fail EXPECTED (← tok 0).start
     let m ← openBefore lhs
     if op.cls == "Cast" then
       bump
@@ -1119,19 +1260,79 @@ partial def exprBp (min : Nat) : P Nat := do
       lhs ← close m "CastExpr"
       continue
     if op.cls == "Range" then
+      if ranged then fail CHAINED_RANGE (← tok 0).start
+      ranged := true
       bump
       if (← atExprStart) && !((← noStruct) && (← at_ "LBrace")) then
         discard <| exprBp op.right
       lhs ← close m "RangeExpr"
       continue
+    ranged := false
     if op.cls == "Compare" then
-      if compared then fail CHAINED opStart
-      compared := true
-    else compared := false
+      lhs ← comparisons m op min
+      continue
+    let plainAssign := op.cls == "Assign" && (← at_ "Eq")
+    bumpN op.tokens
+    modify fun s => { s with link := link && and_ }
+    let rhs ← exprBp op.right
+    hasLet := hasLet || (and_ && (← get).hadLet)
+    if op.cls == "Assign" then
+      -- `x = e by p` proves `e`; `x += e by p` proves the `+=` (`ops.by.target`)
+      if plainAssign && (← atWord 0 "by") then discard <| bySuffix rhs true
+      lhs ← close m "AssignExpr"
+      if ← atWord 0 "by" then lhs ← bySuffix lhs true
+      continue
+    lhs ← close m "BinExpr"
+  -- `e by p` where an expression ends (`ops.by.where`)
+  if min == 0 && (← atWord 0 "by") then
+    let head ← noStruct
+    if head then fail PROOF_ENDS (← tok 0).start
+    lhs ← bySuffix lhs true
+  modify fun s => { s with hadLet := hasLet }
+  return lhs
+
+/-- `by p` after `target`: `p` a postfix expression; then `;`, `,` or a
+closing bracket, where `ends` (`ops.by`). -/
+partial def bySuffix (target : Nat) (ends : Bool) : P Nat := do
+  let m ← openBefore target
+  bump
+  if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
+  else discard postfixExpr
+  let done ← close m "ByExpr"
+  if ends && !(← atAny ["Semi", "Comma", "RParen", "RBracket", "RBrace", "Eof"]) then
+    fail PROOF_ENDS (← tok 0).start
+  return done
+
+/-- The direction of the comparison at the current token: 0 up, 1 down,
+2 equal, 3 unequal (`ops.compare.chain`). -/
+partial def direction : P Nat := do
+  match ← nth 0 with
+  | "Lt" => pure 0
+  | "Gt" => pure 1
+  | "EqEq" | "EqEqEq" => pure 2
+  | _ => pure 3
+
+/-- A comparison, or a chain of them in one direction: a `BinExpr` for one
+operator, a `ChainExpr` for more. The first wrong operator is an error:
+`!=` or `!==` in a chain, or a direction against the chain's. -/
+partial def comparisons (m : Nat) (first : Infix) (min : Nat) : P Nat := do
+  let mut ops : Array (Nat × Nat) := #[]
+  let mut op := first
+  repeat
+    let at_ := (← tok 0).start
+    let d ← direction
+    if h : 0 < ops.size then
+      let (d0, at0) := ops[0]
+      if d == 3 then fail CHAINED at_
+      if ops.size == 1 && d0 == 3 then fail CHAINED at0
+      if d < 2 && ops.any (fun (e, _) => e < 2 && e != d) then fail CHAINED at_
+    ops := ops.push (d, at_)
     bumpN op.tokens
     discard <| exprBp op.right
-    lhs ← close m (if op.cls == "Assign" then "AssignExpr" else "BinExpr")
-  return lhs
+    match ← infixOp with
+    | some next => if next.cls == "Compare" && next.left >= min then op := next else break
+    | none => break
+  close m (if ops.size == 1 then "BinExpr" else "ChainExpr")
 
 partial def prefixExpr : P Nat := do
   let m ← openN
@@ -1252,8 +1453,8 @@ partial def parenExpr : P Unit := do
 
 partial def literal : P Unit := do
   let m ← openN
-  discard <| eat "Minus"
-  bump
+  if (← eat "Minus") && !(← atAny ["Int", "Float"]) then expected
+  else bump
   discard <| close m "Lit"
 
 partial def atom : P Nat := do
@@ -1316,13 +1517,13 @@ partial def atom : P Nat := do
     close m "MatchExpr"
   | "While" =>
     bump
-    headExpr
+    condition
     body
     close m "WhileExpr"
   | "Loop" => bump; body; close m "LoopExpr"
   | "For" =>
     bump
-    pat
+    patTop
     expect "In"
     headExpr
     body
@@ -1437,7 +1638,7 @@ partial def usingHead : P Unit := do
     let key ← tryCatch (do
         let k ← openN
         bump
-        pat
+        discard pat
         if ← eat "Gt" then
           discard <| close k "UsingKey"
           return true
@@ -1449,15 +1650,21 @@ partial def usingHead : P Unit := do
   discard <| exprBp 3
   -- `using x = e` is the old spelling
   if ← at_ "Eq" then expected
-  if ← eat "As" then pat
+  if ← eat "As" then discard pat
   modify fun s => { s with noStruct := before.noStruct, noCast := before.noCast }
 
 partial def body : P Unit := do
   if ← at_ "LBrace" then discard block else expected
 
+/-- `if c { a } else { b }`, and `if h: c`, which names the proof of its
+test and takes no `let` (`ops.match.named`). -/
 partial def ifExpr : P Unit := do
   bump
-  headExpr
+  let named := (← at_ "Ident") && (← nth 1) == "Colon"
+  let nameAt := (← tok 0).start
+  if named then bumpN 2
+  condition
+  if named && (← get).hadLet then fail EXPECTED nameAt
   body
   if ← eat "Else" then
     if ← at_ "If" then
@@ -1479,7 +1686,7 @@ partial def matchArms : P Unit := do
     attributes
     -- a named proof: `h: pattern =>`
     if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
-    pat
+    patTop
     if ← eat "If" then expr
     -- `->` is a function's result; an arm has `=>`
     if ← at_ "Arrow" then expected
@@ -1502,7 +1709,7 @@ partial def closureParams : P Unit := do
   list "Pipe" "Params" (return (← atPatStart) || (← atAttribute)) do
     let m ← openN
     attributes
-    pat
+    discard pat
     if ← eat "Colon" then ty
     discard <| close m "ClosureParam"
 
@@ -1575,7 +1782,7 @@ partial def stmt : P Unit := do
   match ← nth 0 with
   | "Let" =>
     bump
-    pat
+    patTop
     if ← eat "Hash" then
       -- the names of the permissions and proofs a call gives
       let b ← openN
@@ -1585,7 +1792,14 @@ partial def stmt : P Unit := do
         if !(← eat "Underscore") then expected
       discard <| close b "PermBinds"
     if ← eat "Colon" then ty
-    if ← eat "Eq" then expr
+    if ← eat "Eq" then
+      expr
+      -- `let p = e else { .. };` (`ops.match.let-else`); a value ending
+      -- with `}` is written in brackets
+      if ← at_ "Else" then
+        if (← tokBefore).kind == "RBrace" then fail EXPECTED (← tok 0).start
+        bump
+        body
     endOfStmt
     discard <| close m "LetStmt"
   | "Rewrite" =>

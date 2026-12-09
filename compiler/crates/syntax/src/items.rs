@@ -372,20 +372,58 @@ impl P<'_> {
         self.bump(); // [
         self.bump(); // derive
         self.bump(); // (
+        self.derive_list();
+        if !self.eat(RBracket) {
+            self.unclosed(open, "the attribute");
+        }
+        self.close(m, Bounds);
+    }
+
+    /// `A, !B, Model(derive(C)))`: the derives of a list and its `)`; the
+    /// `(` has been taken. A derive named by a path may take arguments
+    /// (`gen.derive.args`), so a `(` after its name starts them rather
+    /// than indices.
+    fn derive_list(&mut self) {
         while !self.at_any(&[RParen, RBracket, Eof]) {
             let b = self.open();
             self.eat(Bang);
-            self.ty_no_arrow();
+            if self.at_any(&[Ident, SelfUpper]) || self.anchored_type() {
+                let t = self.open();
+                self.path_type_here(false);
+                self.close(t, PathType);
+                if self.at(LParen) {
+                    self.derive_args();
+                }
+            } else {
+                self.ty_no_arrow();
+            }
             self.close(b, Bound);
             if !self.eat(Comma) {
                 break;
             }
         }
         self.expect(RParen, "`)`");
-        if !self.eat(RBracket) {
-            self.unclosed(open, "the attribute");
+    }
+
+    /// `(derive(A, B))`: the arguments of a derive, each a name with an
+    /// optional list of derives.
+    fn derive_args(&mut self) {
+        let m = self.open();
+        self.bump(); // (
+        while self.at(Ident) {
+            let a = self.open();
+            self.bump();
+            if self.at(LParen) {
+                self.bump();
+                self.derive_list();
+            }
+            self.close(a, DeriveArg);
+            if !self.eat(Comma) {
+                break;
+            }
         }
-        self.close(m, Bounds);
+        self.expect(RParen, "`)`");
+        self.close(m, DeriveArgs);
     }
 
     fn import(&mut self) -> Kind {
@@ -554,7 +592,7 @@ impl P<'_> {
                 self.where_clause();
             } else if self.explicit_modules
                 && self.at_attribute()
-                && (self.at_word(2, "cfg") || self.at_word(2, "cfg_attr"))
+                && (self.at_word(2, "cfg") || self.at_word(2, "when"))
             {
                 let saved = self.save();
                 let start = self.tok(0).start;
