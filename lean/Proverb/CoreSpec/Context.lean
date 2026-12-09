@@ -55,6 +55,9 @@ def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
 structure Inst (Tm LT : Type) where
   types : List (String × CTy Tm LT) := []
   terms : List (String × Tm) := []
+  /-- The type parameters `types` instantiate, whose bounds say which
+  dictionaries the logical variables of each stand for. -/
+  params : List (TyParam Tm LT) := []
 
 def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
   { σ with terms := (x, t) :: σ.terms }
@@ -82,6 +85,10 @@ def CTy.substAll (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT 
   | t :: ts => CTy.subst types tm lt t :: substAll types tm lt ts
 termination_by structural ts => ts
 end
+
+/-- A bound with the type parameters in its arguments replaced. -/
+def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound Tm LT :=
+  { b with args := b.args.map (CTy.subst types id id) }
 
 /-- `core.ctx.unsized`. -/
 def CTy.unsized : CTy Tm LT → Bool
@@ -213,7 +220,8 @@ structure Decls (Tm LT : Type) where
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
-  implements : CTy Tm LT → String → Prop
+  /-- The type implements the trait at the bound's arguments. -/
+  implements : CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
   /-- `core.ctx.own.cell`: discarded with no action. -/
   plain : CTy Tm LT → Prop
@@ -569,11 +577,13 @@ inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List 
   | cons {σ σ' t ts y A ps} : K.hasType L t (K.subst σ A) →
       IndicesOk L (σ.bind y t) ts ps σ' → IndicesOk L σ (t :: ts) ((y, A) :: ps) σ'
 
-def Instantiates (L : List (String × LT)) (typeParams : List TyParam) (generic : List (String × LT))
+def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
   f.types.length = typeParams.length ∧
-  (∀ e ∈ typeParams.zip f.types, ∀ I ∈ e.1.bounds, D.implements e.2 I) ∧
-  IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types } f.indices generic σ
+  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds,
+    D.implements e.2 (b.subst ((typeParams.map TyParam.name).zip f.types))) ∧
+  IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
+    f.indices generic σ
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`
