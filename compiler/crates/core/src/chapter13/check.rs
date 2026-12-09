@@ -274,14 +274,34 @@ impl<'k, 'p> Checker<'k, 'p> {
 
     /// A join point's or loop's parameters, their current values read
     /// where it is declared.
+    ///
+    /// A listed place's current value is its listed variable, which each
+    /// arrival binds to the place's content there (`core.check.join`).
     fn params_here(
         &mut self,
         s: &State,
+        listed: &[(String, String)],
         ps: &[(String, LogicalTy)],
     ) -> Chk<Vec<(String, LogicalTy)>> {
-        ps.iter()
-            .map(|(x, a)| Ok((x.clone(), self.ty_here(s, a)?)))
-            .collect()
+        let mut out = vec![];
+        for (x, a) in ps {
+            let (mine, rest): (Vec<_>, Vec<_>) = a.holes().into_iter().partition(|(_, y)| {
+                y.as_ref()
+                    .is_some_and(|y| listed.iter().any(|(p, _)| p == y))
+            });
+            let mut vs: Vec<(u32, Tm)> = mine
+                .into_iter()
+                .filter_map(|(i, y)| {
+                    let y = y?;
+                    let (_, v) = listed.iter().find(|(p, _)| *p == y)?;
+                    Some((i, Tm::Var { x: v.clone() }))
+                })
+                .collect();
+            self.fills.extend(vs.iter().cloned());
+            vs.extend(self.nows_here(s, rest)?);
+            out.push((x.clone(), a.fill(&vs)));
+        }
+        Ok(out)
     }
 
     /// A term written where a term of type `a` is wanted, with its current
@@ -2721,7 +2741,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let outer = self.take_jumps(name);
-                let params = &self.params_here(&s, params)?;
+                let params = &self.params_here(&s, listed, params)?;
                 let js = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
@@ -2753,8 +2773,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let exit_name = format!("{l}.exit");
-                let params = &self.params_here(&s, params)?;
-                let exit_params = &self.params_here(&s, exit_params)?;
+                let params = &self.params_here(&s, listed, params)?;
+                let exit_params = &self.params_here(&s, exit_listed, exit_params)?;
                 let head = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
