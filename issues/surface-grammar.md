@@ -75,8 +75,10 @@ before a match arm's pattern.
 The closed set as first written held every attribute the specification
 defines: `derive`, `cfg`, `cfg_attr`, `test`, `ignore`, `path`,
 `decreases`, `model` and `attr(..)`. The owner kept `path` and
-`decreases`, and folded the other three: `#[ignore]` becomes
-`#[test(ignore)]`; `#[cfg_attr(p, a)]` becomes `#[cfg(p => a)]`;
+`decreases`, and changed the other three: `#[ignore]` becomes
+`#[test(ignore)]`; `#[cfg_attr(p, a)]` becomes `#[when(p, a)]` (first written as
+`#[cfg(p => a)]`; the owner then chose one word, so `cfg(p)` keeps one
+meaning);
 `#[model(derive(..))]` becomes `#[derive(Model(derive(..)))]`, by a
 general rule that a derive may take arguments and a derive that generates
 a type takes `derive(..)` for it (`gen.derive.args`). The old spellings
