@@ -1702,11 +1702,11 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// The model type of a type argument, as a term.
+    /// The model type of a type argument, as a term; a type whose
+    /// declaration names no model, or that holds one, is seen by its
+    /// snapshot type.
     pub(crate) fn model_image(&self, t: &Ty) -> Tm {
-        self.model_of_ty(t).unwrap_or_else(|| Tm::Unrepresented {
-            what: "the model type of this type".into(),
-        })
+        self.model_of_ty(t).unwrap_or_else(|| self.image(t))
     }
 
     /// The fields of a struct type.

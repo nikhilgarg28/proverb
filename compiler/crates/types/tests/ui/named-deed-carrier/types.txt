@@ -78,12 +78,18 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/logical/mod.prvb:
-  38:27 a: Int
-  38:35 w: Nat
-  122:36 a: A
-  124:42 a: Nat
-  125:42 a: Int
-  126:42 a: Nat
+  39:27 a: Int
+  39:35 w: Nat
+  123:36 a: A
+  125:42 a: Nat
+  126:42 a: Int
+  127:42 a: Nat
+  172:21 l: List<T>
+  175:23 rest: List<T>
+  181:21 l: List<T>
+  181:33 i: Nat
+  186:20 x: T
+  186:23 rest: List<T>
 std/ops/ops.prvb:
   7:20 p: @(..)
   37:39 b: @(..)

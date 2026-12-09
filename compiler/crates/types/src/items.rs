@@ -329,6 +329,15 @@ pub struct Sigs {
     #[serde(skip)]
     pub foreign_aliases: FastMap<ItemId, Ty>,
     pub interner: Interner,
+    /// std's `Model` trait (language item `model`), whose `M` is a type's
+    /// structural model where no implementation replaces it
+    /// (`types.logical.model.replace`)
+    #[serde(skip)]
+    pub model_trait: Option<ItemId>,
+    /// std's `List` (lang item `list`): the model of array and slice
+    /// contents
+    #[serde(skip)]
+    pub list_adt: Option<ItemId>,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
@@ -666,6 +675,31 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             K::FnType | K::ClosureType => self.unknown(),
             _ => self.unknown(),
         }
+    }
+
+    /// `ModelOf<T>`, which std is still to declare as `<T as Model>::M`:
+    /// that projection of std's `Model` (language item `model`).
+    fn model_of(&mut self, n: Node<'r>) -> Ty {
+        let args = self.args(n);
+        let world = &self.reader.resolved.world;
+        let (Some(id), [arg]) = (world.lang_item("model"), args.as_slice()) else {
+            return self.unknown();
+        };
+        let item = world.item(id);
+        let member = self
+            .reader
+            .tree(item.file)
+            .node(item.node)
+            .child(K::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .find(|m| m.kind() == K::TypeItem)
+            .and_then(|m| m.child(K::Ident));
+        let Some(member) = member else {
+            return self.unknown();
+        };
+        let list = self.interner.mk_list(&[*arg]);
+        self.mk(Kind::Associated(id, member.index(), list))
     }
 
     fn qualified_type(&mut self, n: Node<'r>) -> Ty {
@@ -1467,6 +1501,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let l = self.interner.mk_list(&[]);
                 self.mk(Kind::Std(s, l))
             }
+            Some(Def::Planned(i)) if PLANNED[i as usize].0 == "ModelOf" => self.model_of(n),
             Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                 // walk the arguments for their errors
                 self.args(n);
@@ -2129,6 +2164,8 @@ pub(crate) fn collect_with_cache(
             || !f.record_gives.is_empty()
             || f.params.iter().any(|p| has_deed_record(p.ty));
     }
+    sigs.model_trait = resolved.world.lang_item("model");
+    sigs.list_adt = resolved.world.lang_item("list");
     (sigs, reuse)
 }
 

@@ -834,11 +834,12 @@ associated types, in that order: in logic a run-time value is its model
 `Nat` or `Int`, any other scalar and a logical type as themselves, and a
 struct or enum as the inductive type its declaration names as its model
 (the one `model t : R` reads into, at its type arguments' models). A type
-parameter, and an associated type of one, stands for itself. A bound
+parameter, and an associated type of one, stands for itself. A struct or
+enum whose declaration names no model, or a type that holds one, is seen
+by its snapshot type. A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
-its receiver, arguments and associated types; one at a type with no model
-type is rejected. The kernel checks logical calls
+its receiver, arguments and associated types. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 The interface and its witnesses exist only in the core: a program never

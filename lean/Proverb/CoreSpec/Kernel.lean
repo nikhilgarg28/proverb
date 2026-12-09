@@ -847,9 +847,11 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     | T => modelOfTy P fuel T
   | _, _ => none
 
-/-- The model type of a type argument, as a term. -/
+/-- The model type of a type argument, as a term; a type whose
+declaration names no model, or that holds one, is seen by its snapshot
+type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
-  (modelOfTy P fuel T).getD (.unrepresented "the model type of this type")
+  (modelOfTy P fuel T).getD (image P T)
 
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
