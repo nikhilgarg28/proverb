@@ -586,3 +586,29 @@ fn tuple_structs_are_declared_built_and_taken_apart() {
     assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
     assert!(parsed.diags[0].message.contains("perm"));
 }
+
+#[test]
+fn an_embedded_manifest_is_one_token_before_the_declarations() {
+    let text = "\u{feff}#!/usr/bin/env proverb\n\n----proverb \r\n[package]\nname = \"x\"\n---\n----\r\nfn main() {}\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let first: Vec<_> = parsed.tree.tokens().take(3).map(|t| t.kind).collect();
+    assert_eq!(first, [Kind::Shebang, Kind::Frontmatter, Kind::Fn]);
+    assert_eq!(
+        proverb_syntax::embedded_manifest(text),
+        Some("[package]\nname = \"x\"\n---")
+    );
+    assert_eq!(proverb_syntax::embedded_manifest("fn main() {}"), None);
+    let empty = "---proverb\n---\nfn main() {}";
+    assert!(parse(empty).diags.is_empty());
+    assert_eq!(proverb_syntax::embedded_manifest(empty), Some(""));
+    for broken in [
+        "---proverb\n[package]\n",
+        "fn main() {}\n---proverb\n---\n",
+        "---toml\n---\n",
+    ] {
+        let parsed = parse(broken);
+        assert_eq!(parsed.diags.len(), 1, "{broken:?}: {:?}", parsed.diags);
+        assert_eq!(parsed.diags[0].code, codes::BAD_FRONTMATTER);
+    }
+}

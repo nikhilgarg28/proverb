@@ -135,3 +135,22 @@ fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
         comments: lexed.comments,
     }
 }
+
+/// The manifest embedded at the start of a source file between its fences
+/// (`pkg.script.frontmatter`), without them: the TOML text a single-file
+/// package's manifest is read from. `None` when the file has none.
+pub fn embedded_manifest(text: &str) -> Option<&str> {
+    let lexed = lex::lex(text);
+    let token = lexed
+        .toks
+        .iter()
+        .take(2)
+        .find(|t| t.kind == Kind::Frontmatter)?;
+    let whole = &text[token.start as usize..token.end as usize];
+    let body_start = whole.find('\n').map_or(whole.len(), |n| n + 1);
+    let body_end = whole
+        .rfind('\n')
+        .filter(|&n| n + 1 > body_start)
+        .unwrap_or(body_start);
+    Some(&whole[body_start..body_end.max(body_start)])
+}

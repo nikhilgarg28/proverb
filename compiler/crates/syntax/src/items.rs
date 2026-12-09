@@ -14,6 +14,8 @@ pub(crate) const ITEM_START: &[Kind] = &[
 impl P<'_> {
     pub(crate) fn file(&mut self) {
         let m = self.open();
+        self.eat(Shebang);
+        self.eat(Frontmatter);
         while !self.at(Eof) {
             if self.at_item_start() {
                 self.item();

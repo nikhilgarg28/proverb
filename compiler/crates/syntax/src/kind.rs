@@ -64,6 +64,8 @@ kinds! {
         Int "a number",
         Float "a number",
         Str "a string",
+        Shebang "a `#!` line",
+        Frontmatter "an embedded manifest",
         FormatStart "a formatting literal",
         FormatText "text in a formatting literal",
         FormatSpec "a format",

@@ -216,12 +216,136 @@ impl Lexer<'_> {
     }
 
     fn run(&mut self) {
+        self.preamble();
         while self.pos < self.bytes.len() {
             self.token();
         }
         let end = self.bytes.len();
         self.pos = end;
         self.push(Kind::Eof, end);
+    }
+
+    /// What may come before the first token (`pkg.script.frontmatter`): a
+    /// byte-order mark, which is passed over; a `#!` line, a `Shebang`; and
+    /// after blank lines only, an embedded manifest between two fences, a
+    /// `Frontmatter` token from its opening fence to the end of its closing
+    /// one.
+    fn preamble(&mut self) {
+        if self.text.starts_with('\u{feff}') {
+            self.pos = 3;
+        }
+        if self.text[self.pos..].starts_with("#!") && !self.text[self.pos..].starts_with("#![") {
+            let start = self.pos;
+            self.pos = self.line_end(start);
+            self.push(Kind::Shebang, start);
+        }
+        // blank lines, then perhaps a fence
+        let mut at = self.pos;
+        loop {
+            let end = self.line_end(at);
+            if self.text[at..end].trim().is_empty() && end < self.bytes.len() {
+                at = end + 1;
+            } else {
+                break;
+            }
+        }
+        if self.fence_at(at).is_some() {
+            self.pos = at;
+            self.frontmatter();
+        }
+    }
+
+    /// The end of the line starting at `at`, before its `\n`.
+    fn line_end(&self, at: usize) -> usize {
+        self.text[at..]
+            .find('\n')
+            .map_or(self.bytes.len(), |n| at + n)
+    }
+
+    /// If a line of three or more `-` starts at `at`, how many, and the text
+    /// after them on the line.
+    fn fence_at(&self, at: usize) -> Option<(usize, &str)> {
+        let line = &self.text[at..self.line_end(at)];
+        let dashes = line.len() - line.trim_start_matches('-').len();
+        (dashes >= 3).then(|| (dashes, &line[dashes..]))
+    }
+
+    /// An embedded manifest, with `self.pos` at its opening fence.
+    fn frontmatter(&mut self) {
+        let start = self.pos;
+        let (dashes, info) = self.fence_at(start).expect("a fence");
+        if info.trim_end() != "proverb" {
+            let span = Span::new(start as u32, self.line_end(start) as u32);
+            self.error(
+                Diagnostic::new(
+                    codes::BAD_FRONTMATTER,
+                    "an embedded manifest opens with a fence and `proverb`",
+                    span,
+                    "not `---proverb`",
+                )
+                .help("write `---proverb` on the first line of the manifest"),
+            );
+        }
+        let mut at = self.line_end(start);
+        loop {
+            if at >= self.bytes.len() {
+                self.error(
+                    Diagnostic::new(
+                        codes::BAD_FRONTMATTER,
+                        "this embedded manifest is never closed",
+                        Span::new(start as u32, (start + dashes) as u32),
+                        "the manifest opens here",
+                    )
+                    .help(format!("close it with a line of {dashes} `-`")),
+                );
+                self.pos = self.bytes.len();
+                break;
+            }
+            at += 1;
+            if let Some((n, rest)) = self.fence_at(at)
+                && n == dashes
+                && rest.trim_end().is_empty()
+            {
+                self.pos = self.line_end(at);
+                break;
+            }
+            at = self.line_end(at);
+        }
+        self.push(Kind::Frontmatter, start);
+    }
+
+    /// A fence line that is not at the start of the file: an error, and
+    /// the line is one token of text that is not Proverb.
+    fn stray_fence(&mut self, start: usize) {
+        self.pos = self.line_end(start);
+        // an opening fence takes its manifest and closing fence with it:
+        // one misplaced manifest is one mistake
+        let (dashes, info) = self.fence_at(start).expect("a fence");
+        if !info.trim().is_empty() {
+            let mut at = self.pos;
+            while at < self.bytes.len() {
+                at += 1;
+                if let Some((n, rest)) = self.fence_at(at)
+                    && n == dashes
+                    && rest.trim_end().is_empty()
+                {
+                    self.pos = self.line_end(at);
+                    break;
+                }
+                at = self.line_end(at);
+            }
+        }
+        let first_line = self.line_end(start);
+        self.error(
+            Diagnostic::new(
+                codes::BAD_FRONTMATTER,
+                "an embedded manifest comes first in the file",
+                Span::new(start as u32, first_line as u32),
+                "a manifest fence here",
+            )
+            .note("only blank lines and a `#!` line may come before it, and a file has one"),
+        );
+        self.push(Kind::Unknown, start);
     }
 
     /// One token, or the white space or comment at `self.pos`.
@@ -249,6 +373,11 @@ impl Lexer<'_> {
                 }
                 b'\'' => self.character(start),
                 b'0'..=b'9' => self.number(start),
+                b'-' if (start == 0 || self.bytes[start - 1] == b'\n')
+                    && self.fence_at(start).is_some() =>
+                {
+                    self.stray_fence(start)
+                }
                 _ => match self.char_here() {
                     Some(c) if is_ident_start(c) => self.word(start),
                     _ => self.punctuation(start),
