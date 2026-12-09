@@ -593,6 +593,8 @@ def primCases : List TraitCase :=
     prim "a comparison" (primSig (.cmp .lt) [u8, u8] .bool) (expect := "ok"),
     prim "a shift by another integer type" (primSig (.arith .shl .wrapping) [u8, .int 32 false] u8)
       (expect := "ok"),
+    prim "a shift by a signed amount" (primSig (.arith .shl .wrapping) [u8, .int 32 true] u8)
+      (expect := "core.check.prim"),
     prim "an addition of two types" (primSig (.arith .add .wrapping) [u8, .bool] u8)
       (expect := "core.check.prim"),
     prim "a proved division without a proof parameter" (primSig (.arith .div .proved) [u8, u8] u8)

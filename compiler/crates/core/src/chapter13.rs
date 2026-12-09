@@ -712,7 +712,7 @@ pub struct EnumDecl {
     pub copy: bool,
     /// The `drop` method of its `Drop` implementation
     /// (`core.check.drop-def`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub drop: Option<String>,
 }
 
@@ -737,7 +737,7 @@ pub struct StructDecl {
     pub copy: bool,
     /// The `drop` method of its `Drop` implementation
     /// (`core.check.drop-def`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub drop: Option<String>,
 }
 

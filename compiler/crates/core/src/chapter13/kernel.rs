@@ -1536,10 +1536,7 @@ impl<'p> Kernel<'p> {
             Ty::Tuple { elems } => elems.iter().all(discard),
             Ty::Array { elem, .. } => discard(&elem),
             Ty::Logical { ty } if matches!(ty, LogicalTy::Perm { .. }) => !self.is_linear(&ty),
-            Ty::Param { name } => self
-                .scope
-                .iter()
-                .any(|q| q.name == name && !q.maybe_linear),
+            Ty::Param { name } => self.scope.iter().any(|q| q.name == name && !q.maybe_linear),
             Ty::Named { name, args, .. } => {
                 let sigma = |ps: &[TyParam]| {
                     ps.iter()
