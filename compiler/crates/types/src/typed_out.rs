@@ -271,25 +271,27 @@ fn int_ty(i: crate::ty::IntTy) -> t::IntTy {
     }
 }
 
-/// The trait member a primitive binary operator calls.
-fn operator_member(op: &str) -> Option<(&'static str, &'static str)> {
+/// The primitive operation a binary operator on primitive operands is
+/// (`ops.split`).
+fn prim_op(op: &str) -> Option<t::PrimOp> {
+    use t::PrimOp as P;
     Some(match op {
-        "+" => ("std::ops::Add", "add"),
-        "-" => ("std::ops::Sub", "sub"),
-        "*" => ("std::ops::Mul", "mul"),
-        "/" => ("std::ops::Div", "div"),
-        "%" => ("std::ops::Rem", "rem"),
-        "&" => ("std::ops::BitAnd", "bitand"),
-        "|" => ("std::ops::BitOr", "bitor"),
-        "^" => ("std::ops::BitXor", "bitxor"),
-        "<<" => ("std::ops::Shl", "shl"),
-        ">>" => ("std::ops::Shr", "shr"),
-        "==" => ("std::cmp::PartialEq", "eq"),
-        "!=" => ("std::cmp::PartialEq", "ne"),
-        "<" => ("std::cmp::PartialOrd", "lt"),
-        "<=" => ("std::cmp::PartialOrd", "le"),
-        ">" => ("std::cmp::PartialOrd", "gt"),
-        ">=" => ("std::cmp::PartialOrd", "ge"),
+        "+" => P::Add,
+        "-" => P::Sub,
+        "*" => P::Mul,
+        "/" => P::Div,
+        "%" => P::Rem,
+        "&" => P::BitAnd,
+        "|" => P::BitOr,
+        "^" => P::BitXor,
+        "<<" => P::Shl,
+        ">>" => P::Shr,
+        "==" => P::Eq,
+        "!=" => P::Ne,
+        "<" => P::Lt,
+        "<=" => P::Le,
+        ">" => P::Gt,
+        ">=" => P::Ge,
         _ => return None,
     })
 }
@@ -1267,8 +1269,8 @@ impl<'a> Emit<'a> {
             .map(|tok| tok.text(text))
     }
 
-    /// A primitive operator: a call of its trait member, with the
-    /// implementation the compiler provides.
+    /// An operator on primitive operands: the operation the compiler
+    /// provides (`ops.split`).
     fn operator_call(
         &mut self,
         at: Node<'a>,
@@ -1277,29 +1279,17 @@ impl<'a> Emit<'a> {
         rhs: t::Expr,
         lhs_ty: Ty,
     ) -> R<t::ExprKind> {
-        let Some((trait_path, member)) = operator_member(op) else {
+        let Some(op) = prim_op(op) else {
             return unsupported(at, format!("the operator `{op}`"));
         };
         if !matches!(
             self.view.kind(lhs_ty),
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_)
         ) {
-            return unsupported(at, format!("`{op}` on a type that is not primitive"));
+            return unsupported(at, "an operator on a type that is not primitive");
         }
-        let trait_id = self.path(trait_path.to_string());
-        let item = self.path(format!("{trait_path}::{member}"));
-        let receiver = lhs.ty;
-        let rhs_ty = rhs.ty;
-        Ok(t::ExprKind::Call {
-            callee: t::Callee {
-                item,
-                types: vec![receiver, rhs_ty],
-                logical: Vec::new(),
-                impls: vec![t::ImplRef::Builtin {
-                    r#trait: trait_id,
-                    ty: receiver,
-                }],
-            },
+        Ok(t::ExprKind::Prim {
+            op,
             args: vec![lhs, rhs],
         })
     }
@@ -1352,18 +1342,8 @@ impl<'a> Emit<'a> {
                     ("!=", "eq") => {
                         let bool_ty = self.bool();
                         let eq = self.node_expr(n, bool_ty, call);
-                        let item = self.path("std::ops::Not::not".to_string());
-                        let r#trait = self.path("std::ops::Not".to_string());
-                        Ok(t::ExprKind::Call {
-                            callee: t::Callee {
-                                item,
-                                types: vec![bool_ty],
-                                logical: Vec::new(),
-                                impls: vec![t::ImplRef::Builtin {
-                                    r#trait,
-                                    ty: bool_ty,
-                                }],
-                            },
+                        Ok(t::ExprKind::Prim {
+                            op: t::PrimOp::Not,
                             args: vec![eq],
                         })
                     }
@@ -1389,31 +1369,20 @@ impl<'a> Emit<'a> {
             Some(&ty) => ty,
             None => return unsupported(operand, "an operand this stage did not type"),
         };
-        let (trait_path, member) = match op {
-            "-" => ("std::ops::Neg", "neg"),
-            "!" => ("std::ops::Not", "not"),
+        let op = match op {
+            "-" => t::PrimOp::Neg,
+            "!" => t::PrimOp::Not,
             _ => return unsupported(n, format!("the prefix `{op}`")),
         };
         if !matches!(
             self.view.kind(ty),
             Kind::Int(_) | Kind::Bool | Kind::Float(_)
         ) {
-            return unsupported(n, format!("`{op}` on a type that is not primitive"));
+            return unsupported(n, "an operator on a type that is not primitive");
         }
         let value = self.value(operand)?;
-        let trait_id = self.path(trait_path.to_string());
-        let item = self.path(format!("{trait_path}::{member}"));
-        let receiver = value.ty;
-        Ok(t::ExprKind::Call {
-            callee: t::Callee {
-                item,
-                types: vec![receiver],
-                logical: Vec::new(),
-                impls: vec![t::ImplRef::Builtin {
-                    r#trait: trait_id,
-                    ty: receiver,
-                }],
-            },
+        Ok(t::ExprKind::Prim {
+            op,
             args: vec![value],
         })
     }
@@ -1740,6 +1709,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 copy: adt.copy,
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
+                drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
             })
         }
         crate::items::AdtKind::Enum => {
@@ -1762,6 +1732,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 copy: adt.copy,
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
+                drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
             })
         }
         crate::items::AdtKind::Union => return unsupported(decl, "a union"),
@@ -1770,6 +1741,18 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
 }
 
 /// Whether a declaration implements `Drop`.
+/// The `drop` method of a type's `Drop` implementation.
+fn drop_method(sigs: &Sigs, item: ItemId) -> Option<FnId> {
+    sigs.impls_of
+        .get(&item)
+        .into_iter()
+        .flatten()
+        .map(|i| &sigs.impls[i.0 as usize])
+        .filter(|imp| matches!(&imp.interface, Some((_, n)) if n == "Drop"))
+        .flat_map(|imp| imp.methods.iter().copied())
+        .find(|id| sigs.fns[id.0 as usize].name == "drop")
+}
+
 fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
     sigs.impls_of
         .get(&item)

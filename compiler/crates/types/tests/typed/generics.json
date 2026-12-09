@@ -26,7 +26,8 @@
       "logical": false,
       "copy": false,
       "linear": false,
-      "drops": false
+      "drops": false,
+      "drop": null
     }
   }
 }
@@ -66,7 +67,8 @@
       "logical": false,
       "copy": false,
       "linear": false,
-      "drops": false
+      "drops": false,
+      "drop": null
     }
   }
 }
@@ -343,9 +345,7 @@
     "generics::impl#1::show",
     "generics::Show",
     "generics::W",
-    "generics::Show::show",
-    "std::ops::Add",
-    "std::ops::Add::add"
+    "generics::Show::show"
   ],
   "file": 0,
   "node": 117,
@@ -418,23 +418,8 @@
           "ty": 2,
           "role": "runtime",
           "kind": {
-            "call": {
-              "callee": {
-                "item": 5,
-                "types": [
-                  2,
-                  2
-                ],
-                "logical": [],
-                "impls": [
-                  {
-                    "builtin": {
-                      "trait": 4,
-                      "ty": 2
-                    }
-                  }
-                ]
-              },
+            "prim": {
+              "op": "add",
               "args": [
                 {
                   "node": 135,
@@ -631,9 +616,7 @@
   "paths": [
     "generics::twice",
     "generics::Show",
-    "generics::total",
-    "std::ops::Add",
-    "std::ops::Add::add"
+    "generics::total"
   ],
   "file": 0,
   "node": 195,
@@ -697,23 +680,8 @@
           "ty": 1,
           "role": "runtime",
           "kind": {
-            "call": {
-              "callee": {
-                "item": 4,
-                "types": [
-                  1,
-                  1
-                ],
-                "logical": [],
-                "impls": [
-                  {
-                    "builtin": {
-                      "trait": 3,
-                      "ty": 1
-                    }
-                  }
-                ]
-              },
+            "prim": {
+              "op": "add",
               "args": [
                 {
                   "node": 229,

@@ -2,25 +2,11 @@ type std::lifetime::Lifetime	typed trees: a struct with logical, proof or permis
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::clone::Clone	elaboration: a trait with supertraits is not supported yet
-trait std::cmp::PartialEq	elaboration: a trait with supertraits is not supported yet
-trait std::cmp::Eq	elaboration: a trait with supertraits is not supported yet
-trait std::cmp::PartialOrd	elaboration: a trait with supertraits is not supported yet
-trait std::cmp::Ord	elaboration: a trait with supertraits is not supported yet
 trait std::iter::Consume	typed trees: an associated type with bounds or indices
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
-impl std::option::impl#1	elaboration: a generic implementation is not supported yet
-impl std::option::impl#2	elaboration: a generic implementation is not supported yet
-impl std::option::impl#3	elaboration: a generic implementation is not supported yet
-impl std::option::impl#4	elaboration: a generic implementation is not supported yet
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
-impl std::result::impl#1	elaboration: a generic implementation is not supported yet
-impl std::result::impl#2	elaboration: a generic implementation is not supported yet
-impl std::result::impl#3	elaboration: a generic implementation is not supported yet
-impl std::result::impl#4	elaboration: a generic implementation is not supported yet
-impl std::test::impl#3	elaboration: a generic implementation is not supported yet
 fn std::clone::Clone::clone	typed trees: a function with `needs` or `gives`
 fn std::cmp::PartialEq::eq	typed trees: a function with `needs` or `gives`
 fn std::cmp::Ord::cmp	typed trees: a function with `needs` or `gives`

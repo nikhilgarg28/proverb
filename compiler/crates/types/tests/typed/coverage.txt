@@ -2,13 +2,12 @@ trees: 222
 72: a function with `needs` or `gives`
 25: a declaration with a logical or const parameter
 14: a type this stage does not check yet
+7: an operator on a type that is not primitive
 6: a struct with logical, proof or permission fields
 6: an associated type
 5: a function whose body was not checked
-4: `==` on a type that is not primitive
 4: a call this stage did not resolve to a function
 4: this expression (RefExpr)
-3: `<` on a type that is not primitive
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
 2: an accessor

@@ -585,5 +585,6 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         }),
         locals: summaries,
         diags: vec![],
+        logical: None,
     })
 }

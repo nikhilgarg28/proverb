@@ -48,7 +48,8 @@
       "logical": false,
       "copy": false,
       "linear": false,
-      "drops": false
+      "drops": false,
+      "drop": null
     }
   }
 }
@@ -93,7 +94,8 @@
       "logical": false,
       "copy": false,
       "linear": false,
-      "drops": false
+      "drops": false,
+      "drop": null
     }
   }
 }
@@ -101,11 +103,7 @@
   "path": 0,
   "paths": [
     "matching::area",
-    "matching::Shape",
-    "std::ops::Mul",
-    "std::ops::Mul::mul",
-    "std::cmp::PartialEq",
-    "std::cmp::PartialEq::eq"
+    "matching::Shape"
   ],
   "file": 0,
   "node": 52,
@@ -247,46 +245,16 @@
                     "ty": 1,
                     "role": "runtime",
                     "kind": {
-                      "call": {
-                        "callee": {
-                          "item": 3,
-                          "types": [
-                            1,
-                            1
-                          ],
-                          "logical": [],
-                          "impls": [
-                            {
-                              "builtin": {
-                                "trait": 2,
-                                "ty": 1
-                              }
-                            }
-                          ]
-                        },
+                      "prim": {
+                        "op": "mul",
                         "args": [
                           {
                             "node": 100,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
-                              "call": {
-                                "callee": {
-                                  "item": 3,
-                                  "types": [
-                                    1,
-                                    1
-                                  ],
-                                  "logical": [],
-                                  "impls": [
-                                    {
-                                      "builtin": {
-                                        "trait": 2,
-                                        "ty": 1
-                                      }
-                                    }
-                                  ]
-                                },
+                              "prim": {
+                                "op": "mul",
                                 "args": [
                                   {
                                     "node": 101,
@@ -382,23 +350,8 @@
                     "ty": 2,
                     "role": "runtime",
                     "kind": {
-                      "call": {
-                        "callee": {
-                          "item": 5,
-                          "types": [
-                            1,
-                            1
-                          ],
-                          "logical": [],
-                          "impls": [
-                            {
-                              "builtin": {
-                                "trait": 4,
-                                "ty": 1
-                              }
-                            }
-                          ]
-                        },
+                      "prim": {
+                        "op": "eq",
                         "args": [
                           {
                             "node": 126,
@@ -445,23 +398,8 @@
                     "ty": 1,
                     "role": "runtime",
                     "kind": {
-                      "call": {
-                        "callee": {
-                          "item": 3,
-                          "types": [
-                            1,
-                            1
-                          ],
-                          "logical": [],
-                          "impls": [
-                            {
-                              "builtin": {
-                                "trait": 2,
-                                "ty": 1
-                              }
-                            }
-                          ]
-                        },
+                      "prim": {
+                        "op": "mul",
                         "args": [
                           {
                             "node": 135,
@@ -1148,9 +1086,7 @@
 {
   "path": 0,
   "paths": [
-    "matching::first",
-    "std::ops::Add",
-    "std::ops::Add::add"
+    "matching::first"
   ],
   "file": 0,
   "node": 345,
@@ -1209,23 +1145,8 @@
           "ty": 0,
           "role": "runtime",
           "kind": {
-            "call": {
-              "callee": {
-                "item": 2,
-                "types": [
-                  0,
-                  0
-                ],
-                "logical": [],
-                "impls": [
-                  {
-                    "builtin": {
-                      "trait": 1,
-                      "ty": 0
-                    }
-                  }
-                ]
-              },
+            "prim": {
+              "op": "add",
               "args": [
                 {
                   "node": 372,
