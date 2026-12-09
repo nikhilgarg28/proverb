@@ -1,6 +1,6 @@
 # RFC 0033: Shifts by their mathematical meaning
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/shift-meaning.md
 - **Supersedes:** none
 
