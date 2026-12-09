@@ -932,27 +932,29 @@ pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
     decl.children()
         .filter(|c| c.kind() == K::Attr)
         .find_map(|attr| {
-            let toks: Vec<proverb_syntax::Node<'_>> = attr.children().collect();
+            // `#[` and `]` may or may not be children of the attribute
+            let toks: Vec<proverb_syntax::Node<'_>> = attr
+                .children()
+                .filter(|t| !matches!(t.kind(), K::Hash | K::LBracket | K::RBracket))
+                .collect();
             let words = [
-                (1, K::LBracket, None),
-                (2, K::Ident, Some("attr")),
-                (3, K::LParen, None),
-                (4, K::Ident, Some("Lang")),
-                (5, K::LBrace, None),
-                (6, K::Ident, Some("item")),
-                (7, K::Colon, None),
-                (9, K::RBrace, None),
-                (10, K::RParen, None),
-                (11, K::RBracket, None),
+                (0, K::Ident, Some("attr")),
+                (1, K::LParen, None),
+                (2, K::Ident, Some("Lang")),
+                (3, K::LBrace, None),
+                (4, K::Ident, Some("item")),
+                (5, K::Colon, None),
+                (7, K::RBrace, None),
+                (8, K::RParen, None),
             ];
-            if toks.len() != 12
+            if toks.len() != 9
                 || !words.iter().all(|&(i, k, word)| {
                     toks[i].kind() == k && word.is_none_or(|w| toks[i].text(text) == w)
                 })
-                || toks[8].kind() != K::Str
+                || toks[6].kind() != K::Str
             {
                 return None;
             }
-            proverb_syntax::lex::string_value(toks[8].text(text))
+            proverb_syntax::lex::string_value(toks[6].text(text))
         })
 }

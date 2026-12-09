@@ -367,6 +367,7 @@ struct CheckedBody {
     call_input_indices: Vec<(u32, Vec<usize>)>,
     lends: Vec<(u32, u32, Mode)>,
     props: Vec<u32>,
+    to_nat: Vec<u32>,
     summaries: Vec<(Span, String, String)>,
 }
 
@@ -399,6 +400,11 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         .collect::<Option<_>>()?;
     let props = body
         .props
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let to_nat = body
+        .to_nat
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
@@ -468,6 +474,7 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         call_input_indices,
         lends,
         props,
+        to_nat,
         summaries,
     })
     .ok()
@@ -483,6 +490,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         call_input_indices,
         lends,
         props,
+        to_nat,
         summaries,
         implementations,
     } = postcard::from_bytes(wire).ok()?;
@@ -514,6 +522,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
         .collect::<Option<_>>()?;
     let props = props.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let to_nat = to_nat.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
@@ -592,6 +601,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             call_input_indices,
             lends,
             props,
+            to_nat,
         }),
         locals: summaries,
         diags: vec![],
