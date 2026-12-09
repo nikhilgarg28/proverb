@@ -584,6 +584,15 @@ impl Verify<'_> {
                 }
                 Ok(*to)
             }
+            Value::Slot(size, align) => {
+                self.expect(self.operand(size)?, self.u64()?)?;
+                self.expect(self.operand(align)?, self.u64()?)?;
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("a slot assigned to a non-pointer".into());
+                }
+                Ok(expected)
+            }
+            Value::SlotMark => self.u64(),
             Value::Offset(base, bytes) => {
                 self.pointer(base)?;
                 self.expect(self.operand(bytes)?, self.u64()?)?;
@@ -760,6 +769,7 @@ impl Verify<'_> {
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
+                    Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.u64()?)?,
                     Stmt::CopyBytes(dst, src, n) => {
                         self.pointer(dst)?;
                         self.pointer(src)?;

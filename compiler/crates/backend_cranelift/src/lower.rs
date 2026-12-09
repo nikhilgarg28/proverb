@@ -128,6 +128,14 @@ impl Lower<'_, '_> {
         }
         (base, ty)
     }
+    /// The addresses of the slot stack's base and top.
+    fn slot_stack(&mut self) -> (ir::Value, ir::Value) {
+        let (base, top) = self
+            .shared
+            .slot_stack
+            .expect("verified program uses the slot stack");
+        (self.data_address(base, true), self.data_address(top, true))
+    }
     fn static_address(&mut self, id: usize) -> ir::Value {
         match self.shared.statics[id] {
             Some(id) => self.data_address(id, true),
@@ -982,6 +990,49 @@ impl Lower<'_, '_> {
                 ty: *ty,
                 value: self.operand(o).value,
             },
+            proverb_erase::Value::Slot(size, align) => {
+                let size = self.operand(size).value;
+                let align = self.operand(align).value;
+                let (base, top) = self.slot_stack();
+                let mark = self.b.ins().load(types::I64, MemFlagsData::new(), top, 0);
+                let bump = self.b.ins().iadd(mark, align);
+                let bump = self.b.ins().iadd_imm_s(bump, -1);
+                let mask = self.b.ins().ineg(align);
+                let at = self.b.ins().band(bump, mask);
+                let bytes = proverb_erase::SLOT_STACK_BYTES as i64;
+                let big = self.b.ins().icmp_imm_u(
+                    IntCC::UnsignedGreaterThan,
+                    align,
+                    proverb_erase::SLOT_ALIGN as i64,
+                );
+                let past = self
+                    .b
+                    .ins()
+                    .icmp_imm_u(IntCC::UnsignedGreaterThan, at, bytes);
+                let limit = self.b.ins().iconst(types::I64, bytes);
+                let room = self.b.ins().isub(limit, at);
+                let over = self.b.ins().icmp(IntCC::UnsignedGreaterThan, size, room);
+                let bad = self.b.ins().bor(big, past);
+                let bad = self.b.ins().bor(bad, over);
+                let ok = self.b.ins().bxor_imm_u(bad, 1);
+                self.require(ok, 14);
+                let end = self.b.ins().iadd(at, size);
+                self.b.ins().store(MemFlagsData::new(), end, top, 0);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().iadd(base, at),
+                }
+            }
+            proverb_erase::Value::SlotMark => {
+                let (_, top) = self.slot_stack();
+                Value {
+                    ty: self.type_id(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
+                }
+            }
             proverb_erase::Value::Offset(base, bytes) => {
                 let base = self.operand(base).value;
                 let bytes = self.operand(bytes).value;
@@ -995,6 +1046,11 @@ impl Lower<'_, '_> {
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
+            Stmt::SlotRelease(mark) => {
+                let mark = self.operand(mark).value;
+                let (_, top) = self.slot_stack();
+                self.b.ins().store(MemFlagsData::new(), mark, top, 0);
+            }
             Stmt::CopyBytes(dst, src, n) => {
                 let dst = self.operand(dst).value;
                 let src = self.operand(src).value;

@@ -61,6 +61,8 @@ fn program() -> Program {
         ("qp", pair_ptr),
         ("bp", u64_ptr),
         ("r", u64_),
+        ("mark", u64_),
+        ("s", pair_ptr),
     ]
     .into_iter()
     .map(|(name, ty)| Local {
@@ -73,7 +75,15 @@ fn program() -> Program {
         Stmt::Assign(local(1), Value::Struct(0, vec![int(8, 0), int(64, 0)])),
         Stmt::Assign(local(2), Value::Address(local(0))),
         Stmt::Assign(local(3), Value::Address(local(1))),
-        Stmt::CopyBytes(read(3), read(2), Operand::SizeOf(pair)),
+        // A slot of Pair's size: p's bytes go through it into q.
+        Stmt::Assign(local(6), Value::SlotMark),
+        Stmt::Assign(
+            local(7),
+            Value::Slot(Operand::SizeOf(pair), Operand::AlignOf(pair)),
+        ),
+        Stmt::CopyBytes(read(7), read(2), Operand::SizeOf(pair)),
+        Stmt::CopyBytes(read(3), read(7), Operand::SizeOf(pair)),
+        Stmt::SlotRelease(read(6)),
         Stmt::Assign(local(4), Value::Offset(read(3), int(64, 8))),
         Stmt::Assign(
             local(5),
@@ -112,10 +122,40 @@ fn program() -> Program {
 fn byte_forms_run_alike_on_every_backend() {
     let p = program();
     let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
-    assert!(c.contains("Proverb layout rule mismatch"), "C checks the layout rule");
+    assert!(
+        c.contains("Proverb layout rule mismatch"),
+        "C checks the layout rule"
+    );
     for optimized in [false, true] {
         assert_eq!(run_ir_c(&p, optimized, false).unwrap(), "returns 64");
         assert_eq!(run_ir_native(&p, optimized, false).unwrap(), "returns 64");
         assert_eq!(run_ir_native(&p, optimized, true).unwrap(), "returns 64");
+    }
+}
+
+/// A slot larger than the slot stack aborts on every backend.
+#[test]
+fn a_slot_past_the_slot_stack_aborts() {
+    let mut p = program();
+    let f = &mut p.functions[0];
+    let at = f
+        .statements
+        .iter()
+        .position(|s| matches!(s, Stmt::Assign(_, Value::Slot(..))))
+        .unwrap();
+    let Stmt::Assign(dst, _) = f.statements[at].clone() else {
+        unreachable!()
+    };
+    let huge = Operand::Integer {
+        bits: 64,
+        signed: false,
+        value: IntegerValue::Unsigned(u128::from(SLOT_STACK_BYTES) + 1),
+    };
+    f.statements[at] = Stmt::Assign(dst, Value::Slot(huge, Operand::AlignOf(TypeId(2))));
+    for optimized in [false, true] {
+        let c = run_ir_c(&p, optimized, false).unwrap();
+        assert_eq!(run_ir_native(&p, optimized, false).unwrap(), c);
+        assert_eq!(run_ir_native(&p, optimized, true).unwrap(), c);
+        assert!(c.contains("abort"), "{c}");
     }
 }

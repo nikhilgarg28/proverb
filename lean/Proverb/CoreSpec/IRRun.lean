@@ -47,6 +47,10 @@ structure Mem where
   blocks : Array (Option (Array Byte)) := #[]
   /-- Where each static is stored. -/
   statics : List (String × Loc) := []
+  /-- The slot stack's block, once a slot is made, and its top. The block
+  grows as slots need it, up to `SLOT_STACK_BYTES`. -/
+  slotBlock : Option Nat := none
+  slotTop : Nat := 0
   fuel : Nat
 
 abbrev M := StateT Mem (Except Stop)
@@ -124,6 +128,28 @@ def alloc (n : Nat) : M Loc := do
   let h ← get
   set { h with blocks := h.blocks.push (some (empty n)) }
   pure ⟨h.blocks.size, 0⟩
+
+/-- The bytes of the slot stack and the largest alignment a slot may ask
+for: `proverb_erase::SLOT_STACK_BYTES` and `SLOT_ALIGN`. -/
+def slotStackBytes : Nat := 8 * 2 ^ 20
+def slotAlign : Nat := 16
+
+/-- A slot of `size` bytes at a multiple of `align` above the top. -/
+def slot (size align : Nat) : M Loc := do
+  let h ← get
+  let at_ := (h.slotTop + align - 1) / align * align
+  if align == 0 || align > slotAlign || at_ + size > slotStackBytes then throw .abort
+  let b ← match h.slotBlock with
+    | some b => pure b
+    | none => do
+      let l ← alloc 0
+      modify fun h => { h with slotBlock := some l.block }
+      pure l.block
+  let h ← get
+  let some (some bytes) := h.blocks[b]? | stuck "the slot stack is gone"
+  let bytes := if bytes.size < at_ + size then bytes ++ empty (at_ + size - bytes.size) else bytes
+  set { h with blocks := h.blocks.set! b (some bytes), slotTop := at_ + size }
+  pure ⟨b, at_⟩
 
 def free (l : Loc) : M Unit :=
   modify fun h => { h with blocks := h.blocks.set! l.block none }
@@ -372,6 +398,12 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let (l, t) ← placeOf P fr p
     let (_, n, _) ← sequence P l t
     pure (scalar (.int n) (← size P dest))
+  | .slot size align => do
+    let size ← asNat (← cell P fr size)
+    let align ← asNat (← cell P fr align)
+    let l ← slot size align
+    pure (scalar (.ptr l.block l.off) 8)
+  | .slotMark => do pure (scalar (.int (← get).slotTop) 8)
   | .offset base bytes => do
     let l ← asLoc (← cell P fr base)
     let n ← asNat (← cell P fr bytes)
@@ -423,6 +455,10 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .ret o => do pure (.ret (← operand P fr o).1)
   | .abort => throw .abort
   | .endE _ => pure .normal
+  | .slotRelease mark => do
+    let m ← asNat (← cell P fr mark)
+    modify fun h => { h with slotTop := m }
+    pure .normal
   | .copyBytes dst src n => do
     let d ← asLoc (← cell P fr dst)
     let s ← asLoc (← cell P fr src)

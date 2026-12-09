@@ -235,6 +235,11 @@ inductive IValue where
   /-- A pointer plus a number of bytes (a `u64`), as a pointer of the
   destination's type. -/
   | offset (base bytes : IOperand)
+  /-- A slot of the slot stack of a size and an alignment (both `u64`), as
+  a pointer of the destination's type; aborts when the stack is full. -/
+  | slot (size align : IOperand)
+  /-- The slot stack's top, a `u64`. -/
+  | slotMark
   deriving Inhabited
 
 inductive IStmt where
@@ -252,6 +257,8 @@ inductive IStmt where
   /-- Copy a number of bytes (a `u64`) from the second pointer to the
   first; the ranges do not overlap. -/
   | copyBytes (dst src n : IOperand)
+  /-- Free every slot made since the mark was taken. -/
+  | slotRelease (mark : IOperand)
   deriving Inhabited
 
 structure IFunction where
@@ -1203,6 +1210,8 @@ def IValue.json : IValue → Json
   | .neg m o => tagged "neg" (arr [toJson m.name, o.json])
   | .convert m o t => tagged "convert" (arr [toJson m.name, o.json, t.json])
   | .offset a b => tagged "offset" (arr [a.json, b.json])
+  | .slot a b => tagged "slot" (arr [a.json, b.json])
+  | .slotMark => "slotMark"
 
 partial def IStmt.json : IStmt → Json
   | .block ss => tagged "block" (arr (ss.map IStmt.json))
@@ -1219,6 +1228,7 @@ partial def IStmt.json : IStmt → Json
   | .abort => "abort"
   | .endE l => tagged "end" (toJson l)
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])
+  | .slotRelease o => tagged "slotRelease" o.json
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [
