@@ -20,3 +20,11 @@ error[P0200]: expected `@(..)`, found `{integer}`
    |                              ^ this is `{integer}`
    |                              - `by` gives a proof
 
+error[P0206]: `!` is not defined for `u8`
+  --> app/main.prvb:26:33
+   |
+26 | fn no_complement(b: u8) gives(@(!b === 0)) {}
+   |                                 ^ `!` on `u8`
+   |
+   = in logical code, `!` negates a proposition and complements an `Int`; a `Nat` has no complement
+
