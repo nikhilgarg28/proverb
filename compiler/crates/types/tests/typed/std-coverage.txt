@@ -1,4 +1,4 @@
-trees: 448
+trees: 449
 93: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
 25: a declaration with a logical or const parameter
@@ -14,5 +14,4 @@ trees: 448
 1: a declaration with bounds on its parameters
 1: a logical function type
 1: a proposition named by its declaration
-1: a struct with logical, proof or permission fields
 1: this statement

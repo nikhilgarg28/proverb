@@ -569,6 +569,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             indices: vec![],
             fields: vec![field("x"), field("y")],
             tuple: false,
+            locals: vec![],
             logical: false,
             copy: false,
             linear: false,
@@ -1164,6 +1165,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
                 },
             ],
             tuple: false,
+            locals: vec![],
             logical: false,
             copy: false,
             linear: false,
@@ -1358,6 +1360,7 @@ fn moving_a_struct_field_out_drops_the_others() {
                 })
                 .to_vec(),
             tuple: false,
+            locals: vec![],
             logical: false,
             copy: false,
             linear: false,

@@ -648,6 +648,106 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     result
 }
 
+/// The named fields of a struct declaration: each one's name and the
+/// type written for it.
+pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
+    decl.children()
+        .filter(|c| c.kind() == K::FieldList)
+        .flat_map(|c| c.children())
+        .filter(|f| f.kind() == K::Field)
+        .filter_map(|f| {
+            Some((
+                f.child(K::Ident)?,
+                f.children().find(|x| is_type_node(x.kind()))?,
+            ))
+        })
+        .collect()
+}
+
+/// The logical code of a struct's field types, `small: @(n < 100)`:
+/// checked in the struct's scope, each field a value of its type
+/// (`types.struct.fields`).
+pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
+    let adt = &cx.sigs.adts[&item];
+    if adt.kind != AdtKind::Struct {
+        return FnResult::default();
+    }
+    let node = cx.reader.resolved.world.item(item).node;
+    let decl = cx.reader.tree(adt.file).node(node);
+    if decl.kind() != K::StructItem {
+        return FnResult::default();
+    }
+    let names = |tok: u32| cx.reader.def(adt.file, tok);
+    let fields = named_fields(decl);
+    let mut found = Vec::new();
+    for &(_, ty) in &fields {
+        if ty.kind() == K::ProofType {
+            found.push(ty);
+        } else {
+            propositions_in(ty, &names, &mut found);
+        }
+    }
+    let Some(ret) = adt
+        .fields
+        .first()
+        .map(|f| f.ty)
+        .filter(|_| !found.is_empty())
+    else {
+        return FnResult::default();
+    };
+    // the struct's scope; it yields nothing, so its first field stands for
+    // the result
+    let scope = FnSig {
+        name: adt.name.clone(),
+        file: adt.file,
+        node,
+        name_span: adt.class_span,
+        vis: Vis::File,
+        visibility_file: adt.file,
+        generics: adt.generics.clone(),
+        logical_results: Vec::new(),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        unit_needs: Vec::new(),
+        record_needs: Vec::new(),
+        record_gives: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_span: None,
+        logic: true,
+        permission_step: false,
+        owner: None,
+        self_ty: None,
+        trait_owner: None,
+        bounds: adt.bounds.clone(),
+        filled: Vec::new(),
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    for ((name, _), field) in fields.iter().zip(&adt.fields) {
+        fcx.locals.insert(
+            name.index(),
+            Local {
+                name: field.name.clone(),
+                ty: field.ty,
+                mutable: false,
+                mode: Mode::Val,
+                span: name.span(),
+                deferred: false,
+                origin: Origin::Param,
+            },
+        );
+    }
+    for p in found {
+        fcx.proposition(p);
+    }
+    let mut result = fcx.finish();
+    result.logical = result.body.take();
+    result.locals.clear();
+    result
+}
+
 /// What a token of the file names, as resolution found it.
 pub(crate) type Names<'n> = &'n dyn Fn(u32) -> Option<Def>;
 

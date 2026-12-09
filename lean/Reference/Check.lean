@@ -2623,6 +2623,42 @@ def checkAssociated (w : World) (i : TraitInstance) (m : Nat) : Option (Except S
   | some why => some (.error why)
   | none => some (.ok st)
 
+/-- The named fields of a struct declaration: each one's name and the type
+written for it. -/
+def namedFields (f : SFile) (decl : Nat) : Array (Nat × Nat) :=
+  ((f.nodes decl).filter (f.kind · == "FieldList")).flatMap fun l =>
+    ((f.nodes l).filter (f.kind · == "Field")).filterMap fun fl => do
+      let name ← f.child fl "Ident"
+      let ty ← (f.nodes fl).find? (fun c => isType (f.kind c))
+      return (name, ty)
+
+/-- The logical code of a struct's field types, `small: @(n < 100)`:
+checked in the struct's scope, each field a value of its type
+(`types.struct.fields`). -/
+def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
+  if a.kind != "StructItem" then none
+  let f := w.files[a.file]!.src
+  let names := w.files[a.file]!.names
+  let fields := namedFields f a.node
+  let props := fields.flatMap fun (_, t) =>
+    if f.kind t == "ProofType" then #[t] else propositionsIn f names t
+  if props.isEmpty then none
+  let some first := a.fields[0]? | none
+  let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+  let s : FnSig := {
+    vis := 0, visFile := a.file, name := a.name, file := a.file, node := a.node,
+    generics := a.generics, receiver := none, params := #[], ret := first.ty,
+    retMode := .val, logic := true, owner := none, bounds := boundsOf w sc }
+  let run : B Unit := do
+    for ((name, _), fl) in fields.zip a.fields do
+      modify fun st => { st with locals := st.locals.insert name { ty := fl.ty, mode := .val, mutable := false } }
+    for p in props do proposition p
+    finishChecks w s sc
+  let ((), st) := (run { w, fi := a.file, sig := s, sc }).run {}
+  match st.unsupported with
+  | some why => some (.error why)
+  | none => some (.ok st)
+
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
    "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225", "P0323", "P0324", "P0240"]
@@ -2937,6 +2973,18 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+  -- the logical code of struct field types
+  for (_, a) in w.adts.toList do
+    let f := w.files[a.file]!.src
+    match checkStruct w a with
+    | none => pure ()
+    | some (.error why) =>
+      let stop := f.elems[a.node]!.next
+      out := out.modify a.file fun r =>
+        { r with skipped := r.skipped.push (a.node, stop, f.line a.node, f.line (stop - 1), why, false) }
+    | some (.ok st) =>
+      let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text))
+      out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
   -- the logical code of associated values with indices
   for i in w.instances do
     let f := w.files[i.file]!.src

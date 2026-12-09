@@ -515,6 +515,30 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             );
         }
     }
+    // the logical code of declarations other than functions: struct field
+    // types and associated values with indices
+    let structs = checked
+        .structs
+        .iter()
+        .map(|(item, body)| (sigs.adts[item].file, body));
+    let associated = sigs
+        .impls
+        .iter()
+        .zip(&checked.associated)
+        .flat_map(|(imp, bodies)| bodies.iter().flatten().map(move |body| (imp.file, body)));
+    for (file, body) in structs.chain(associated) {
+        if w.beside_std(file) && !alone {
+            continue;
+        }
+        let fa = out.files.entry(file_key(w, file)).or_default();
+        let v = View {
+            global: &sigs.interner,
+            local: &body.local,
+        };
+        for (n, t) in &body.exprs {
+            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+        }
+    }
     for (i, ft) in checked.files.iter().enumerate() {
         let f = FileId(i as u32);
         if w.beside_std(f) && !alone {
