@@ -162,7 +162,10 @@ mixed with borrowed components is not admitted. This result description is
 not a value type containing references.
 
 The first logical group `y: A` is generic (it may appear in types). A type
-parameter lists the traits that bound it. The
+parameter lists the traits that bound it, each as `I<U..>` with the
+trait's arguments after the receiver, which may name the parameter and the
+others in scope; a trait's supertraits are written the same way over `Self`
+and the trait's parameters. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
