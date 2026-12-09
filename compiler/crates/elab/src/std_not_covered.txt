@@ -7,57 +7,43 @@ trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not 
 trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
-trait std::iter::Iterator	uses: it uses `std::iter::Iterator::next`, which is not covered
 trait std::iter::Consume	typed trees: an associated type with bounds or indices
 trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
-trait std::logical::Sum	uses: it uses `std::logical::Sum::sum`, which is not covered
-trait std::logical::Difference	uses: it uses `std::logical::Difference::difference`, which is not covered
-trait std::logical::Product	uses: it uses `std::logical::Product::product`, which is not covered
-trait std::logical::Quotient	uses: it uses `std::logical::Quotient::quotient`, which is not covered
-trait std::logical::Remainder	uses: it uses `std::logical::Remainder::remainder`, which is not covered
-trait std::logical::Negation	uses: it uses `std::logical::Negation::negation`, which is not covered
-trait std::logical::Intersection	uses: it uses `std::logical::Intersection::intersection`, which is not covered
-trait std::logical::Union	uses: it uses `std::logical::Union::unite`, which is not covered
-trait std::logical::SymmetricDifference	uses: it uses `std::logical::SymmetricDifference::symmetric_difference`, which is not covered
-trait std::logical::ShiftLeft	uses: it uses `std::logical::ShiftLeft::shift_left`, which is not covered
-trait std::logical::ShiftRight	uses: it uses `std::logical::ShiftRight::shift_right`, which is not covered
-trait std::logical::Complement	uses: it uses `std::logical::Complement::complement`, which is not covered
-trait std::logical::Widen	uses: it uses `std::logical::Widen::widen`, which is not covered
 trait std::ops::Assurance	typed trees: an associated type with bounds or indices
 trait std::ops::Index	typed trees: an associated type with bounds or indices
-trait std::ops::IndexMut	elaboration: a supertrait with type arguments is not supported yet
+trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
-trait std::perm::Charter	uses: it uses `std::perm::Charter::join`, which is not covered
+trait std::perm::Charter	uses: it uses `std::perm::Charter::assoc`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not covered
-impl std::logical::impl#0	uses: it uses `std::logical::Widen`, which is not covered
-impl std::logical::impl#1	uses: it uses `std::logical::Widen`, which is not covered
-impl std::logical::impl#2	uses: it uses `std::logical::Widen`, which is not covered
-impl std::logical::impl#3	uses: it uses `std::logical::Sum`, which is not covered
-impl std::logical::impl#4	uses: it uses `std::logical::Difference`, which is not covered
-impl std::logical::impl#5	uses: it uses `std::logical::Product`, which is not covered
-impl std::logical::impl#6	uses: it uses `std::logical::Quotient`, which is not covered
-impl std::logical::impl#7	uses: it uses `std::logical::Remainder`, which is not covered
-impl std::logical::impl#8	uses: it uses `std::logical::Intersection`, which is not covered
-impl std::logical::impl#9	uses: it uses `std::logical::Union`, which is not covered
-impl std::logical::impl#10	uses: it uses `std::logical::SymmetricDifference`, which is not covered
-impl std::logical::impl#11	uses: it uses `std::logical::ShiftLeft`, which is not covered
-impl std::logical::impl#12	uses: it uses `std::logical::ShiftRight`, which is not covered
-impl std::logical::impl#13	uses: it uses `std::logical::Sum`, which is not covered
-impl std::logical::impl#14	uses: it uses `std::logical::Difference`, which is not covered
-impl std::logical::impl#15	uses: it uses `std::logical::Product`, which is not covered
-impl std::logical::impl#16	uses: it uses `std::logical::Quotient`, which is not covered
-impl std::logical::impl#17	uses: it uses `std::logical::Remainder`, which is not covered
-impl std::logical::impl#18	uses: it uses `std::logical::Negation`, which is not covered
-impl std::logical::impl#19	uses: it uses `std::logical::Intersection`, which is not covered
-impl std::logical::impl#20	uses: it uses `std::logical::Union`, which is not covered
-impl std::logical::impl#21	uses: it uses `std::logical::SymmetricDifference`, which is not covered
-impl std::logical::impl#22	uses: it uses `std::logical::ShiftLeft`, which is not covered
-impl std::logical::impl#23	uses: it uses `std::logical::ShiftRight`, which is not covered
-impl std::logical::impl#24	uses: it uses `std::logical::Complement`, which is not covered
+impl std::logical::impl#0	uses: it uses `std::logical::impl#0::widen`, which is not covered
+impl std::logical::impl#1	uses: it uses `std::logical::impl#1::widen`, which is not covered
+impl std::logical::impl#2	uses: it uses `std::logical::impl#2::widen`, which is not covered
+impl std::logical::impl#3	uses: it uses `std::logical::impl#3::sum`, which is not covered
+impl std::logical::impl#4	uses: it uses `std::logical::impl#4::difference`, which is not covered
+impl std::logical::impl#5	uses: it uses `std::logical::impl#5::product`, which is not covered
+impl std::logical::impl#6	uses: it uses `std::logical::impl#6::quotient`, which is not covered
+impl std::logical::impl#7	uses: it uses `std::logical::impl#7::remainder`, which is not covered
+impl std::logical::impl#8	uses: it uses `std::logical::impl#8::intersection`, which is not covered
+impl std::logical::impl#9	uses: it uses `std::logical::impl#9::unite`, which is not covered
+impl std::logical::impl#10	uses: it uses `std::logical::impl#10::symmetric_difference`, which is not covered
+impl std::logical::impl#11	uses: it uses `std::logical::impl#11::shift_left`, which is not covered
+impl std::logical::impl#12	uses: it uses `std::logical::impl#12::shift_right`, which is not covered
+impl std::logical::impl#13	uses: it uses `std::logical::impl#13::sum`, which is not covered
+impl std::logical::impl#14	uses: it uses `std::logical::impl#14::difference`, which is not covered
+impl std::logical::impl#15	uses: it uses `std::logical::impl#15::product`, which is not covered
+impl std::logical::impl#16	uses: it uses `std::logical::impl#16::quotient`, which is not covered
+impl std::logical::impl#17	uses: it uses `std::logical::impl#17::remainder`, which is not covered
+impl std::logical::impl#18	uses: it uses `std::logical::impl#18::negation`, which is not covered
+impl std::logical::impl#19	uses: it uses `std::logical::impl#19::intersection`, which is not covered
+impl std::logical::impl#20	uses: it uses `std::logical::impl#20::unite`, which is not covered
+impl std::logical::impl#21	uses: it uses `std::logical::impl#21::symmetric_difference`, which is not covered
+impl std::logical::impl#22	uses: it uses `std::logical::impl#22::shift_left`, which is not covered
+impl std::logical::impl#23	uses: it uses `std::logical::impl#23::shift_right`, which is not covered
+impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, which is not covered
 impl std::ops::impl#0	typed trees: an associated type with indices
 impl std::ops::impl#1	typed trees: an associated type with indices
 impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
@@ -88,7 +74,6 @@ fn std::clone::Clone::clone	typed trees: a value whose model is not computed yet
 fn std::cmp::PartialEq::eq	typed trees: a value whose model is not computed yet
 fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
-fn std::iter::Iterator::next	elaboration: a logical value of this type is not supported yet
 fn std::iter::Consume::into_iter	uses: it uses `std::iter::Consume`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -108,8 +93,8 @@ fn std::lifetime::State::live_live	typed trees: a value whose model is not compu
 fn std::lifetime::State::live_ended	typed trees: a value whose model is not computed yet
 fn std::lifetime::State::ended_live	typed trees: a value whose model is not computed yet
 fn std::lifetime::State::ended_ended	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::comm_live	typed trees: a proof type, whose proposition is not typed yet
-fn std::lifetime::State::comm_ended	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::assoc_through	typed trees: a value whose model is not computed yet
 fn std::lifetime::State::assoc_live_live	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live_ended	typed trees: a call of a logic function
@@ -119,11 +104,11 @@ fn std::lifetime::State::assoc_ended_ended	typed trees: a call of a logic functi
 fn std::lifetime::State::assoc_ended	typed trees: a call of a logic function
 fn std::lifetime::State::end_with_frame	typed trees: a call of a logic function
 fn std::lifetime::State::end_frame	typed trees: a call of a logic function
-fn std::lifetime::State::valid_live	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::State::valid_live	typed trees: this statement
 fn std::lifetime::impl#4::join	typed trees: a value whose model is not computed yet
 fn std::lifetime::impl#4::valid	typed trees: a type this stage does not check yet
 fn std::lifetime::impl#4::empty	typed trees: a value whose model is not computed yet
-fn std::lifetime::impl#4::comm	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::impl#4::comm	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::impl#4::assoc	typed trees: a call of a logic function
 fn std::lifetime::impl#4::unit	typed trees: a call of a logic function
 fn std::lifetime::impl#4::valid_part	typed trees: a call of a logic function
@@ -133,19 +118,6 @@ fn std::lifetime::end_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::logical::Model::model	typed trees: a type this stage does not check yet
-fn std::logical::Sum::sum	elaboration: a generic logic fn is not supported yet
-fn std::logical::Difference::difference	elaboration: a generic logic fn is not supported yet
-fn std::logical::Product::product	elaboration: a generic logic fn is not supported yet
-fn std::logical::Quotient::quotient	elaboration: a generic logic fn is not supported yet
-fn std::logical::Remainder::remainder	elaboration: a generic logic fn is not supported yet
-fn std::logical::Negation::negation	elaboration: a generic logic fn is not supported yet
-fn std::logical::Intersection::intersection	elaboration: a generic logic fn is not supported yet
-fn std::logical::Union::unite	elaboration: a generic logic fn is not supported yet
-fn std::logical::SymmetricDifference::symmetric_difference	elaboration: a generic logic fn is not supported yet
-fn std::logical::ShiftLeft::shift_left	elaboration: a generic logic fn is not supported yet
-fn std::logical::ShiftRight::shift_right	elaboration: a generic logic fn is not supported yet
-fn std::logical::Complement::complement	elaboration: a generic logic fn is not supported yet
-fn std::logical::Widen::widen	elaboration: a generic logic fn is not supported yet
 fn std::logical::pow2	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit_and	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit_or	elaboration: a logic fn without a body is not supported yet
@@ -155,7 +127,6 @@ fn std::logical::shl	elaboration: a logic fn without a body is not supported yet
 fn std::logical::shr	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
-fn std::logical::widen	elaboration: a generic logic fn is not supported yet
 fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
@@ -201,10 +172,10 @@ fn std::option::impl#1::eq	typed trees: a value whose model is not computed yet
 fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
 fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
-fn std::perm::Charter::join	elaboration: a generic logic fn is not supported yet
-fn std::perm::Charter::valid	elaboration: a generic logic fn is not supported yet
-fn std::perm::Charter::empty	elaboration: a generic logic fn is not supported yet
-fn std::perm::Charter::comm	elaboration: a generic logic fn is not supported yet
+fn std::perm::Charter::join	uses: it uses `std::perm::Charter`, which is not covered
+fn std::perm::Charter::valid	uses: it uses `std::perm::Charter`, which is not covered
+fn std::perm::Charter::empty	uses: it uses `std::perm::Charter`, which is not covered
+fn std::perm::Charter::comm	uses: it uses `std::perm::Charter`, which is not covered
 fn std::perm::Charter::assoc	typed trees: a call of a logic function
 fn std::perm::Charter::unit	typed trees: a call of a logic function
 fn std::perm::Charter::valid_part	typed trees: a call of a logic function
