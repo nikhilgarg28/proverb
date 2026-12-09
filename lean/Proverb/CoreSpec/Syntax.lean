@@ -228,6 +228,34 @@ inductive Result (Tm LT : Type) where
   | owned (ty : CTy Tm LT)
   | places (components : List (Bool × CTy Tm LT))
 
+/-- A binary arithmetic or bitwise operation. -/
+inductive ArithOp where
+  | add | sub | mul | div | rem | shl | shr | and | or | xor
+  deriving Repr, DecidableEq, Inhabited
+
+inductive CmpOp where
+  | eq | ne | lt | le | gt | ge
+  deriving Repr, DecidableEq, Inhabited
+
+/-- How a primitive operation meets a result it cannot represent: a checked
+operation aborts, a proved one takes a proof that it does not happen, and a
+wrapping one gives the result modulo `2^width` (`core.check.prim`). -/
+inductive OpMode where
+  | checked | proved | wrapping
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The primitive operation a bodyless function is (`core.check.prim`).
+Elaboration sets it from the standard library item's language attribute,
+and erasure maps it to the machine operation; nothing reads a function's
+name to find it. -/
+inductive Intrinsic where
+  | arith (op : ArithOp) (mode : OpMode)
+  | cmp (op : CmpOp)
+  | not
+  | neg (mode : OpMode)
+  | convert (mode : OpMode)
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
 (`core.syntax.functions`). A function that implements `Scope::enter` or
 `Scope::exit` says so (`core.check.enter`), and so does a function with the
@@ -249,6 +277,9 @@ structure FnSig (Tm LT : Type) where
   /-- Marked `#[attr(Erase)]` (`fn.erase`, RFC 0023): checked by
   `core.check.erase`, and its calls are removed at run time. -/
   erased : Bool := false
+  /-- The primitive operation the function is, which has no body
+  (`core.check.prim`). -/
+  intrinsic : Option Intrinsic := none
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x

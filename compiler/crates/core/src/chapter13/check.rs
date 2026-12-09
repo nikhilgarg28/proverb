@@ -3078,8 +3078,89 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
 /// Every erased function has a body unless it is trusted, the erased
 /// functions call each other with no cycle, and every body checks
 /// (`Kernel.Program.check`).
+/// The width and signedness of an integer type.
+fn int_of(t: &Ty) -> Option<(u32, bool)> {
+    match t {
+        Ty::Int { width, signed } => Some((*width, *signed)),
+        _ => None,
+    }
+}
+
+/// `a` and `b` are one scalar type that has an order (`Exec.sameScalar`).
+fn same_scalar(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Int { .. }, Ty::Int { .. }) => int_of(a) == int_of(b),
+        (Ty::Bool, Ty::Bool) | (Ty::Char, Ty::Char) => true,
+        _ => false,
+    }
+}
+
+/// The signature has the shape of the primitive operation
+/// (`Exec.intrinsicOk`, `core.check.prim`).
+pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
+    use super::{ArithOp as A, Intrinsic as I, OpMode};
+    let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
+    let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
+    if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
+        || !sig.needs.is_empty()
+        || !sig.type_params.is_empty()
+        || sig.erased
+    {
+        return false;
+    }
+    let FnResult::Owned { ty: r } = &sig.ret else {
+        return false;
+    };
+    let logicals = sig.generic.len();
+    match (i, ins.as_slice()) {
+        (I::Arith { op, mode }, [a, b]) => {
+            int_of(a).is_some()
+                && same_scalar(r, a)
+                && logicals == proofs(mode)
+                && if matches!(op, A::Shl | A::Shr) {
+                    int_of(b).is_some()
+                } else {
+                    same_scalar(a, b)
+                }
+                && (mode == OpMode::Checked
+                    || matches!(
+                        op,
+                        A::Add | A::Sub | A::Mul | A::Shl | A::Shr | A::Div | A::Rem
+                    ))
+        }
+        (I::Cmp { .. }, [a, b]) => *r == Ty::Bool && same_scalar(a, b) && logicals == 0,
+        (I::Not, [a]) => {
+            same_scalar(r, a) && (int_of(a).is_some() || **a == Ty::Bool) && logicals == 0
+        }
+        (I::Neg { mode }, [a]) => {
+            same_scalar(r, a) && int_of(a).map(|x| x.1) == Some(true) && logicals == proofs(mode)
+        }
+        (I::Convert { mode }, [a]) => {
+            int_of(a).is_some() && int_of(r).is_some() && logicals == proofs(mode)
+        }
+        _ => false,
+    }
+}
+
 pub fn check_program(p: &Program) -> Chk<()> {
     let mut k = Kernel::new(p);
+    for (name, sig) in &p.fns {
+        if let Some(i) = sig.intrinsic {
+            if !intrinsic_ok(i, sig) {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "the signature is not the primitive operation's",
+                )
+                .in_decl(name));
+            }
+            if lookup(&p.bodies, name.as_str()).is_some() {
+                return Err(
+                    CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
+                        .in_decl(name),
+                );
+            }
+        }
+    }
     for d in &p.statics {
         let t = const_ty(&d.init)?;
         if k.norm_ty(&t) != k.norm_ty(&d.ty) {

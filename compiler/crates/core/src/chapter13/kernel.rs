@@ -1366,6 +1366,7 @@ fn erased_sig(
         c_abi: false,
         drop_def: false,
         erased: true,
+        intrinsic: None,
     }
 }
 

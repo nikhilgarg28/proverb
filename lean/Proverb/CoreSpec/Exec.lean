@@ -264,6 +264,42 @@ def constTy : Const → Chk (CTy Tm LT)
   | .unit => pure (.tuple [])
   | .str _ => pure .str
 
+/-- The width and signedness of an integer type. -/
+def CTy.intOf? : CTy Tm LT → Option (Nat × Bool)
+  | .int w s => some (w, s)
+  | _ => none
+
+/-- `a` and `b` are one scalar type that has an order: an integer type,
+`bool` or `char`. -/
+def sameScalar : CTy Tm LT → CTy Tm LT → Bool
+  | .int w s, .int w' s' => w == w' && s == s'
+  | .bool, .bool | .char, .char => true
+  | _, _ => false
+
+/-- The signature has the shape of the primitive operation
+(`core.check.prim`): runtime parameters by value, one proof parameter
+exactly when the operation is proved, no permissions, no type parameters,
+and the operation's types. A shift's amount may be any integer type. Its
+`gives` is trusted, as a trusted declaration's is. -/
+def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
+  let proofs (m : OpMode) := if m == .proved then 1 else 0
+  let ins := sig.params.map (·.2)
+  ins.all (·.1 == .val) && sig.needs.isEmpty && sig.typeParams.isEmpty && !sig.erased &&
+  match i, ins.map (·.2), sig.ret with
+  | .arith op m, [a, b], .owned r =>
+    a.intOf?.isSome && sameScalar r a && sig.generic.length == proofs m &&
+      (if op == .shl || op == .shr then b.intOf?.isSome else sameScalar a b) &&
+      (m == .checked || op == .add || op == .sub || op == .mul || op == .shl || op == .shr ||
+        op == .div || op == .rem)
+  | .cmp _, [a, b], .owned .bool => sameScalar a b && sig.generic.isEmpty
+  | .not, [a], .owned r =>
+    sameScalar r a && (a.intOf?.isSome || a matches .bool) && sig.generic.isEmpty
+  | .neg m, [a], .owned r =>
+    sameScalar r a && (a.intOf?.map (·.2)) == some true && sig.generic.length == proofs m
+  | .convert m, [a], .owned r =>
+    a.intOf?.isSome && r.intOf?.isSome && sig.generic.length == proofs m
+  | _, _, _ => false
+
 /-- `IndicesOk`. -/
 def indices (L : List (String × LT)) : Inst Tm LT → List Tm → List (String × LT) →
     Chk (Inst Tm LT)

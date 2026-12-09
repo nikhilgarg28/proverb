@@ -444,6 +444,36 @@ def staticCases : List TraitCase := [
   { name := "a string constant as an operand", sig := callerSig,
     body := .ret (.const (.str "hello")) [], expect := "core.ctx.unsized" }]
 
+/-- `fn op(a: A, b: B) -> R` marked as the primitive operation `i`, with
+`proofs` proof parameters. -/
+def primSig (i : Intrinsic) (ins : List Ty) (r : Ty) (proofs : List (String × KTy) := []) : Sig :=
+  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T)), generic := proofs
+    ret := .owned r, intrinsic := some i }
+
+def nonZero : List (String × KTy) :=
+  [("pf", .ty (.app (c "Not") (eq (intTy 8 false) (v "a1") (intConst 0 8 false))))]
+
+/-- Primitive operations (`core.check.prim`): a bodyless function marked
+with the operation, whose signature has the operation's shape. -/
+def primCases : List TraitCase :=
+  let prim (name : String) (sig : Sig) (bodies : List (String × S) := []) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("op", sig)], bodies := bodies ++ [("pair_get", pairGetBody)],
+      sig := callerSig, body := retBool true, expect }
+  [ prim "a checked addition" (primSig (.arith .add .checked) [u8, u8] u8) (expect := "ok"),
+    prim "a proved division with its proof parameter"
+      (primSig (.arith .div .proved) [u8, u8] u8 nonZero) (expect := "ok"),
+    prim "a comparison" (primSig (.cmp .lt) [u8, u8] .bool) (expect := "ok"),
+    prim "a shift by another integer type" (primSig (.arith .shl .checked) [u8, .int 32 false] u8)
+      (expect := "ok"),
+    prim "an addition of two types" (primSig (.arith .add .checked) [u8, .bool] u8)
+      (expect := "core.check.prim"),
+    prim "a proved division without a proof parameter" (primSig (.arith .div .proved) [u8, u8] u8)
+      (expect := "core.check.prim"),
+    prim "a negation of an unsigned integer" (primSig (.neg .checked) [u8] u8)
+      (expect := "core.check.prim"),
+    prim "a primitive operation with a body" (primSig (.arith .add .checked) [u8, u8] u8)
+      [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
+
 structure Case where
   name : String
   sig : Sig
@@ -569,6 +599,7 @@ def programs (base : Program) : List (String × Program) :=
   cases.map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
-  staticCases.map fun t => (s!"statics, {t.name}", traitProgram P t)
+  staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
+  primCases.map fun t => (s!"primitive operations, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus
