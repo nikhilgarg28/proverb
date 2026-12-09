@@ -1,0 +1,7 @@
+//~ question: Is a shift amount of a signed type rejected?
+//~ spec: ops.int.bits
+//~ rfc: 0033
+
+fn f(x: u64, n: i32) -> u64 {
+    x << n                      //~ error[P0200]: expected an unsigned integer, found `i32`
+}
