@@ -563,3 +563,26 @@ fn generic_parameter_defaults_are_generic_arguments() {
         ]
     );
 }
+
+#[test]
+fn tuple_structs_are_declared_built_and_taken_apart() {
+    let text = "struct P<T>(pub u16, T, @(true)) where T: Copy;\n\
+                perm Deed(asset: Asset, stake: u32);\n\
+                fn f(p: P<u8>) -> u16 { let P(a, .., c) = p; let q = P(1u16, 2u8, _); p.0 }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let fields: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::TupleField)
+        .map(|n| n.text(text))
+        .collect();
+    assert_eq!(fields, ["pub u16", "T", "@(true)"]);
+    assert!(parsed.tree.all().any(|n| n.kind() == Kind::RestPat));
+    // the old spelling of a permission record is still one error
+    let old = "struct Deed(asset: Asset, stake: u32) {}";
+    let parsed = parse(old);
+    assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+    assert!(parsed.diags[0].message.contains("perm"));
+}
