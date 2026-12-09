@@ -40,7 +40,7 @@ predate numbered RFCs without changing their status.
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Proposed contract determination, permissions and capabilities (RFC 0003) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
-| [32-proposed-recursive-logical-types](32-proposed-recursive-logical-types.md) | Proposed recursive and nested logical types (RFC 0030) |
+| [33-proposed-recursive-logical-types](33-proposed-recursive-logical-types.md) | Proposed recursive and nested logical types (RFC 0031) |
 
 ## Conventions
 

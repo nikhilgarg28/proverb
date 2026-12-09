@@ -1,6 +1,6 @@
 //~ question: May a recursive logical type's proof field call a logic fn over the type itself?
 //~ spec: types.logical.recursive.mutual
-//~ rfc: 0030
+//~ rfc: 0031
 
 #[derive(Logical)]
 enum List<A: Logical> { Nil, Cons(A, List<A>) }

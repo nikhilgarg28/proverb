@@ -1,6 +1,6 @@
 //~ question: Does every logical enum have a size with one equation per variant?
 //~ spec: types.logical.size
-//~ rfc: 0030
+//~ rfc: 0031
 
 #[derive(Logical)]
 enum Peano { Zero, Succ(Peano) }

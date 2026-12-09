@@ -1,6 +1,6 @@
 //~ question: May a logical enum be nested in a type that uses its parameter as a function's parameter?
 //~ spec: types.logical.recursive.nested
-//~ rfc: 0030
+//~ rfc: 0031
 
 #[derive(Logical)]
 enum Pred<A: Logical> { P(A -> Prop) }
