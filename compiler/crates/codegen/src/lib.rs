@@ -208,13 +208,16 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
                     | Value::CharConversion(o)
                     | Value::FloatBitConversion(o)
                     | Value::PointerCast(o, _)
+                    | Value::Not(o)
+                    | Value::Neg(_, o)
+                    | Value::Convert(_, o, _)
                     | Value::ArrayRepeat(o) => operand(o, &mut visit),
                     Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os) => {
                         for o in os {
                             operand(o, &mut visit);
                         }
                     }
-                    Value::Prim(_, a, b) => {
+                    Value::Prim(_, _, a, b) => {
                         operand(a, &mut visit);
                         operand(b, &mut visit);
                     }

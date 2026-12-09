@@ -9,7 +9,8 @@
 //! agree.
 
 use proverb_erase::{
-    Arg, Index, Operand, Place, Program, Proj, Root, Stmt, StmtId, Type, TypeId, Value,
+    Arg, Index, Op, Operand, Overflow, Place, Program, Proj, Root, Stmt, StmtId, Type, TypeId,
+    Value,
 };
 use serde_json::{Value as J, json};
 use std::collections::BTreeMap;
@@ -48,6 +49,35 @@ impl Canon<'_> {
                     self.ty(*r)
                 ]),
             ),
+        }
+    }
+
+    fn op(op: Op) -> &'static str {
+        match op {
+            Op::Add => "add",
+            Op::Sub => "sub",
+            Op::Mul => "mul",
+            Op::Div => "div",
+            Op::Mod => "mod",
+            Op::Shl => "shl",
+            Op::Shr => "shr",
+            Op::BitAnd => "and",
+            Op::BitOr => "or",
+            Op::BitXor => "xor",
+            Op::Eq => "eq",
+            Op::Ne => "ne",
+            Op::Lt => "lt",
+            Op::Le => "le",
+            Op::Gt => "gt",
+            Op::Ge => "ge",
+        }
+    }
+
+    fn mode(mode: Overflow) -> &'static str {
+        match mode {
+            Overflow::Checked => "checked",
+            Overflow::Proved => "proved",
+            Overflow::Wrapping => "wrapping",
         }
     }
 
@@ -138,6 +168,21 @@ impl Canon<'_> {
                 json!([self.place(p)?, Self::index(*lo), Self::index(*hi)]),
             ),
             Value::Len(p, bits) => tagged("len", json!([self.place(p)?, bits])),
+            Value::Prim(op, mode, a, b) => tagged(
+                "prim",
+                json!([
+                    Self::op(*op),
+                    Self::mode(*mode),
+                    self.operand(a)?,
+                    self.operand(b)?
+                ]),
+            ),
+            Value::Not(o) => tagged("not", self.operand(o)?),
+            Value::Neg(mode, o) => tagged("neg", json!([Self::mode(*mode), self.operand(o)?])),
+            Value::Convert(mode, o, t) => tagged(
+                "convert",
+                json!([Self::mode(*mode), self.operand(o)?, self.ty(*t)]),
+            ),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }

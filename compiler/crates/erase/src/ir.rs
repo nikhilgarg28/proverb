@@ -187,11 +187,36 @@ pub enum Op {
     Eq,
     Lt,
     Ne,
+    Le,
+    Gt,
+    Ge,
+}
+impl Op {
+    pub fn is_comparison(self) -> bool {
+        matches!(self, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge)
+    }
+}
+/// How an integer operation meets a result its type cannot hold
+/// (`issues/ir-primitive-modes.md`). Comparisons and bitwise operations
+/// cannot overflow and carry `Checked`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Overflow {
+    /// Abort when the mathematical result does not fit, or does not exist.
+    Checked,
+    /// Core proved the checked operation would not abort: no test.
+    Proved,
+    /// The mathematical result modulo `2^width`; division by zero aborts.
+    Wrapping,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Value {
     Use(Operand),
-    Prim(Op, Operand, Operand),
+    Prim(Op, Overflow, Operand, Operand),
+    /// Bitwise complement of an integer; logical not of a `bool`.
+    Not(Operand),
+    Neg(Overflow, Operand),
+    /// An integer converted to the integer type given.
+    Convert(Overflow, Operand, TypeId),
     CharConversion(Operand),
     FloatBitConversion(Operand),
     Call(usize, Vec<Arg>),
