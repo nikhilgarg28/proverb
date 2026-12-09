@@ -255,7 +255,7 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
 /// `t` with the variable `x` replaced by the binder index `depth` (counted
 /// from where `t` stands), shifting under `t`'s own binders; `None` where
 /// `t` has a form this walk does not look into.
-fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
+pub(super) fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
     Some(match t {
         c::Tm::Var { x: y } if y == x => c::Tm::Bound { i: depth },
         c::Tm::Var { .. } | c::Tm::Const { .. } | c::Tm::Nat { .. } | c::Tm::Sort { .. } => {

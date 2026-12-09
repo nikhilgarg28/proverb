@@ -1,0 +1,34 @@
+// Generic logic fns: type arguments, witnesses of known implementations,
+// a bound passed on, an associated type in the result, and `unfold!`.
+//~ exit 42
+trait Size { logic fn size(a: Self) -> Nat; }
+impl Size for Nat { logic fn size(a: Nat) -> Nat { a + 1 } }
+
+trait Widen<B> {
+    type Out;
+    logic fn widen(a: Self, b: B) -> Out;
+}
+impl Widen<Nat> for Nat { type Out = Nat; logic fn widen(a: Nat, b: Nat) -> Nat { a + b } }
+
+logic fn twice<T: Size>(t: T) -> Nat { T::size(t) + T::size(t) }
+
+logic fn through<T: Size>(t: T) -> Nat { twice(t) }
+
+logic fn wide<A: Widen<B>, B>(a: A, b: B) -> A::Out { A::widen(a, b) }
+
+fn sizes(x: u32) -> u32 needs(@(twice(3) === 8)) { x }
+
+fn passed(x: u32) -> u32 needs(@(through(1) === 4)) { x }
+
+fn widened(x: u32) -> u32 needs(@(wide<Nat, Nat>(2, 3) === 5)) { x }
+
+fn bound<T: Size>(t: T) -> T needs(@(twice(t) === 2)) { t }
+
+fn again<T: Size>(t: T) -> T needs(@(twice(t) === 2)) { bound(t) }
+
+fn unfolded<T: Size>(t: T) -> T needs(@(T::size(t) === 1)) {
+    let h = unfold!(twice(t));
+    t
+}
+
+fn main() -> u32 { widened(passed(sizes(42u32))) }
