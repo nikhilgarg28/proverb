@@ -96,6 +96,7 @@ impl<'a> Emit<'a> {
             K::PathExpr | K::FieldExpr => return self.read(n),
             K::CallExpr | K::MethodCall => self.logic_call(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
+            K::ProveExpr | K::AssumeExpr => return self.prove(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
@@ -103,6 +104,37 @@ impl<'a> Emit<'a> {
             node: t::NodeId(n.index()),
             ty,
             role: self.role(ty),
+            kind,
+        })
+    }
+
+    /// `prove!(P)` and `assume!(P)`: a proof of `P`, its type `@(P)`.
+    /// The proof `prove!` stands for is found later, as for `_`.
+    pub(super) fn prove(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let Some(p) = parts.next() else {
+            return unsupported(n, "a proof form with no proposition");
+        };
+        if let Some(by) = parts.next()
+            && by.kind() != K::Hole
+        {
+            return unsupported(by, "a proof given to `prove!`");
+        }
+        let was = std::mem::replace(&mut self.logic, true);
+        let prop = self.prop(p);
+        self.logic = was;
+        let prop = prop?;
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(prop.clone());
+        let ty = self.intern(t::Ty::Proof(id));
+        let kind = match n.kind() {
+            K::ProveExpr => t::ExprKind::Prove(Box::new(prop)),
+            _ => t::ExprKind::Assume(Box::new(prop)),
+        };
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
             kind,
         })
     }

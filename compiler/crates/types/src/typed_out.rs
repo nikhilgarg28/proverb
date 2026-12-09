@@ -955,7 +955,16 @@ impl<'a> Emit<'a> {
             Some(e) => Some(self.value(e)?),
             None => None,
         };
-        let pat = self.pattern(pattern)?;
+        // a proof local takes its type, with its proposition, from its
+        // initializer
+        let proof = init
+            .as_ref()
+            .filter(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)))
+            .map(|e| e.ty);
+        let pat = match proof {
+            Some(ty) => self.proof_pattern(pattern, ty)?,
+            None => self.pattern(pattern)?,
+        };
         Ok(t::Stmt::Let {
             pat,
             init,
@@ -1078,6 +1087,25 @@ impl<'a> Emit<'a> {
         Ok(t::Pat {
             node: t::NodeId(p.index()),
             ty: pat_ty,
+            kind,
+        })
+    }
+
+    /// A pattern binding a proof of type `ty`: a name or `_`.
+    fn proof_pattern(&mut self, p: Node<'a>, ty: t::TyId) -> R<t::Pat> {
+        let kind = match p.kind() {
+            K::WildPat => t::PatKind::Wild,
+            K::IdentPat => match p.child(K::Ident) {
+                Some(name) if p.children().filter(|c| !c.is_token()).count() == 0 => {
+                    self.binding(name, ty)?
+                }
+                _ => return unsupported(p, "this pattern for a proof"),
+            },
+            _ => return unsupported(p, "this pattern for a proof"),
+        };
+        Ok(t::Pat {
+            node: t::NodeId(p.index()),
+            ty,
             kind,
         })
     }
@@ -1267,6 +1295,19 @@ impl<'a> Emit<'a> {
 
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
+            return self.term(n);
+        }
+        // a proof in a runtime body: its type names its proposition
+        if matches!(n.kind(), K::ProveExpr | K::AssumeExpr) {
+            return self.prove(n);
+        }
+        if n.kind() == K::PathExpr
+            && self
+                .body
+                .exprs
+                .get(&n.index())
+                .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+        {
             return self.term(n);
         }
         self.expr_inner(n)
