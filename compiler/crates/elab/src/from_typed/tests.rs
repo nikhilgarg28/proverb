@@ -2581,3 +2581,65 @@ fn an_elided_logic_fn_is_its_language_items_definition() {
     let e = elaborate_program(&env(&unknown), &unknown).unwrap_err();
     assert!(e.to_string().contains("language item"), "{e}");
 }
+
+/// `fn get(a: [u32; 4], i: usize) -> u32 needs h: @(i < bound) { a[i] }`.
+fn get_elem(bound: u64) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let usize = b.ty(t::Ty::Int(t::IntTy::Usize));
+    let arr = b.ty(t::Ty::Array {
+        elem: u32,
+        len: t::LenKey::Lit(4),
+    });
+    let nat = b.nat();
+    let prop = b.prop();
+    let a = b.local("a", arr);
+    let i = b.local("i", usize);
+    let mi = b.model(i, nat);
+    let n = b.nat_lit(bound);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mi, n]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let base = Box::new(b.place(a));
+    let index = Box::new(b.copy(i));
+    let elem = b.e(
+        u32,
+        K::Index {
+            base,
+            index,
+            via: None,
+        },
+    );
+    let tail = b.e(
+        u32,
+        K::Use {
+            mode: t::UseMode::Copy,
+            place: Box::new(elem),
+        },
+    );
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::get",
+        vec![(a, t::Mode::Val), (i, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// An element of an array is an element place, its bound filled from the
+/// fact in scope (`core.check.element`).
+#[test]
+fn an_array_element_is_bounded_by_the_fact_in_scope() {
+    checks(&[get_elem(4)]);
+    let decls = [get_elem(5)];
+    let mut p = elaborated(&decls);
+    let e = fill_holes(&mut p).unwrap_err();
+    assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
+}
