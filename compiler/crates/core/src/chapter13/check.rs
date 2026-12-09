@@ -72,8 +72,16 @@ fn elem_ty(t: &Ty) -> Option<&Ty> {
     }
 }
 
-fn is_int(t: &Ty) -> bool {
-    matches!(t, Ty::Int { .. })
+/// The width of an unsigned integer type, which an index has
+/// (`core.check.element`).
+fn unsigned_width(t: &Ty) -> Option<u32> {
+    match t {
+        Ty::Int {
+            width,
+            signed: false,
+        } => Some(*width),
+        _ => None,
+    }
 }
 
 fn is_move(o: &Operand) -> bool {
@@ -263,6 +271,11 @@ impl<'k, 'p> Checker<'k, 'p> {
         let Tm::Hole { id } = t else {
             return Ok(t);
         };
+        // A place is read more than once (its uses, then its value): a hole
+        // already filled keeps its proof.
+        if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
+            return Ok(p.clone());
+        }
         let Some(p) = self.solve(&s.logic, a) else {
             fail!(
                 Rule::ElabHole,
@@ -271,6 +284,37 @@ impl<'k, 'p> Checker<'k, 'p> {
         };
         self.fills.push((id, p.clone()));
         Ok(p)
+    }
+
+    /// A call's target with the holes and current values of its indices
+    /// filled in where the call stands (`elab.hole`), each at its
+    /// parameter's type.
+    fn target_here(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<Target> {
+        let mut inst = Inst {
+            types: fs
+                .type_params
+                .iter()
+                .map(|q| q.name.clone())
+                .zip(f.types.iter().cloned())
+                .collect(),
+            terms: vec![],
+        };
+        let mut indices = vec![];
+        for (k, t) in f.indices.iter().enumerate() {
+            let t = match fs.generic.get(k) {
+                Some((y, a)) => {
+                    let t = self.term_here(s, t, &self.k.subst(&inst, a))?;
+                    inst = inst.bind(y, t.clone());
+                    t
+                }
+                None => t.clone(),
+            };
+            indices.push(t);
+        }
+        Ok(Target {
+            indices,
+            ..f.clone()
+        })
     }
 
     /// A hole's first step (`logic.hole`): the newest fact in `l` whose
@@ -355,8 +399,8 @@ impl<'k, 'p> Checker<'k, 'p> {
     /// `ApartFrom`: the proofs left after one use is set against the later
     /// ones.
     fn apart_from<'u>(
-        &self,
-        l: &[(String, LogicalTy)],
+        &mut self,
+        s: &State,
         a: &(RPlace, Mode),
         rest: &[(RPlace, Mode)],
         mut us: &'u [Tm],
@@ -368,8 +412,9 @@ impl<'k, 'p> Checker<'k, 'p> {
             match (self.place_sep(&a.0, &b.0), us.split_first()) {
                 (Some(Sep::Disjoint), _) => {}
                 (Some(Sep::Given(p)), Some((u, rest_us))) => {
+                    let u = self.term_here(s, u, &p)?;
                     need!(
-                        self.k.has_type(l, u, &p),
+                        self.k.has_type(&s.logic, &u, &p),
                         Rule::CheckApart,
                         "the proof does not show the places apart"
                     );
@@ -385,10 +430,10 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `ApartAll`.
-    fn apart_all(&self, l: &[(String, LogicalTy)], uses: &[(RPlace, Mode)], us: &[Tm]) -> Chk<()> {
+    fn apart_all(&mut self, s: &State, uses: &[(RPlace, Mode)], us: &[Tm]) -> Chk<()> {
         let mut us = us;
         for (i, a) in uses.iter().enumerate() {
-            us = self.apart_from(l, a, &uses[i + 1..], us)?;
+            us = self.apart_from(s, a, &uses[i + 1..], us)?;
         }
         need!(
             us.is_empty(),
@@ -606,7 +651,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `PlaceOk`.
-    fn place(&self, s: &State, p: &Place) -> Chk<(RPlace, Ty, Content)> {
+    fn place(&mut self, s: &State, p: &Place) -> Chk<(RPlace, Ty, Content)> {
         let k = self.k;
         match p {
             Place::Loc { x } => match s.lookup(x) {
@@ -665,13 +710,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                 };
                 need!(!is_move(index), Rule::CheckElement, "an index is not moved");
                 let (ti, i, _) = self.operand(s, index)?;
+                let Some(iw) = unsigned_width(&ti) else {
+                    fail!(Rule::CheckElement, "the index is not an unsigned integer")
+                };
+                let i = k.index_model(iw, &i);
+                let want = k.in_bounds(&i, &n);
+                let proof = self.term_here(s, proof, &want)?;
                 need!(
-                    is_int(&ti),
-                    Rule::CheckElement,
-                    "the index is not an integer"
-                );
-                need!(
-                    k.has_type(&s.logic, proof, &k.in_bounds(&i, &n)),
+                    k.has_type(&s.logic, &proof, &want),
                     Rule::CheckElement,
                     "the index is not shown in bounds"
                 );
@@ -694,13 +740,17 @@ impl<'k, 'p> Checker<'k, 'p> {
                 );
                 let (t1, lo, _) = self.operand(s, lo)?;
                 let (t2, hi, _) = self.operand(s, hi)?;
+                let (Some(iw), true) = (unsigned_width(&t1), t1 == t2) else {
+                    fail!(
+                        Rule::CheckElement,
+                        "the bounds are not unsigned integers of one type"
+                    )
+                };
+                let (lo, hi) = (k.index_model(iw, &lo), k.index_model(iw, &hi));
+                let want = k.range_in(&lo, &hi, &n);
+                let proof = self.term_here(s, proof, &want)?;
                 need!(
-                    is_int(&t1) && t1 == t2,
-                    Rule::CheckElement,
-                    "the bounds are not integers of one type"
-                );
-                need!(
-                    k.has_type(&s.logic, proof, &k.range_in(&lo, &hi, &n)),
+                    k.has_type(&s.logic, &proof, &want),
                     Rule::CheckElement,
                     "the range is not shown in bounds"
                 );
@@ -733,7 +783,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `OperandOk`.
-    fn operand(&self, s: &State, o: &Operand) -> Chk<(Ty, Tm, State)> {
+    fn operand(&mut self, s: &State, o: &Operand) -> Chk<(Ty, Tm, State)> {
         let k = self.k;
         match o {
             Operand::Copy { p } => {
@@ -831,7 +881,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `OperandsOk`.
-    fn operands(&self, s: &State, os: &[Operand]) -> Chk<(Vec<Ty>, Vec<Tm>, State)> {
+    fn operands(&mut self, s: &State, os: &[Operand]) -> Chk<(Vec<Ty>, Vec<Tm>, State)> {
         let mut s = s.clone();
         let mut types = vec![];
         let mut terms = vec![];
@@ -845,7 +895,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `OperandUses`.
-    fn operand_uses(&self, s: &State, o: &Operand) -> Chk<Uses> {
+    fn operand_uses(&mut self, s: &State, o: &Operand) -> Chk<Uses> {
         match o {
             Operand::Copy { p } => Ok(vec![(self.place(s, p)?.0, Mode::Shr)]),
             Operand::Move { p } => Ok(vec![(self.place(s, p)?.0, Mode::Val)]),
@@ -971,7 +1021,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     /// The parts of a tuple of places (`PartsOk`): each whole, and readable,
     /// or writable when `exclusive`.
     fn parts(
-        &self,
+        &mut self,
         s: &State,
         x: &str,
         places: &[Place],
@@ -1260,6 +1310,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         let Some(fs) = self.k.sig(&f.callee) else {
             return Err(no_sig(&f.callee));
         };
+        let f = &self.target_here(s, &fs, f)?;
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         need!(
             fs.intrinsic != Some(super::Intrinsic::Drop)
@@ -1270,7 +1321,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
         let (s2, inst2, lws, lused, pu) = self.largs(fs.erased, s1, largs, &fs.needs, inst1)?;
         used.extend(lused);
-        self.apart_all(&s.logic, &used, us)?;
+        self.apart_all(s, &used, us)?;
         need!(
             perms_apart(&pu),
             Rule::CheckCall,
@@ -1725,7 +1776,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     &pointer_params(&modes, &params),
                     Inst::default(),
                 )?;
-                self.apart_all(&s1.logic, &used, &[])?;
+                self.apart_all(&s1, &used, &[])?;
                 let s3 = self.writes_all(s2, &ws)?;
                 let res = self.fresh(&s3)?;
                 let snap = k.snap(&ret);
@@ -2054,7 +2105,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     /// `Yields`.
     #[allow(clippy::type_complexity)]
     fn yields(
-        &self,
+        &mut self,
         sig: &FnSig,
         s: &State,
         ps: &[Place],
@@ -2885,8 +2936,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     "a &mut hold of a place that is not exclusive"
                 );
                 let held: Vec<(RPlace, Mode)> = s.held().cloned().collect();
-                let left =
-                    self.apart_from(&s.logic, &(rp.clone(), mode_of(*exclusive)), &held, apart)?;
+                let left = self.apart_from(&s, &(rp.clone(), mode_of(*exclusive)), &held, apart)?;
                 need!(
                     left.is_empty(),
                     Rule::CheckApart,
@@ -3456,7 +3506,13 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, Intrinsic as I, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
-    if !sig.params.iter().all(|q| q.1.0 == Mode::Val) || !sig.needs.is_empty() || sig.erased {
+    // A proved operation's proof is a `needs` entry, after the parameters
+    // its proposition mentions.
+    if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
+        || !sig.needs.iter().all(|q| !q.perm && q.mode == Mode::Val)
+        || sig.erased
+        || !sig.generic.is_empty()
+    {
         return false;
     }
     let FnResult::Owned { ty: r } = &sig.ret else {
@@ -3467,7 +3523,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             ([t], [Ty::Param { name }]) => {
                 *name == t.name
                     && t.bounds.is_empty()
-                    && sig.generic.is_empty()
+                    && sig.needs.is_empty()
                     && sig.gives.is_empty()
                     && *r == Ty::Tuple { elems: vec![] }
             }
@@ -3477,7 +3533,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     if !sig.type_params.is_empty() {
         return false;
     }
-    let logicals = sig.generic.len();
+    let logicals = sig.needs.len();
     // An overflowing operation returns its wrapped result and a `bool`.
     let result = |m: OpMode, a: &Ty, r: &Ty| match (m, r) {
         (OpMode::Overflowing, Ty::Tuple { elems }) => {
@@ -3635,8 +3691,8 @@ fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
         .map(|q| (q.0.clone(), k.snap(&q.1.1)))
         .collect();
     let bound = LogicalTy::Ty { r#type: bound };
-    for (_, a) in &sig.generic {
-        if !k.conv(&l, a, &bound) {
+    for q in &sig.needs {
+        if !k.conv(&l, &q.ty, &bound) {
             return Err(CoreError::new(
                 Rule::CheckPrim,
                 "the proof parameter does not have the operation's obligation",

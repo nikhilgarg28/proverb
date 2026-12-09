@@ -24,7 +24,9 @@ Terms use de Bruijn binders and concrete universe levels. The current vocabulary
 contains sorts, dependent functions, lambdas, applications, lets, unbounded
 natural literals and a fixed logical prelude. The prelude includes Nat/Bool
 constructors and recursors, mathematical Int constructors, their represented operations, propositional
-constructors/eliminators, natural order, dependent pairs and equality transport. User constants require bodies;
+constructors/eliminators, natural order, dependent pairs and equality transport.
+Natural division and remainder (`Nat.div`, `Nat.mod`) compute on numerals only,
+as Lean's kernel does, with `n / 0 = 0` and `n % 0 = n`. User constants require bodies;
 there are no user axioms, metavariables or unchecked recursive declarations.
 Opaque definitions are checked before their bodies become unavailable to
 conversion. Definitions must be supplied in dependency order; recursion must

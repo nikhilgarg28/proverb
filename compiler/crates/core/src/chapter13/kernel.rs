@@ -270,6 +270,15 @@ pub fn and_prop(p: Tm, q: Tm) -> Tm {
     apps(c("And", &[]), [p, q])
 }
 
+pub fn or_prop(p: Tm, q: Tm) -> Tm {
+    apps(c("Or", &[]), [p, q])
+}
+
+/// A proposition as a logical type.
+fn prop(p: Tm) -> LogicalTy {
+    LogicalTy::Ty { r#type: p }
+}
+
 /// The `Int` numeral `n`.
 pub fn int_lit(n: i128) -> Tm {
     if n >= 0 {
@@ -1892,9 +1901,6 @@ impl<'p> Kernel<'p> {
         self.array()
     }
 
-    // The propositions of element access and of places apart are not
-    // represented: no term has them.
-
     /// `@False`, what `absurd` takes a proof of (`core.check.absurd`).
     pub fn false_prop(&self) -> LogicalTy {
         LogicalTy::Ty {
@@ -1902,29 +1908,46 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    // The propositions of element access and of places apart, over the
+    // models of unsigned indices, naturals (`core.check.element`).
+
+    /// The model of a snapshot of the unsigned integer type of width `w`.
+    pub fn index_model(&self, w: u32, t: &Tm) -> Tm {
+        int_model_of(w, false, t.clone())
+    }
+
     /// `@(i < len)`
-    pub fn in_bounds(&self, _i: &Tm, _n: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn in_bounds(&self, i: &Tm, n: &Tm) -> LogicalTy {
+        prop(nat_lt(i.clone(), n.clone()))
     }
 
     /// `@(lo <= hi && hi <= len)`
-    pub fn range_in(&self, _lo: &Tm, _hi: &Tm, _n: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn range_in(&self, lo: &Tm, hi: &Tm, n: &Tm) -> LogicalTy {
+        prop(and_prop(
+            nat_le(lo.clone(), hi.clone()),
+            nat_le(hi.clone(), n.clone()),
+        ))
     }
 
     /// `@(i !== j)`
-    pub fn ne(&self, _i: &Tm, _j: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn ne(&self, i: &Tm, j: &Tm) -> LogicalTy {
+        prop(not_prop(eq(c("Nat", &[]), i.clone(), j.clone())))
     }
 
     /// `@(i < lo || hi <= i)`
-    pub fn outside(&self, _i: &Tm, _lo: &Tm, _hi: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn outside(&self, i: &Tm, lo: &Tm, hi: &Tm) -> LogicalTy {
+        prop(or_prop(
+            nat_lt(i.clone(), lo.clone()),
+            nat_le(hi.clone(), i.clone()),
+        ))
     }
 
     /// `@(hi1 <= lo2 || hi2 <= lo1)`
-    pub fn ranges_apart(&self, _lo1: &Tm, _hi1: &Tm, _lo2: &Tm, _hi2: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn ranges_apart(&self, lo1: &Tm, hi1: &Tm, lo2: &Tm, hi2: &Tm) -> LogicalTy {
+        prop(or_prop(
+            nat_le(hi1.clone(), lo2.clone()),
+            nat_le(hi2.clone(), lo1.clone()),
+        ))
     }
 
     // -- `Decls` ----------------------------------------------------------
@@ -2317,6 +2340,12 @@ fn origin(name: &str) -> ModelOrigin {
         name: name.to_string(),
         arguments: vec![],
     }
+}
+
+/// A closed term of the logic as a term of the proof kernel: the type or
+/// value of a definition.
+pub fn lower_closed(t: &Tm) -> Result<Term, String> {
+    lower(&[], &[], 0, t)
 }
 
 fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Result<Term, String> {

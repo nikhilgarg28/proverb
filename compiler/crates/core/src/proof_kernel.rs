@@ -469,6 +469,21 @@ impl Kernel {
                 return Ok(Some(value));
             }
         }
+        // Division and remainder compute on numerals only, as Lean's kernel
+        // does; `n / 0` is `0` and `n % 0` is `n`.
+        if matches!(name.as_str(), "Nat.div" | "Nat.mod") && args.len() == 2 {
+            let a = self.whnf(context, args[0])?;
+            let b = self.whnf(context, args[1])?;
+            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
+                let v = match (name.as_str(), b.is_zero()) {
+                    ("Nat.div", true) => BigUint::zero(),
+                    ("Nat.div", false) => a / b,
+                    (_, true) => a.clone(),
+                    _ => a % b,
+                };
+                return Ok(Some(self.intern(Node::Nat(v))));
+            }
+        }
         if matches!(name.as_str(), "PSigma.fst" | "PSigma.snd") && args.len() >= 3 {
             let pair = self.whnf(context, args[2])?;
             let (constructor, fields) = self.spine(pair);

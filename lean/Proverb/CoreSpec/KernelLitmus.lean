@@ -650,7 +650,8 @@ def staticCases : List TraitCase := [
 /-- `fn op(a: A, b: B) -> R` marked as the primitive operation `i`, with
 `proofs` proof parameters. -/
 def primSig (i : Intrinsic) (ins : List Ty) (r : Ty) (proofs : List (String × KTy) := []) : Sig :=
-  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T)), generic := proofs
+  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T))
+    needs := proofs.map fun (x, A) => { name := x, ty := A }
     ret := .owned r, intrinsic := some i }
 
 /-- One proof parameter of the proposition `p`. -/
@@ -670,7 +671,22 @@ def primCases : List TraitCase :=
   let prim (name : String) (sig : Sig) (bodies : List (String × S) := []) (expect : String) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("op", sig)], bodies := bodies ++ [("pair_get", pairGetBody)],
       sig := callerSig, body := retBool true, expect }
-  [ prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
+  -- `fn main(x: u8, y: u8; h: <fact>) -> u8 { r := op(copy x, copy y; <proof>); return copy r }`:
+  -- the proof is owed at the call, over the operands' contents there.
+  let call (name : String) (fact : KTm) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits))],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], needs := [{ name := "h", ty := .ty fact }],
+               ret := .owned u8 },
+      body := .var "r" u8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term (v "h")] [] [])
+        (.ret (.copy (loc "r")) [])),
+      expect }
+  let sumXY := natLt (apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]) (.nat 256)
+  [ call "a proved addition called with a proof over its operands" sumXY "ok",
+    call "a proved addition called with a proof over other values"
+      (natLt (apps (c "Nat.add") [intModel 8 false "y", intModel 8 false "y"]) (.nat 256)) "core.check.call",
+    prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
     prim "an overflowing addition" (primSig (.arith .add .overflowing) [u8, u8] (.tuple [u8, .bool]))
       (expect := "ok"),
     prim "an overflowing addition that returns only the value"
@@ -1029,13 +1045,19 @@ def cases : List Case := [
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
     .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases
 
+/-- `fn takes_true<p: @True>() -> bool`, a trusted declaration with a proof
+in its generic group, as a proved primitive has. -/
+def takesTrueSig : Sig :=
+  { generic := [("p", .ty (c "True"))], params := [], ret := .owned .bool }
+
 /-- The base program with this file's declarations after its own: `Pair`,
 `check`, the record `Box` and a linear permission type `Token`. -/
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
-    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig)]
+    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
+      ("takes_true", takesTrueSig)]
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
 
@@ -1062,6 +1084,50 @@ def nowBody (y : KTm) : S :=
 
 def nowSig : Sig := { params := [], ret := .owned .bool }
 
+/-- `let e: @P := proof; return true`: a fact the kernel checks by
+computation. -/
+def factBody (P proof : KTm) : S :=
+  .letE "e" (.ty P) proof (.ret (.const (.bool true)) [])
+
+/-- `Int` arithmetic on numerals, `Int.ofNat n` or `Int.negSucc (n - 1)`. -/
+def intNum : Int → KTm
+  | .ofNat n => .app (c "Int.ofNat") (.nat n)
+  | .negSucc n => .app (c "Int.negSucc") (.nat n)
+
+def intOp (f : String) (a b : KTm) : KTm := apps (c f) [a, b]
+
+/-- `@(f(a, b) == r)` on `Int`, proved by `refl r`. -/
+def intFact (f : String) (a b r : Int) : KTm × KTm :=
+  (eq (c "Int") (intOp f (intNum a) (intNum b)) (intNum r), refl (c "Int") (intNum r))
+
+/-- `fn main(; g: @True) -> bool { r := takes_true::<<proof>>(); return copy r }` -/
+def indexSig : Sig :=
+  { params := [], needs := [{ name := "g", ty := .ty (c "True") }], ret := .owned .bool }
+
+def indexBody (proof : KTm) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "takes_true", indices := [proof] } [] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- `fn get(a: [u32; 4], i: usize; h: @(i < bound)) -> u32`. -/
+def getSig (bound : Nat) : Sig :=
+  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 false)]
+    needs := [{ name := "h", ty := .ty (natLt (intModel 64 false "i") (.nat bound)) }]
+    ret := .owned (.int 32 false) }
+
+/-- `var r: u32; r := copy a[copy i; proof]; return copy r`, the index
+of type `ix`. -/
+def getBody (proof : KTm) (ix : Operand KTm KTy := .copy (loc "i")) : S :=
+  .var "r" (.int 32 false)
+    (.assign (loc "r") (.use (.copy (.elem (loc "a") ix proof)))
+      (.ret (.copy (loc "r")) []))
+
+/-- `fn get(a: [u32; 4], i: i64; h: @True) -> u32`: a signed index. -/
+def signedGetSig : Sig :=
+  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 true)]
+    needs := [{ name := "h", ty := .ty (c "True") }]
+    ret := .owned (.int 32 false) }
+
 /-- A program whose holes and current values are filled in, with what each
 should resolve to, or the rule that rejects. -/
 structure FillCase where
@@ -1073,6 +1139,10 @@ structure FillCase where
 def fillCases : List FillCase := [
   ⟨"a hole is the fact in scope", holeSig true, holeBody (.hole 0), .ok [(0, v "h")]⟩,
   ⟨"a hole with no fact for it", holeSig false, holeBody (.hole 0), .error "elab.hole"⟩,
+  ⟨"an element's bound is the fact in scope", getSig 4, getBody (.hole 0), .ok [(0, v "h")]⟩,
+  ⟨"an element's bound with only a weaker fact", getSig 5, getBody (.hole 0), .error "elab.hole"⟩,
+  ⟨"a hole in a call's index is the fact in scope", indexSig, indexBody (.hole 0),
+    .ok [(0, v "g")]⟩,
   ⟨"a current value is the local's content", nowSig, nowBody (.now 0 "y"),
     .ok [(0, c "Bool.true")]⟩,
   ⟨"a current value of a local not yet whole", nowSig,
@@ -1084,14 +1154,44 @@ ordinary checker meets. -/
 def filledCases : List Case := [
   ⟨"a hole filled with the fact in scope", holeSig true, holeBody (v "h"), "ok"⟩,
   ⟨"a current value filled with the content", nowSig, nowBody (c "Bool.true"), "ok"⟩,
+  ⟨"an index filled with the fact in scope", indexSig, indexBody (v "g"), "ok"⟩,
   ⟨"a hole left in a checked program", holeSig true, holeBody (.hole 0), "core.syntax.terms"⟩]
+
+/-- Element places of arrays (`core.check.element`). -/
+def elemCases : List Case := [
+  ⟨"an element in bounds by the fact given", getSig 4, getBody (v "h"), "ok"⟩,
+  ⟨"an element with a weaker bound", getSig 5, getBody (v "h"), "core.check.element"⟩,
+  ⟨"an element whose index is signed", signedGetSig, getBody (v "h"), "core.check.element"⟩,
+  ⟨"an element of a constant index proved by computation", getSig 4,
+    getBody (embed (numeralLe 2 4)) (.const (.int 1 64 false)), "ok"⟩,
+  ⟨"an element bound hole left in a checked program", getSig 4, getBody (.hole 0), "core.syntax.terms"⟩]
+
+/-- Arithmetic of the prelude on numerals, which the kernel computes. -/
+def arithCases : List Case := [
+  ⟨"Int division rounds toward zero", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-2)).1 (intFact "Int.tdiv" (-7) 3 (-2)).2, "ok"⟩,
+  ⟨"Int division is not floor division", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-3)).1 (intFact "Int.tdiv" (-7) 3 (-3)).2, "core.syntax.terms"⟩,
+  ⟨"the Int remainder has the dividend's sign", nowSig, factBody (intFact "Int.tmod" (-7) 3 (-1)).1 (intFact "Int.tmod" (-7) 3 (-1)).2, "ok"⟩,
+  ⟨"the Int remainder of a negative divisor", nowSig, factBody (intFact "Int.tmod" 7 (-3) 1).1 (intFact "Int.tmod" 7 (-3) 1).2, "ok"⟩,
+  ⟨"Int division by zero is zero", nowSig, factBody (intFact "Int.tdiv" (-7) 0 0).1 (intFact "Int.tdiv" (-7) 0 0).2, "ok"⟩,
+  ⟨"a 128-bit Euclidean wrap computes", nowSig,
+    let m := intNum (2^128)
+    let w := intOp "Int.tmod" (intOp "Int.add" (intOp "Int.tmod" (intNum (-1)) m) m) m
+    factBody (eq (c "Int") w (intNum (2^128 - 1))) (refl (c "Int") (intNum (2^128 - 1))), "ok"⟩,
+  ⟨"Nat division on numerals", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.div") [.nat 17, .nat 5]) (.nat 3)) (refl (c "Nat") (.nat 3)), "ok"⟩,
+  ⟨"a shift right on Nat divides by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shr") [.nat 1000, .nat 3]) (.nat 125)) (refl (c "Nat") (.nat 125)), "ok"⟩,
+  ⟨"a shift left on Nat multiplies by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shl") [.nat 3, .nat 4]) (.nat 48)) (refl (c "Nat") (.nat 48)), "ok"⟩,
+  ⟨"Nat remainder by zero leaves the dividend", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  (cases ++ filledCases).map (fun t =>
+  (cases ++ filledCases ++ arithCases ++ elemCases).map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++

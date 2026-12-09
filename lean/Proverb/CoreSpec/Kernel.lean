@@ -286,7 +286,7 @@ def intTy (width : Nat) (signed : Bool) : KTm :=
 /-- `value <= max` for two numerals, by the recursor: `value <= value + d`
 for every `d`, at `d := max - value`. The kernel checks the sum by
 computation, so the proof has one size for every gap. -/
-private def numeralLe (value max : Nat) : KTerm :=
+def numeralLe (value max : Nat) : KTerm :=
   let v : KTerm := .nat (toString value)
   let le (hi : KTerm) := kapps (kc "Nat.le") [v, hi]
   let add (d : KTerm) := kapps (kc "Nat.add") [v, d]
@@ -318,6 +318,9 @@ def intModel (width : Nat) (signed : Bool) (x : String) : KTm :=
 
 /-- `a < b` on `Nat`, which is `a + 1 <= b`. -/
 def natLt (a b : KTm) : KTm := apps (c "Nat.le") [.app (c "Nat.succ") a, b]
+
+/-- `a <= b` on `Nat`. -/
+def natLe (a b : KTm) : KTm := apps (c "Nat.le") [a, b]
 
 /-- `!p`, which is `p -> False`. -/
 def notProp (p : KTm) : KTm := .pi p (c "False")
@@ -995,11 +998,12 @@ def logic (P : Program) : Logic KTm KTy where
       .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
     | _, _ => .none
   falseProp := .ty (c "False")
-  inBounds _ _ := .none
-  rangeIn _ _ _ := .none
-  ne _ _ := .none
-  outside _ _ _ := .none
-  rangesApart _ _ _ _ := .none
+  indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
+  inBounds i n := .ty (natLt i n)
+  rangeIn lo hi n := .ty (andProp (natLe lo hi) (natLe hi n))
+  ne i j := .ty (notProp (eq (c "Nat") i j))
+  outside i lo hi := .ty (apps (c "Or") [natLt i lo, natLe hi i])
+  rangesApart lo1 hi1 lo2 hi2 := .ty (apps (c "Or") [natLe hi1 lo2, natLe hi2 lo1])
 
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type
@@ -1414,8 +1418,8 @@ def Program.check (P : Program) : Chk Unit := do
           | throw { decl := name, rule := "core.check.prim",
                     detail := "the operation owes nothing to prove, so it is not written proved" }
         let L := sig.params.map fun (x, _, T) => (x, (logic P).snap T)
-        for (_, A) in sig.generic do
-          unless accepted (convertible P L A (.ty B)) do
+        for q in sig.needs do
+          unless accepted (convertible P L q.ty (.ty B)) do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
   for d in P.statics do

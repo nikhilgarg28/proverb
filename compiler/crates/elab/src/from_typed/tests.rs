@@ -1573,7 +1573,16 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     let bool_ = b.bool();
     let w = b.local("w", u32_);
     let h = b.local("h", u32_);
-    let prim = |b: &mut B, ty, op, args| b.e(ty, K::Prim { op, args });
+    let prim = |b: &mut B, ty, op, args| {
+        b.e(
+            ty,
+            K::Prim {
+                op,
+                args,
+                proof: None,
+            },
+        )
+    };
     let (w1, h1, w2, h2) = (b.copy(w), b.copy(h), b.copy(w), b.copy(h));
     let mul = prim(&mut b, u32_, t::PrimOp::BitAnd, vec![w1, h1]);
     let add = prim(&mut b, u32_, t::PrimOp::BitOr, vec![w2, h2]);
@@ -1601,25 +1610,50 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
 }
 
-/// `/` and a bare `+` are proved (RFC 0003): their proof is a hole that
-/// elaboration cannot fill yet.
+/// `fn half(w: u32, d: u32) -> u32 needs h: @(d != 0) { w / d }`: `/` is
+/// proved (RFC 0003), its proof a hole the checker fills with `h`, over the
+/// operands at the operation.
 #[test]
-fn a_proved_operator_is_not_supported_yet() {
+fn a_proved_operator_takes_its_proof_from_scope() {
     let mut b = B::default();
-    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let u32_ = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
     let w = b.local("w", u32_);
-    let (w1, w2) = (b.copy(w), b.copy(w));
+    let d = b.local("d", u32_);
+    let md = b.model(d, nat);
+    let zero = b.nat_lit(0);
+    let ne = b.op(prop, t::LogicOp::Ne, vec![md, zero]);
+    let h_ty = b.proof_of(ne);
+    let h = b.local("h", h_ty);
+    let (w1, d1) = (b.copy(w), b.copy(d));
     let div = b.e(
         u32_,
         K::Prim {
             op: t::PrimOp::Div,
-            args: vec![w1, w2],
+            args: vec![w1, d1],
+            proof: None,
         },
     );
     let body = b.block(u32_, vec![], Some(div));
-    let f = b.func("app::half", vec![(w, t::Mode::Val)], u32_, body);
-    let err = elaborate_program(&env(std::slice::from_ref(&f)), &[f]).expect_err("unsupported");
-    assert_eq!(err.construct, "this operator on these operands");
+    let mut f = b.func(
+        "app::half",
+        vec![(w, t::Mode::Val), (d, t::Mode::Val)],
+        u32_,
+        body,
+    );
+    fn_decl(&mut f).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[f]);
+    let text = body_of(&p, "app::half").to_string();
+    assert!(
+        text.contains("$div.proved.u32.u32(copy w, copy d; h)"),
+        "{text}"
+    );
 }
 
 /// `trait Size { fn size(&self) -> i32; }`, `impl Size for Point { fn
@@ -1983,6 +2017,68 @@ fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
         body: Box::new(b),
     };
     let expected = k::and_prop(pi(le.clone(), is.clone()), pi(is, le));
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn g(a: u32, b: i32) -> u32 needs h: @(a / a === a % a && b / b === b % b) { a }`:
+/// `Nat` division is the kernel's `Nat.div` and `Nat.mod`, `Int` division
+/// the prelude's truncating `Int.tdiv` and `Int.tmod` (`ops.int.div`).
+#[test]
+fn logic_division_is_the_kernels_on_nat_and_truncating_on_int() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let i32 = b.i32();
+    let nat = b.nat();
+    let int = b.ty(t::Ty::IntLogic);
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let bb = b.local("b", i32);
+    let side = |b: &mut B, x, sort, div, rem| {
+        let (m1, m2, m3, m4) = (
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+        );
+        let q = b.op(sort, div, vec![m1, m2]);
+        let r = b.op(sort, rem, vec![m3, m4]);
+        b.op(prop, t::LogicOp::StrictEq, vec![q, r])
+    };
+    let left = side(&mut b, a, nat, t::LogicOp::Div, t::LogicOp::Rem);
+    let right = side(&mut b, bb, int, t::LogicOp::Div, t::LogicOp::Rem);
+    let both = b.op(prop, t::LogicOp::And, vec![left, right]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::g",
+        vec![(a, t::Mode::Val), (bb, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let ma = k::int_model(32, false, "a");
+    let mb = k::int_model(32, true, "b");
+    let eq_of = |ty: &str, x: &c::Tm, div: &str, rem: &str| {
+        k::eq(
+            k::c(ty, &[]),
+            k::nat_op(div, x.clone(), x.clone()),
+            k::nat_op(rem, x.clone(), x.clone()),
+        )
+    };
+    let expected = k::and_prop(
+        eq_of("Nat", &ma, "Nat.div", "Nat.mod"),
+        eq_of("Int", &mb, "Int.tdiv", "Int.tmod"),
+    );
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
 }
@@ -2364,4 +2460,186 @@ fn a_gives_proof_at_return_is_found_in_scope() {
             t: c::Tm::Var { x: "h".into() }
         }]
     );
+}
+
+/// `logic fn double(n: Nat) -> Nat { n + n }`, or with `lang` and no body,
+/// the logic fn of a language item.
+fn logic_fn(path: &str, lang: Option<&str>) -> t::TypedDecl {
+    let mut b = B::default();
+    let nat = b.nat();
+    let n = b.local("n", nat);
+    let (l, r) = (b.lvar(n), b.lvar(n));
+    let sum = b.op(nat, t::LogicOp::Add, vec![l, r]);
+    let body = b.block(nat, vec![], Some(sum));
+    let mut d = b.func(path, vec![(n, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        unreachable!()
+    };
+    if let Some(item) = lang {
+        f.body = None;
+        f.attrs.lang = Some(item.into());
+    }
+    d.kind = t::DeclKind::LogicFn(f);
+    d
+}
+
+/// `fn g(a: u32) -> u32 needs h: @(f(4) === 8) { a }`, calling the logic
+/// fn `f` in its contract.
+fn calls_in_contract(f: &str) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let four = b.nat_lit(4);
+    let item = b.path(f);
+    let call = b.logic(
+        nat,
+        Role::Term,
+        K::Call {
+            callee: t::Callee {
+                item,
+                types: vec![],
+                logical: vec![],
+                impls: vec![],
+            },
+            args: vec![four],
+            needs: vec![],
+        },
+    );
+    let eight = b.nat_lit(8);
+    let is = b.op(prop, t::LogicOp::StrictEq, vec![call, eight]);
+    let h_ty = b.proof_of(is);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::g", vec![(a, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// A logic fn is a definition of the kernel, and a call of it in a
+/// contract is its application (`logic.fn`).
+#[test]
+fn a_logic_fn_is_a_definition_and_a_call_its_application() {
+    use c::kernel as k;
+    let decls = [
+        calls_in_contract("app::double"),
+        logic_fn("app::double", None),
+    ];
+    let p = checks(&decls);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::double")
+        .expect("defined");
+    assert_eq!(
+        d.value,
+        k::lower_closed(&c::Tm::Lam {
+            domain: Box::new(k::c("Nat", &[])),
+            body: Box::new(k::nat_op(
+                "Nat.add",
+                c::Tm::Bound { i: 0 },
+                c::Tm::Bound { i: 0 }
+            )),
+        })
+        .unwrap()
+    );
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    let want = k::eq(
+        k::c("Nat", &[]),
+        k::app(k::c("app::double", &[]), k::nat(4)),
+        k::nat(8),
+    );
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
+}
+
+/// A logic fn with its body elided is the prelude's definition of the
+/// language item it declares.
+#[test]
+fn an_elided_logic_fn_is_its_language_items_definition() {
+    let decls = [
+        calls_in_contract("std::logical::pow2"),
+        logic_fn("std::logical::pow2", Some("pow2")),
+    ];
+    let p = checks(&decls);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "std::logical::pow2")
+        .expect("defined");
+    assert_eq!(
+        d.value,
+        c::kernel::lower_closed(&c::kernel::c("pow2", &[])).unwrap()
+    );
+    let unknown = [logic_fn("app::mystery", Some("mystery"))];
+    let e = elaborate_program(&env(&unknown), &unknown).unwrap_err();
+    assert!(e.to_string().contains("language item"), "{e}");
+}
+
+/// `fn get(a: [u32; 4], i: usize) -> u32 needs h: @(i < bound) { a[i] }`.
+fn get_elem(bound: u64) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let usize = b.ty(t::Ty::Int(t::IntTy::Usize));
+    let arr = b.ty(t::Ty::Array {
+        elem: u32,
+        len: t::LenKey::Lit(4),
+    });
+    let nat = b.nat();
+    let prop = b.prop();
+    let a = b.local("a", arr);
+    let i = b.local("i", usize);
+    let mi = b.model(i, nat);
+    let n = b.nat_lit(bound);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mi, n]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let base = Box::new(b.place(a));
+    let index = Box::new(b.copy(i));
+    let elem = b.e(
+        u32,
+        K::Index {
+            base,
+            index,
+            via: None,
+        },
+    );
+    let tail = b.e(
+        u32,
+        K::Use {
+            mode: t::UseMode::Copy,
+            place: Box::new(elem),
+        },
+    );
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::get",
+        vec![(a, t::Mode::Val), (i, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// An element of an array is an element place, its bound filled from the
+/// fact in scope (`core.check.element`).
+#[test]
+fn an_array_element_is_bounded_by_the_fact_in_scope() {
+    checks(&[get_elem(4)]);
+    let decls = [get_elem(5)];
+    let mut p = elaborated(&decls);
+    let e = fill_holes(&mut p).unwrap_err();
+    assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
 }

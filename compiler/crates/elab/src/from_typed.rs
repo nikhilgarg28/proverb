@@ -232,6 +232,8 @@ pub enum Elaborated {
     Trait(c::TraitDecl),
     /// An implementation of a trait.
     Impl(c::Impl),
+    /// A `logic fn`: a definition of the kernel (`logic.fn`).
+    Definition(proverb_core::proof_kernel::Definition),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -277,6 +279,26 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 origins,
                 prims,
             })))
+        }
+        t::DeclKind::LogicFn(f) => {
+            let names = local_names(f);
+            let (ty, value) = tys.logic_fn(f, &names)?;
+            let lower = |t: &c::Tm| {
+                c::kernel::lower_closed(t)
+                    .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
+            };
+            let value = lower(&value)?;
+            if constants(&value).contains(name.as_str()) {
+                return unsupported(d.node, "a recursive logic fn");
+            }
+            Ok(Elaborated::Definition(
+                proverb_core::proof_kernel::Definition {
+                    name,
+                    r#type: lower(&ty)?,
+                    value,
+                    opaque_body: false,
+                },
+            ))
         }
         t::DeclKind::Struct(s) => {
             if !s.indices.is_empty() {
@@ -472,9 +494,11 @@ pub fn elaborate_program_with_origins(
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(t) => p.traits.push(t),
             Elaborated::Impl(i) => p.impls.push(i),
+            Elaborated::Definition(def) => p.definitions.push(def),
             Elaborated::Nothing => {}
         }
     }
+    p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -503,6 +527,59 @@ pub fn elaborate_program_with_origins(
     Ok((p, origins))
 }
 
+/// The constants a kernel term names.
+fn constants(t: &proverb_core::proof_kernel::Term) -> BTreeSet<&str> {
+    use proverb_core::proof_kernel::Term as T;
+    fn go<'t>(t: &'t T, out: &mut BTreeSet<&'t str>) {
+        match t {
+            T::Constant { name, .. } => {
+                out.insert(name);
+            }
+            T::App { r#fn: a, arg: b }
+            | T::Lam { domain: a, body: b }
+            | T::Pi { domain: a, body: b } => {
+                go(a, out);
+                go(b, out);
+            }
+            T::LetE {
+                r#type,
+                value,
+                body,
+            } => {
+                go(r#type, out);
+                go(value, out);
+                go(body, out);
+            }
+            T::Sort { .. } | T::Bound { .. } | T::Nat { .. } => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    go(t, &mut out);
+    out
+}
+
+/// Definitions each after those it names (the kernel admits them in
+/// order); among those free to go, in the order given. Recursive ones
+/// are refused before this, so the order exists.
+fn in_dependency_order(
+    mut rest: Vec<proverb_core::proof_kernel::Definition>,
+) -> Vec<proverb_core::proof_kernel::Definition> {
+    let mut done: Vec<proverb_core::proof_kernel::Definition> = Vec::new();
+    while !rest.is_empty() {
+        let names: BTreeSet<String> = rest.iter().map(|d| d.name.clone()).collect();
+        let ready = rest
+            .iter()
+            .position(|d| {
+                let mut used = constants(&d.r#type);
+                used.extend(constants(&d.value));
+                used.iter().all(|n| !names.contains(*n))
+            })
+            .unwrap_or(0);
+        done.push(rest.remove(ready));
+    }
+    done
+}
+
 /// The primitive operation for `op` on operands of types `ins` with a
 /// result of type `ret` (`ops.split`, `core.check.prim`), named by the
 /// operation and the operand types. Operations that cannot fail (`>>`,
@@ -518,8 +595,25 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         op,
         mode: c::OpMode::Wrapping,
     };
+    // A bare `+ - * / % <<` and unary `-` are proved: the operation takes
+    // a proof that its result is exact (RFC 0003, `ops.by.prop`).
+    let proved = |op| I::Arith {
+        op,
+        mode: c::OpMode::Proved,
+    };
     let (key, i) = match op {
-        P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
+        P::Add => ("add.proved", proved(A::Add)),
+        P::Sub => ("sub.proved", proved(A::Sub)),
+        P::Mul => ("mul.proved", proved(A::Mul)),
+        P::Div => ("div.proved", proved(A::Div)),
+        P::Rem => ("rem.proved", proved(A::Rem)),
+        P::Shl => ("shl.proved", proved(A::Shl)),
+        P::Neg => (
+            "neg.proved",
+            I::Neg {
+                mode: c::OpMode::Proved,
+            },
+        ),
         P::Shr => ("shr", arith(A::Shr)),
         P::BitAnd => ("and", arith(A::And)),
         P::BitOr => ("or", arith(A::Or)),
@@ -537,15 +631,31 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         name.push('.');
         name.push_str(&c::print::ty(u));
     }
+    let params: Vec<(String, (c::Mode, c::Ty))> = ins
+        .iter()
+        .enumerate()
+        .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
+        .collect();
+    // The proof is owed after the operands it speaks of (`div(o1, o2; t)`).
+    let needs = if i.proved() {
+        let named: Vec<(&str, &c::Ty)> = params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
+        vec![c::NeedsParam {
+            name: "h".to_string(),
+            mode: c::Mode::Val,
+            ty: c::LogicalTy::Ty {
+                r#type: c::check::prim_bound(i, &named, ret)?,
+            },
+            perm: false,
+            after: None,
+        }]
+    } else {
+        vec![]
+    };
     let sig = c::FnSig {
         type_params: vec![],
         generic: vec![],
-        params: ins
-            .iter()
-            .enumerate()
-            .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
-            .collect(),
-        needs: vec![],
+        params,
+        needs,
         ret: c::FnResult::Owned { ty: ret.clone() },
         result: "result".into(),
         gives: vec![],
@@ -2252,7 +2362,29 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            K::Index { .. } => unsupported(e.node, "an index expression"),
+            // `a[i]` of a built-in array: the element place, its bound a
+            // hole the checker fills from the facts in scope
+            // (`core.check.element`). A slice's length waits on the model
+            // of sequences.
+            K::Index {
+                base,
+                index,
+                via: None,
+            } => {
+                if !matches!(self.tys.d.ty(base.ty), t::Ty::Array { .. }) {
+                    return unsupported(e.node, "an index into a slice");
+                }
+                let p = self.place(base)?;
+                let index = self.operand(index)?;
+                let id = self.next_id;
+                self.next_id += 1;
+                Ok(c::Place::Elem {
+                    p: Box::new(p),
+                    index: Box::new(index),
+                    proof: c::Tm::Hole { id },
+                })
+            }
+            K::Index { .. } => unsupported(e.node, "an overloaded index"),
             _ => {
                 let x = self.temp(self.ty(e)?);
                 let p = c::Place::Loc { x };
@@ -2497,17 +2629,32 @@ impl<'a> Body<'a> {
                     apart: vec![],
                 }
             }
-            K::Prim { op, args } => {
+            K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
                 let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
+                let proved = !sig.needs.is_empty();
                 self.prims.insert(g.clone(), sig);
                 let args = self
                     .operands(args)?
                     .into_iter()
                     .map(|o| c::Arg::Val { o })
                     .collect();
+                // `(e by p)` passes `p`; with no `by` the proof is a hole.
+                let largs = match (proved, proof) {
+                    (false, _) => vec![],
+                    (true, Some(p)) => vec![c::LArg::Term {
+                        t: self.logic_term(p)?,
+                    }],
+                    (true, None) => {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        vec![c::LArg::Term {
+                            t: c::Tm::Hole { id },
+                        }]
+                    }
+                };
                 c::RVal::Call {
                     f: c::Target {
                         callee: c::Callee::Fn { g },
@@ -2515,7 +2662,7 @@ impl<'a> Body<'a> {
                         indices: vec![],
                     },
                     args,
-                    largs: vec![],
+                    largs,
                     binds: vec![],
                     apart: vec![],
                 }
@@ -2532,7 +2679,9 @@ impl<'a> Body<'a> {
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
-            K::Index { .. } => return unsupported(e.node, "an index expression"),
+            K::Index { .. } => {
+                return unsupported(e.node, "a place read without a move or a copy");
+            }
             K::Borrow { .. } | K::PlaceTuple { .. } => {
                 return unsupported(e.node, "a borrow outside a call");
             }
