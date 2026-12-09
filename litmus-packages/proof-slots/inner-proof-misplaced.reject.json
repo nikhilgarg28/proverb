@@ -1,7 +1,7 @@
 {
   "question": "Is a proof of the inner operation rejected when given to the outer one?",
   "spec": [
-    "ops.by.group"
+    "ops.by.target"
   ],
   "rfc": "0036",
   "entry": "app",

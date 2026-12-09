@@ -1,0 +1,15 @@
+{
+  "question": "Does an array of generic length `N` owe `i < N`?",
+  "spec": [
+    "ops.by.prop"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn get<const N: usize>(xs: [u32; N], i: usize, h: @(i < N)) -> u32 {\n    xs[i] by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

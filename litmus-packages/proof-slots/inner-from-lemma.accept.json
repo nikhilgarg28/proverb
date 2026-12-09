@@ -1,0 +1,15 @@
+{
+  "question": "Do the holes inside `e` use the proposition the given proof proves?",
+  "spec": [
+    "ops.by.inner"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn fits3(a: Nat, b: Nat, c: Nat, h: @(a + b + c < pow2(32))) -> @(a + b + c < pow2(32)) { h }\nfn total(a: u32, b: u32, c: u32) -> u32 needs(@(a + b + c < pow2(32))) {\n    a + b + c by fits3(a, b, c, _)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
