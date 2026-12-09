@@ -1,0 +1,16 @@
+//~ question: Does a helper called in an open body stay opaque?
+//~ spec: logic.unfold.open
+//~ rfc: 0041
+
+pub struct Celsius { pub deg: Int }
+
+logic fn below(c: Celsius, t: Int) -> Prop { c.deg <= t }
+
+impl Celsius {
+    #[open]
+    pub logic fn freezing(c: Celsius) -> Prop { below(c, 0) }
+}
+
+fn f(t: Celsius) needs(@(t.deg === -5)) {
+    prove!(Celsius::freezing(t));       //~ error[P0312]: cannot prove
+}
