@@ -1,6 +1,6 @@
 # The surface grammar is the parser's, not the specification's
 
-- **Kind:** design
+- **Kind:** decision
 - **Status:** open
 
 ## Scope
