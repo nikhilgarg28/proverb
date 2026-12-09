@@ -64,6 +64,13 @@ pub struct Env {
     pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
 }
 
+/// The trait `Model` (`types.logical.model`). Every type has a model,
+/// its structural one unless it implements `Model`, so a `Model` bound or
+/// supertrait asks nothing of a type, and the trait and its
+/// implementations have only logical members: none of them reaches Core
+/// as a trait. Named by its path until language items (RFC 0018) name it.
+pub const MODEL: &str = "std::logical::Model";
+
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
 pub const DROP: &str = "$drop";
@@ -307,9 +314,13 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             }))
         }
         t::DeclKind::Trait(tr) => {
+            if tys.path(d.path) == MODEL {
+                return Ok(Elaborated::Nothing);
+            }
             let supers = tr
                 .supertraits
                 .iter()
+                .filter(|b| tys.path(b.r#trait) != MODEL)
                 .map(|b| {
                     if b.args.is_empty() {
                         Ok(tys.path(b.r#trait))
@@ -332,6 +343,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
+            if tys.path(tr.r#trait) == MODEL {
+                return Ok(Elaborated::Nothing);
+            }
             // Its functions take its parameters first, as the typed tree
             // declares them (`core.check.trait`).
             Ok(Elaborated::Impl(c::Impl {
@@ -653,6 +667,7 @@ impl Types<'_> {
                 let bounds = p
                     .bounds
                     .iter()
+                    .filter(|b| self.path(b.r#trait) != MODEL)
                     .map(|b| {
                         if b.args.is_empty() {
                             Ok(self.path(b.r#trait))
