@@ -27,7 +27,7 @@ its condition ended, keeping the language self-consistent and every proof
 explicitly capturable. Core needs nothing new: a loop's exit is a join
 point with parameters (`core.check.loop`), and each proof is one.
 
-Accepting this RFC authorizes the proposed chapter 40 and its 28 package
+Accepting this RFC authorizes the proposed chapter 40 and its 29 package
 examples. Nothing has run; every example is `unparsed`, since the parser
 reads neither `while h:` nor a loop's `gives` yet.
 
@@ -57,9 +57,11 @@ With this RFC:
 ## Design
 
 - **Named condition** (`ops.loop.named`). `while h: c` follows
-  `if h: c`: `@C` in the body. After the loop, `@!C` when no `break`
-  leaves it; otherwise `h` is out of scope there, with an error that
-  points to `gives`. `while h: let p = e` follows RFC 0039's named `let`.
+  `if h: c`: `@C` in the body and `@!C` in the `else` block. `h` is
+  never in scope after the loop, with an error that points to `gives`,
+  and no fact about the condition is known there, named or not, even when
+  no `break` leaves the loop: every fact leaves through the `gives`
+  (the owner's revision, 2026-12-09). `while h: let p = e` follows RFC 0039's named `let`.
 - **Loop `gives`** (`ops.loop.gives`). Same syntax and meaning as a
   function's `gives`, with the loop's exits in place of its returns. Each
   exit discharges each entry as a hole, or explicitly: `break # (p)`, as
@@ -487,16 +489,16 @@ exists. This is `core.check.loop` as it stands.
 |---|---|
 | `ops.loop.gives` | `litmus-packages/loop-exits/body-local.reject.json`, `litmus-packages/loop-exits/break-explicit.accept.json`, `litmus-packages/loop-exits/break-proofs-without-gives.reject.json`, `litmus-packages/loop-exits/break-value.accept.json`, `litmus-packages/loop-exits/continue-not-exit.accept.json`, `litmus-packages/loop-exits/else-explicit.accept.json`, `litmus-packages/loop-exits/else-on-loop.reject.json`, `litmus-packages/loop-exits/else-value.accept.json`, `litmus-packages/loop-exits/break-value-needs-else.reject.json`, `litmus-packages/loop-exits/for-gives.accept.json`, `litmus-packages/loop-exits/gives-disjunction.accept.json`, `litmus-packages/loop-exits/gives-name-in-body.reject.json`, `litmus-packages/loop-exits/gives-unproved-break.reject.json`, `litmus-packages/loop-exits/inner-break.reject.json`, `litmus-packages/loop-exits/kept-at-exit.accept.json`, `litmus-packages/loop-exits/loop-gives.accept.json`, `litmus-packages/loop-exits/no-exit.accept.json`, `litmus-packages/loop-exits/stale-before-loop.reject.json`, `litmus-packages/loop-exits/unnamed-entry.accept.json`, `litmus-packages/loop-exits/while-let-gives.accept.json`, `litmus-packages/loop-exits/wrong-explicit.reject.json` |
 | `ops.for.place` | `litmus-packages/loop-exits/for-place-kept.accept.json`, `litmus-packages/loop-exits/for-place-step-named.accept.json`, `litmus-packages/loop-exits/for-place-step-after-loop.reject.json` |
-| `ops.loop.named` | `litmus-packages/loop-exits/named-condition-after.reject.json`, `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/while-let-exit.accept.json` |
+| `ops.loop.named` | `litmus-packages/loop-exits/named-condition-after.reject.json`, `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/while-let-exit.accept.json`, `litmus-packages/loop-exits/exit-fact-dropped.reject.json` |
 
 ## Revised rules
 
 | Rule | Revision |
 |---|---|
-| `logic.facts.loop-exit` | After a loop with a `break`, its `gives` is known too. |
+| `logic.facts.loop-exit` | `!C` is known only in the `else` block, never after the loop; after it, kept bindings and the `gives`. |
 | `syntax.expr` | `while` takes `name :`; loops take `gives(..)`; `break` takes `# (proofs)`. |
 | `syntax.lex.contextual` | `gives` before `(` after a loop's complete head. |
-| `ops.match.while-let` | A loop's `gives` gives facts after the loop too. |
+| `ops.match.while-let` | The non-match fact is known in the `else` block, and after the loop only through the `gives`. |
 
 ## Interactions
 
