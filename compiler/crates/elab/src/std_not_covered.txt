@@ -52,7 +52,7 @@ impl std::option::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not cove
 impl std::option::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#0	uses: it uses `std::prim::impl#0::checked_add`, which is not covered
+impl std::prim::impl#0	uses: it uses `std::prim::impl#0::wrapping_add`, which is not covered
 impl std::prim::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -80,7 +80,7 @@ impl std::prim::impl#24	uses: it uses `std::ops::BitXorAssign`, which is not cov
 impl std::prim::impl#25	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#26	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#27	uses: it uses `std::prim::impl#27::add_ok_eq`, which is not covered
-impl std::prim::impl#28	uses: it uses `std::prim::impl#28::checked_add`, which is not covered
+impl std::prim::impl#28	uses: it uses `std::prim::impl#28::wrapping_add`, which is not covered
 impl std::prim::impl#29	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#30	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#31	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -108,7 +108,7 @@ impl std::prim::impl#52	uses: it uses `std::ops::BitXorAssign`, which is not cov
 impl std::prim::impl#53	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#54	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#55	uses: it uses `std::prim::impl#55::add_ok_eq`, which is not covered
-impl std::prim::impl#56	uses: it uses `std::prim::impl#56::checked_add`, which is not covered
+impl std::prim::impl#56	uses: it uses `std::prim::impl#56::wrapping_add`, which is not covered
 impl std::prim::impl#57	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#58	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#59	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -136,7 +136,7 @@ impl std::prim::impl#80	uses: it uses `std::ops::BitXorAssign`, which is not cov
 impl std::prim::impl#81	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#82	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#83	uses: it uses `std::prim::impl#83::add_ok_eq`, which is not covered
-impl std::prim::impl#84	uses: it uses `std::prim::impl#84::checked_add`, which is not covered
+impl std::prim::impl#84	uses: it uses `std::prim::impl#84::wrapping_add`, which is not covered
 impl std::prim::impl#85	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#86	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#87	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -164,7 +164,7 @@ impl std::prim::impl#108	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#109	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#110	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#111	uses: it uses `std::prim::impl#111::add_ok_eq`, which is not covered
-impl std::prim::impl#112	uses: it uses `std::prim::impl#112::checked_add`, which is not covered
+impl std::prim::impl#112	uses: it uses `std::prim::impl#112::wrapping_add`, which is not covered
 impl std::prim::impl#113	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#114	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#115	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -192,7 +192,7 @@ impl std::prim::impl#136	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#137	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#138	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#139	uses: it uses `std::prim::impl#139::add_ok_eq`, which is not covered
-impl std::prim::impl#140	uses: it uses `std::prim::impl#140::checked_add`, which is not covered
+impl std::prim::impl#140	uses: it uses `std::prim::impl#140::wrapping_add`, which is not covered
 impl std::prim::impl#141	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#142	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#143	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -220,7 +220,7 @@ impl std::prim::impl#164	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#165	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#166	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#167	uses: it uses `std::prim::impl#167::add_ok_eq`, which is not covered
-impl std::prim::impl#168	uses: it uses `std::prim::impl#168::checked_add`, which is not covered
+impl std::prim::impl#168	uses: it uses `std::prim::impl#168::wrapping_add`, which is not covered
 impl std::prim::impl#169	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#170	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#171	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -247,7 +247,7 @@ impl std::prim::impl#191	uses: it uses `std::ops::BitXor`, which is not covered
 impl std::prim::impl#192	uses: it uses `std::ops::BitXorAssign`, which is not covered
 impl std::prim::impl#193	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#194	uses: it uses `std::prim::impl#194::add_ok_eq`, which is not covered
-impl std::prim::impl#195	uses: it uses `std::prim::impl#195::checked_add`, which is not covered
+impl std::prim::impl#195	uses: it uses `std::prim::impl#195::wrapping_add`, which is not covered
 impl std::prim::impl#196	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#197	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#198	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -274,7 +274,7 @@ impl std::prim::impl#218	uses: it uses `std::ops::BitXor`, which is not covered
 impl std::prim::impl#219	uses: it uses `std::ops::BitXorAssign`, which is not covered
 impl std::prim::impl#220	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#221	uses: it uses `std::prim::impl#221::add_ok_eq`, which is not covered
-impl std::prim::impl#222	uses: it uses `std::prim::impl#222::checked_add`, which is not covered
+impl std::prim::impl#222	uses: it uses `std::prim::impl#222::wrapping_add`, which is not covered
 impl std::prim::impl#223	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#224	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#225	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -301,7 +301,7 @@ impl std::prim::impl#245	uses: it uses `std::ops::BitXor`, which is not covered
 impl std::prim::impl#246	uses: it uses `std::ops::BitXorAssign`, which is not covered
 impl std::prim::impl#247	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#248	uses: it uses `std::prim::impl#248::add_ok_eq`, which is not covered
-impl std::prim::impl#249	uses: it uses `std::prim::impl#249::checked_add`, which is not covered
+impl std::prim::impl#249	uses: it uses `std::prim::impl#249::wrapping_add`, which is not covered
 impl std::prim::impl#250	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#251	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#252	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -328,7 +328,7 @@ impl std::prim::impl#272	uses: it uses `std::ops::BitXor`, which is not covered
 impl std::prim::impl#273	uses: it uses `std::ops::BitXorAssign`, which is not covered
 impl std::prim::impl#274	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#275	uses: it uses `std::prim::impl#275::add_ok_eq`, which is not covered
-impl std::prim::impl#276	uses: it uses `std::prim::impl#276::checked_add`, which is not covered
+impl std::prim::impl#276	uses: it uses `std::prim::impl#276::wrapping_add`, which is not covered
 impl std::prim::impl#277	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#278	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#279	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -355,7 +355,7 @@ impl std::prim::impl#299	uses: it uses `std::ops::BitXor`, which is not covered
 impl std::prim::impl#300	uses: it uses `std::ops::BitXorAssign`, which is not covered
 impl std::prim::impl#301	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#302	uses: it uses `std::prim::impl#302::add_ok_eq`, which is not covered
-impl std::prim::impl#303	uses: it uses `std::prim::impl#303::checked_add`, which is not covered
+impl std::prim::impl#303	uses: it uses `std::prim::impl#303::wrapping_add`, which is not covered
 impl std::prim::impl#304	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#305	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#306	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -529,11 +529,20 @@ fn std::perm::impl#1::split	typed trees: a declaration with a logical or const p
 fn std::perm::impl#1::join	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::update	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::validate_two	typed trees: a declaration with a logical or const parameter
+fn std::prim::impl#0::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -588,11 +597,20 @@ fn std::prim::impl#27::bitxor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#27::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#28::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#28::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#28::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#28::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#28::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#28::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#28::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -647,11 +665,20 @@ fn std::prim::impl#55::bitxor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#55::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#56::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#56::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#56::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#56::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#56::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#56::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#56::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -706,11 +733,20 @@ fn std::prim::impl#83::bitxor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#83::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#84::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#84::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#84::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#84::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#84::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#84::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#84::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -765,11 +801,20 @@ fn std::prim::impl#111::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#111::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#112::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#112::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#112::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#112::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#112::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#112::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#112::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -824,11 +869,20 @@ fn std::prim::impl#139::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#139::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#140::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#140::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#140::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#140::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#140::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#140::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#140::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -883,11 +937,20 @@ fn std::prim::impl#167::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#167::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#168::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#168::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#168::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#168::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#168::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#168::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#168::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -918,7 +981,6 @@ fn std::prim::impl#189::bitor	elaboration: a call of a generic logic fn is not s
 fn std::prim::impl#190::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#191::bitxor	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#192::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#193::not_value	the chapter 13 checker: `std::prim::impl#193::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#193::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#194::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -941,11 +1003,20 @@ fn std::prim::impl#194::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#194::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#195::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#195::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#195::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#195::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#195::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#195::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#195::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -976,7 +1047,6 @@ fn std::prim::impl#216::bitor	elaboration: a call of a generic logic fn is not s
 fn std::prim::impl#217::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#218::bitxor	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#219::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#220::not_value	the chapter 13 checker: `std::prim::impl#220::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#220::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#221::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -999,11 +1069,20 @@ fn std::prim::impl#221::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#221::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#222::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#222::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#222::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#222::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#222::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#222::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#222::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -1034,7 +1113,6 @@ fn std::prim::impl#243::bitor	elaboration: a call of a generic logic fn is not s
 fn std::prim::impl#244::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#245::bitxor	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#246::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#247::not_value	the chapter 13 checker: `std::prim::impl#247::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#247::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#248::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1057,11 +1135,20 @@ fn std::prim::impl#248::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#248::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#249::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#249::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#249::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#249::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#249::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#249::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#249::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -1092,7 +1179,6 @@ fn std::prim::impl#270::bitor	elaboration: a call of a generic logic fn is not s
 fn std::prim::impl#271::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#272::bitxor	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#273::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#274::not_value	the chapter 13 checker: `std::prim::impl#274::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#274::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#275::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1115,11 +1201,20 @@ fn std::prim::impl#275::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#275::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#276::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#276::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#276::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#276::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#276::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#276::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#276::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -1150,7 +1245,6 @@ fn std::prim::impl#297::bitor	elaboration: a call of a generic logic fn is not s
 fn std::prim::impl#298::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#299::bitxor	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#300::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#301::not_value	the chapter 13 checker: `std::prim::impl#301::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#301::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#302::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1173,11 +1267,20 @@ fn std::prim::impl#302::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#302::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#303::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#303::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#303::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#303::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#303::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#303::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#303::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
@@ -1208,7 +1311,6 @@ fn std::prim::impl#324::bitor	elaboration: a call of a generic logic fn is not s
 fn std::prim::impl#325::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#326::bitxor	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#327::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#328::not_value	the chapter 13 checker: `std::prim::impl#328::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#328::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#329::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#329::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
