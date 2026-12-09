@@ -858,6 +858,15 @@ impl Types<'_> {
             t::Ty::Ptr(e) => c::Ty::Ptr {
                 target: Box::new(self.ty(node, *e)?),
             },
+            t::Ty::Adt { path, .. }
+                if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
+            {
+                c::Ty::Logical {
+                    ty: c::LogicalTy::Ty {
+                        r#type: self.logical_type(node, id)?,
+                    },
+                }
+            }
             t::Ty::Adt {
                 path,
                 args,
@@ -892,9 +901,14 @@ impl Types<'_> {
                 ret: Box::new(self.ty(node, *ret)?),
             },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
-            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Proof(_) => {
-                return unsupported(node, "a logical type");
-            }
+            // A logical value in a run-time position (a field, a
+            // parameter): its logical type (`core.syntax.types`).
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => c::Ty::Logical {
+                ty: c::LogicalTy::Ty {
+                    r#type: self.logical_type(node, id)?,
+                },
+            },
+            t::Ty::Proof(_) => return unsupported(node, "a proof in this position"),
         })
     }
 
@@ -1121,6 +1135,11 @@ enum Frame {
     Unpack {
         p: c::Place,
     },
+    /// Open a whole owned `!Discard` struct and consume its obligation
+    /// (`core.check.destruct`): a by-value pattern takes it apart.
+    Destruct {
+        p: c::Place,
+    },
     /// A fact: `let x: @P := t`.
     LetE {
         x: String,
@@ -1157,6 +1176,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
@@ -1411,6 +1431,22 @@ impl<'a> Body<'a> {
     /// Core's plain (`core.ctx`) in this function.
     fn plain(&self, t: &c::Ty) -> bool {
         self.tys.env.classes(&self.scope).plain(t)
+    }
+
+    /// A struct declared `!Discard`, which only `destruct` takes apart.
+    fn linear_struct(&self, ty: &t::TyId) -> bool {
+        match self.tys.d.ty(*ty) {
+            t::Ty::Adt { path, .. } => {
+                let name = self.tys.d.path_of(*path);
+                self.tys
+                    .env
+                    .adts
+                    .0
+                    .iter()
+                    .any(|s| s.name == name && s.linear)
+            }
+            _ => false,
+        }
     }
 
     /// Core's Copy (`core.check.copy`) in this function.
@@ -2800,24 +2836,24 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
-                let mut given = vec![];
-                for (f, v) in fields {
-                    given.push((f.clone(), self.operand(v)?));
-                }
+                // Run-time fields are operands, logical ones terms, each
+                // in declaration order (`core.syntax.rvalues`).
                 let mut ordered = vec![];
-                for (f, logical) in &decl.fields {
-                    if *logical {
-                        return unsupported(e.node, "a struct with logical fields");
-                    }
-                    match given.iter().position(|g| g.0 == *f) {
-                        Some(i) => ordered.push(given.swap_remove(i)),
-                        None => return unsupported(e.node, "a struct with a field left out"),
+                let mut logical = vec![];
+                for (f, is_logical) in &decl.fields {
+                    let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                        return unsupported(e.node, "a struct with a field left out");
+                    };
+                    if *is_logical {
+                        logical.push((f.clone(), self.logic_term(v)?));
+                    } else {
+                        ordered.push((f.clone(), self.operand(v)?));
                     }
                 }
                 c::RVal::Struct {
                     ty,
                     fields: ordered,
-                    logical: vec![],
+                    logical,
                 }
             }
             K::Variant { variant, fields } => c::RVal::Variant {
@@ -3005,6 +3041,14 @@ impl<'a> Body<'a> {
     fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
         Ok(match &scrutinee.kind {
+            // An owned `!Discard` struct taken apart by a pattern is taken
+            // apart by value, which consumes it (`values.open.owned`).
+            K::Local(x)
+                if self.linear_struct(&scrutinee.ty)
+                    && self.owned.contains_key(&self.names[x.0 as usize]) =>
+            {
+                (self.place(scrutinee)?, true)
+            }
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 (self.place(scrutinee)?, false)
             }
@@ -3029,6 +3073,7 @@ impl<'a> Body<'a> {
     /// after them.
     fn match_rows<'e>(&mut self, rows: Vec<Row<'e>>, arms: &[ArmRef<'e>], dest: Dest) -> R<()> {
         let rows = self.normalize(rows)?;
+        let rows = self.hoist(rows)?;
         let leaves = self.count_leaves(rows.clone(), arms)?;
 
         // The code after the match, and a join point for each arm reached
@@ -3459,6 +3504,8 @@ impl<'a> Body<'a> {
             });
         }
         let rows = self.normalize(rows)?;
+        let rows = self.hoist(rows)?;
+        let scope = self.seg.flow.scope.clone();
         let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
         let mut arrivals = vec![];
         let (tree, written) = self.path_w(|fx| {
@@ -3628,11 +3675,7 @@ impl<'a> Body<'a> {
         match self.step(&col)? {
             Step::Product(fields) => {
                 if col.by_value {
-                    let at = mem::replace(&mut self.at, col.pat.node);
-                    self.push(Frame::Unpack {
-                        p: col.place.clone(),
-                    });
-                    self.at = at;
+                    self.open_product(&col)?;
                 }
                 let rows = self.expand(rows, &col, &fields)?;
                 self.tree(rows, arms, exits, end, depth, dest, arrivals)
@@ -3938,6 +3981,50 @@ impl<'a> Body<'a> {
         );
         self.at = at;
         Ok(())
+    }
+
+    /// Take apart a product the tree matches by value: a `!Discard`
+    /// struct is destructed, which consumes it (`core.check.destruct`);
+    /// any other is opened.
+    fn open_product(&mut self, col: &Col) -> R<()> {
+        let at = mem::replace(&mut self.at, col.pat.node);
+        let p = col.place.clone();
+        if self.linear_struct(&col.ty) {
+            let c::Place::Loc { x } = &p else {
+                self.at = at;
+                return unsupported(
+                    col.pat.node,
+                    "taking apart a `!Discard` struct inside another value",
+                );
+            };
+            // It is open now, every field whole.
+            if self.seg.flow.whole.remove(x) {
+                self.seg.flow.open.insert(x.clone(), Opened::new());
+            }
+            self.push(Frame::Destruct { p });
+        } else {
+            self.push(Frame::Unpack { p });
+        }
+        self.at = at;
+        Ok(())
+    }
+
+    /// Take apart, before the join points of a tree are declared, the
+    /// products its first row starts with: they are taken apart on every
+    /// path, so each arrival has them as the join point does.
+    fn hoist<'e>(&mut self, mut rows: Vec<Row<'e>>) -> R<Vec<Row<'e>>> {
+        loop {
+            let Some(col) = rows.first().and_then(|r| r.cols.first()).cloned() else {
+                return Ok(rows);
+            };
+            let Step::Product(fields) = self.step(&col)? else {
+                return Ok(rows);
+            };
+            if col.by_value {
+                self.open_product(&col)?;
+            }
+            rows = self.expand(rows, &col, &fields)?;
+        }
     }
 
     /// How the first row's literal or range at `col` splits `rows`: by
