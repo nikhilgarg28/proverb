@@ -29,7 +29,14 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
-  let total := cases.length + traitCases.length
+  for t in staticCases do
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} statics, {t.name}: {got}"
+  let total := cases.length + traitCases.length + staticCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
@@ -131,4 +138,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + cases.length + traitCases.length then 0 else 1)
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + cases.length + traitCases.length + staticCases.length then 0 else 1)

@@ -262,6 +262,7 @@ def constTy : Const → Chk (CTy Tm LT)
       (err "core.check.literal" "not a Unicode scalar value")
     pure .char
   | .unit => pure (.tuple [])
+  | .str _ => pure .str
 
 /-- `IndicesOk`. -/
 def indices (L : List (String × LT)) : Inst Tm LT → List Tm → List (String × LT) →
@@ -361,6 +362,7 @@ def operand (S : State Tm LT) : Operand Tm LT → Chk (CTy Tm LT × Tm × State 
     pure (T, t, S')
   | .const c => do
     let T ← constTy c
+    need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
   | .fnAddr g types idx => do
     let some sig := D.sig (.fn g) | throw (err "core.check.fn-address" s!"no function {g}")
@@ -1119,6 +1121,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .hold x ex p us s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.hold" "the place is not whole")
+    need (!ex || !(rp.root matches .stat _)) (err "core.check.static" "a static is not held by &mut")
     need (!ex || exclusive S rp) (err "core.check.hold" "a &mut hold of a place that is not exclusive")
     let left ← apartFrom K O S.logic (rp, modeOf ex) S.held us
     need left.isEmpty (err "core.check.apart" "a proof is given for no pair")
