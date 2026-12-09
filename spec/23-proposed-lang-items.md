@@ -1,27 +1,28 @@
-# 23. Proposed: language items of `std`, and a closed set of attributes (RFC 0018)
+# 23. Proposed: language items of `std` (RFC 0018)
 
 **Every rule in this chapter is proposed by
 [RFC 0018](../design/rfcs/0018-lang-items.md). None is accepted and none is
 implemented.** If the RFC is accepted, these rules move to chapter 16, and
-the revisions at the end of this chapter apply. The chapter depends on the
-data attribute `attr` and the class `Literal` of the macros RFC (draft).
+the revisions at the end of this chapter apply. The attribute `#[attr(..)]`
+is one row of the closed table of attributes, `syntax.attr`
+([RFC 0028](../design/rfcs/0028-surface-grammar.md), accepted); this
+chapter says what it holds and means.
 
-## Attributes
+## The data attribute
 
-r[mod.attr.closed]
-An attribute's name is one of those in the table of attributes in
-[RFC 0018](../design/rfcs/0018-lang-items.md#a-closed-set-of-attributes):
-`derive`, `model`, `decreases`, `path`, `cfg`, `cfg_attr`, `test`,
-`ignore`, `attr` and `wrap`. Its arguments and the declarations it is
-written on are those its row gives. Any other name is an error. A macro is
-used as an attribute only inside `derive` or `wrap`, and typed data is
-attached only by `attr`.
+r[mod.attr.value]
+`#[attr(v)]` may be written on every declaration and member, and on a
+field, a variant and a parameter. `v` is a struct literal whose field
+values are literals, so the compiler reads it without evaluating code. The
+one value with a meaning is a `Lang` value (`mod.std.lang`). Any other
+value is an error, until an accepted RFC gives one a meaning.
 
 ```
-#[derive(Copy)]
-struct Point { x: u32, y: u32 }              // accept
-#[inline]
-fn f() {}                                    // reject: mod.attr.closed
+#[attr(Lang { item: "assert" })]              // in std: the language item `assert`
+pub fn assert(c: bool) needs(&Abort) gives(@c) { .. }
+
+#[attr(Tag { n: 1 })]                         // reject: mod.attr.value
+fn f() {}
 ```
 
 ## Language items
@@ -29,14 +30,14 @@ fn f() {}                                    // reject: mod.attr.closed
 `std::lang` declares, by the specification:
 
 ```
-#[derive(Literal, Copy)]
+#[derive(Copy)]
 pub struct Lang { pub(pkg) item: str }
 ```
 
 r[mod.std.lang]
 A rule that names a declaration of `std` names it by a language item: the
-declaration carries `#[attr(Lang { item: "<name>" })]`, written as a struct
-literal, with `<name>` in the table of
+declaration carries `#[attr(Lang { item: "<name>" })]`, with `<name>` in
+the table of
 [RFC 0018](../design/rfcs/0018-lang-items.md#the-table-of-language-items).
 A declaration has the meaning a rule gives it only through that value. Its
 name, its module path and the names of its members give it none. A
@@ -64,7 +65,5 @@ until the owner decides the RFC.
 | Rule | Revision |
 |---|---|
 | `mod.std.builtin` | Adds `Lang`, in `std::lang` |
-| `macro.attr` (proposed by the macros RFC) | `attr` may be written on every declaration and member, not only fields, variants, parameters, statics and functions. A `Lang` value is read by the compiler (`mod.std.lang`); every other value still has no effect but what macros read |
-| `macro.use.attribute` (proposed by the macros RFC) | An attribute macro is used as `#[wrap(m(args))]`, not `#[m(args)]` |
 | `mod.std.trusted` | A trusted declaration of `std` is a language item, and its `item` says which trusted rule of the trust model it is. A trusted declaration without one is an error |
-| `core.check.intrinsic` | The explicit declaration metadata it requires is the language item |
+| `core.check.intrinsic` | The explicit declaration metadata it requires is the language item. A function of `std` whose body is a primitive of the core has the body `..` and the language item `intrinsic.<op>.<mode>.<type>`; `..` alone still means a body to come |

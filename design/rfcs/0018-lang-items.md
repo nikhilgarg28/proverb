@@ -1,4 +1,4 @@
-# RFC 0018: Language items of `std`, and a closed set of attributes
+# RFC 0018: Language items of `std`
 
 - **Status:** draft
 - **Issue:** issues/std-lang-items.md
@@ -13,9 +13,9 @@ primitives that `core.check.intrinsic` binds. Today the specification says
 which of them it means only in prose. Nothing says how the compiler finds
 them, so the compiler recognizes them by their module path and spelling.
 
-This RFC marks them with the data attribute of the macros RFC
-(`macro.attr`, draft in PR #61), carrying a value of one struct that the
-specification declares:
+This RFC marks them with the data attribute `#[attr(..)]`, which the
+closed table of attributes of RFC 0028 (`syntax.attr`, accepted) already
+lists, carrying a value of one struct that the specification declares:
 
 ```
 #[attr(Lang { item: "deed" })]
@@ -31,26 +31,20 @@ path. The value is also the "explicit declaration metadata" that
 `core.check.intrinsic` already requires for a binding to a runtime
 primitive.
 
-The RFC also closes the grammar of attributes. Only the attribute names in
-one table of the specification may be written, each with its own argument
-grammar and places. A user's macro appears only inside one of them, as in
-`#[derive(Trait)]` or `#[wrap(decorator(..))]`. Typed data goes in
-`#[attr(..)]`, never in a new attribute name.
-
 Accepting this RFC authorizes:
 
-- the closed table of attributes and the rule `mod.attr.closed`;
+- the rule `mod.attr.value`: what `#[attr(..)]` holds, and that a value
+  other than `Lang` is an error until an RFC gives it a meaning;
 - the struct `Lang`, declared by the specification in `std::lang`;
 - the rules `mod.std.lang` and `mod.std.lang.check`;
 - the table of language items below;
-- two revisions: `macro.attr` may be written on every declaration and
-  member, and a `Lang` value is the one attribute value the compiler reads;
-  `mod.std.trusted` says a trusted declaration of `std` names its rule by a
-  language item.
+- two revisions: `mod.std.trusted` names its rule by a language item, and
+  `core.check.intrinsic` binds a primitive by one.
 
-It depends on the macros RFC for `attr` and the class `Literal`, and lands
-after that RFC is accepted. It changes no existing program's meaning.
-Nothing in it has been run; the examples are paper examples.
+It no longer depends on the macros RFC: RFC 0028 put `attr` in the
+grammar, and the owner decided on 2026-12-09 that this RFC lands now
+rather than after the macros RFC. It changes no existing program's
+meaning. Nothing in it has been run; the examples are paper examples.
 
 ## Motivation
 
@@ -96,39 +90,23 @@ pub perm Deed<C: ?Discard + Charter>(asset: Asset<C>, stake: C);
 
 ## Design
 
-### A closed set of attributes
+### The data attribute
 
-The specification already uses `derive`, `model`, `decreases`, `path`,
-`cfg`, `cfg_attr`, `test` and `ignore`, each defined by its own rule. The
-draft macros RFC adds `attr` (`macro.attr`). It also adds `#[name(args)]` for
-any attribute macro (`macro.use.attribute`), which would make the set open.
-This RFC keeps it closed.
-
-| Attribute | Arguments | Written on | Defined by |
-|---|---|---|---|
-| `derive` | classes and traits, a user's derive macro by its trait | type declarations | `types.class.derive`, `gen.derive` |
-| `model` | `derive(..)` of model traits | type declarations | `gen.derive.model.relations` |
-| `decreases` | one expression | logic functions | `logic.fn.total` |
-| `path` | a string | `mod` | `mod.path` |
-| `cfg`, `cfg_attr` | a predicate, and for `cfg_attr` attributes from this table | items, fields, variants | `cfg.predicate`, `cfg.helpers` |
-| `test`, `ignore` | none, or a reason | functions | `test.declaration`, `test.selection` |
-| `attr` | one constant of a `Literal` type | every declaration, member, field, variant, parameter and static | `macro.attr`, revised here |
-| `wrap` | uses of attribute macros, applied in order | items | the macros RFC, which would write `#[wrap(m(args))]` where it now writes `#[m(args)]` |
-
-`mod.attr.closed`: an attribute's name is one of those in the table, and its
-arguments and places follow its row. Any other name is an error. A macro is
-used as an attribute only inside `derive` or `wrap`.
-
-A new attribute name is a new row, added by an accepted RFC. Macros extend
-what appears inside `derive` and `wrap`, and libraries extend what appears
-inside `attr`, without growing the table.
+RFC 0028 closed the set of attributes (`syntax.attr`) and listed
+`#[attr(..)]` in it for this RFC. `mod.attr.value` says what it holds: one
+struct literal whose fields are literals, so it is read without evaluating
+code, written on any declaration, member, field, variant or parameter.
+`Lang` is the one value with a meaning. Any other value is an error
+(P0118) rather than ignored, so that a reader never mistakes an inert
+value for one that does something. A later RFC that gives another value a
+meaning, such as the macros RFC's test marker, adds it.
 
 ### Marking a language item
 
 `std::lang` declares, by the specification as `mod.std.builtin` does:
 
 ```
-#[derive(Literal, Copy)]
+#[derive(Copy)]
 pub struct Lang { pub(pkg) item: str }
 ```
 
@@ -171,11 +149,20 @@ only when that RFC is accepted.
 | `scope` | trait | `ops.using`, `core.check.enter` |
 | `iterator`, `consume` | trait | `ops.for.iter`, `ops.for.consume` |
 | `drop` | trait | `elab.table` |
+| `copy`, `discard` | class | `types.class.copy`, `types.class.discard`, where `std` declares them rather than `mod.std.builtin` |
+| `clone` | trait | `gen.std` |
+| `partial_eq`, `partial_ord` | trait | `gen.std`, `ops.trait.compare` (RFC 0037): what `==` and `<` call |
+| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | trait member | `ops.trait.compare` (RFC 0037) |
+| `option`, `result` | enum | `ops.try`, `gen.std.equality` |
+| `assurance`, `proved`, `asserted` | trait, struct | `ops.assurance`: `a + b` on a non-primitive type means `add<Proved>` (RFC 0037) |
+| `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`, `bitand`, `bitor`, `bitxor`, `neg`, `not` | trait | `ops.trait` (RFC 0037) |
+| `index`, `index_mut` | trait | `ops.index`, `ops.index.trait` (RFC 0037) |
+| `deref`, `deref_mut` | trait | `ops.deref` |
 | `assert` | function | `ops.assert` |
 | `unreachable` | function | `logic.unreachable` |
 | each memory primitive of `mem.trusted` | trusted function | `mem.trusted` |
 | each rule of `life.rules` | trusted function | `life.rules` |
-| each runtime primitive bound under `core.check.intrinsic` | trusted function | `core.check.intrinsic` |
+| `intrinsic.<op>.<mode>.<type>`, each runtime primitive bound under `core.check.intrinsic` (for example `intrinsic.add.wrapping.u32`, `intrinsic.add.overflowing.u32`) | function with the body `..` | `core.check.intrinsic` |
 
 The declarations of `mod.std.builtin` are declared by the specification, not
 by `std` source, and need no attribute.
@@ -197,9 +184,9 @@ language item is checked like every other declaration of `std`
 
 | Rule | Examples |
 |---|---|
-| `mod.attr.closed` | `litmus/mod-attr/known-attribute.accept.prvb`, `litmus/mod-attr/unknown-attribute.reject.prvb` |
+| `mod.attr.value` | `litmus/mod-std-lang/attr-on-member.accept.prvb`, `litmus/mod-std-lang/unknown-attr-value.reject.prvb` |
 | `mod.std.lang` | `litmus/mod-std-lang/name-alone-is-ordinary.accept.prvb`, `litmus/mod-std-lang/lang-outside-std.reject.prvb` |
-| `mod.std.lang.check` | `litmus/mod-std-lang/std-items-are-found.accept.prvb` |
+| `mod.std.lang.check` | `litmus/mod-std-lang/std-items-are-found.accept.prvb`, `litmus/mod-std-lang/attr-on-member.accept.prvb` |
 
 `litmus/mod-std-lang/lang-outside-std.reject.prvb` cites both
 `mod.std.lang` and `mod.vis.fields`. The rejection comes from the second,
@@ -212,9 +199,9 @@ replace `std`, and a package case cannot name a package `std` (`mod.std`).
 The build adds compiler tests for each error in a modified `std`. The
 warning `cargo xtask check` gives for the missing side is expected.
 
-The revisions of `macro.attr` and `mod.std.trusted` (chapter 23) change
-where `attr` may be written and how `std` writes its trusted declarations.
-Neither changes a decided example.
+The revisions of `mod.std.trusted` and `core.check.intrinsic` (chapter 23)
+change how `std` writes its trusted and primitive declarations. Neither
+changes a decided example.
 
 ## Interactions
 
@@ -225,17 +212,17 @@ Neither changes a decided example.
 | Ownership and permissions | The token rules are found by language item. RFC 0017's names are used here; if 0017 is not accepted, only the strings change |
 | Erasure and runtime behavior | Erasure and backends identify primitives by the bound declaration, as `core.check.intrinsic` already requires |
 | Modules, compilation and caching | `std`'s table of language items is read once per `std`, after name resolution and before type checking, and cached with its signatures |
-| Macros (draft, PR #61) | Needs `attr` and `Literal`. `macro.attr` gains every declaration and member as a place. `macro.use.attribute` would read `#[wrap(m(args))]` instead of `#[m(args)]` |
+| Macros (draft, PR #61) | No longer a dependency. The macros RFC, if accepted, adds its own `attr` values to `mod.attr.value` |
 | C interoperability | None |
-| Diagnostics | Planned codes P0117 (invalid language item in `std`) and P0118 (an attribute not in the table). Marking outside `std` reports the existing P0204 |
+| Diagnostics | Planned codes P0117 (invalid language item in `std`) and P0118 (a data attribute whose value has no meaning). Marking outside `std` reports the existing P0204 |
 | Trust model and Lean model | `mod.std.trusted` names trusted rules by language item. The Lean model's references identify the same declarations by item, not by string constants such as `"Token"` |
 
 ## Alternatives
 
 For the mark itself:
 
-- **`#[attr(Lang { item: "deed" })]` (recommended).** It reuses the
-  macros RFC's typed data attribute and adds no attribute name. Ordinary
+- **`#[attr(Lang { item: "deed" })]` (recommended).** It uses the
+  data attribute RFC 0028 already lists and adds no attribute name. Ordinary
   visibility keeps it inside `std`. It is the same shape any later
   compiler-read marker would take.
 - **`#[lang = "deed"]` as its own row, reserved to `std`.** It is shorter,
@@ -265,11 +252,16 @@ specification. Here the mark is ordinary typed data, its type is private to
 
 The questions are in [std-lang-items](../../issues/std-lang-items.md):
 
-- `item` names in RFC 0017's vocabulary;
-- whether the operator traits are added now;
+- L1: `item` names in RFC 0017's vocabulary (`charter`, `asset`, `deed`);
+- L2: the rows for the operator traits, which bind only when RFC 0037 is
+  accepted;
+- L3: the naming of primitive bindings, `intrinsic.<op>.<mode>.<type>`;
+- L4: a data attribute value other than `Lang` is an error (P0118) rather
+  than ignored.
 
-Settled by the owner on 2026-12-08: the field is named `item`, `attr` may
-be written on every declaration and member, and this RFC lands after the
+Settled by the owner on 2026-12-08: the field is named `item`, and `attr`
+may be written on every declaration and member. On 2026-12-09 the owner
+decided that this RFC lands now, on RFC 0028's `attr`, not after the
 macros RFC.
 
 Implementation sequence after acceptance:

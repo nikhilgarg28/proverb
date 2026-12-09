@@ -76,3 +76,15 @@ The owner confirmed three points of RFC 0018: the field of `Lang` is named
 declaration and member; and RFC 0018 lands after the macros RFC, so it does
 not add a limited `attr` of its own. Still open: `item` names in RFC 0017's
 vocabulary, and whether the operator traits join the table now.
+
+### 2026-12-09, owner, project thread
+
+The owner chose language items now (option 1), landing on the `attr(..)`
+row that RFC 0028 (accepted) put in the closed table of attributes, and no
+longer after the macros RFC. RFC 0018 drops its own closed set
+(`mod.attr.closed`, superseded by `syntax.attr`) and adds `mod.attr.value`.
+The table gains rows for the operator traits of RFC 0037, the comparison
+traits, `Option`, `Result`, the assurances, `Index`, `Deref`, and primitive
+bindings named `intrinsic.<op>.<mode>.<type>`. The new open questions are
+L1 to L4, listed in the RFC with recommendations: L1 yes; L2 rows bind with
+RFC 0037; L3 as written; L4 an error.

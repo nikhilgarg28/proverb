@@ -1,8 +1,0 @@
-//~ question: Is an attribute whose name is not in the table of attributes rejected?
-//~ spec: mod.attr.closed
-//~ rfc: 0018
-
-#[inline]                                   //~ error[P0118]: `inline` is not an attribute
-fn one() -> u32 { 1u32 }
-
-fn main() -> u32 { one() }
