@@ -80,6 +80,11 @@ impl P<'_> {
                 self.bump();
                 if self.at(LParen) {
                     self.paren_expr();
+                } else if self.at_any(&[True, False]) {
+                    // `@true` and `@false` (`syntax.type.proof`)
+                    let lit = self.open();
+                    self.bump();
+                    self.close(lit, Lit);
                 } else if self.at(Ident) || self.anchored_type() {
                     self.path_type();
                 } else {
