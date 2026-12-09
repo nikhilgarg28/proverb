@@ -11,11 +11,11 @@
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
 
-use super::body::{Lowered, lower};
+use super::body::{Lowered, constant, lower};
 use super::ty::RTy;
 use super::{Cx, Instance, unsupported};
 use crate::ir::*;
-use crate::{Result, map_items};
+use crate::{IntegerValue, Result, map_items};
 
 pub(crate) fn link(cx: &Cx<'_>, threads: usize) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
@@ -62,6 +62,25 @@ pub(crate) fn link(cx: &Cx<'_>, threads: usize) -> Result<Program> {
     for (l, callees) in lowered {
         let f = types.function(l, &callees)?;
         types.program.functions.push(f);
+    }
+    for s in &cx.statics {
+        let ty = types.runtime(&s.storage)?;
+        let init = match &s.decl.init {
+            c::Const::Str { value } => value
+                .bytes()
+                .map(|b| Operand::Integer {
+                    bits: 8,
+                    signed: false,
+                    value: IntegerValue::Unsigned(u128::from(b)),
+                })
+                .collect(),
+            other => vec![constant(other)?],
+        };
+        types.program.statics.push(Static {
+            name: s.decl.name.clone(),
+            ty,
+            init,
+        });
     }
     Ok(types.program)
 }

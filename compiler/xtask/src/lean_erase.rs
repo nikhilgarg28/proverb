@@ -59,9 +59,10 @@ impl Canon<'_> {
         }
     }
 
-    fn place(p: &Place) -> Result<J, String> {
-        let Root::Local(root) = p.root else {
-            return Err("a static place has no canonical form yet".into());
+    fn place(&self, p: &Place) -> Result<J, String> {
+        let (key, root) = match p.root {
+            Root::Local(l) => ("root", json!(l.0)),
+            Root::Static(s) => ("static", json!(self.p.statics[s].name)),
         };
         let path = p
             .path
@@ -73,12 +74,12 @@ impl Canon<'_> {
                 Proj::Payload { variant, field } => tagged("payload", json!([variant, field])),
             })
             .collect::<Vec<_>>();
-        Ok(json!({ "root": root.0, "path": path }))
+        Ok(json!({ key: root, "path": path }))
     }
 
     fn operand(&self, o: &Operand) -> Result<J, String> {
         Ok(match *o {
-            Operand::Read(ref p) => tagged("read", Self::place(p)?),
+            Operand::Read(ref p) => tagged("read", self.place(p)?),
             Operand::Function(f) => tagged("function", json!(self.p.functions[f].name)),
             Operand::U32(n) => tagged("u32", json!(n)),
             Operand::Integer {
@@ -97,8 +98,8 @@ impl Canon<'_> {
             .map(|a| {
                 Ok(match a {
                     Arg::Value(o) => tagged("value", self.operand(o)?),
-                    Arg::Shared(p) => tagged("shared", Self::place(p)?),
-                    Arg::Mutable(p) => tagged("mutable", Self::place(p)?),
+                    Arg::Shared(p) => tagged("shared", self.place(p)?),
+                    Arg::Mutable(p) => tagged("mutable", self.place(p)?),
                 })
             })
             .collect::<Result<Vec<_>, String>>()
@@ -129,14 +130,14 @@ impl Canon<'_> {
                 "enum",
                 json!([self.p.enums[*e].name, v, self.operands(os)?]),
             ),
-            Value::Address(p) => tagged("address", Self::place(p)?),
+            Value::Address(p) => tagged("address", self.place(p)?),
             Value::Array(os) => tagged("array", self.operands(os)?),
             Value::ArrayRepeat(o) => tagged("arrayRepeat", self.operand(o)?),
             Value::Range(p, lo, hi) => tagged(
                 "range",
-                json!([Self::place(p)?, Self::index(*lo), Self::index(*hi)]),
+                json!([self.place(p)?, Self::index(*lo), Self::index(*hi)]),
             ),
-            Value::Len(p, bits) => tagged("len", json!([Self::place(p)?, bits])),
+            Value::Len(p, bits) => tagged("len", json!([self.place(p)?, bits])),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }
@@ -150,7 +151,7 @@ impl Canon<'_> {
                     .collect::<Result<Vec<_>, _>>()?
                     .into(),
             ),
-            Stmt::Assign(p, v) => tagged("assign", json!([Self::place(p)?, self.value(v)?])),
+            Stmt::Assign(p, v) => tagged("assign", json!([self.place(p)?, self.value(v)?])),
             Stmt::If(o, a, b) => tagged(
                 "if",
                 json!([self.operand(o)?, self.stmt(f, *a)?, self.stmt(f, *b)?]),
@@ -173,7 +174,7 @@ impl Canon<'_> {
                     .iter()
                     .map(|a| Ok(json!([a.variant, self.stmt(f, a.body)?])))
                     .collect::<Result<Vec<_>, String>>()?;
-                tagged("casePlace", json!([Self::place(p)?, arms]))
+                tagged("casePlace", json!([self.place(p)?, arms]))
             }
             Stmt::Loop(l, b) => tagged("loop", json!([l, self.stmt(f, *b)?])),
             Stmt::Break(l) => tagged("break", json!(l)),
@@ -186,6 +187,12 @@ impl Canon<'_> {
     }
 
     fn program(&self) -> Result<J, String> {
+        let statics = self
+            .p
+            .statics
+            .iter()
+            .map(|s| Ok(json!([s.name, self.ty(s.ty), self.operands(&s.init)?])))
+            .collect::<Result<Vec<J>, String>>()?;
         let structs: BTreeMap<&str, J> = self
             .p
             .structs
@@ -236,6 +243,7 @@ impl Canon<'_> {
             );
         }
         Ok(json!({
+            "statics": statics,
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
             "functions": functions.into_values().collect::<Vec<_>>(),

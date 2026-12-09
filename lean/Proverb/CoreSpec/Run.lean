@@ -23,9 +23,10 @@ parameters of calls, joins and loops, and every call P of an erased function,
 whose result is the one value P of a type of no cells. A move reads storage
 without invalidating it.
 
-Statics and primitive operations are not here yet: chapter 13 has no
-declaration of either in this model (`issues/core-conformance-stages.md`,
-question 3). A call P of a function with no body is stuck.
+Each static is a block allocated before the run starts and holding its
+initializer; a `str` static holds one cell per byte of its text, and its
+place is that block with the text's length. Primitive operations are not
+here yet. A call P of a function with no body is stuck.
 
 Fuel bounds the steps of a run, so that a program that loops is reported,
 not run forever. Nothing is proved about this interpreter.
@@ -81,6 +82,8 @@ inductive Flow where
 /-- The heap: a block per allocation; a freed block is `none`. -/
 structure Heap where
   blocks : Array (Option (Array Cell)) := #[]
+  /-- Where each static is stored. -/
+  statics : List (String × Binding) := []
   fuel : Nat
 
 abbrev M := StateT Heap (Except Stop)
@@ -172,6 +175,7 @@ def constCells : Const → List Cell
   | .bool b => [.bool b]
   | .char c => [.char c]
   | .unit => []
+  | .str s => s.toUTF8.toList.map fun b => .int b.toNat
 
 /-- A function is run only if it is declared with a body to run; any other
 callee (a deed rule, an erased function, a step of a permission record) is
@@ -203,7 +207,10 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
   | .loc x => match fr.names.lookup x with
     | some b => pure b
     | none => stuck s!"{x} is not bound"
-  | .stat _ => stuck "a static"
+  | .stat x => do
+    match (← get).statics.lookup x with
+    | some b => pure b
+    | none => stuck s!"{x} is not a static"
   | .field p f => do
     match ← place P fr p with
     | .at l T _ => do
@@ -433,9 +440,19 @@ inductive Outcome where
   | outOfFuel
   deriving Inhabited
 
+/-- Store every static before the run starts. -/
+def allocStatics (P : Kernel.Program) : M Unit :=
+  P.statics.forM fun d => do
+    let cs := constCells d.init
+    let l ← alloc cs
+    let b := match d.init with
+      | .str _ => Binding.at l .str (some cs.length)
+      | _ => Binding.at l d.ty none
+    modify fun h => { h with statics := h.statics ++ [(d.name, b)] }
+
 /-- Run `g` with no arguments, on at most `fuel` calls and iterations. -/
 def run (P : Kernel.Program) (g : String) (fuel : Nat := 100000) : Outcome :=
-  match (callFn P g [] []).run { fuel := fuel } with
+  match (do allocStatics P; callFn P g [] []).run { fuel := fuel } with
   | .ok (.ret cs, _) => .returned cs
   | .ok _ => .stuck "the function ended without returning a value"
   | .error .abort => .aborted

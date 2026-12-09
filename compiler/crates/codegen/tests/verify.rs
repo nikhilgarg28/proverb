@@ -616,12 +616,20 @@ fn finite_integer_primitive_signatures_are_verified() {
         let shift = matches!(op, Op::Shl | Op::Shr);
         p.functions[0].statements[0] = Stmt::Assign(
             Place::local(LocalId(0)),
-            Value::Prim(op, a.clone(), if shift { Operand::U32(1) } else { a.clone() }),
+            Value::Prim(
+                op,
+                a.clone(),
+                if shift { Operand::U32(1) } else { a.clone() },
+            ),
         );
         verify(&p, 1).unwrap();
         p.functions[0].statements[0] = Stmt::Assign(
             Place::local(LocalId(0)),
-            Value::Prim(op, a.clone(), if shift { a.clone() } else { Operand::U32(1) }),
+            Value::Prim(
+                op,
+                a.clone(),
+                if shift { a.clone() } else { Operand::U32(1) },
+            ),
         );
         assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
     }

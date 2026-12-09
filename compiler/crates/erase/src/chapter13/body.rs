@@ -130,7 +130,34 @@ impl Fx<'_, '_> {
                 Some(Bind::Erased(t)) => PlaceL::Erased(t.clone()),
                 None => return Err(unsupported("a name bound by no statement")),
             },
-            c::Place::Stat { .. } => return Err(unsupported("a static")),
+            c::Place::Stat { x } => {
+                let i = *self
+                    .cx
+                    .static_ids
+                    .get(x.as_str())
+                    .ok_or_else(|| unsupported("a static with no runtime value"))?;
+                let decl = self.cx.statics[i].decl;
+                if decl.mutable {
+                    return Err(unsupported("a mutable static"));
+                }
+                match &decl.init {
+                    // A `str` place is its bytes as a slice; the static
+                    // stores them as an array.
+                    Const::Str { value } => {
+                        let tmp = self.temp(RTy::Str);
+                        self.emit(Stmt::Assign(
+                            Place::local(tmp),
+                            Value::Range(
+                                Place::static_(i),
+                                Index::Literal(0),
+                                Index::Literal(value.len() as u64),
+                            ),
+                        ));
+                        PlaceL::Whole(Place::local(tmp), Ty::Str)
+                    }
+                    _ => PlaceL::Whole(Place::static_(i), decl.ty.clone()),
+                }
+            }
             c::Place::Field { p, f } => match self.place(p)? {
                 PlaceL::Whole(path, t) => self.field(path, &t, f)?,
                 PlaceL::Split(parts, t) => {
@@ -298,39 +325,6 @@ impl Fx<'_, '_> {
         }
     }
 
-    fn constant(c: &Const) -> Result<Operand> {
-        Ok(match c {
-            Const::Int {
-                value,
-                width,
-                signed,
-            } => {
-                if *width == 32 && !*signed {
-                    Operand::U32(
-                        u32::try_from(*value)
-                            .map_err(|_| unsupported("a u32 constant out of range"))?,
-                    )
-                } else {
-                    Operand::Integer {
-                        bits: *width,
-                        signed: *signed,
-                        value: if *signed {
-                            IntegerValue::Signed(*value)
-                        } else {
-                            IntegerValue::Unsigned(
-                                u128::try_from(*value)
-                                    .map_err(|_| unsupported("a negative unsigned constant"))?,
-                            )
-                        },
-                    }
-                }
-            }
-            Const::Bool { value } => Operand::Bool(*value),
-            Const::Char { scalar } => Operand::Char(*scalar),
-            Const::Unit => Operand::Unit,
-        })
-    }
-
     /// The operand, or nothing for a value of a logical type.
     fn operand(&mut self, o: &c::Operand) -> Result<Option<Operand>> {
         Ok(match o {
@@ -357,7 +351,7 @@ impl Fx<'_, '_> {
                 PlaceL::Payload(..) => return Err(unsupported("a whole payload as a value")),
                 PlaceL::Erased(_) => None,
             },
-            c::Operand::Const { c } => Some(Self::constant(c)?),
+            c::Operand::Const { c } => Some(constant(c)?),
             c::Operand::FnAddr { g, types, .. } => {
                 let types = types.iter().map(|t| self.close(t)).collect();
                 Some(Operand::Function(self.callee(g, types)?))
@@ -1186,5 +1180,41 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         },
         types: fx.types,
         callees: fx.callees,
+    })
+}
+
+/// The IR operand of a runtime constant.
+pub(crate) fn constant(c: &Const) -> Result<Operand> {
+    Ok(match c {
+        Const::Int {
+            value,
+            width,
+            signed,
+        } => {
+            if *width == 32 && !*signed {
+                Operand::U32(
+                    u32::try_from(*value)
+                        .map_err(|_| unsupported("a u32 constant out of range"))?,
+                )
+            } else {
+                Operand::Integer {
+                    bits: *width,
+                    signed: *signed,
+                    value: if *signed {
+                        IntegerValue::Signed(*value)
+                    } else {
+                        IntegerValue::Unsigned(
+                            u128::try_from(*value)
+                                .map_err(|_| unsupported("a negative unsigned constant"))?,
+                        )
+                    },
+                }
+            }
+        }
+        Const::Bool { value } => Operand::Bool(*value),
+        Const::Char { scalar } => Operand::Char(*scalar),
+        Const::Unit => Operand::Unit,
+        // Checked Core holds text only as a static's initializer.
+        Const::Str { .. } => return Err(unsupported("a string constant as an operand")),
     })
 }
