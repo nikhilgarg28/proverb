@@ -62,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 468);
+    assert_eq!(count, 555);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -193,7 +193,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 468);
+    assert_eq!(paths.len(), 555);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -465,7 +465,13 @@ fn models_of_struct_and_enum_values_reduce() {
     let l = vec![("o".to_string(), LogicalTy::Snap { s: pair.clone() })];
     let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());
     assert_eq!(
-        k.check(&l, &on_var, &LogicalTy::Ty { r#type: pair_nat.clone() }),
+        k.check(
+            &l,
+            &on_var,
+            &LogicalTy::Ty {
+                r#type: pair_nat.clone()
+            }
+        ),
         Ok(())
     );
     // Under a binder whose domain is the snapshot type.
