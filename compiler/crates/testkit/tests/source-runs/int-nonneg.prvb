@@ -1,0 +1,14 @@
+//~ exit 42
+// An `Int` difference of `Nat` operands passed where a `Nat` is expected
+// needs `0 <= e`. The search proves it from the order facts in scope:
+// `4 - 1 - i` is `4 - (1 + i)`, and `i < 4` (here a conjunction's part)
+// orders the sum either way round; `c * x` and `x % y` keep the sign of `x`.
+logic fn id(n: Nat) -> Nat { n }
+
+logic fn diff(i: Nat) -> Nat needs(@(i < 4 && i < 9)) { id(4 - 1 - i) }
+
+logic fn scaled(i: Nat) -> Nat needs(@(i <= 4)) { id(8 * (4 - i)) }
+
+logic fn rem(i: Nat) -> Nat needs(@(i <= 4)) { id((4 - i) % 3) }
+
+fn main() -> u32 { 42 }
