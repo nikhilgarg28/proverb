@@ -272,6 +272,18 @@ impl<'k, 'p> Checker<'k, 'p> {
         Ok(a.fill(&vs))
     }
 
+    /// A join point's or loop's parameters, their current values read
+    /// where it is declared.
+    fn params_here(
+        &mut self,
+        s: &State,
+        ps: &[(String, LogicalTy)],
+    ) -> Chk<Vec<(String, LogicalTy)>> {
+        ps.iter()
+            .map(|(x, a)| Ok((x.clone(), self.ty_here(s, a)?)))
+            .collect()
+    }
+
     /// A term written where a term of type `a` is wanted, with its current
     /// values filled in and, when it is a hole, the proof found for it
     /// (`elab.hole`). Whether it checks is left to the caller.
@@ -2709,6 +2721,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let outer = self.take_jumps(name);
+                let params = &self.params_here(&s, params)?;
                 let js = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
@@ -2740,6 +2753,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let exit_name = format!("{l}.exit");
+                let params = &self.params_here(&s, params)?;
+                let exit_params = &self.params_here(&s, exit_params)?;
                 let head = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
