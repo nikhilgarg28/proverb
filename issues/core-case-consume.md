@@ -1,7 +1,8 @@
 # Ending an enum value in an arm with no payload
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0034 on 2026-12-09, recorded on PR #139; K2 is left to a future proposal
 - **Blocks:** drops of enum values in elaboration (RFC 0034 build)
 - **Rules:** `core.check.case`, `elab.table`
 
@@ -54,3 +55,8 @@ notation follows the grammar. RFC marked proposed.
 The owner chose K1 (a) (05:52 UTC), after an explanation that `V()`
 takes the value apart with no fields to bind and so moves it, while `V`
 only tests the tag. K2 stays open.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0034 (2026-12-09, 05:56 UTC) with K1 (a). K2 is
+not part of it.

@@ -1,6 +1,6 @@
 # RFC 0034: Consuming arms of a by-value `case`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/core-case-consume.md
 - **Supersedes:** none
 
