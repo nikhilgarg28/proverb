@@ -72,8 +72,10 @@ bounds      = bound (`+` bound)*
 bound       = (`?` | `!`)? type
 where       = `where` type `:` bounds (`,` type `:` bounds)*
 
-struct      = `struct` name generics? (`(` list(param) `)`)? where?
+struct      = `struct` name generics? where?
               ( `{` list( `..` | attr* vis? name `:` type ) `}` | `;` )
+            | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
+            -- `struct Name(index: T)`, an old permission record, is one error suggesting `perm`
 enum        = (`enum` | `union`) name generics? where?
               `{` list( name (`(` list(type) `)`)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
@@ -110,7 +112,7 @@ pattern     = pattern1 (`@` (name | `_`))?             -- also names the proof
 pattern1    = `_` | literal | `-` number | `mut`? name
             | `&` `mut`? pattern
             | `(` list(pattern) `)`
-            | path | path `(` list(pattern) `)`
+            | path | path `(` list(pattern | `..`) `)`          -- `..` at most once
             | path `{` list( `..` | name (`:` pattern)? ) `}`
 ```
 

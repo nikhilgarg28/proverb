@@ -789,7 +789,9 @@ impl P<'_> {
 
     /// What follows the name of a struct, enum, union or trait, up to
     /// its body: generic parameters, logical indices, bounds, `where`.
-    fn header(&mut self, what: &str, indices: bool) {
+    /// Returns whether it read the fields of a tuple struct.
+    fn header(&mut self, what: &str, indices: bool) -> bool {
+        let mut tuple = false;
         let class = !self.at(Trait) && !self.at(OldInterface);
         let keyword = self.tok(0);
         self.bump();
@@ -797,7 +799,10 @@ impl P<'_> {
         if self.at(Lt) {
             self.generics();
         }
-        if indices && self.at(LParen) {
+        if indices && self.at(LParen) && keyword.kind == Struct && !self.at_indexed_list() {
+            self.tuple_fields();
+            tuple = true;
+        } else if indices && self.at(LParen) {
             if keyword.kind == Struct {
                 // `struct Name(index: T) { .. }` was the spelling of a
                 // permission record. It is still parsed, for one error.
@@ -839,16 +844,107 @@ impl P<'_> {
         if self.at(Where) {
             self.where_clause();
         }
+        tuple
     }
 
     fn structure(&mut self) -> Kind {
-        self.header("the name of the struct", true);
-        if self.at(LBrace) {
+        let tuple = self.header("the name of the struct", true);
+        if tuple && self.at(LBrace) {
+            // `types.struct.tuple`: positional fields, or named ones, not both
+            let m = self.open();
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a tuple struct has no body in braces",
+                    p.tok(0).span(),
+                    "a body after the positional fields",
+                )
+                .help("end the declaration with `;`, or give every field a name in braces and no list")
+            });
             self.fields();
+            self.close(m, Error);
+        } else if self.at(LBrace) {
+            self.fields();
+        } else if tuple {
+            self.expect_after(Semi, "after the tuple struct's fields");
         } else if !self.eat(Semi) {
             self.expected("`{` and the struct's fields, or `;`");
         }
         StructItem
+    }
+
+    /// Whether the `(` here opens a list with an entry `name: T`: the
+    /// indices of a permission record, not the fields of a tuple struct.
+    fn at_indexed_list(&self) -> bool {
+        let mut depth = 0usize;
+        let mut k = 0;
+        let mut prev = Eof;
+        loop {
+            let here = self.nth(k);
+            match here {
+                LParen | LBracket | LBrace | Lt => depth += 1,
+                RParen | RBracket | RBrace | Gt => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                Eof | Semi => return false,
+                Ident
+                    if depth == 1 && matches!(prev, LParen | Comma) && self.nth(k + 1) == Colon =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            prev = here;
+            k += 1;
+        }
+    }
+
+    /// `(V T, ..)`: the fields of a tuple struct (`types.struct.tuple`).
+    fn tuple_fields(&mut self) {
+        let open = self.tok(0);
+        let m = self.open();
+        let mut count = 0;
+        self.list_here(
+            RParen,
+            "the fields",
+            |p| p.at(Pub) || p.at_type_start() || p.at_attribute(),
+            |p| {
+                count += 1;
+                let f = p.open();
+                p.attributes();
+                p.field_visibility();
+                p.ty();
+                p.close(f, TupleField);
+            },
+        );
+        if count == 0 && self.tok_before().kind == RParen {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a struct with no fields is written `struct Name {}`",
+                    Span::new(open.start, p.tok_before().end),
+                    "an empty list of fields",
+                )
+            });
+        }
+        self.close(m, TupleFieldList);
+    }
+
+    fn field_visibility(&mut self) {
+        if self.at(Pub) && self.explicit_modules {
+            self.module_visibility();
+        } else if self.at(Pub) {
+            let v = self.open();
+            self.bump();
+            if self.eat(LParen) {
+                self.eat(Ident);
+                self.expect(RParen, "`)`");
+            }
+            self.close(v, Vis);
+        }
     }
 
     /// `{ name: Type, .. }`: the fields of a struct or of a permission record.
@@ -864,17 +960,7 @@ impl P<'_> {
             while p.at(Hash) {
                 p.attr();
             }
-            if p.at(Pub) && p.explicit_modules {
-                p.module_visibility();
-            } else if p.at(Pub) {
-                let v = p.open();
-                p.bump();
-                if p.eat(LParen) {
-                    p.eat(Ident);
-                    p.expect(RParen, "`)`");
-                }
-                p.close(v, Vis);
-            }
+            p.field_visibility();
             p.expect(Ident, "the name of the field");
             p.expect(Colon, "`:` and the field's type");
             p.ty();
@@ -889,7 +975,7 @@ impl P<'_> {
 
     fn enumeration(&mut self) -> Kind {
         let kind = if self.at(Enum) { EnumItem } else { UnionItem };
-        self.header("the name of the type", false);
+        let _ = self.header("the name of the type", false);
         if self.at(LBrace) {
             self.list(
                 RBrace,
@@ -919,7 +1005,7 @@ impl P<'_> {
     }
 
     fn interface(&mut self) -> Kind {
-        self.header("the name of the trait", false);
+        let _ = self.header("the name of the trait", false);
         if self.at(LBrace) {
             self.item_list();
         } else {
