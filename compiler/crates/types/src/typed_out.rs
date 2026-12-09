@@ -2233,11 +2233,11 @@ impl<'a> Emit<'a> {
         let Some(pat_node) = n.children().find(|c| is_pattern(c.kind())) else {
             return unsupported(n, "a `for` loop with no pattern");
         };
-        let parts: Vec<Node<'a>> = n.children().filter(|c| is_expr(c.kind())).collect();
-        let (Some(&head_node), Some(&body)) = (parts.first(), parts.get(1)) else {
+        let (Some(head_node), (_, Some(body), els)) =
+            (crate::check::first_expr(n), crate::check::loop_parts(n))
+        else {
             return unsupported(n, "a `for` loop with no head or body");
         };
-        let els = parts.get(2).copied();
         let (Some(for_tok), Some(in_tok)) = (n.child(K::For), n.child(K::In)) else {
             return unsupported(n, "a `for` loop with no `for` or `in`");
         };

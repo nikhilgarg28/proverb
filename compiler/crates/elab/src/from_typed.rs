@@ -2889,6 +2889,52 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
+            K::For {
+                label,
+                head,
+                iter,
+                step,
+                gives,
+                body,
+                els,
+                else_entries,
+            } => {
+                // `for x in e` = `let mut it = e; while let Some(x) = it.next()`
+                // (`ops.for.iter`); the place form `&mut it` names its own
+                // iterator and has no hidden local
+                let depth = self.seg.flow.scope.len();
+                if let Some(it) = iter {
+                    let x = self.local(*it);
+                    let ty = self.tys.ty(head.node, head.ty)?;
+                    self.declare(x.clone(), ty);
+                    self.expr_into(head, Dest::Place(c::Place::Loc { x }, head.node))?;
+                    if self.ended() {
+                        return Ok(());
+                    }
+                }
+                let into = if els.is_some() {
+                    dest.clone()
+                } else {
+                    Dest::Discard
+                };
+                self.loop_(label, into, gives, |fx, i| {
+                    let ce = ChainEnd::While {
+                        body,
+                        i,
+                        name: None,
+                        els: els.as_ref(),
+                        else_entries,
+                    };
+                    fx.chain(std::slice::from_ref(&**step), &ce, &mut vec![])
+                })?;
+                if els.is_none() {
+                    self.unit_into(dest);
+                }
+                if !self.ended() {
+                    self.end_to(depth)?;
+                }
+                Ok(())
+            }
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -3826,7 +3872,6 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
-            K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } => {

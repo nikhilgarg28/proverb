@@ -178,7 +178,7 @@ struct LoopCx<'r> {
 
 /// The parts of a loop after its head: its `gives`, its body and the
 /// `else` block of `while` or `for` (`ops.loop.gives`).
-fn loop_parts(n: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>, Option<Node<'_>>) {
+pub(crate) fn loop_parts(n: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>, Option<Node<'_>>) {
     let gives = n.child(K::Gives);
     let blocks: Vec<Node<'_>> = match n.kind() {
         K::WhileExpr => n
@@ -547,7 +547,7 @@ pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
     }
 }
 
-fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
+pub(crate) fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
     n.children().find(|c| is_expr(c.kind()))
 }
 
