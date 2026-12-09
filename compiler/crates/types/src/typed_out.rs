@@ -1709,6 +1709,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 copy: adt.copy,
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
+                drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
             })
         }
         crate::items::AdtKind::Enum => {
@@ -1731,6 +1732,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 copy: adt.copy,
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
+                drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
             })
         }
         crate::items::AdtKind::Union => return unsupported(decl, "a union"),
@@ -1739,6 +1741,18 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
 }
 
 /// Whether a declaration implements `Drop`.
+/// The `drop` method of a type's `Drop` implementation.
+fn drop_method(sigs: &Sigs, item: ItemId) -> Option<FnId> {
+    sigs.impls_of
+        .get(&item)
+        .into_iter()
+        .flatten()
+        .map(|i| &sigs.impls[i.0 as usize])
+        .filter(|imp| matches!(&imp.interface, Some((_, n)) if n == "Drop"))
+        .flat_map(|imp| imp.methods.iter().copied())
+        .find(|id| sigs.fns[id.0 as usize].name == "drop")
+}
+
 fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
     sigs.impls_of
         .get(&item)

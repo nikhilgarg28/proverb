@@ -197,6 +197,9 @@ pub struct StructDecl {
     /// Implements `Drop`.
     #[serde(default)]
     pub drops: bool,
+    /// The `drop` method of its `Drop` implementation.
+    #[serde(default)]
+    pub drop: Option<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -213,6 +216,9 @@ pub struct EnumDecl {
     /// Implements `Drop`.
     #[serde(default)]
     pub drops: bool,
+    /// The `drop` method of its `Drop` implementation.
+    #[serde(default)]
+    pub drop: Option<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
