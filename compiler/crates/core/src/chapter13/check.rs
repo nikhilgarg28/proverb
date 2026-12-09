@@ -3687,7 +3687,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
 pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
-    use super::kernel::{app, apps, c, embed, int_model, nat, pow2, pow2_of};
+    use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
     use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved};
     let exactly = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
         let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
@@ -3724,7 +3724,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
         return match op {
             A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
             A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
-            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, pow2_of(y)]), pf),
+            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
             _ => None,
         };
     }
@@ -3760,9 +3760,9 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
 
 /// The proposition a proved primitive owes, over its operands' models
 /// (`Kernel.primBound`, `ops.by.prop`, RFC 0036), or `None` when the core
-/// cannot state it. `Int` order and arithmetic are the kernel's prelude
-/// definitions and `2^n` is `Nat.pow 2 n`; a conversion that cannot fail
-/// owes nothing and so is not proved.
+/// cannot state it: an obligation that needs `Int` order or arithmetic, or
+/// `pow2` of an operand, waits for those in the kernel's prelude, and a
+/// conversion that cannot fail owes nothing and so is not proved.
 pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<Tm> {
     use super::kernel::{
         and_prop, c, eq, int_lit, int_min, int_model, int_of_nat, nat, nat_le, nat_lt, nat_op,
