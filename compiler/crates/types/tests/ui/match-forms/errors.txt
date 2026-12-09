@@ -1,0 +1,96 @@
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:14:25
+   |
+14 |         (x, true) | (_, x) => 0,
+   |          - bound by the first alternative
+   |                         ^ this is `bool`
+
+error[P0214]: the `match` on `u8` does not match `128`
+  --> app/main.prvb:32:5
+   |
+32 |     match b { 0..=127 => 1, 129..=255 => 2 }
+   |     ^^^^^ a value no arm matches
+help: add an arm for `128`, or `_ => ..` for every value not matched
+
+error[P0242]: the range `20..=13` matches no value of `u32`
+  --> app/main.prvb:36:15
+   |
+36 |     match n { 20..=13 => 0, 3..3 => 1, _ => 2 }
+   |               ^^^^^^^ matches nothing
+   |
+   = `a..=b` matches the values from `a` to `b`, both included; `a..b` leaves out `b`
+help: write the smaller end first
+
+error[P0242]: the range `3..3` matches no value of `u32`
+  --> app/main.prvb:36:29
+   |
+36 |     match n { 20..=13 => 0, 3..3 => 1, _ => 2 }
+   |                             ^^^^ matches nothing
+   |
+   = `a..=b` matches the values from `a` to `b`, both included; `a..b` leaves out `b`
+help: write the smaller end first
+
+error[P0241]: an arm that no value reaches
+  --> app/main.prvb:44:23
+   |
+44 |     match n { _ => 0, 3 => 1 }
+   |                       ^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove an arm, or move it before the ones that match its values
+
+error[P0241]: an alternative that no value reaches
+  --> app/main.prvb:48:27
+   |
+48 |     match n { 0..=9 => 0, 5 | 10 => 1, _ => 2 }
+   |                           ^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove an alternative, or move it before the ones that match its values
+
+error[P0214]: the `match` on `[bool]` does not match `[_]`
+  --> app/main.prvb:60:5
+   |
+60 |     match v { [] => 0, [_, _, ..] => 2 }
+   |     ^^^^^ a value no arm matches
+help: add an arm for `[_]`, or `_ => ..` for every value not matched
+
+error[P0201]: the pattern has 2 parts, and `[u32; 3]` has 3
+  --> app/main.prvb:64:15
+   |
+64 |     match v { [a, b] => a + b, _ => 0 }
+   |               ^^^^^^ 2 parts
+
+error[P0214]: the `match` on `usize` does not match `_`
+  --> app/main.prvb:76:5
+   |
+76 |     match n { 0..=18446744073709551615 => 0 }
+   |     ^^^^^ a value no arm matches
+   |
+   = the size of `usize` and `isize` depends on the target, so only `_`, a binding or a range open at its end matches all of them
+help: add an arm for `_`, or `_ => ..` for every value not matched
+
+error[P0200]: a range pattern, where the value is `(u32, u32)`
+  --> app/main.prvb:88:15
+   |
+88 |     match p { 1..=2 => 0, _ => 1 }
+   |               ^^^^^ a range of values
+   |
+   = a range pattern matches integers or characters
+
+error[P0241]: an arm that no value reaches
+  --> app/main.prvb:92:25
+   |
+92 |     match s { "a" => 0, "a" => 1, _ => 2 }
+   |                         ^^^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove an arm, or move it before the ones that match its values
+
+error[P0214]: the `match` on `(bool, bool)` does not match `(false, false)`
+  --> app/main.prvb:96:5
+   |
+96 |     match p { (true, _) => 0, (_, true) => 1 }
+   |     ^^^^^ a value no arm matches
+help: add an arm for `(false, false)`, or `_ => ..` for every value not matched
+
