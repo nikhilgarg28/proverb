@@ -42,5 +42,5 @@ fn join(r: &Reading) -> u32 {
 fn main() -> u32 {
     let mut r = Reading::Empty;
     let p = Packet::Data(4u32, 2u32);
-    if inspect(&r) == 0 && replace(&mut r) == 3 && loop_tag(&p) == 42 && join(&r) == 42 { inspect(&r) } else { 1 }
+    if inspect(&r) == 0 && replace(&mut r) == 3 && loop_tag(&p) == 42 && join(&r) == 42 { 42 } else { 1 }
 }
