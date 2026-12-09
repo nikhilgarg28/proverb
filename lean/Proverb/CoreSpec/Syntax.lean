@@ -226,6 +226,9 @@ structure TyParam where
   bounds : List String := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
+  /-- Bounded `Copy` (`types.param.copy`): its values may be copied
+  (`core.check.generic`). -/
+  copy : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
