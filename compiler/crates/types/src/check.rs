@@ -8,7 +8,7 @@
 
 use crate::codes;
 use crate::items::{
-    AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
+    AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
@@ -290,8 +290,27 @@ pub(crate) struct Cx<'r> {
     pub locals: bool,
 }
 
+/// An explicit parameter of a call, with the default it takes if the
+/// body's inference leaves it unfixed.
+struct CallDefault {
+    var: Ty,
+    default: Option<Ty>,
+    param: String,
+    function: String,
+    at: Span,
+}
+
 struct Fcx<'c, 'r> {
     cx: &'c Cx<'r>,
+    /// the written references of the signature and the body that took
+    /// defaults
+    filled: Vec<Filled>,
+    /// the explicit parameters of calls that take their defaults if the
+    /// body's inference leaves them unfixed (`gen.param.default.call`)
+    call_defaults: Vec<CallDefault>,
+    /// what an expression's type took from a default, said by a
+    /// diagnostic about it
+    default_notes: FastMap<u32, String>,
     file: FileId,
     text: &'r str,
     f: &'r FnSig,
@@ -455,6 +474,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         named_scope_keys: FastMap::default(),
         lexical_block: None,
         normalizations: FastMap::default(),
+        filled: f.filled.clone(),
+        call_defaults: Vec::new(),
+        default_notes: FastMap::default(),
         common: Common {
             unit: Ty::default(),
             bool: Ty::default(),
@@ -787,6 +809,74 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// A field whose type is an argument a written type took from a
+    /// default.
+    fn note_default_field(&mut self, n: Node<'r>, base: Ty, position: usize, ty: Ty) {
+        let base = self.zonk(base);
+        let Some((written, name)) = self.filled.iter().find_map(|f| {
+            (f.full == base)
+                .then(|| f.args.iter().find(|(i, _, _)| *i == position))
+                .flatten()
+                .map(|(_, name, _)| (self.written(f), name.clone()))
+        }) else {
+            return;
+        };
+        let note = format!(
+            "`{}` is `{name}` of `{written}`, from the default",
+            self.show_zonked(ty)
+        );
+        self.default_notes.insert(n.index(), note);
+    }
+
+    fn written(&self, f: &Filled) -> String {
+        let text = self.cx.reader.text(f.file);
+        text[f.at.start as usize..f.at.end as usize].to_string()
+    }
+
+    /// The notes of a diagnostic about an expression and the types it
+    /// shows, for each argument taken from a default
+    /// (`gen.param.default.call`).
+    fn default_notes(&mut self, mut d: Diagnostic, n: Node<'r>, shown: &[Ty]) -> Diagnostic {
+        if let Some(note) = self.default_notes.get(&n.index()) {
+            d = d.note(note.clone());
+        }
+        let shown: Vec<Ty> = shown.iter().map(|&t| self.zonk(t)).collect();
+        let mut seen = Vec::new();
+        for k in 0..self.filled.len() {
+            let full = self.filled[k].full;
+            if seen.contains(&full) || !shown.iter().any(|&t| self.contains_ty(t, full)) {
+                continue;
+            }
+            seen.push(full);
+            let f = self.filled[k].clone();
+            let taken: Vec<String> = f
+                .args
+                .iter()
+                .map(|(_, name, t)| format!("`{}` from the default of `{name}`", self.show_zonked(*t)))
+                .collect();
+            d = d.note(format!(
+                "`{}` is `{}`, with {}",
+                self.written(&f),
+                self.show_zonked(full),
+                taken.join(" and ")
+            ));
+        }
+        d
+    }
+
+    fn contains_ty(&self, t: Ty, part: Ty) -> bool {
+        if t == part {
+            return true;
+        }
+        match self.tys.kind(t) {
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.contains_ty(e, part),
+            _ => false,
+        }
+    }
+
     fn mismatch(&mut self, n: Node<'r>, exp: &Exp<'r>, found: Ty) {
         let (want, got) = (self.show(exp.ty), self.show(found));
         let (kw, kg) = (self.kind(exp.ty), self.kind(found));
@@ -833,6 +923,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "provided type declared here".into(),
             );
         }
+        d = self.default_notes(d, n, &[exp.ty, found]);
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
         }
@@ -1029,7 +1120,71 @@ impl<'c, 'r> Fcx<'c, 'r> {
         false
     }
 
+    /// The explicit parameters of calls that the body's inference left
+    /// unfixed take their defaults (`gen.param.default.call`); those it
+    /// unified take one default, which must be the same for each.
+    fn take_call_defaults(&mut self) {
+        let pending = std::mem::take(&mut self.call_defaults);
+        let mut groups: Vec<(Ty, Vec<usize>)> = Vec::new();
+        for (k, c) in pending.iter().enumerate() {
+            let t = self.shallow(c.var);
+            if !matches!(self.kind(t), Kind::Var(v) if self.vars[v as usize].kind == VarKind::Any) {
+                continue;
+            }
+            match groups.iter_mut().find(|(root, _)| *root == t) {
+                Some((_, members)) => members.push(k),
+                None => groups.push((t, vec![k])),
+            }
+        }
+        for (root, members) in groups {
+            let mut taken: Option<(usize, Ty)> = None;
+            let mut clash = None;
+            for &k in &members {
+                let Some(default) = pending[k].default else {
+                    continue;
+                };
+                let default = self.zonk(default);
+                match taken {
+                    None => taken = Some((k, default)),
+                    Some((_, first)) if first != default => {
+                        clash = Some((k, default));
+                        break;
+                    }
+                    Some(_) => {}
+                }
+            }
+            let Some((first, default)) = taken else {
+                continue;
+            };
+            if let Some((other, second)) = clash {
+                let (a, b) = (&pending[first], &pending[other]);
+                let d = Diagnostic::new(
+                    codes::MISMATCH,
+                    format!(
+                        "`{}` of `{}` and `{}` of `{}` are one type, and their defaults differ: `{}` and `{}`",
+                        a.param,
+                        a.function,
+                        b.param,
+                        b.function,
+                        self.show_zonked(default),
+                        self.show_zonked(second),
+                    ),
+                    b.at,
+                    format!("this call would take `{}`", self.show_zonked(second)),
+                )
+                .also(a.at, format!("this call would take `{}`", self.show_zonked(default)))
+                .help("write the type as a generic argument of one of the calls");
+                self.report(d);
+                let error = self.error_ty();
+                self.unify(root, error);
+                continue;
+            }
+            self.unify(root, default);
+        }
+    }
+
     fn finish(mut self) -> FnResult {
+        self.take_call_defaults();
         // a number whose type nothing fixed is an `i32` or an `f64`
         // (`types.primitive`)
         let mut defaulted = vec![false; self.vars.len()];
@@ -1892,6 +2047,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
             short_queries: vec![],
+            filled: Some(&mut self.filled),
         }
     }
 
@@ -2654,6 +2810,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
         };
         let Some(written) = written else {
+            self.call_defaults(n, f, &mut arguments, 0);
             return arguments;
         };
         let declaration = self.cx.reader.tree(f.file).node(f.node);
@@ -2662,7 +2819,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         });
         let offset = f.generics.len() - own;
         let given: Vec<_> = written.children().filter(|g| !g.is_token()).collect();
-        if given.len() != own {
+        // the parameters a call leaves out take their defaults
+        // (`gen.param.default.call`)
+        let missing_default = f.generics[offset + given.len().min(own)..]
+            .iter()
+            .any(|p| p.default.is_none());
+        let written_count = given.len().min(own);
+        if given.len() > own || (given.len() < own && missing_default) {
             let d=Diagnostic::new(codes::WRONG_COUNT,
                 format!("`{}` takes {own} generic argument{}, and {} {} given",f.name,if own==1{""}else{"s"},given.len(),if given.len()==1{"is"}else{"are"}),
                 written.span(),format!("{} given",given.len()))
@@ -2706,7 +2869,64 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
             }
         }
+        self.call_defaults(n, f, &mut arguments, written_count);
         arguments
+    }
+
+    /// The explicit parameters of a call that no written argument fixes
+    /// (`fn.contract.determined`, `gen.param.default.call`). One that a
+    /// `needs` or `gives` entry mentions takes its default now; the others
+    /// take theirs if the body's inference leaves them unfixed.
+    fn call_defaults(&mut self, n: Node<'r>, f: &FnSig, arguments: &mut [Ty], written: usize) {
+        let declaration = self.cx.reader.tree(f.file).node(f.node);
+        let own = declaration.child(K::Generics).map_or(0, |g| {
+            g.children().filter(|p| p.child(K::Ident).is_some()).count()
+        });
+        for i in f.generics.len() - own + written..f.generics.len() {
+            let p = &f.generics[i];
+            if p.kind != GenericKind::Type || p.opaque_index.is_some() || self.determined(f, i) {
+                continue;
+            }
+            let default = (self.cx.sigs.defaults.get(&(f.file, p.decl)))
+                .map(|&ty| self.tys.subst(ty, arguments));
+            if p.in_contract
+                && let Some(default) = default
+            {
+                arguments[i] = default;
+                let note = format!(
+                    "`{}` is `{}` of `{}`, from the default",
+                    self.show_zonked(default),
+                    p.name,
+                    f.name
+                );
+                self.default_notes.insert(n.index(), note);
+                continue;
+            }
+            self.call_defaults.push(CallDefault {
+                var: arguments[i],
+                default,
+                param: p.name.clone(),
+                function: f.name.clone(),
+                at: n.span(),
+            });
+        }
+    }
+
+    /// Whether a parameter occurs in an ordinary parameter's type, outside
+    /// any associated type (`fn.contract.determined`).
+    fn determined(&self, f: &FnSig, i: usize) -> bool {
+        fn occurs(tys: &Types<'_>, t: Ty, i: u32) -> bool {
+            match tys.kind(t) {
+                Kind::Param(j) => j == i,
+                Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                    tys.list(l).iter().any(|&t| occurs(tys, t, i))
+                }
+                Kind::Array(e, _) | Kind::Slice(e) => occurs(tys, e, i),
+                _ => false,
+            }
+        }
+        f.params.iter().any(|p| occurs(&self.tys, p.ty, i as u32))
+            || f.written_receiver.is_some_and(|t| occurs(&self.tys, t, i as u32))
     }
 
     // ---- calls -----------------------------------------------------------
@@ -4418,7 +4638,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         {
                             return self.unknown();
                         }
-                        self.tys.subst(adt.fields[i].ty, &args)
+                        let ty = self.tys.subst(adt.fields[i].ty, &args);
+                        if let Kind::Param(j) = self.tys.kind(adt.fields[i].ty) {
+                            self.note_default_field(n, bty, j as usize, ty);
+                        }
+                        ty
                     }
                     None => {
                         let names: Vec<String> = adt

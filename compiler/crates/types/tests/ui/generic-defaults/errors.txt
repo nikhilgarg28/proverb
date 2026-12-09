@@ -1,0 +1,72 @@
+error[P0200]: expected `u8`, found `u32`
+ --> app/main.prvb:6:34
+  |
+6 | fn narrow(p: Pair<bool>) -> u8 { p.b }
+  |                             -- the function returns `u8`
+  |                                  ^^^ this is `u32`
+  |
+  = `u32` is `B` of `Pair<bool>`, from the default
+help: convert it with `as u8`, which aborts when the value does not fit; `u8::truncate` and `u8::try_from` do not abort
+  |
+6 | fn narrow(p: Pair<bool>) -> u8 { p.b as u8 }
+
+error[P0201]: `Pair` takes 1 to 2 generic arguments, and 0 are given
+ --> app/main.prvb:7:12
+  |
+7 | fn bare(p: Pair) -> u32 { 0u32 }
+  |            ^^^^ 0 here
+
+error[P0201]: `Pair` takes 1 to 2 generic arguments, and 3 are given
+ --> app/main.prvb:8:16
+  |
+8 | fn wide(p: Pair<bool, u8, u8>) -> u32 { 0u32 }
+  |                ^^^^^^^^^^^^^^ 3 here
+
+error[P0225]: `Owned`, the default of `T`, does not satisfy `Copy`
+  --> app/main.prvb:12:25
+   |
+12 | struct Holder<T: Copy = Owned> { t: T }
+   |               - `T` requires `Copy`
+   |                         ^^^^^ not known to satisfy `Copy`
+help: a default is checked with the parameters before it abstract under their bounds; choose a default that meets the bound
+
+error[P0225]: `T`, the default of `U`, does not satisfy `Copy`
+  --> app/main.prvb:13:25
+   |
+13 | struct Two<T, U: Copy = T> { t: T, u: U }
+   |               - `U` requires `Copy`
+   |                         ^ not known to satisfy `Copy`
+help: a default is checked with the parameters before it abstract under their bounds; choose a default that meets the bound
+
+error[P0207]: `300` is not a value of `u8`
+  --> app/main.prvb:14:26
+   |
+14 | struct Buf<const N: u8 = 300> { n: u32 }
+   |                          ^^^ out of the range of `u8`
+   |
+   = the values of `u8` are 0 to 255
+
+error[P0225]: `Slow`, the default of `M`, does not satisfy `Mode`
+  --> app/main.prvb:19:25
+   |
+19 | struct Runner<M: Mode = Slow> { n: u32 }
+   |               - `M` requires `Mode`
+   |                         ^^^^ not known to satisfy `Mode`
+help: a default is checked with the parameters before it abstract under their bounds; choose a default that meets the bound
+
+error[P0200]: `T` of `a` and `T` of `b` are one type, and their defaults differ: `u8` and `u16`
+  --> app/main.prvb:38:13
+   |
+37 |     let x = a();
+   |             --- this call would take `u8`
+38 |     let y = b();
+   |             ^^^ this call would take `u16`
+help: write the type as a generic argument of one of the calls
+
+error[P0200]: expected `Option<u8>`, found `Option<u32>`
+  --> app/main.prvb:41:30
+   |
+41 | fn written() -> Option<u8> { none<u32>() }
+   |                 ---------- the function returns `Option<u8>`
+   |                              ^^^^^^^^^^^ this is `Option<u32>`
+

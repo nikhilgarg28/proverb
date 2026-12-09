@@ -10,6 +10,7 @@ mod associated;
 mod check;
 pub mod codes;
 mod coherence;
+mod defaults;
 mod foreign;
 pub mod items;
 mod queries;
@@ -124,6 +125,7 @@ fn run(
     let (cycle_errors, rejected) = associated::cycles(&reader, &sigs);
     sigs.diags.extend(cycle_errors);
     sigs.invalid_associated_traits = rejected;
+    defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
         sigs.adts.iter().find_map(|(&id, declaration)| {
@@ -186,6 +188,7 @@ fn run(
         .into_iter()
         .chain(own_clashes(&cx.reader, &sigs))
         .chain(coherence::check(&cx.reader, &sigs))
+        .chain(defaults::check(&cx.reader, &sigs))
         .chain(foreign::types(&cx.reader, &foreign))
     {
         files[file.0 as usize].diags.push(d);
