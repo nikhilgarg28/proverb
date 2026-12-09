@@ -1,0 +1,36 @@
+trait Show {
+    fn show(&self) -> u32;
+}
+
+struct A {
+    n: u32,
+}
+
+struct W<T> {
+    v: T,
+}
+
+impl Show for A {
+    fn show(&self) -> u32 {
+        self.n
+    }
+}
+
+impl<T: Show> Show for W<T> {
+    fn show(&self) -> u32 {
+        self.v.show() + 1
+    }
+}
+
+fn total<T: Show>(x: &T) -> u32 {
+    x.show()
+}
+
+fn twice<T: Show>(x: &T) -> u32 {
+    total(&x) + total(&x)
+}
+
+fn run() -> u32 {
+    let w = W { v: A { n: 1 } };
+    twice(&w)
+}
