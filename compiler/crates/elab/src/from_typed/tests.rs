@@ -268,7 +268,10 @@ fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
 }
 
 fn checks(decls: &[t::TypedDecl]) -> c::Program {
-    let p = elaborated(decls);
+    let mut p = elaborated(decls);
+    if let Err(e) = fill_holes(&mut p) {
+        panic!("{e}\n{p}");
+    }
     if let Err(e) = check_program(&p) {
         panic!("{e}\n{p}");
     }
@@ -1984,27 +1987,6 @@ fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
 }
 
-/// `fn use_it(y: u32) -> u32 { below::<3>(y) }`: the generic argument is
-/// the call's index; a call that owes a proof waits for proof search.
-#[test]
-fn a_call_owing_a_proof_is_not_elaborated_yet() {
-    let mut b = B::default();
-    let u32 = b.u32();
-    let y = b.local("y", u32);
-    let arg = b.copy(y);
-    let three = b.nat_lit(3);
-    let mut call = b.call("app::below", u32, vec![arg]);
-    if let K::Call { callee, needs, .. } = &mut call.kind {
-        callee.logical = vec![three];
-        *needs = vec![t::Entry::Hole];
-    }
-    let body = b.block(u32, vec![], Some(call));
-    let use_it = b.func("app::use_it", vec![(y, t::Mode::Val)], u32, body);
-    let decls = [below(), use_it];
-    let e = elaborate(&env(&decls), &decls[1]).expect_err("a call that owes a proof");
-    assert_eq!(e.construct, "a proof left for the checker to find");
-}
-
 /// `fn pass<n: Nat>(x: u32) -> u32 { x }` called as `pass::<3>(y)`.
 #[test]
 fn a_generic_logical_argument_is_the_calls_index() {
@@ -2228,4 +2210,113 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let p = checks(&decls);
     assert!(p.traits.iter().all(|t| t.supers.is_empty()));
     assert_eq!(p.impls.len(), 1);
+}
+
+/// `fn g(x: u32) -> u32 needs h: @(x < 100) { prove!(x < 100); <tail> }`
+fn proving(b: &mut B, tail: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
+    let mut b = std::mem::take(b);
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt.clone());
+    let h = b.local("h", h_ty);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let goal = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let prove = b.logic(h_ty, Role::Proof, K::Prove(Box::new(goal)));
+    let tail = tail(&mut b, x);
+    let body = b.block(u32, vec![t::Stmt::Expr(prove)], Some(tail));
+    let mut d = b.func("app::g", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// The proposition of `prove!` names `x` where it stands, and the hole is
+/// the fact the function needs.
+#[test]
+fn a_prove_in_a_body_is_a_fact_found_in_scope() {
+    let d = proving(&mut B::default(), |b, x| b.copy(x));
+    let p = checks(&[d]);
+    let c::Stmt::LetE { ty, value, .. } = body_of(&p, "app::g") else {
+        panic!("a fact")
+    };
+    assert_eq!(value, &c::Tm::Var { x: "h".into() });
+    assert_eq!(
+        ty,
+        &c::LogicalTy::Ty {
+            r#type: c::kernel::nat_lt(c::kernel::int_model(32, false, "x"), c::kernel::nat(100))
+        }
+    );
+}
+
+/// `below::<3>(x)` with its proof left to find, in a function that needs
+/// the same proposition.
+#[test]
+fn a_hole_at_a_call_is_the_callers_fact() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let three = b.nat_lit(3);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![three, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let arg = b.copy(x);
+    let three = b.nat_lit(3);
+    let mut call = b.call("app::below", u32, vec![arg]);
+    if let K::Call { callee, needs, .. } = &mut call.kind {
+        callee.logical = vec![three];
+        *needs = vec![t::Entry::Hole];
+    }
+    let body = b.block(u32, vec![], Some(call));
+    let mut d = b.func("app::outer", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[below(), d]);
+    let c::Stmt::Var { rest, .. } = body_of(&p, "app::outer") else {
+        panic!("a temporary for the call")
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { largs, .. },
+        ..
+    } = &**rest
+    else {
+        panic!("the call")
+    };
+    assert_eq!(
+        largs,
+        &vec![c::LArg::Term {
+            t: c::Tm::Var { x: "h".into() }
+        }]
+    );
+}
+
+/// With no fact for it, the hole is reported.
+#[test]
+fn a_hole_with_no_fact_is_reported() {
+    let mut d = proving(&mut B::default(), |b, x| b.copy(x));
+    fn_decl(&mut d).needs.clear();
+    let decls = [d];
+    let mut p = elaborated(&decls);
+    let e = fill_holes(&mut p).expect_err("no fact");
+    assert_eq!(e.rule, c::error::Rule::ElabHole);
 }
