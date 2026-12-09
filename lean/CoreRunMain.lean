@@ -49,7 +49,7 @@ def main (args : List String) : IO UInt32 := do
     if !sig.params.isEmpty || !sig.typeParams.isEmpty || sig.erased then continue
     let erase := fun policy => match Erase.link P policy with
       | .ok ir => render (IRRun.run ir)
-      | .error e => s!"not erased: {e}"
+      | .error e => s!"not erased: {e.message}"
     let line := Json.mkObj [("name", f.name), ("outcome", render (run P "main")),
       ("erased", erase .alwaysSpecialize), ("erasedShared", erase .alwaysShare),
       ("erasedThreshold", erase (.threshold n))]

@@ -327,8 +327,9 @@ pub fn canonical(
     policy: Specialization,
 ) -> Result<J, String> {
     use proverb_erase::chapter13::{Checked13, erase_with};
-    let checked = Checked13::new(program).map_err(|e| e.to_string())?;
-    let ir = erase_with(&checked, policy, 1).map_err(|e| e.to_string())?;
+    let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
+    let checked = Checked13::new(program).map_err(located)?;
+    let ir = erase_with(&checked, policy, 1).map_err(located)?;
     Canon { p: &ir }.program()
 }
 
@@ -437,8 +438,13 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
         };
         n += 1;
         for (policy, ok, error, what) in compared_policies() {
-            let want: Result<&J, &str> = match (&v[ok], v[error].as_str()) {
-                (J::Null, Some(e)) => Err(e),
+            // An error, with the statement path it is at.
+            let want: Result<&J, String> = match (&v[ok], v[error].as_str()) {
+                (J::Null, Some(e)) => {
+                    let path: Vec<u64> = serde_json::from_value(v[format!("{error}Path")].clone())
+                        .unwrap_or_default();
+                    Err(format!("{e} at {path:?}"))
+                }
                 (j, _) => Ok(j),
             };
             let got = canonical(program, policy);
