@@ -1929,11 +1929,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     let n = names.len();
     let bounds: Vec<(String, String)> = decl_params(cx, t)
         .iter()
-        .flat_map(|p| {
-            bound_tables(cx, p)
-                .into_iter()
-                .map(|b| (p.name.clone(), b))
-        })
+        .flat_map(|p| bound_tables(cx, p).into_iter().map(|b| (p.name.clone(), b)))
         .collect();
     let total = n + bounds.len();
     let rp = fx.temp(RTy::Ptr(Box::new(RTy::Record(total))));
