@@ -245,3 +245,23 @@ fn an_exact_result_snapshot_checks() {
         }
     }
 }
+
+#[test]
+fn a_definition_the_kernel_does_not_admit_is_named() {
+    use crate::proof_kernel::{Definition, Term};
+    let mut p = super::prelude().clone();
+    let k = |n: &str| Term::Constant {
+        name: n.into(),
+        levels: vec![],
+    };
+    // `ok : Prop := Bool.true`, a bool where a proposition is claimed.
+    p.definitions.push(Definition {
+        name: "ok".into(),
+        r#type: Term::Sort { level: 0 },
+        value: k("Bool.true"),
+        opaque_body: false,
+    });
+    let e = super::check::check_program(&p).expect_err("not admitted");
+    assert_eq!(e.rule, super::error::Rule::SyntaxDecls);
+    assert!(e.detail.contains("`ok`"), "{}", e.detail);
+}

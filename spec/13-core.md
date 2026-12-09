@@ -180,7 +180,9 @@ r[core.syntax.decls]
 functions and trusted declarations; logic functions and logical types;
 traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
-and statics.
+and statics. The kernel admits the logical types and definitions in
+order before anything else is checked, so a program with one it does not
+admit is rejected at that declaration.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
