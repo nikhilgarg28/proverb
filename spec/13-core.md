@@ -717,12 +717,8 @@ The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of
 `ops.by.prop` over the operands' models, up to the kernel's conversion: a
 proof of anything else is rejected. A `<` on `Nat` is stated as
-`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. The core states the
-unsigned `+`, `-`, `*`, `/` and `%`, the signed `/`, `%` and negation, and a
-narrowing conversion from an unsigned type. Other proved operations are
-rejected until the kernel's prelude has the `Int` order and arithmetic and
-`pow2` their obligations need. A conversion that cannot fail owes nothing
-and is never proved.
+`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. A conversion that
+cannot fail owes nothing and is never proved.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
