@@ -21,6 +21,8 @@ drop of it is the same `case` again.
 Recommended: (a). It keeps today's rule for arms with a payload, writes
 the move in the program, and needs no proof search in `end`.
 
+Decided: (a).
+
 ## K2: a by-value match that moves on some paths only
 
 `match m { Just(x) => .., Nothing => .. }` on a non-plain `m` moves `m` in
@@ -46,3 +48,9 @@ payload's permissions into `L`; `!Discard`, `Drop`, nested, loop and
 overwrite cases are stated or exemplified; the spec text spells out the
 binders, ends and join; printers and IR lowering are in the plan; the
 notation follows the grammar. RFC marked proposed.
+
+### 2026-12-09, K1 decided
+
+The owner chose K1 (a) (05:52 UTC), after an explanation that `V()`
+takes the value apart with no fields to bind and so moves it, while `V`
+only tests the tag. K2 stays open.
