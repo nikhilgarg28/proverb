@@ -120,7 +120,7 @@ def bigTrait : TraitDecl :=
 
 /-- The default body of `big`, which takes `Self: Big` first. -/
 def bigDefaultSig : Sg :=
-  { typeParams := [{ name := "Self", bounds := ["Big"] }], params := [("x", .shr, .param "Self")]
+  { typeParams := [{ name := "Self", bounds := ["Big"], maybeLinear := true }], params := [("x", .shr, .param "Self")]
     ret := .owned u32 }
 def bigDefaultBody : S :=
   .var "a" u32 (.assign (loc "a")

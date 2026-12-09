@@ -825,7 +825,9 @@ that implements it: an implementation of `I` for `T` is accepted only where
 each supertrait of `I` holds for `T` under the implementation's own
 parameters and bounds, and no trait is its own supertrait. A member with a
 default body names in the trait the function that is the body, over `Self: I`
-and the trait's parameters and then the member's own; an implementation that
+and the trait's parameters and then the member's own; `Self` there may be
+linear, since any type may implement the trait, so the body never drops a
+`Self` value; an implementation that
 names no function for the member uses it at its receiver and arguments.
 A trait's logical members are its interface, a family of types over the
 receiver's model type, the model types of the trait's arguments and of its
