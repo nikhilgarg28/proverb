@@ -879,6 +879,14 @@ impl Types<'_> {
                     _ => unsupported(node, "a permission in a contract"),
                 }
             }
+            // the unit permission holds nothing: an entry of the unit type,
+            // which a caller passes as its value (`perm.tuple`)
+            t::Ty::Tuple(parts) if parts.is_empty() => Ok((
+                c::LogicalTy::Ty {
+                    r#type: k::unit_ty(),
+                },
+                false,
+            )),
             _ => Ok((
                 c::LogicalTy::Ty {
                     r#type: self.logical_type(node, ty)?,

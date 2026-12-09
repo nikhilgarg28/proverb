@@ -3660,6 +3660,14 @@ impl<'a> Body<'a> {
                         t: c::Tm::Hole { id },
                     }
                 }
+                // the unit permission holds nothing: its value
+                t::Entry::Perm { ty, .. }
+                    if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) =>
+                {
+                    c::LArg::Term {
+                        t: c::kernel::c("PUnit.unit", &[1]),
+                    }
+                }
                 t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
                     Some((x, _)) => c::LArg::Perm {
                         k: self.names[x.0 as usize].clone(),
