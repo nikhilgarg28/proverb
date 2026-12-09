@@ -311,6 +311,7 @@ pub enum LogicOp {
     StrictNe,
     And,
     Or,
+    /// On a proposition, and on a `bool` (its negation, a `bool`).
     Not,
     Implies,
     Iff,

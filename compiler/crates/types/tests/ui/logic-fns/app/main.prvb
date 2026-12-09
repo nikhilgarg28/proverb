@@ -9,6 +9,9 @@ logic fn count(a: Int, w: Nat) -> Nat {
 
 logic fn pick(b: bool, x: Nat, y: Nat) -> Nat { if b { x } else { y } }
 
+// `!` on a `bool` is a `bool`
+logic fn negate(flag: bool) -> bool { !flag }
+
 logic fn positive(n: Int) -> Prop { n > 0 }
 
 logic fn both(a: Nat, b: Nat) -> bool { a < 10 }
