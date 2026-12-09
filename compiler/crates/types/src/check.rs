@@ -196,6 +196,41 @@ pub struct Body {
     pub lends: FastMap<u32, Lending>,
 }
 
+impl CallImpl {
+    /// The same, with every type mapped; `None` if one does not map.
+    pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<CallImpl> {
+        Some(match self {
+            CallImpl::Bound(a) => CallImpl::Bound(TraitApplication {
+                interface: a.interface,
+                receiver: f(a.receiver)?,
+                arguments: a.arguments.iter().map(|t| f(*t)).collect::<Option<_>>()?,
+            }),
+            CallImpl::Impl { id, args, nested } => CallImpl::Impl {
+                id: *id,
+                args: args.iter().map(|t| f(*t)).collect::<Option<_>>()?,
+                nested: nested
+                    .iter()
+                    .map(|c| c.map_types(f))
+                    .collect::<Option<_>>()?,
+            },
+        })
+    }
+
+    fn impls_in_range(&self, count: usize) -> bool {
+        match self {
+            CallImpl::Bound(_) => true,
+            CallImpl::Impl { id, nested, .. } => {
+                (id.0 as usize) < count && nested.iter().all(|c| c.impls_in_range(count))
+            }
+        }
+    }
+}
+
+/// Whether every implementation named is one of `count`.
+pub(crate) fn call_impls_in_range(impls: &Option<Vec<CallImpl>>, count: usize) -> bool {
+    impls.iter().flatten().all(|c| c.impls_in_range(count))
+}
+
 fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
     for id in selected {
         if !into.contains(&id) {
@@ -214,6 +249,24 @@ pub struct Lending {
 pub struct BodyCall {
     pub function: FnId,
     pub arguments: Vec<Ty>,
+    /// What meets each bound of the callee, in the order of its
+    /// `bounds`; `None` when this stage could not find it.
+    pub impls: Option<Vec<CallImpl>>,
+}
+
+/// What meets one requirement of a call.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum CallImpl {
+    /// A bound of the caller, or one it implies: the requirement, in the
+    /// caller's terms.
+    Bound(TraitApplication),
+    /// An implementation at these arguments, with what meets each of its
+    /// own bounds.
+    Impl {
+        id: ImplId,
+        args: Vec<Ty>,
+        nested: Vec<CallImpl>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -1081,12 +1134,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut calls = std::mem::take(&mut self.calls);
+        let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
             }
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let span = self.cx.reader.tree(self.file).node(*node).span();
+            if callee.bounds.is_empty() {
+                call_impls.push(Some(Vec::new()));
+            } else {
+                call_impls.push(None);
+            }
             if callee.generics.is_empty()
                 || self.diags.iter().any(|(file, d)| {
                     *file == self.file
@@ -1121,14 +1180,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Ok(crate::queries::CallEvidence::Missing(missing)) => {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
-                Ok(crate::queries::CallEvidence::Satisfied(selected)) if self.cx.locals => {
+                Ok(crate::queries::CallEvidence::Satisfied(selected, picked)) if self.cx.locals => {
                     retain_implementations(&mut implementations, selected);
+                    *call_impls.last_mut().unwrap() = self.call_impls(&required, &picked, 0);
                 }
                 _ => {}
             }
         }
         // Operator applications were checked above, using the component
         // comparison rules. Retain them in the same table as explicit calls.
+        for (_, member, arguments) in &comparison_calls {
+            let impls = self.member_impls(*member, arguments);
+            call_impls.push(impls);
+        }
         calls.extend(comparison_calls);
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
@@ -1169,12 +1233,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .collect();
             let calls = calls
                 .into_iter()
-                .map(|(node, function, arguments)| {
+                .zip(call_impls)
+                .map(|((node, function, arguments), impls)| {
                     (
                         node,
                         BodyCall {
                             function,
                             arguments,
+                            impls,
                         },
                     )
                 })
@@ -1193,6 +1259,118 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
             }),
+        }
+    }
+
+    /// What meets each requirement, given what the solver picked: a
+    /// bound as it is, an implementation at the arguments that match it,
+    /// with what meets its own bounds in turn. `None` when an
+    /// implementation's arguments are not found by matching.
+    fn call_impls(
+        &mut self,
+        required: &[TraitApplication],
+        picked: &[crate::queries::Picked],
+        depth: usize,
+    ) -> Option<Vec<CallImpl>> {
+        // The solver has already shown every chain finite; this only
+        // guards the walk that retraces it.
+        if depth > 64 || required.len() != picked.len() {
+            return None;
+        }
+        let sigs = self.cx.sigs;
+        let mut out = Vec::with_capacity(required.len());
+        for (goal, pick) in required.iter().zip(picked) {
+            let id = match pick {
+                crate::queries::Picked::Bound => {
+                    out.push(CallImpl::Bound(TraitApplication {
+                        interface: goal.interface,
+                        receiver: self.final_type(goal.receiver),
+                        arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
+                    }));
+                    continue;
+                }
+                crate::queries::Picked::Impl(id) => *id,
+            };
+            let imp = &sigs.impls[id.0 as usize];
+            let fresh = self.fresh_args(imp.generics.len());
+            let head = imp.application()?;
+            let receiver = self.tys.subst(head.receiver, &fresh);
+            if !self.unify(receiver, goal.receiver) || head.arguments.len() != goal.arguments.len()
+            {
+                return None;
+            }
+            for (a, b) in head.arguments.iter().zip(&goal.arguments) {
+                let a = self.tys.subst(*a, &fresh);
+                if !self.unify(a, *b) {
+                    return None;
+                }
+            }
+            let args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
+            let own: Vec<TraitApplication> = imp
+                .bounds
+                .iter()
+                .map(|b| TraitApplication {
+                    interface: b.interface,
+                    receiver: self.tys.subst(b.receiver, &args),
+                    arguments: b
+                        .arguments
+                        .iter()
+                        .map(|t| self.tys.subst(*t, &args))
+                        .collect(),
+                })
+                .collect();
+            let nested = if own.is_empty() {
+                Vec::new()
+            } else {
+                match crate::queries::parameter_requirements(
+                    &self.cx.reader,
+                    sigs,
+                    &self.tys,
+                    self.f,
+                    (imp.file, &imp.generics),
+                    &args,
+                    &own,
+                ) {
+                    Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
+                        self.call_impls(&own, &picked, depth + 1)?
+                    }
+                    _ => return None,
+                }
+            };
+            out.push(CallImpl::Impl { id, args, nested });
+        }
+        Some(out)
+    }
+
+    /// What meets the bounds of a trait member applied by an operator.
+    fn member_impls(&mut self, member: FnId, arguments: &[Ty]) -> Option<Vec<CallImpl>> {
+        let f = &self.cx.sigs.fns[member.0 as usize];
+        let required: Vec<TraitApplication> = f
+            .bounds
+            .iter()
+            .map(|b| TraitApplication {
+                interface: b.interface,
+                receiver: self.tys.subst(b.receiver, arguments),
+                arguments: b
+                    .arguments
+                    .iter()
+                    .map(|t| self.tys.subst(*t, arguments))
+                    .collect(),
+            })
+            .collect();
+        match crate::queries::call_requirements(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            self.f,
+            f,
+            arguments,
+            &required,
+        ) {
+            Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
+                self.call_impls(&required, &picked, 0)
+            }
+            _ => None,
         }
     }
 
@@ -4450,7 +4628,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         required.push(goal);
                     }
                 }
-                let Ok(crate::queries::CallEvidence::Satisfied(dictionaries)) =
+                let Ok(crate::queries::CallEvidence::Satisfied(dictionaries, _)) =
                     crate::queries::parameter_requirements(
                         &self.cx.reader,
                         sigs,
@@ -4557,7 +4735,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             receiver,
             arguments: vec![],
         };
-        if let Ok(crate::queries::CallEvidence::Satisfied(selected)) =
+        if let Ok(crate::queries::CallEvidence::Satisfied(selected, _)) =
             crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,

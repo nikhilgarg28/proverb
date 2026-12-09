@@ -16,7 +16,7 @@
 //! declaration, so its bytes depend on the declaration and the signatures
 //! alone, never on the number of threads.
 
-use crate::check::Body;
+use crate::check::{Body, CallImpl};
 use crate::items::{FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
@@ -103,45 +103,122 @@ pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
     format!("{module}::impl#{position}")
 }
 
-/// The typed tree of a runtime function with a checked body.
+/// The typed tree of a runtime function with a checked body, or of one
+/// with no body (a required trait member) when `body` is empty.
 pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::TypedDecl> {
     let f = &sigs.fns[id.0 as usize];
-    let file = resolved.world.file(f.file);
-    let tree = &file.parsed.tree;
-    let decl = tree.node(f.node);
-    let mut e = Emit {
-        resolved,
-        sigs,
-        body,
-        generics: &f.generics,
-        file: f.file,
-        text: &file.text,
-        view: View {
-            global: &sigs.interner,
-            local: &body.local,
-        },
-        paths: Vec::new(),
-        path_index: HashMap::new(),
-        tys: Vec::new(),
-        ty_index: HashMap::new(),
-        terms: Vec::new(),
-        locals: Vec::new(),
-        local_index: HashMap::new(),
-    };
+    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     let path = e.path(fn_path(resolved, sigs, id));
     if f.logic {
         return unsupported(decl, "a logic function");
     }
     let kind = e.fn_decl(decl, f)?;
-    Ok(t::TypedDecl {
-        path,
-        paths: e.paths,
-        file: f.file.0,
-        node: t::NodeId(f.node),
-        tys: e.tys,
-        terms: e.terms,
-        kind: t::DeclKind::Fn(kind),
-    })
+    Ok(e.finish(path, f.file, f.node, t::DeclKind::Fn(kind)))
+}
+
+/// The typed tree of a trait declaration. Its type parameters are the
+/// trait's own, without `Self`; a bound on `Self` is a supertrait.
+pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> {
+    let tr = &sigs.traits[&id];
+    let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
+    let empty = Body::default();
+    let mut scope = vec![crate::items::Generic {
+        decl: u32::MAX,
+        name: "Self".into(),
+        kind: GenericKind::Type,
+        opaque_index: None,
+        maybe_linear: true,
+        copy: false,
+        bound_nodes: Vec::new(),
+    }];
+    scope.extend(tr.generics.iter().cloned());
+    let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
+    let path = e.path(item_path(resolved, id));
+    let mut supertraits = Vec::new();
+    let mut own = Vec::new();
+    for b in &tr.bounds {
+        match e.view.kind(b.receiver) {
+            Kind::Param(0) => supertraits.push(e.trait_ref(decl, b)?),
+            _ => own.push(b.clone()),
+        }
+    }
+    let mut type_params = e.type_params(decl, &scope, &own)?;
+    type_params.remove(0);
+    for a in &tr.associated {
+        if a.indexed || a.logical || !a.bounds.is_empty() {
+            return unsupported(decl, "an associated type with bounds or indices");
+        }
+    }
+    let assocs = tr.associated.iter().map(|a| a.name.clone()).collect();
+    let mut members = Vec::new();
+    for &m in &tr.methods {
+        let name = sigs.fns[m.0 as usize].name.clone();
+        members.push((name, e.path(fn_path(resolved, sigs, m))));
+    }
+    let kind = t::DeclKind::Trait(t::TraitDecl {
+        type_params,
+        supertraits,
+        assocs,
+        members,
+    });
+    Ok(e.finish(path, tr.file, tr.node, kind))
+}
+
+/// The typed tree of an `impl` block: inherent or of a trait.
+pub fn emit_impl(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> R<t::TypedDecl> {
+    let imp = &sigs.impls[id.0 as usize];
+    let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+    let empty = Body::default();
+    let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
+    let path = e.path(impl_path(resolved, sigs, id));
+    let type_params = e.type_params(decl, &imp.generics, &imp.bounds)?;
+    let r#trait = match &imp.interface {
+        None => None,
+        Some((Def::Item(interface), _)) => {
+            let Some(arguments) = imp.interface_args.clone() else {
+                return unsupported(decl, "an implementation of a trait with logical arguments");
+            };
+            Some(e.trait_ref(
+                decl,
+                &crate::items::TraitApplication {
+                    interface: *interface,
+                    receiver: imp.self_ty,
+                    arguments,
+                },
+            )?)
+        }
+        Some(_) => {
+            return unsupported(
+                decl,
+                "an implementation of a trait this stage does not know",
+            );
+        }
+    };
+    let self_ty = e.ty(decl, imp.self_ty)?;
+    let mut assoc_tys = Vec::new();
+    for a in &imp.associated {
+        let Some(value) = a.value else {
+            return unsupported(decl, "an associated type with no definition");
+        };
+        if a.indexed || a.logical {
+            return unsupported(decl, "an associated type with indices");
+        }
+        assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
+    }
+    let mut members = Vec::new();
+    for &m in &imp.methods {
+        let name = sigs.fns[m.0 as usize].name.clone();
+        members.push((name, e.path(fn_path(resolved, sigs, m))));
+    }
+    let kind = t::DeclKind::Impl(t::ImplDecl {
+        type_params,
+        r#trait,
+        self_ty,
+        assoc_tys,
+        members,
+    });
+    Ok(e.finish(path, imp.file, imp.node, kind))
 }
 
 struct Emit<'a> {
@@ -229,6 +306,46 @@ fn compound_operator(op: &str) -> Option<&'static str> {
 }
 
 impl<'a> Emit<'a> {
+    fn new(
+        resolved: &'a Resolved,
+        sigs: &'a Sigs,
+        body: &'a Body,
+        generics: &'a [crate::items::Generic],
+        file: FileId,
+    ) -> Self {
+        Emit {
+            resolved,
+            sigs,
+            body,
+            generics,
+            file,
+            text: &resolved.world.file(file).text,
+            view: View {
+                global: &sigs.interner,
+                local: &body.local,
+            },
+            paths: Vec::new(),
+            path_index: HashMap::new(),
+            tys: Vec::new(),
+            ty_index: HashMap::new(),
+            terms: Vec::new(),
+            locals: Vec::new(),
+            local_index: HashMap::new(),
+        }
+    }
+
+    fn finish(self, path: t::PathId, file: FileId, node: u32, kind: t::DeclKind) -> t::TypedDecl {
+        t::TypedDecl {
+            path,
+            paths: self.paths,
+            file: file.0,
+            node: t::NodeId(node),
+            tys: self.tys,
+            terms: self.terms,
+            kind,
+        }
+    }
+
     // ---- tables ------------------------------------------------------
 
     fn path(&mut self, p: String) -> t::PathId {
@@ -355,25 +472,22 @@ impl<'a> Emit<'a> {
         if decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some() {
             return unsupported(decl, "a function with `needs` or `gives`");
         }
-        if f.receiver.is_some() {
-            return unsupported(decl, "a method");
-        }
-        let mut type_params = Vec::new();
-        for g in &f.generics {
-            if g.kind != GenericKind::Type {
-                return unsupported(decl, "a function with a logical or const parameter");
-            }
-            type_params.push(t::TyParam {
-                name: g.name.clone(),
-                bounds: Vec::new(),
-                default: None,
-            });
-        }
-        if !f.bounds.is_empty() {
-            return unsupported(decl, "a function with bounds on its parameters");
-        }
+        let type_params = self.type_params(decl, &f.generics, &f.bounds)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         let mut params = Vec::new();
+        if let Some((m, token)) = f.receiver {
+            let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
+                return unsupported(decl, "a method with no type for `self`");
+            };
+            let token = tree.node(token);
+            let ty = self.ty(token, self_ty)?;
+            let local = self.declare(token, "self", ty, false);
+            params.push(t::Param {
+                local,
+                mode: mode(m),
+                ty,
+            });
+        }
         for p in &f.params {
             let token = tree.node(p.decl);
             let ty = self.ty(token, p.ty)?;
@@ -406,6 +520,139 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The type parameters in scope, each with the bounds whose receiver
+    /// it is, in declaration order.
+    fn type_params(
+        &mut self,
+        decl: Node<'_>,
+        generics: &[crate::items::Generic],
+        bounds: &[crate::items::TraitApplication],
+    ) -> R<Vec<t::TyParam>> {
+        let mut type_params = Vec::new();
+        for g in generics {
+            if g.kind != GenericKind::Type {
+                return unsupported(decl, "a declaration with a logical or const parameter");
+            }
+            type_params.push(t::TyParam {
+                name: g.name.clone(),
+                bounds: Vec::new(),
+                default: None,
+            });
+        }
+        for b in bounds {
+            let Kind::Param(i) = self.view.kind(b.receiver) else {
+                return unsupported(decl, "a bound on a type that is not a parameter");
+            };
+            let r = self.trait_ref(decl, b)?;
+            type_params[i as usize].bounds.push(r);
+        }
+        Ok(type_params)
+    }
+
+    fn trait_ref(&mut self, at: Node<'_>, b: &crate::items::TraitApplication) -> R<t::TraitRef> {
+        let r#trait = self.path(item_path(self.resolved, b.interface));
+        let args = self.ty_list(at, &b.arguments)?;
+        Ok(t::TraitRef { r#trait, args })
+    }
+
+    fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
+        Ok(match c {
+            CallImpl::Bound(b) => {
+                let r = self.trait_ref(at, b)?;
+                let receiver = self.ty(at, b.receiver)?;
+                t::ImplRef::Bound(r, receiver)
+            }
+            CallImpl::Impl { id, args, nested } => t::ImplRef::Impl {
+                path: self.path(impl_path(self.resolved, self.sigs, *id)),
+                args: self.ty_list(at, args)?,
+                impls: nested
+                    .iter()
+                    .map(|c| self.impl_ref(at, c))
+                    .collect::<R<Vec<_>>>()?,
+            },
+        })
+    }
+
+    /// The function a call at `n` calls, with every argument checking
+    /// found for it.
+    fn callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
+        let body = self.body;
+        let Some(call) = body.calls.get(&n.index()) else {
+            return unsupported(n, "a call this stage did not resolve to a function");
+        };
+        let sig = &self.sigs.fns[call.function.0 as usize];
+        if sig.logic {
+            return unsupported(n, "a call of a logic function");
+        }
+        if !sig.unit_needs.is_empty()
+            || !sig.record_needs.is_empty()
+            || !sig.record_gives.is_empty()
+        {
+            return unsupported(n, "a call of a function with `needs` or `gives`");
+        }
+        let Some(found) = &call.impls else {
+            return unsupported(n, "a call whose implementations this stage did not find");
+        };
+        let item = self.path(fn_path(self.resolved, self.sigs, call.function));
+        let types = self.ty_list(n, &call.arguments)?;
+        let impls = found
+            .iter()
+            .map(|c| self.impl_ref(n, c))
+            .collect::<R<Vec<_>>>()?;
+        Ok((
+            sig,
+            t::Callee {
+                item,
+                types,
+                logical: Vec::new(),
+                impls,
+            },
+        ))
+    }
+
+    /// An argument passed in mode `m`: by value, a move or a copy; by `&`
+    /// or `&mut`, a borrow of the place written, with or without the `&`.
+    /// A borrowed value that is not a place is borrowed where it stands.
+    fn argument(&mut self, a: Node<'a>, m: Mode) -> R<t::Expr> {
+        if m == Mode::Val {
+            return self.value(a);
+        }
+        let inner = if a.kind() == K::RefExpr {
+            a.children()
+                .find(|c| !c.is_token())
+                .ok_or_else(|| Unsupported {
+                    node: a.index(),
+                    what: "a borrow of nothing".into(),
+                })?
+        } else {
+            a
+        };
+        let place = if self.place_expr(inner) {
+            self.expr(inner)?
+        } else {
+            self.value(inner)?
+        };
+        let ty = place.ty;
+        Ok(self.node_expr(
+            a,
+            ty,
+            t::ExprKind::Borrow {
+                mode: mode(m),
+                place: Box::new(place),
+            },
+        ))
+    }
+
+    /// The modes of a callee's arguments: `self` first when it is passed
+    /// as one.
+    fn modes(sig: &FnSig) -> Vec<Mode> {
+        sig.receiver
+            .map(|(m, _)| m)
+            .into_iter()
+            .chain(sig.params.iter().map(|p| p.mode))
+            .collect()
+    }
+
     // ---- statements and blocks ---------------------------------------
 
     fn block(&mut self, n: Node<'a>) -> R<t::Block> {
@@ -422,14 +669,13 @@ impl<'a> Emit<'a> {
                         continue;
                     };
                     let semi = s.children().any(|c| c.kind() == K::Semi);
-                    let e = self.expr(inner)?;
                     if last && !semi {
-                        tail = Some(Box::new(e));
+                        tail = Some(Box::new(self.value(inner)?));
                     } else {
-                        stmts.push(t::Stmt::Expr(e));
+                        stmts.push(t::Stmt::Expr(self.expr(inner)?));
                     }
                 }
-                k if is_expr(k) && last => tail = Some(Box::new(self.expr(*s)?)),
+                k if is_expr(k) && last => tail = Some(Box::new(self.value(*s)?)),
                 k if is_expr(k) => stmts.push(t::Stmt::Expr(self.expr(*s)?)),
                 _ => return unsupported(*s, "this statement"),
             }
@@ -660,6 +906,7 @@ impl<'a> Emit<'a> {
             K::BinExpr => self.binary(n)?,
             K::PrefixExpr => self.prefix(n)?,
             K::CallExpr => self.call(n)?,
+            K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
             K::CastExpr => {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
@@ -787,6 +1034,38 @@ impl<'a> Emit<'a> {
                     els: Some(Box::new(els)),
                 })
             }
+            _ if self.body.calls.contains_key(&n.index()) => {
+                // `==` or `!=` of a type with its own `eq`
+                let (sig, callee) = self.callee(n)?;
+                let modes = Self::modes(sig);
+                if modes.len() != 2 {
+                    return unsupported(n, format!("`{op}` through a member with other arguments"));
+                }
+                let args = vec![self.argument(a, modes[0])?, self.argument(b, modes[1])?];
+                let call = t::ExprKind::Call { callee, args };
+                match (op, sig.name.as_str()) {
+                    ("==", "eq") | ("!=", "ne") => Ok(call),
+                    ("!=", "eq") => {
+                        let bool_ty = self.bool();
+                        let eq = self.node_expr(n, bool_ty, call);
+                        let item = self.path("std::ops::Not::not".to_string());
+                        let r#trait = self.path("std::ops::Not".to_string());
+                        Ok(t::ExprKind::Call {
+                            callee: t::Callee {
+                                item,
+                                types: vec![bool_ty],
+                                logical: Vec::new(),
+                                impls: vec![t::ImplRef::Builtin {
+                                    r#trait,
+                                    ty: bool_ty,
+                                }],
+                            },
+                            args: vec![eq],
+                        })
+                    }
+                    _ => unsupported(n, format!("`{op}` through the member `{}`", sig.name)),
+                }
+            }
             _ => {
                 let lhs_ty = match self.body.exprs.get(&a.index()) {
                     Some(&ty) => ty,
@@ -869,58 +1148,50 @@ impl<'a> Emit<'a> {
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        let Some(call) = self.body.calls.get(&n.index()) else {
-            return unsupported(n, "a call this stage did not resolve to a function");
-        };
-        let callee_sig = &self.sigs.fns[call.function.0 as usize];
-        if callee_sig.receiver.is_some()
-            || !callee_sig.bounds.is_empty()
-            || callee_sig.logic
-            || !callee_sig.unit_needs.is_empty()
-            || !callee_sig.record_needs.is_empty()
-        {
-            return unsupported(n, "a call of a method, a generic bound or a contract");
-        }
-        let item = self.path(fn_path(self.resolved, self.sigs, call.function));
-        let types = self.ty_list(n, &call.arguments.clone())?;
+        let (sig, callee) = self.callee(n)?;
         let args_node = n.child(K::Args).ok_or_else(|| Unsupported {
             node: n.index(),
             what: "a call with no arguments list".into(),
         })?;
-        let mut args = Vec::new();
-        for (a, p) in args_node
-            .children()
-            .filter(|c| !c.is_token())
-            .zip(&callee_sig.params)
-        {
-            args.push(match p.mode {
-                Mode::Val => self.value(a)?,
-                m => {
-                    if !self.place_expr(a) {
-                        return unsupported(a, "a borrow of a value that is not a place");
-                    }
-                    let place = self.expr(a)?;
-                    let ty = place.ty;
-                    self.node_expr(
-                        a,
-                        ty,
-                        t::ExprKind::Borrow {
-                            mode: mode(m),
-                            place: Box::new(place),
-                        },
-                    )
-                }
-            });
+        let written: Vec<Node<'a>> = args_node.children().filter(|c| !c.is_token()).collect();
+        let modes = Self::modes(sig);
+        if written.len() != modes.len() {
+            return unsupported(n, "a call with a different number of arguments");
         }
-        Ok(t::ExprKind::Call {
-            callee: t::Callee {
-                item,
-                types,
-                logical: Vec::new(),
-                impls: Vec::new(),
-            },
-            args,
-        })
+        let args = written
+            .into_iter()
+            .zip(modes)
+            .map(|(a, m)| self.argument(a, m))
+            .collect::<R<Vec<_>>>()?;
+        Ok(t::ExprKind::Call { callee, args })
+    }
+
+    /// `recv.m(args)`: a call with the receiver first, borrowed or read as
+    /// the method's `self` asks.
+    fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let recv = n
+            .children()
+            .find(|c| is_expr(c.kind()))
+            .ok_or_else(|| Unsupported {
+                node: n.index(),
+                what: "a method call with no receiver".into(),
+            })?;
+        let (sig, callee) = self.callee(n)?;
+        let Some((recv_mode, _)) = sig.receiver else {
+            return unsupported(n, "a method call of a function with no `self`");
+        };
+        let mut args = vec![self.argument(recv, recv_mode)?];
+        let written: Vec<Node<'a>> = match n.child(K::Args) {
+            Some(list) => list.children().filter(|c| !c.is_token()).collect(),
+            None => Vec::new(),
+        };
+        if written.len() != sig.params.len() {
+            return unsupported(n, "a call with a different number of arguments");
+        }
+        for (a, p) in written.into_iter().zip(&sig.params) {
+            args.push(self.argument(a, p.mode)?);
+        }
+        Ok(t::ExprKind::Call { callee, args })
     }
 
     fn struct_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -992,25 +1263,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
     let file = world.file(it.file);
     let decl = file.parsed.tree.node(it.node);
     let empty = Body::default();
-    let mut e = Emit {
-        resolved,
-        sigs,
-        body: &empty,
-        generics: &adt.generics,
-        file: adt.file,
-        text: &file.text,
-        view: View {
-            global: &sigs.interner,
-            local: &empty.local,
-        },
-        paths: Vec::new(),
-        path_index: HashMap::new(),
-        tys: Vec::new(),
-        ty_index: HashMap::new(),
-        terms: Vec::new(),
-        locals: Vec::new(),
-        local_index: HashMap::new(),
-    };
+    let mut e = Emit::new(resolved, sigs, &empty, &adt.generics, adt.file);
     let path = e.path(item_path(resolved, item));
     let mut type_params = Vec::new();
     for g in &adt.generics {
@@ -1068,39 +1321,55 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
         }
         crate::items::AdtKind::Union => return unsupported(decl, "a union"),
     };
-    Ok(t::TypedDecl {
-        path,
-        paths: e.paths,
-        file: adt.file.0,
-        node: t::NodeId(it.node),
-        tys: e.tys,
-        terms: e.terms,
-        kind,
-    })
+    Ok(e.finish(path, adt.file, it.node, kind))
 }
 
 /// The typed trees of every declaration of the packages that are not the
-/// standard library: structs and enums by item, then functions, in the
-/// order of the signatures. Each is a tree or why there is none.
+/// standard library: structs and enums, then traits, by item; then `impl`
+/// blocks, then functions, in the order of the signatures. Each is a tree
+/// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
     let world = &resolved.world;
+    let sigs = &checked.sigs;
     let mut out = Vec::new();
-    let mut adts: Vec<ItemId> = checked.sigs.adts.keys().copied().collect();
+    let mut adts: Vec<ItemId> = sigs.adts.keys().copied().collect();
     adts.sort_by_key(|id| id.0);
     for id in adts {
         let item = world.item(id);
-        if world.beside_std(item.file) {
-            continue;
+        if !world.beside_std(item.file) {
+            out.push((item.file.0, emit_adt(resolved, sigs, id)));
         }
-        out.push((item.file.0, emit_adt(resolved, &checked.sigs, id)));
     }
-    for (i, f) in checked.sigs.fns.iter().enumerate() {
+    let mut traits: Vec<ItemId> = sigs.traits.keys().copied().collect();
+    traits.sort_by_key(|id| id.0);
+    for id in traits {
+        let item = world.item(id);
+        if !world.beside_std(item.file) {
+            out.push((item.file.0, emit_trait(resolved, sigs, id)));
+        }
+    }
+    for (i, imp) in sigs.impls.iter().enumerate() {
+        if !world.beside_std(imp.file) {
+            let id = crate::items::ImplId(i as u32);
+            out.push((imp.file.0, emit_impl(resolved, sigs, id)));
+        }
+    }
+    let empty = Body::default();
+    for (i, f) in sigs.fns.iter().enumerate() {
         if world.beside_std(f.file) {
             continue;
         }
         let id = FnId(i as u32);
+        let has_body = world
+            .file(f.file)
+            .parsed
+            .tree
+            .node(f.node)
+            .child(K::Block)
+            .is_some();
         let tree = match checked.bodies.get(i).and_then(|b| b.as_ref()) {
-            Some(body) => emit_fn(resolved, &checked.sigs, body, id),
+            Some(body) => emit_fn(resolved, sigs, body, id),
+            None if !has_body => emit_fn(resolved, sigs, &empty, id),
             None => Err(Unsupported {
                 node: f.node,
                 what: "a function whose body was not checked".into(),

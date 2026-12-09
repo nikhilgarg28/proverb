@@ -1319,7 +1319,7 @@ impl<'a> Body<'a> {
             K::Closure(_) => return unsupported(e.node, "a closure"),
             K::Cast { .. } => return unsupported(e.node, "a cast"),
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
-            K::With { .. } => return unsupported(e.node, "a `with` block"),
+            K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } => return unsupported(e.node, "an index expression"),
             K::Borrow { .. } | K::PlaceTuple { .. } => {

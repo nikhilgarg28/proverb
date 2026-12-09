@@ -570,7 +570,17 @@
           "ty": 0,
           "role": "runtime",
           "kind": {
-            "local": 0
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 169,
+                "ty": 0,
+                "role": "runtime",
+                "kind": {
+                  "local": 0
+                }
+              }
+            }
           }
         }
       }

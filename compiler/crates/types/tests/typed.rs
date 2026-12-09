@@ -45,3 +45,58 @@ fn typed_trees_are_as_recorded() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// How much of the accepted litmus corpus has trees: the count of
+/// declarations with one, then each reason a declaration has none with
+/// its count, recorded in `tests/typed/coverage.txt`. It moves as the
+/// emitter grows; record with `BLESS=1`.
+#[test]
+fn litmus_coverage_is_as_recorded() {
+    let mut programs = Vec::new();
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.to_string_lossy().ends_with(".accept.prvb") {
+                out.push(path);
+            }
+        }
+    }
+    walk(&here().join("../../../litmus"), &mut programs);
+    let mut trees = 0usize;
+    let mut reasons = std::collections::BTreeMap::<String, usize>::new();
+    for path in programs {
+        let text = fs::read_to_string(&path).unwrap();
+        let resolved = resolve(PackageSource::from_example(&text));
+        if resolved.errors() > 0 {
+            continue;
+        }
+        let checked = check_with_locals(&resolved, 1);
+        if checked.errors() > 0 {
+            continue;
+        }
+        for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+            match tree {
+                Ok(_) => trees += 1,
+                Err(why) => *reasons.entry(why.what).or_default() += 1,
+            }
+        }
+    }
+    let mut out = format!("trees: {trees}\n");
+    let mut by_count: Vec<_> = reasons.into_iter().collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (what, n) in by_count {
+        out += &format!("{n}: {what}\n");
+    }
+    let recorded = here().join("tests/typed/coverage.txt");
+    if std::env::var_os("BLESS").is_some() {
+        fs::write(&recorded, &out).unwrap();
+    } else {
+        assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
+    }
+}
