@@ -2527,6 +2527,19 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
         return Queries.protocolMember cx.w (← scope) (← bounds) (keyOf f decl) member receiver
   return .error "missing standard iteration protocol"
 
+/-- Give each number in `t` that nothing has fixed its default: `i32`, or
+`f64` (`types.primitive`). -/
+partial def settleNumbers (t : Ty) : B Unit := do
+  match ← shallow t with
+  | .var i =>
+    match (← get).vkinds[i]! with
+    | .int => discard <| unify (.var i) (.int "i32")
+    | .float => discard <| unify (.var i) (.float 64)
+    | .any => pure ()
+  | .tuple ps | .adt _ ps => for p in ps do settleNumbers p
+  | .array e _ | .slice e => settleNumbers e
+  | _ => pure ()
+
 private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
   let receiver ← zonk receiver
   let .ok direct ← iterationProjection receiver "Iterator" "Item" | return .unknown
@@ -2550,17 +2563,22 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let elem ← match head with
     | some h =>
       if f.kind h == "RefExpr" then
-        -- `for x in &p` (`ops.for.lend`)
-        let _ ← expr (f.nodes h)[0]! none
-        pure .unknown
-      else if f.kind h == "RangeExpr" then
-        -- `ops.for`: over a range of integers
-        let v ← fresh .int
-        for e in f.nodes h do let _ ← expr e (some v)
-        record h .unknown
-        pure v
+        -- `for x in &mut it` steps the iterator `it` in place
+        -- (`ops.for.place`); any other borrowed head lends (`ops.for.lend`)
+        let t ← expr (f.nodes h)[0]! none
+        if f.has h "Mut" then
+          settleNumbers t
+          let r ← zonk t
+          match ← iterationProjection r "Iterator" "Item" with
+          | .ok (some item) => pure item
+          | _ => pure .unknown
+        else pure .unknown
       else
-        iterationItem h (← expr h none)
+        -- the iterator is chosen at the head: a number nothing has fixed
+        -- takes its default (`types.primitive`, `ops.range`)
+        let r ← expr h none
+        settleNumbers r
+        iterationItem h r
     | none => pure .unknown
   if let some p := pat then
     pattern p elem .val
