@@ -80,10 +80,24 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         if !sig.type_params.is_empty()
             || !sig.generic.is_empty()
             || !sig.params.is_empty()
-            || !sig.needs.is_empty()
             || !sig.gives.is_empty()
         {
             return Err("executable main must have no arguments, logical requirements, or permission results".into());
+        }
+        // `fn.entry.roots`: the entry's `needs` holds root permissions by
+        // value, each at most once, and nothing else; one of each exists
+        // when the program starts. They are logical, so nothing is passed.
+        let mut roots = vec![];
+        for n in &sig.needs {
+            match (&n.mode, &n.ty) {
+                (c::Mode::Val, c::LogicalTy::Root { r }) if !roots.contains(r) => roots.push(*r),
+                (c::Mode::Val, c::LogicalTy::Root { .. }) => {
+                    return Err("executable main may need each root permission only once".into());
+                }
+                _ => {
+                    return Err("executable main may need only root permissions (Abort, Heap, Globals), each by value".into());
+                }
+            }
         }
         let unit_or_u32 = match &sig.ret {
             c::FnResult::Owned {
