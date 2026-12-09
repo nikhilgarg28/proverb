@@ -421,6 +421,12 @@ pub fn dict_name(a: &str, i: &str) -> String {
     format!("{a}::{i}")
 }
 
+/// The logical variable for the snapshot type of the associated type
+/// `a::N` of the bound `a: I` (`Kernel.assocName`, `core.ty.assoc`).
+pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
+    format!("{a}::{i}::{n}")
+}
+
 const FUEL: u32 = 64;
 
 /// A program with its admitted kernel environment and the type parameters
@@ -615,10 +621,22 @@ impl<'p> Kernel<'p> {
         types
             .iter()
             .flat_map(|(a, t)| {
-                std::iter::once((a.clone(), image(t))).chain(self.program.traits.iter().filter_map(
+                std::iter::once((a.clone(), image(t))).chain(self.program.traits.iter().flat_map(
                     move |tr| {
-                        self.witness_of(t, &tr.name)
-                            .map(|w| (dict_name(a, &tr.name), w))
+                        let Some(w) = self.witness_of(t, &tr.name) else {
+                            return vec![];
+                        };
+                        std::iter::once((dict_name(a, &tr.name), w))
+                            .chain(tr.assocs.iter().map(|n| {
+                                let assoc = Ty::Assoc {
+                                    r#trait: tr.name.clone(),
+                                    name: n.clone(),
+                                    args: vec![t.clone()],
+                                    indices: vec![],
+                                };
+                                (assoc_name(a, &tr.name, n), image(&assoc))
+                            }))
+                            .collect::<Vec<_>>()
                     },
                 ))
             })
@@ -749,6 +767,22 @@ impl<'p> Kernel<'p> {
                     fields: shapes,
                 })
             }
+            Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(t) {
+                Ty::Assoc {
+                    r#trait,
+                    name,
+                    args,
+                    ..
+                } => match args.first() {
+                    Some(recv @ Ty::Param { name: a }) if self.implements(recv, &r#trait) => {
+                        scalar(Tm::Var {
+                            x: assoc_name(a, &r#trait, &name),
+                        })
+                    }
+                    _ => None,
+                },
+                u => self.shape_of_ty_fuel(fuel - 1, &u),
+            },
             _ => None,
         }
     }
@@ -795,6 +829,14 @@ impl<'p> Kernel<'p> {
                             r#type: app(t.interface.clone(), Tm::Var { x: a.name.clone() }),
                         },
                     ));
+                    for n in &t.assocs {
+                        out.push((
+                            assoc_name(&a.name, i, n),
+                            LogicalTy::Ty {
+                                r#type: Tm::Sort { u: 1 },
+                            },
+                        ));
+                    }
                 }
             }
         }
