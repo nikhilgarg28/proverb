@@ -273,6 +273,37 @@ impl<'k, 'p> Checker<'k, 'p> {
         Ok(p)
     }
 
+    /// A call's target with the holes and current values of its indices
+    /// filled in where the call stands (`elab.hole`), each at its
+    /// parameter's type.
+    fn target_here(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<Target> {
+        let mut inst = Inst {
+            types: fs
+                .type_params
+                .iter()
+                .map(|q| q.name.clone())
+                .zip(f.types.iter().cloned())
+                .collect(),
+            terms: vec![],
+        };
+        let mut indices = vec![];
+        for (k, t) in f.indices.iter().enumerate() {
+            let t = match fs.generic.get(k) {
+                Some((y, a)) => {
+                    let t = self.term_here(s, t, &self.k.subst(&inst, a))?;
+                    inst = inst.bind(y, t.clone());
+                    t
+                }
+                None => t.clone(),
+            };
+            indices.push(t);
+        }
+        Ok(Target {
+            indices,
+            ..f.clone()
+        })
+    }
+
     /// A hole's first step (`logic.hole`): the newest fact in `l` whose
     /// type is the one wanted, up to evaluation.
     fn solve(&self, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm> {
@@ -1260,6 +1291,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         let Some(fs) = self.k.sig(&f.callee) else {
             return Err(no_sig(&f.callee));
         };
+        let f = &self.target_here(s, &fs, f)?;
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         need!(
             fs.intrinsic != Some(super::Intrinsic::Drop)
@@ -3456,7 +3488,13 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, Intrinsic as I, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
-    if !sig.params.iter().all(|q| q.1.0 == Mode::Val) || !sig.needs.is_empty() || sig.erased {
+    // A proved operation's proof is a `needs` entry, after the parameters
+    // its proposition mentions.
+    if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
+        || !sig.needs.iter().all(|q| !q.perm && q.mode == Mode::Val)
+        || sig.erased
+        || !sig.generic.is_empty()
+    {
         return false;
     }
     let FnResult::Owned { ty: r } = &sig.ret else {
@@ -3467,7 +3505,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             ([t], [Ty::Param { name }]) => {
                 *name == t.name
                     && t.bounds.is_empty()
-                    && sig.generic.is_empty()
+                    && sig.needs.is_empty()
                     && sig.gives.is_empty()
                     && *r == Ty::Tuple { elems: vec![] }
             }
@@ -3477,7 +3515,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     if !sig.type_params.is_empty() {
         return false;
     }
-    let logicals = sig.generic.len();
+    let logicals = sig.needs.len();
     // An overflowing operation returns its wrapped result and a `bool`.
     let result = |m: OpMode, a: &Ty, r: &Ty| match (m, r) {
         (OpMode::Overflowing, Ty::Tuple { elems }) => {
@@ -3635,8 +3673,8 @@ fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
         .map(|q| (q.0.clone(), k.snap(&q.1.1)))
         .collect();
     let bound = LogicalTy::Ty { r#type: bound };
-    for (_, a) in &sig.generic {
-        if !k.conv(&l, a, &bound) {
+    for q in &sig.needs {
+        if !k.conv(&l, &q.ty, &bound) {
             return Err(CoreError::new(
                 Rule::CheckPrim,
                 "the proof parameter does not have the operation's obligation",
