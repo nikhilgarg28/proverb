@@ -229,7 +229,10 @@ it is used at most once by value, and may be dropped.
 
 r[types.class.copy]
 A type declared `Copy` may be used by value any number of times. All its
-fields must be `Copy` and none may be a permission.
+fields must be `Copy` and none may be a permission. A `Copy` type is `Discard` and
+does not implement `Drop`: declaring a type `Copy` and `!Discard`, or
+`Copy` with a `Drop` implementation, is an error, and so is a parameter
+bounded both `Copy` and `?Discard`.
 
 r[types.class.discard]
 `Discard` is the class of types whose values may go out of scope without
