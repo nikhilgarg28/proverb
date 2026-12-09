@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) { x }\nfn pos(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x) && x > 0)) { x }\nfn f(m: Option<u32>) -> u32 {\n    if h: let Some(x) = m { get(m, x)#(h) } else { 0 }\n}\nfn g(m: Option<u32>) -> u32 {\n    if h: let Some(x) = m && x > 0 { pos(m, x)#(h) } else { 0 }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`matches!` takes a pattern and an optional guard, which the parser does not read yet: it reads the arguments as expressions (RFC 0039)"
   }
 }

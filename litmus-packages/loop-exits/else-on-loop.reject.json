@@ -11,6 +11,7 @@
     "app/src/lib.prvb": "fn f() {\n    let mut i = 0;\n    loop gives(@(i > 0)) {\n        i = i + 1;\n        break;\n    } else { () # (prove!(i > 0)) };\n}\n"
   },
   "error": {
+    "stage": "syntax",
     "path": "app/src/lib.prvb",
     "contains": "no exit where a condition is false"
   }

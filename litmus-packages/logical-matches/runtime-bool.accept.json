@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "struct Big { n: u32 }\nfn keep(b: Option<Big>) -> Option<Big> {\n    let yes = matches!(b, Some(Big { n }) if *n > 3);\n    b\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`matches!` takes a pattern and an optional guard, which the parser does not read yet: it reads the arguments as expressions (RFC 0039)"
   }
 }
