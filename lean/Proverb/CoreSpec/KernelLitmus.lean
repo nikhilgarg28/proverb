@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
+import Proverb.CoreSpec.Integers
 
 /-!
 # Chapter 13 programs whose proofs are kernel terms
@@ -617,8 +618,56 @@ def primCases : List TraitCase :=
     prim "a proved division whose proof parameter owes another divisor"
       (primSig (.arith .div .proved) [u8, u8] u8
         (proofOf (notProp (eq (c "Nat") (intModel 8 false "a0") (.nat 0))))) (expect := "core.check.prim"),
-    prim "a proved signed addition, whose obligation needs Int order"
-      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (c "True")))
+    prim "a proved signed addition owing MIN <= a + b < 2^7"
+      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "ok"),
+    prim "a proved signed subtraction owing MIN <= a - b < 2^7"
+      (primSig (.arith .sub .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "ok"),
+    prim "a proved signed multiplication owing MIN <= a * b < 2^7"
+      (primSig (.arith .mul .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "ok"),
+    prim "a proved signed addition owing only a + b < 2^7"
+      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (apps (c "Int.lt") [apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")], intLit 128])))
+      (expect := "core.check.prim"),
+    prim "a proved signed subtraction owing b - a in range"
+      (primSig (.arith .sub .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a1"), (intModel 8 true "a0")]))))
+      (expect := "core.check.prim"),
+    prim "a proved signed multiplication owing the range of i16"
+      (primSig (.arith .mul .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "core.check.prim"),
+    prim "a proved shift owing a * 2^n < 2^8"
+      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), .app (c "pow2") (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "ok"),
+    prim "a proved shift owing only a < 2^8"
+      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (intModel 8 false "a0") (.nat 256))))
+      (expect := "core.check.prim"),
+    prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
+      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
+      (expect := "ok"),
+    prim "a proved signed shift owing the range of i16"
+      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
+      (expect := "core.check.prim"),
+    prim "a proved conversion from i8 to u8 owing 0 <= x"
+      (primSig (.convert .proved) [.int 8 true] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 8 true "a0")])))
+      (expect := "ok"),
+    prim "a proved conversion from i8 to u8 owing x > 0"
+      (primSig (.convert .proved) [.int 8 true] (u8) (proofOf (apps (c "Int.lt") [intLit 0, (intModel 8 true "a0")])))
+      (expect := "core.check.prim"),
+    prim "a proved conversion from i32 to u8 owing 0 <= x < 2^8"
+      (primSig (.convert .proved) [.int 32 true] (u8) (proofOf (andProp (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")]) (apps (c "Int.lt") [(intModel 32 true "a0"), intLit 256]))))
+      (expect := "ok"),
+    prim "a proved conversion from i32 to u8 owing only 0 <= x"
+      (primSig (.convert .proved) [.int 32 true] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")])))
+      (expect := "core.check.prim"),
+    prim "a proved conversion from i32 to i8 owing MIN <= x < 2^7"
+      (primSig (.convert .proved) [.int 32 true] (.int 8 true) (proofOf (signedFits 8 (intModel 32 true "a0"))))
+      (expect := "ok"),
+    prim "a proved conversion from i32 to i8 owing the range of i16"
+      (primSig (.convert .proved) [.int 32 true] (.int 8 true) (proofOf (signedFits 16 (intModel 32 true "a0"))))
+      (expect := "core.check.prim"),
+    prim "a proved widening conversion from i8 to i32, which owes nothing"
+      (primSig (.convert .proved) [.int 8 true] (.int 32 true) (proofOf (c "True")))
       (expect := "core.check.prim"),
     prim "a proved signed division owing b != 0 and not MIN / -1"
       (primSig (.arith .div .proved) [.int 8 true, .int 8 true] (.int 8 true)

@@ -717,8 +717,18 @@ The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of
 `ops.by.prop` over the operands' models, up to the kernel's conversion: a
 proof of anything else is rejected. A `<` on `Nat` is stated as
-`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. A conversion that
-cannot fail owes nothing and is never proved.
+`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. Over a signed type,
+order and arithmetic are the kernel prelude's computing definitions
+`Int.le`, `Int.lt`, `Int.add`, `Int.sub` and `Int.mul`, and a result `r`
+fits width `W` as `Int.le MIN r && Int.lt r (Int.ofNat 2^(W-1))`, with
+`MIN` the numeral `Int.negSucc (2^(W-1) - 1)`. A shift's amount `n` is
+unsigned, and `2^n` is the prelude's `pow2 n`: an unsigned `a << n` owes
+`Nat.mul a (pow2 n) < 2^W` and a signed one owes that
+`Int.mul a (Int.ofNat (pow2 n))` fits. A conversion from a signed type
+owes `Int.le 0 x` to an unsigned type at least as wide, that and
+`Int.lt x (Int.ofNat 2^Wt)` to a narrower unsigned one, and that `x` fits
+`Wt` to a narrower signed one. A conversion that cannot fail owes nothing
+and is never proved.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the

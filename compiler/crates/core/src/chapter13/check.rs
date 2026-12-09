@@ -3318,10 +3318,31 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// conversion that cannot fail owes nothing and so is not proved.
 pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<Tm> {
     use super::kernel::{
-        and_prop, c, eq, int_lit, int_min, int_model, nat, nat_le, nat_lt, nat_op, not_prop, pow2,
+        and_prop, c, eq, int_lit, int_min, int_model, int_of_nat, nat, nat_le, nat_lt, nat_op,
+        not_prop, pow2, pow2_of, signed_fits,
     };
     use super::{ArithOp as A, Intrinsic as I, OpMode::Proved};
     match (i, ins) {
+        // A shift's amount is unsigned, and its model is a `Nat`.
+        (
+            I::Arith {
+                op: A::Shl,
+                mode: Proved,
+            },
+            [(a, ta), (n, tn)],
+        ) => {
+            let (w, signed) = int_of(ta)?;
+            let (wn, false) = int_of(tn)? else {
+                return None;
+            };
+            let p = pow2_of(int_model(wn, false, n));
+            let x = int_model(w, signed, a);
+            Some(if signed {
+                signed_fits(w, nat_op("Int.mul", x, int_of_nat(p)))
+            } else {
+                nat_lt(nat_op("Nat.mul", x, p), pow2(w))
+            })
+        }
         (I::Arith { op, mode: Proved }, [(a, ta), (b, tb)]) => {
             let (w, signed) = int_of(ta)?;
             if int_of(tb)? != (w, signed) {
@@ -3333,6 +3354,9 @@ pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<
                 (A::Sub, false) => Some(nat_le(y, x)),
                 (A::Mul, false) => Some(nat_lt(nat_op("Nat.mul", x, y), pow2(w))),
                 (A::Div | A::Rem, false) => Some(not_prop(eq(c("Nat", &[]), y, nat(0)))),
+                (A::Add, true) => Some(signed_fits(w, nat_op("Int.add", x, y))),
+                (A::Sub, true) => Some(signed_fits(w, nat_op("Int.sub", x, y))),
+                (A::Mul, true) => Some(signed_fits(w, nat_op("Int.mul", x, y))),
                 (A::Div | A::Rem, true) => Some(and_prop(
                     not_prop(eq(c("Int", &[]), y.clone(), int_lit(0))),
                     not_prop(and_prop(
@@ -3352,13 +3376,20 @@ pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<
             _ => None,
         },
         (I::Convert { mode: Proved }, [(a, ta)]) => {
-            let (ws, false) = int_of(ta)? else {
-                return None;
-            };
-            let x = int_model(ws, false, a);
-            match int_of(ret)? {
-                (wt, false) if wt < ws => Some(nat_lt(x, pow2(wt))),
-                (wt, true) if wt <= ws => Some(nat_lt(x, pow2(wt - 1))),
+            let (ws, from_signed) = int_of(ta)?;
+            let x = int_model(ws, from_signed, a);
+            match (from_signed, int_of(ret)?) {
+                (false, (wt, false)) if wt < ws => Some(nat_lt(x, pow2(wt))),
+                (false, (wt, true)) if wt <= ws => Some(nat_lt(x, pow2(wt - 1))),
+                (true, (wt, false)) => {
+                    let non_neg = nat_op("Int.le", int_lit(0), x.clone());
+                    Some(if wt >= ws {
+                        non_neg
+                    } else {
+                        and_prop(non_neg, nat_op("Int.lt", x, int_of_nat(pow2(wt))))
+                    })
+                }
+                (true, (wt, true)) if wt < ws => Some(signed_fits(wt, x)),
                 _ => None,
             }
         }
@@ -3377,7 +3408,7 @@ fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
     let Some(bound) = bound else {
         return Err(CoreError::new(
             Rule::CheckPrim,
-            "the core cannot state the obligation of this proved operation",
+            "the operation owes nothing to prove, so it is not written proved",
         ));
     };
     let l: Vec<(String, LogicalTy)> = sig
