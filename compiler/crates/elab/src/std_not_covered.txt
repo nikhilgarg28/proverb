@@ -380,10 +380,10 @@ fn std::clone::Clone::clone	typed trees: a value whose model is not computed yet
 fn std::cmp::PartialEq::eq	typed trees: a value whose model is not computed yet
 fn std::cmp::PartialEq::ne	typed trees: a value whose model is not computed yet
 fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::lt	typed trees: a call whose implementations this stage did not find
-fn std::cmp::PartialOrd::le	typed trees: a call whose implementations this stage did not find
-fn std::cmp::PartialOrd::gt	typed trees: a call whose implementations this stage did not find
-fn std::cmp::PartialOrd::ge	typed trees: a call whose implementations this stage did not find
+fn std::cmp::PartialOrd::lt	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::cmp::PartialOrd::le	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::cmp::PartialOrd::gt	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
 fn std::iter::Iterator::next	elaboration: a logical value of this type is not supported yet
 fn std::iter::Consume::into_iter	uses: it uses `std::iter::Consume`, which is not covered
@@ -397,34 +397,34 @@ fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or co
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::empty_right	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::conflict_left	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::conflict_right	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::live_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::live_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::ended_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::ended_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::comm_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::comm_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_through	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_live_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_live_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_ended_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_ended_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::end_with_frame	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::end_frame	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::valid_live	typed trees: a call whose implementations this stage did not find
+fn std::lifetime::State::empty_left	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::empty_right	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::conflict_left	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::conflict_right	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::live_live	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::live_ended	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::ended_live	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::ended_ended	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::comm_live	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::State::comm_ended	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::State::assoc_through	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::assoc_live_live	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_live_ended	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_live	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_ended_live	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_ended_ended	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_ended	typed trees: a call of a logic function
+fn std::lifetime::State::end_with_frame	typed trees: a call of a logic function
+fn std::lifetime::State::end_frame	typed trees: a call of a logic function
+fn std::lifetime::State::valid_live	typed trees: a proof type, whose proposition is not typed yet
 fn std::lifetime::impl#4::join	typed trees: a value whose model is not computed yet
 fn std::lifetime::impl#4::valid	typed trees: a type this stage does not check yet
 fn std::lifetime::impl#4::empty	typed trees: a value whose model is not computed yet
-fn std::lifetime::impl#4::comm	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::assoc	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::unit	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::valid_part	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::valid_empty	typed trees: a call whose implementations this stage did not find
+fn std::lifetime::impl#4::comm	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::impl#4::assoc	typed trees: a call of a logic function
+fn std::lifetime::impl#4::unit	typed trees: a call of a logic function
+fn std::lifetime::impl#4::valid_part	typed trees: a call of a logic function
+fn std::lifetime::impl#4::valid_empty	typed trees: a call of a logic function
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
@@ -501,7 +501,7 @@ fn std::ops::Neg::neg_ok	typed trees: a type this stage does not check yet
 fn std::ops::Neg::neg	typed trees: a call whose implementations this stage did not find
 fn std::ops::Not::not_ok	typed trees: a type this stage does not check yet
 fn std::ops::Not::not_value	typed trees: a type this stage does not check yet
-fn std::ops::Not::not	typed trees: a call whose implementations this stage did not find
+fn std::ops::Not::not	typed trees: a value whose model is not computed yet
 fn std::ops::AddAssign::add_assign_ok	typed trees: a type this stage does not check yet
 fn std::ops::AddAssign::add_assign	typed trees: a call whose implementations this stage did not find
 fn std::ops::SubAssign::sub_assign_ok	typed trees: a type this stage does not check yet
@@ -543,11 +543,11 @@ fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::Charter::join	elaboration: a generic logic fn is not supported yet
 fn std::perm::Charter::valid	elaboration: a generic logic fn is not supported yet
 fn std::perm::Charter::empty	elaboration: a generic logic fn is not supported yet
-fn std::perm::Charter::comm	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::assoc	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::unit	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::valid_part	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::valid_empty	typed trees: a call whose implementations this stage did not find
+fn std::perm::Charter::comm	elaboration: a generic logic fn is not supported yet
+fn std::perm::Charter::assoc	typed trees: a call of a logic function
+fn std::perm::Charter::unit	typed trees: a call of a logic function
+fn std::perm::Charter::valid_part	typed trees: a call of a logic function
+fn std::perm::Charter::valid_empty	typed trees: a call of a logic function
 fn std::perm::impl#0::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::impl#1::create	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::validate	typed trees: a declaration with a logical or const parameter
@@ -598,27 +598,27 @@ fn std::prim::impl#20::bitxor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#21::neg	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#22::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#22::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#23::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#23::neg_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#23::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#23::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#23::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#24::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#24::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -663,27 +663,27 @@ fn std::prim::impl#44::bitxor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#45::neg	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#46::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#46::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#47::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#47::neg_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#47::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#47::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#47::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#48::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#48::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -728,27 +728,27 @@ fn std::prim::impl#68::bitxor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#69::neg	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#70::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#70::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#71::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#71::neg_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#71::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#71::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#71::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#72::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#72::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -793,27 +793,27 @@ fn std::prim::impl#92::bitxor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#93::neg	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#94::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#94::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#95::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#95::neg_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#95::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#95::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#95::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#96::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#96::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -858,27 +858,27 @@ fn std::prim::impl#116::bitxor_assign	typed trees: a call whose implementations 
 fn std::prim::impl#117::neg	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#118::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#118::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#119::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#119::neg_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#119::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#119::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#119::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#120::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#120::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -923,27 +923,27 @@ fn std::prim::impl#140::bitxor_assign	typed trees: a call whose implementations 
 fn std::prim::impl#141::neg	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#142::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#142::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#143::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#143::neg_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#143::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#143::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#143::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#144::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#144::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -986,26 +986,26 @@ fn std::prim::impl#162::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#163::bitxor	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#164::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#165::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#166::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#166::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#166::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#166::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#166::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#167::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#167::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -1048,26 +1048,26 @@ fn std::prim::impl#185::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#186::bitxor	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#187::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#188::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#189::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#189::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#189::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#189::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#189::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#190::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#190::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -1110,26 +1110,26 @@ fn std::prim::impl#208::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#209::bitxor	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#210::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#211::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#212::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#212::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#212::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#212::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#212::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#213::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#213::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -1172,26 +1172,26 @@ fn std::prim::impl#231::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#232::bitxor	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#233::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#234::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#235::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#235::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#235::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#235::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#235::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#236::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#236::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -1234,26 +1234,26 @@ fn std::prim::impl#254::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#255::bitxor	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#256::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#257::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#258::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#258::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#258::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#258::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#258::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#259::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#259::overflowing_add	elaboration: a result with names for its parts is not supported yet
@@ -1296,26 +1296,26 @@ fn std::prim::impl#277::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#278::bitxor	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#279::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#280::not	typed trees: a type this stage does not check yet
-fn std::prim::impl#281::add_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::add_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::sub_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::sub_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::mul_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::mul_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::div_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::div_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::rem_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::rem_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::shl_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::shl_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::shr_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::shr_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::bitand_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::bitand_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::bitor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::bitor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::bitxor_ok_eq	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#281::bitxor_assign_ok_eq	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#281::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::sub_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::sub_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::mul_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::mul_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::div_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::div_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::rem_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::rem_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::shl_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::shl_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::shr_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::shr_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::bitand_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::bitand_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::bitor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::bitor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::bitxor_ok_eq	typed trees: a proof type, whose proposition is not typed yet
+fn std::prim::impl#281::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#281::not_value_eq	typed trees: a type this stage does not check yet
 fn std::result::Result::is_ok	typed trees: a value whose model is not computed yet
 fn std::result::Result::is_err	typed trees: a value whose model is not computed yet
