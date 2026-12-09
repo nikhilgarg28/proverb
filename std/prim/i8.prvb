@@ -7,6 +7,7 @@ use std::logical::{pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 impl i8 {
     pub const MIN: i8 = -128i8;
@@ -152,6 +153,36 @@ impl i8 {
     pub fn to_ne_bytes(self) -> (b: [u8; 1])
         gives(@(forall |i: Nat| i < 1 ==> b[i] === (((self + pow2(8)) % pow2(8)) / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `i8` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = i8`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i8`s never
+// calls these.
+impl PartialEq for i8 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for i8 {}
+
+impl PartialOrd for i8 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for i8 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `i8` (`ops.trait.prim`, RFC 0037). Their members

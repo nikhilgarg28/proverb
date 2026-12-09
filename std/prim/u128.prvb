@@ -7,6 +7,7 @@ use std::logical::{pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 impl u128 {
     pub const MIN: u128 = 0u128;
@@ -134,6 +135,36 @@ impl u128 {
     pub fn to_ne_bytes(self) -> (b: [u8; 16])
         gives(@(forall |i: Nat| i < 16 ==> b[i] === (self / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `u128` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = u128`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u128`s never
+// calls these.
+impl PartialEq for u128 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for u128 {}
+
+impl PartialOrd for u128 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for u128 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `u128` (`ops.trait.prim`, RFC 0037). Their members

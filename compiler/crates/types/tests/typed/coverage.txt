@@ -1,6 +1,6 @@
-trees: 262
+trees: 263
 28: a declaration with a logical or const parameter
-26: a type this stage does not check yet
+25: a type this stage does not check yet
 12: a call this stage did not resolve to a function
 9: a value whose model is not computed yet
 7: an operator on a type that is not primitive
