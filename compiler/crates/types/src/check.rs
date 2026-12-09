@@ -7,6 +7,8 @@
 //! says (`mod.declaration.complete`).
 
 use crate::codes;
+
+mod by;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
@@ -349,6 +351,10 @@ struct Fcx<'c, 'r> {
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
+    /// checking the operation before a `by`: each type is recorded, for
+    /// what it owes (`ops.by.ops`)
+    by_operands: bool,
+    by_types: Vec<(u32, Ty)>,
 }
 
 /// The types made most often, made once.
@@ -488,6 +494,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         default_notes: FastMap::default(),
         logic: false,
         logic_literals: Vec::new(),
+        by_operands: false,
+        by_types: Vec::new(),
         common: Common {
             unit: Ty::default(),
             bool: Ty::default(),
@@ -2401,7 +2409,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn place_base(mut base: Node<'r>) -> Node<'r> {
         while matches!(
             base.kind(),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms | K::ByExpr
         ) && let Some(inner) = first_expr(base)
         {
             base = inner;
@@ -2433,6 +2441,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::PathExpr | K::FieldExpr | K::IndexExpr => true,
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
+            // `(xs[i] by h)` is the place `xs[i]` (`ops.by.place`); after
+            // another place, `by` is reported as owing nothing
+            K::ByExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PrefixExpr => e.child(K::Star).is_some(),
             K::CallExpr => self.called(e).is_none_or(|f| f.ret_mode != Mode::Val),
             K::MethodCall => true,
@@ -2467,7 +2478,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// by `&mut`.
     fn require_mutable(&mut self, e: Node<'r>, doing: &str) {
         let mut place = e;
-        while matches!(place.kind(), K::ParenExpr | K::WithPerms)
+        while matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
             && let Some(inner) = first_expr(place)
         {
             place = inner;
@@ -2571,6 +2582,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.cx.locals {
             self.exprs.push((n.index(), t));
         }
+        if self.by_operands {
+            self.by_types.push((n.index(), t));
+        }
         t
     }
 
@@ -2584,6 +2598,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ParenExpr if exprs(n).len() == 1 => {
                 self.result = result;
                 self.check(exprs(n)[0], exp)
+            }
+            K::ByExpr => {
+                self.result = result;
+                self.by_expr(n, exp)
             }
             K::UsingExpr => {
                 let mut values = n.children().filter(|child| is_expr(child.kind()));
