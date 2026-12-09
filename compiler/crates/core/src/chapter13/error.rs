@@ -101,6 +101,8 @@ pub enum Rule {
     SyntaxStatements,
     #[serde(rename = "core.syntax.terms")]
     SyntaxTerms,
+    #[serde(rename = "elab.hole")]
+    ElabHole,
     #[serde(rename = "fn.erase")]
     FnErase,
     #[serde(rename = "fn.erase.body")]
@@ -159,6 +161,7 @@ impl Rule {
             Rule::SyntaxPlaces => "core.syntax.places",
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
+            Rule::ElabHole => "elab.hole",
             Rule::FnErase => "fn.erase",
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",

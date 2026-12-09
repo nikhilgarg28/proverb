@@ -135,6 +135,8 @@ fn raw(t: &Tm) -> String {
         Tm::IsBool { t, value } => format!("@({} === {value})", term(t)),
         Tm::ShapeTy { s } => format!("Snap({})", shape(s)),
         Tm::Unrepresented { what } => format!("unrepresented({what})"),
+        Tm::Hole { id } => format!("?{id}"),
+        Tm::Now { id, x } => format!("now{id}({x})"),
     }
 }
 
