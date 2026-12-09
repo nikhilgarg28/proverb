@@ -159,6 +159,25 @@ pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitD
         .ok_or_else(|| unsupported("a trait the program does not declare"))
 }
 
+/// The traits whose member tables a shared body takes for the type
+/// parameter `p`: each bound and, transitively, its supertraits, first
+/// occurrence first (`Kernel.Program.boundClosure`).
+pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
+    let impls = c::kernel::Impls {
+        program: cx.p,
+        scope: &[],
+    };
+    let mut out: Vec<String> = vec![];
+    for b in &p.bounds {
+        for j in impls.bound_closure(b) {
+            if !out.contains(&j) {
+                out.push(j);
+            }
+        }
+    }
+    out
+}
+
 /// The runtime members of a trait, in declaration order: the first entries
 /// of its member table. A size and an alignment per associated type follow
 /// them.
