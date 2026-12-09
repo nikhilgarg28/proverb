@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** acceptance of RFC 0031; elaboration of `<<`, `>>` and the shift methods to chapter 13 primitive operations
+- **Blocks:** acceptance of RFC 0033; elaboration of `<<`, `>>` and the shift methods to chapter 13 primitive operations
 - **Rules:** `ops.int.bits`, `ops.int.shift-methods`, `ops.split`, `ops.result-facts`, `logic.runtime-arith`
 
 ## Question
@@ -11,7 +11,7 @@ The owner decided on 2026-12-09 that shifts have their mathematical
 meaning and that `<<` takes the same mode as `+` and `*`. The accepted
 text (RFC 0005, T17-T18) says the opposite: shifts need a proof that the
 count is below the width, bits are dropped silently, and the shift
-methods reduce counts modulo the width. [RFC 0031](../design/rfcs/0031-shift-meaning.md)
+methods reduce counts modulo the width. [RFC 0033](../design/rfcs/0033-shift-meaning.md)
 rewrites the rules. These choices are left to the owner (that
 `wrapping_shr` does not reduce its count follows from the decision):
 
@@ -26,12 +26,12 @@ rewrites the rules. These choices are left to the owner (that
 
 ## Log
 
-### 2026-12-09, RFC 0031 PR
+### 2026-12-09, RFC 0033 PR
 Raised by the erasure thread after the owner's decision, which the
 runtime IR, the backends and the Lean models already implement
 (issues/ir-primitive-modes.md, PR #132).
 
-### 2026-12-09, RFC 0031 PR (review)
+### 2026-12-09, RFC 0033 PR (review)
 A fresh review noted that S3 (whether `wrapping_shr` reduces its count)
 was not a real choice once a wrapping method reduces its result, so it is
 folded into the RFC's text; S1 and S2 remain.
