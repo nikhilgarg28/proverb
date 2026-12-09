@@ -13,6 +13,8 @@ mod coherence;
 mod defaults;
 mod foreign;
 pub mod items;
+mod members;
+mod projection;
 mod queries;
 pub mod replay;
 pub mod ty;
@@ -192,6 +194,7 @@ fn run(
         .into_iter()
         .chain(own_clashes(&cx.reader, &sigs))
         .chain(coherence::check(&cx.reader, &sigs))
+        .chain(members::check(&cx.reader, &sigs))
         .chain(defaults::check(&cx.reader, &sigs))
         .chain(foreign::types(&cx.reader, &foreign))
     {
@@ -557,6 +560,22 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
             let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
                 continue;
             };
+            if declared.proof && !is_proof_type(sigs, &imp.generics, value) {
+                let shown = show(reader, sigs, &imp.generics, value);
+                out.push((
+                    imp.file,
+                    associated_failure(
+                        reader,
+                        (imp, a, tr, declared),
+                        format!(
+                            "`{shown}` is not a proof type, and `{}` is declared `Proof`",
+                            a.name
+                        ),
+                        format!("`{shown}` is not a proof type"),
+                    ),
+                ));
+                continue;
+            }
             let missing = queries::associated_value_classes(
                 reader,
                 sigs,
@@ -578,30 +597,58 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 Ok(None) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
-            let tree = reader.tree(imp.file);
-            let member = tree.node(a.node);
-            let span = member
-                .children()
-                .find(|c| items::is_type_node(c.kind()))
-                .map_or(member.span(), |t| t.span());
             let shown = show(reader, sigs, &imp.generics, value);
-            let d = Diagnostic::new(
-                codes::GENERIC_REQUIREMENT,
-                format!("`{shown}` {what}, and {why}"),
-                span,
-                format!("`{shown}` {what}"),
-            );
-            let at = reader.tree(tr.file).node(declared.node).span();
-            let d = if tr.file == imp.file {
-                d.also(at, "declared here")
-            } else {
-                let f = reader.resolved.world.file(tr.file);
-                d.related(&Source::new(&f.path, &f.text), at, "declared here")
-            };
-            out.push((imp.file, d));
+            out.push((
+                imp.file,
+                associated_failure(
+                    reader,
+                    (imp, a, tr, declared),
+                    format!("`{shown}` {what}, and {why}"),
+                    format!("`{shown}` {what}"),
+                ),
+            ));
         }
     }
     out
+}
+
+/// An associated value that lacks a class its declaration asks for,
+/// reported at the value and pointing at the declaration.
+fn associated_failure(
+    reader: &Reader<'_>,
+    (imp, a, tr, declared): (&ImplSig, &AssociatedSig, &items::TraitSig, &AssociatedSig),
+    message: String,
+    label: String,
+) -> Diagnostic {
+    let tree = reader.tree(imp.file);
+    let member = tree.node(a.node);
+    let span = member
+        .children()
+        .find(|c| items::is_type_node(c.kind()))
+        .map_or(member.span(), |t| t.span());
+    let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
+    let at = reader.tree(tr.file).node(declared.node).span();
+    if tr.file == imp.file {
+        d.also(at, "declared here")
+    } else {
+        let f = reader.resolved.world.file(tr.file);
+        d.related(&Source::new(&f.path, &f.text), at, "declared here")
+    }
+}
+
+/// Whether `t` is a proof type (`types.class.proof`): `@P`, or a type
+/// parameter or associated type declared `Proof`.
+pub(crate) fn is_proof_type(sigs: &Sigs, generics: &[Generic], t: Ty) -> bool {
+    match sigs.interner.global_kind(t) {
+        Kind::Proof => true,
+        Kind::Param(i) => generics.get(i as usize).is_some_and(|g| g.proof),
+        Kind::Associated(id, member, _) => sigs
+            .traits
+            .get(&id)
+            .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
+            .is_some_and(|a| a.proof),
+        _ => false,
+    }
 }
 
 /// Two own methods of a type with one name: an error at the later
@@ -674,23 +721,31 @@ fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
 }
 
 fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> String {
-    let i = &sigs.interner;
+    show_in(reader, &sigs.interner, generics, t)
+}
+
+/// A type as it is written, read from `store`.
+pub(crate) fn show_in(
+    reader: &Reader<'_>,
+    i: &impl ty::Store,
+    generics: &[items::Generic],
+    t: Ty,
+) -> String {
     let list = |l| -> Vec<String> {
-        i.global_list(l)
-            .iter()
-            .map(|t| show(reader, sigs, generics, *t))
+        (0..i.len(l))
+            .map(|j| show_in(reader, i, generics, i.at(l, j)))
             .collect()
     };
-    match i.global_kind(t) {
+    match i.kind(t) {
         Kind::Int(n) => n.name().to_string(),
         Kind::Float(w) => format!("f{w}"),
         Kind::Bool => "bool".to_string(),
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show(reader, sigs, generics, e)),
-        Kind::Array(e, None) => format!("[{}; _]", show(reader, sigs, generics, e)),
-        Kind::Slice(e) => format!("[{}]", show(reader, sigs, generics, e)),
+        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
+        Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
             let name = &reader.resolved.world.item(id).name;
             let args = list(l);
@@ -708,8 +763,8 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) ->
         Kind::Proof => "@(..)".to_string(),
         Kind::Arrow(a, b) => format!(
             "{} -> {}",
-            show(reader, sigs, generics, a),
-            show(reader, sigs, generics, b)
+            show_in(reader, i, generics, a),
+            show_in(reader, i, generics, b)
         ),
         Kind::Param(p) => generics
             .get(p as usize)
