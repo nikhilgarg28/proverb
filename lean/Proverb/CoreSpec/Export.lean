@@ -45,6 +45,8 @@ partial def KTm.toJson : KTm → Json
   | .setField t f v => tagged "setField" [("t", t.toJson), ("f", f), ("v", v.toJson)]
   | .record s vs =>
     tagged "record" [("s", s.toJson), ("values", Json.arr (vs.toList.map KTm.toJson).toArray)]
+  | .variant s v vs =>
+    tagged "variant" [("s", s.toJson), ("v", v), ("values", Json.arr (vs.toList.map KTm.toJson).toArray)]
   | .isBool t b => tagged "isBool" [("t", t.toJson), ("value", b)]
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
@@ -53,6 +55,9 @@ partial def Shape.toJson : Shape → Json
   | .record n fs =>
     tagged "record" [("name", n), ("fields", Json.arr
       (fs.toList.map fun e => Json.arr #[e.1, e.2.toJson]).toArray)]
+  | .enum n vs =>
+    tagged "enum" [("name", n), ("variants", Json.arr
+      (vs.toList.map fun e => Json.arr #[e.1, e.2.toJson]).toArray)]
 end
 
 mutual
@@ -77,6 +82,9 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   | "record" =>
     let values ← (← v.getObjValAs? (Array Json) "values").toList.mapM KTm.fromJson
     return .record (← Shape.fromJson (← v.getObjVal? "s")) (.ofList values)
+  | "variant" =>
+    let values ← (← v.getObjValAs? (Array Json) "values").toList.mapM KTm.fromJson
+    return .variant (← Shape.fromJson (← v.getObjVal? "s")) (← v.getObjValAs? String "v") (.ofList values)
   | "isBool" => return .isBool (← tm "t") (← v.getObjValAs? Bool "value")
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
@@ -91,6 +99,11 @@ partial def Shape.fromJson (j : Json) : Except String Shape := do
       let .arr #[f, s] := e | throw "a field is a pair"
       return ((← fromJson? f : String), ← Shape.fromJson s)
     return .record (← v.getObjValAs? String "name") (.ofList fields)
+  | "enum" =>
+    let variants ← (← v.getObjValAs? (Array Json) "variants").toList.mapM fun e => do
+      let .arr #[f, s] := e | throw "a variant is a pair"
+      return ((← fromJson? f : String), ← Shape.fromJson s)
+    return .enum (← v.getObjValAs? String "name") (.ofList variants)
   | other => throw s!"no shape constructor {other}"
 end
 
@@ -100,12 +113,13 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, StructDecl, TraitDecl, Impl, PermRecord
+deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord
 
 /-- A program without the kernel's environment. -/
 structure Exported where
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
+  enums : List EnumDecl := []
   traits : List TraitDecl := []
   impls : List Impl := []
   perms : List (String × Bool) := []
@@ -118,12 +132,12 @@ structure Exported where
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
-  { definitions := P.definitions, structs := P.structs, traits := P.traits, impls := P.impls
+  { definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
     erasedFns := P.erasedFns, roots := P.roots, bodies := P.bodies }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, definitions := E.definitions, structs := E.structs, traits := E.traits, impls := E.impls
+  { env, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
     erasedFns := E.erasedFns, roots := E.roots, bodies := E.bodies }
 
@@ -139,6 +153,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
   return {
     definitions := ← rest "definitions" E.definitions prelude.definitions
     structs := ← rest "structs" E.structs prelude.structs
+    enums := ← rest "enums" E.enums prelude.enums
     traits := ← rest "traits" E.traits prelude.traits
     impls := ← rest "impls" E.impls prelude.impls
     perms := ← rest "perms" E.perms prelude.perms
@@ -153,6 +168,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
 def Exported.after (E prelude : Exported) : Exported :=
   { definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs
+    enums := prelude.enums ++ E.enums
     traits := prelude.traits ++ E.traits
     impls := prelude.impls ++ E.impls
     perms := prelude.perms ++ E.perms

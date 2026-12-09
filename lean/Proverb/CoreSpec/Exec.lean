@@ -938,7 +938,9 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       need (binds.isEmpty || (binds.length == payload.length && decide binds.Nodup &&
           !binds.contains h && binds.all fun x => decide (x ∉ S1.names)))
         "core.check.case: the names an arm binds are not fresh, or differ in number from the payload"
-      checkStmt sig J (armState K S S1 t h a.1.1 binds payload) a.1.2.2
+      need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names) && !binds.contains y)
+        s!"core.check.case: the payload names of {h} are not fresh"
+      checkStmt sig J (armState K S S1 T t h a.1.1 binds Us) a.1.2.2
   | .casePlace ex p h arms => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw "core.check.case: the place is not whole"
@@ -954,9 +956,13 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
           simp
           omega
         omega
-      checkStmt sig J
-        { S with known := (rp, a.1.1) :: S.known, logic := S.logic ++ [(h, K.isVariant t a.1.1)] }
-        a.1.2
+      let some Us := vs.lookup a.1.1 | throw "core.check.case: no such variant"
+      let ys := payloadNames h Us.length
+      need (ys.all fun y => decide (y ∉ S.names))
+        s!"core.check.case: the payload names of {h} are not fresh"
+      let S2 ← writes K D O (S.addLogic (armFacts K T t h a.1.1 Us)) rp
+        (.whole (K.variant T a.1.1 (ys.map K.var)))
+      checkStmt sig J { S2 with known := (rp, a.1.1) :: S2.known } a.1.2
   | .select p v pr s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw "core.check.select: the place is not whole"

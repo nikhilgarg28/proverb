@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.Exec
 import Proverb.RuntimeModel
+import Proverb.EnumModel
 
 /-!
 # Chapter 13 core over the proof kernel
@@ -61,6 +62,8 @@ inductive KTm where
   | record (s : Shape) (values : KTms)
   /-- `@(t === V)` for a `bool`. -/
   | isBool (t : KTm) (value : Bool)
+  /-- An enum value: the variant and its payload, in order. -/
+  | variant (s : Shape) (v : String) (values : KTms)
   /-- A snapshot type, as a type of the kernel. -/
   | shapeTy (s : Shape)
   /-- A term of a type that is not represented. -/
@@ -72,6 +75,8 @@ inductive KTms where
 inductive Shape where
   | scalar (type : KTm)
   | record (name : String) (fields : Fields)
+  /-- An enum: each variant with the record shape of its payload. -/
+  | enum (name : String) (variants : Fields)
 inductive Fields where
   | nil
   | cons (f : String) (s : Shape) (rest : Fields)
@@ -117,6 +122,7 @@ def KTm.subst (σ : List (String × KTm)) : KTm → KTm
   | .field t f => .field (t.subst σ) f
   | .setField t f v => .setField (t.subst σ) f (v.subst σ)
   | .record s vs => .record (s.subst σ) (vs.subst σ)
+  | .variant s v vs => .variant (s.subst σ) v (vs.subst σ)
   | .isBool t b => .isBool (t.subst σ) b
   | .shapeTy s => .shapeTy (s.subst σ)
   | t => t
@@ -126,6 +132,7 @@ def KTms.subst (σ : List (String × KTm)) : KTms → KTms
 def Shape.subst (σ : List (String × KTm)) : Shape → Shape
   | .scalar A => .scalar (A.subst σ)
   | .record n fs => .record n (fs.subst σ)
+  | .enum n vs => .enum n (vs.subst σ)
 def Fields.subst (σ : List (String × KTm)) : Fields → Fields
   | .nil => .nil
   | .cons f s rest => .cons f (s.subst σ) (rest.subst σ)
@@ -140,7 +147,7 @@ def KTm.anyVar (p : String → Bool) : KTm → Bool
   | .letE A v b => A.anyVar p || v.anyVar p || b.anyVar p
   | .field t _ | .isBool t _ => t.anyVar p
   | .setField t _ v => t.anyVar p || v.anyVar p
-  | .record s vs => s.anyVar p || vs.anyVar p
+  | .record s vs | .variant s _ vs => s.anyVar p || vs.anyVar p
   | .shapeTy s => s.anyVar p
   | _ => false
 def KTms.anyVar (p : String → Bool) : KTms → Bool
@@ -148,7 +155,7 @@ def KTms.anyVar (p : String → Bool) : KTms → Bool
   | .cons t rest => t.anyVar p || rest.anyVar p
 def Shape.anyVar (p : String → Bool) : Shape → Bool
   | .scalar A => A.anyVar p
-  | .record _ fs => fs.anyVar p
+  | .record _ fs | .enum _ fs => fs.anyVar p
 def Fields.anyVar (p : String → Bool) : Fields → Bool
   | .nil => false
   | .cons _ s rest => s.anyVar p || rest.anyVar p
@@ -228,6 +235,13 @@ def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
 
 abbrev Ty := CTy KTm KTy
 
+/-- An enum: each variant with its payload types, which may mention the
+type parameters by name. -/
+structure EnumDecl where
+  name : String
+  typeParams : List TyParam := []
+  variants : List (String × List Ty)
+
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
@@ -270,6 +284,7 @@ structure Program where
   env : Lean.Environment
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
+  enums : List EnumDecl := []
   traits : List TraitDecl := []
   impls : List Impl := []
   /-- The type parameters of the function being checked, with their
@@ -327,6 +342,22 @@ def StructDecl.fieldsAt (P : Program) (image : Ty → KTm) (d : StructDecl)
     some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
   else none
 
+/-- The variants of an enum at type arguments; none where the number of
+type arguments differs or one does not meet its bounds. -/
+def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
+    (types : List Ty) : Option (List (String × List Ty)) :=
+  if types.length == d.typeParams.length &&
+      (d.typeParams.zip types).all (fun e => e.1.bounds.all (implementsTy P e.2)) then
+    let types := (d.typeParams.map TyParam.name).zip types
+    let σ := typeTerms P image types
+    some (d.variants.map fun v => (v.1, v.2.map (·.subst types (KTm.subst σ) (KTy.subst σ))))
+  else none
+
+/-- The record shape of a tuple or a payload: its components named by
+position. -/
+def positional (name : String) (shapes : List Shape) : Shape :=
+  .record name (.ofList (shapes.mapIdx fun i s => (toString i, s)))
+
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -337,7 +368,16 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
   | _, .param a => some (.scalar (.var a))
+  | fuel + 1, .tuple Us => do
+    let shapes ← Us.mapM (shapeOfTy P fuel)
+    some (positional "()" shapes)
   | fuel + 1, .named n ts is => do
+    if let some e := P.enums.find? (·.name == n) then
+      let vs ← e.variantsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts
+      let shapes ← vs.mapM fun v => do
+        let ps ← v.2.mapM (shapeOfTy P fuel)
+        some (v.1, positional (n ++ "::" ++ v.1) ps)
+      return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
     let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts is
     let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
@@ -351,6 +391,7 @@ def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
 
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
+  | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
   | .named n ts is => do
     let d ← P.structs.find? (·.name == n)
     d.fieldsAt P (image P) ts is
@@ -409,7 +450,7 @@ partial def shapeOf (L : List (String × KTy)) : KTm → Except String Shape
     let some s := fs.toList.lookup f | throw s!"no field {f}"
     pure s
   | .setField t _ _ => shapeOf L t
-  | .record s _ => pure s
+  | .record s _ | .variant s _ _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
 
 /-- The index of the variable among the binders: the names of `L` outermost
@@ -449,6 +490,11 @@ partial def lower (L : List (String × KTy)) (names : List String) (depth : Nat)
     let values ← vs.toList.mapM (lower L names depth)
     let (tail, unit) := RuntimeModel.marker { name := n }
     RuntimeModel.productValue types tail values unit
+  | .variant s v vs => do
+    let .enum _ variants := s | throw "an enum value of a type that is not an enum"
+    let some i := variants.toList.findIdx? (·.1 == v) | throw s!"no variant {v}"
+    let payloads ← variants.toList.mapM fun e => payloadTypes L names depth e.2
+    EnumModel.payloadValue payloads i (← vs.toList.mapM (lower L names depth))
   | .isBool t b =>
     return kapps (kc "Eq" [1])
       [kc "Bool", ← lower L names depth t, kc (if b then "Bool.true" else "Bool.false")]
@@ -460,6 +506,14 @@ partial def lowerShape (L : List (String × KTy)) (names : List String) (depth :
   | .record n fs => do
     let types ← fs.toList.mapM fun e => lowerShape L names depth e.2
     pure (RuntimeModel.productType types (RuntimeModel.marker { name := n }).1)
+  | .enum _ variants => do
+    let payloads ← variants.toList.mapM fun e => payloadTypes L names depth e.2
+    pure (EnumModel.payloadType payloads)
+/-- The types of a payload's components. -/
+partial def payloadTypes (L : List (String × KTy)) (names : List String) (depth : Nat) :
+    Shape → Except String (List KTerm)
+  | .record _ fs => fs.toList.mapM fun e => lowerShape L names depth e.2
+  | _ => throw "a payload that is not a record"
 end
 
 def lowerTy (L : List (String × KTy)) (names : List String) (depth : Nat) :
@@ -571,9 +625,17 @@ def logic (P : Program) : Logic KTm KTy where
     | .unit => c "PUnit.unit" [1]
   fnAddr _ := .unrepresented "a function pointer"
   part
+    | .record (.record _ fs) vs, .field f =>
+      match (fs.toList.zip vs.toList).find? (·.1.1 == f) with
+      | some e => e.2
+      | none => .unrepresented s!"no field {f}"
     | t, .field f => .field t f
     | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence"
-    | _, .payload _ => .unrepresented "the payload of a variant"
+    | .variant (.enum _ variants) v ys, .payload w =>
+      match variants.toList.lookup v with
+      | some ps => if v == w then .record ps ys else .unrepresented "the payload of another variant"
+      | none => .unrepresented "the payload of a variant"
+    | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
   withPart
     | t, .field f, v => .setField t f v
     | _, _, _ => .unrepresented "a sequence or a variant with a part replaced"
@@ -587,11 +649,21 @@ def logic (P : Program) : Logic KTm KTy where
       .record (.record n shape) (.ofList (shape.toList.map fun e =>
         (fs.lookup e.1).getD (.unrepresented s!"the missing field {e.1}")))
     | _ => .unrepresented "a struct value"
-  variant _ _ _ := .unrepresented "an enum value"
+  variant T v ys :=
+    match T, shapeOfTy P fuel T with
+    | .bool, _ => c (if v == "true" then "Bool.true" else "Bool.false")
+    | _, some (.enum n vs) => .variant (.enum n vs) v (.ofList ys)
+    | _, _ => .unrepresented "an enum value"
   tuple _ := .unrepresented "a tuple value"
   array _ := .unrepresented "an array value"
   repeated _ _ := .unrepresented "an array value"
   isVariant t v := .ty (.isBool t (v == "true"))
+  variantEq T t v ys :=
+    match T, shapeOfTy P fuel T with
+    | .bool, _ => .ty (.isBool t (v == "true"))
+    | _, some (.enum n vs) =>
+      .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
+    | _, _ => .none
   inBounds _ _ := .none
   rangeIn _ _ _ := .none
   ne _ _ := .none
@@ -639,6 +711,9 @@ def decls (P : Program) : Decls KTm KTy where
   destructible _ := True
   variants
     | .bool => some [("true", []), ("false", [])]
+    | .named n ts _ => do
+      let e ← P.enums.find? (·.name == n)
+      e.variantsAt P (image P) ts
     | _ => none
   union _ := none
   statics _ := none
