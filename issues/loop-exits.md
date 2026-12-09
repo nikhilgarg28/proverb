@@ -24,6 +24,7 @@ with every proof explicitly capturable.
 | L5 | May a loop's `gives` hold permissions? | (a) proofs only; (b) what a function's `gives` holds: proofs and permissions, each exit passing them found by exact type or explicitly | (b) |
 | L6 | How is an explicit proof given at the condition-false exit? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) a `while c gives(..) { .. } else # (p)` clause | (a) |
 | L7 | How are a loop's entries bound? | (a) as a call's: `let r # (e) = loop gives(..) { .. };`, `let _ # (e) = while ..;`, unbound entries unnamed facts; the block's names label entries for `break # {h: p}`; (b) the block's names bind after the loop directly | (a) |
+| L8 | How does a `for` loop state a fact about its position (the processed prefix), which most loop postconditions need? | (a) `for x in &mut it` advances a named iterator in place; kept bindings and `gives` mention its model (`r.start`, `it.pos`); `a..b` is a std `Range<T>` with `next` contracts, `&mut I: Iterator`, `ops.for.lend` only when `&mut p` is not an `Iterator`; (b) no change: such loops are written as `while` over a counter | (a) |
 
 ## Log
 
@@ -54,3 +55,11 @@ nested loops, `continue`, `loop` with a value and a proof, a permission);
 L5 recommends (b), proofs and permissions as for functions (logical
 values are results, which for a loop is its `break` value, as
 `fn.contract.only` puts them); new L7, the loop binds like a call.
+
+### 2026-12-09, for loops without the counter
+
+The owner asked whether the facts wanted after real `for` loops can be
+stated without the loop variable. Eight worked loops (RFC 0040, "Worked
+loops") show they cannot in general: universal facts over the processed
+prefix need a position; only facts about unwritten state, existential
+facts and facts passed out by `return`/`break` work. New L8.

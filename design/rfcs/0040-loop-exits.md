@@ -91,6 +91,121 @@ With this RFC:
   bindings and facts about places the loop does not write
   (`core.check.loop`).
 
+### Worked loops: what a `for` can state without its counter
+
+The owner asked whether the facts wanted after real `for` loops can be
+stated without the loop variable, which a kept binding may not mention
+(`ops.for.kept`). Eight common loops follow. For each: the fact wanted
+after the loop, whether a `for` can prove it under this RFC, and the
+proof with `while` (which works today). `sum`, `count` and `max` are
+ordinary recursive logic functions over a prefix (`sum(v, k)` is
+`v[0] + .. + v[k - 1]`).
+
+**The finding: no, not in general.** A fact about *every element
+processed* is a fact about a prefix, and a prefix is named by a
+position. A `for` hides its position: the range's counter exists only in
+the body, and `for x in it` hides the iterator. What a `for` can state
+is (1) facts about state it does not write, (2) existential facts
+("some element is k", "m is one of the elements"), proved at the
+iteration that finds the witness, where the counter is in scope, and (3)
+anything the body passes out by `return` or `break` while the counter is
+in scope. Universal facts over the processed part, which are most loop
+postconditions, need the position.
+
+| # | Loop | Fact wanted after it | `for` today | `while` |
+|---|---|---|---|---|
+| 1 | sum of a slice | `s === sum(v, n)` | no | yes |
+| 2 | all satisfy P (return on failure) | `forall j < n: v[j] > 0` | no | yes |
+| 3 | find first index | found: `v[i] === k && forall j < i: v[j] !== k`; else `forall j < n: v[j] !== k` | found and `v[i] === k` only (by `return`); first-ness and the miss: no | yes |
+| 4 | map into an output buffer | `forall j < n: out[j] === f(v[j])` | no | yes |
+| 5 | max scan | `exists j < n: v[j] === m` and `forall j < n: v[j] <= m` | the `exists` half yes; the `forall` half no | yes |
+| 6 | count matches | `c === count(v, n)`, even `c <= n` | no | yes |
+| 7 | zip two slices | `forall j < n: out[j] === a[j] + b[j]` | no | yes |
+| 8 | nested 2D | `forall r < R, c < C: t[c][r] === g[r][c]` | no (neither level) | yes |
+
+Loop 1, sum. The invariant is a fact about the prefix up to the counter:
+
+```
+let mut i = 0;
+let mut s: Nat = 0;
+let mut inv: @(s === sum(v, i) && i <= v.len()) = _;
+while h: i < v.len() {
+    s = s + v[i];
+    i = i + 1;
+    inv = _;                      // sum(v, i + 1) === sum(v, i) + v[i]
+}
+// h: !(i < v.len()) and inv: s === sum(v, v.len())
+```
+
+As `for i in 0..v.len()`, `inv` would have to say `s === sum(v, i)`,
+and `i` is not in scope where `inv` is declared. No other kept state
+can stand in for it: a logical counter `k` kept beside the loop needs a
+kept fact `k === i` to be useful, which mentions `i` again.
+
+Loop 5, max scan, shows the split. The `exists` half needs no position:
+
+```
+let mut m = v[0];
+let mut attained: @(exists |j: Nat| j < v.len() && v[j] === m) = _;   // j = 0
+for i in 0..v.len() {
+    if v[i] > m { m = v[i]; attained = _; }   // j = i, i < v.len() from ops.for
+}
+// attained holds; "m is at least every element" cannot be stated
+```
+
+Loop 3, find. The hit is passed out by `return` while `i` is in scope;
+the miss and first-ness are universal over the prefix:
+
+```
+for i in 0..v.len() {
+    if h: v[i] == k { return Some(i) # (h); }   // v[i] === k: fine
+}
+None                                            // forall j < n: v[j] !== k: no
+```
+
+Loops 2, 4, 6 and 7 have loop 1's shape: an accumulator (a flag, an
+output buffer, a count) and a fact relating it to the prefix `0..i`.
+Loop 8 needs that at both levels; note that the inner loop's kept
+binding *may* mention the outer counter, which is in scope where it is
+declared, so only each loop's own position is the gap.
+
+Iterator loops have the same gap, for the same reason: `for x in v.iter()`
+hides `it`, and a fact about what has been consumed is a fact about
+`it`'s position (`ops.for.facts` already sends such loops elsewhere).
+
+**The smallest fix (L8 (a)): iterate a named iterator in place.** If a
+`for` advances an iterator that is an ordinary place before the loop,
+the position is that place's model, and kept bindings and `gives` can
+mention it with no new construct:
+
+```
+let mut r = 0..v.len();
+let mut s: Nat = 0;
+let mut inv: @(s === sum(v, r.start) && r.end === v.len()) = _;
+for i in &mut r {
+    s = s + v[i];                 // next's contract: i === old start, r.start === i + 1
+    inv = _;
+}
+// the None exit: r.start === r.end, so inv gives s === sum(v, v.len())
+```
+
+and the same for iterators, `let mut it = v.iter(); for x in &mut it {
+..; inv = _; }` with `inv: @(s === sum(v, it.pos))`. "It ran n times"
+is `r.start === n` after the loop. The pieces are library, not
+language: `a..b` is a std `Range<T>` value whose model is
+`{start, end}`; `&mut I` is an `Iterator` when `I` is (as in Rust); each
+`next` has a contract (`Some(x)` gives `x === old(start)` and
+`start === old(start) + 1`; `None` gives `start === end` and the iterator
+unchanged); `ops.for.lend` applies to `for x in &mut p` only when
+`&mut p` is not itself an `Iterator`. `for i in a..b` stays as it is,
+for loops that need no position fact. `ops.for.kept` and `ops.for.facts`
+then say one thing: a fact about a loop's position is stated over a
+named iterator (or a `while` counter).
+
+The alternative, L8 (b), keeps the language as is and documents that a
+loop with a position fact is a `while`; every loop above works that way
+today.
+
 ### Core and elaboration
 
 The loop's exit join point gets one proof parameter per `gives` entry.
@@ -150,7 +265,7 @@ loop; a `break` must establish what the loop's caller expects. Lean's
 
 ## Unresolved questions
 
-Decisions L1 to L7 are on [loop-exits](../../issues/loop-exits.md), each
+Decisions L1 to L8 are on [loop-exits](../../issues/loop-exits.md), each
 with a recommendation, awaiting the owner; they block the build. A
 `gives` cannot name the value a `break v` gives the loop (there is no
 result name for a loop); a later RFC may add one. Loop labels do not
