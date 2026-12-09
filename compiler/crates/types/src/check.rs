@@ -3004,6 +3004,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::IfExpr => self.if_expr(n, exp, result),
             K::LetExpr => self.let_link(n, exp),
             K::MatchExpr => self.match_expr(n, exp, result),
+            K::MatchesExpr => {
+                let t = self.matches_form(n);
+                self.expect(n, t, exp);
+                t
+            }
             // what each `break` gives is checked against what is expected
             K::LoopExpr => self.loop_body(n, LoopKind::Loop, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => self.returned_borrow(n, exp),
@@ -6751,7 +6756,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // `h: p =>` (`ops.match.named`)
             if let Some(h) = arm.child(K::Ident) {
-                self.named_arm(h, pat, sty, place);
+                let guard = arm
+                    .child(K::If)
+                    .and_then(|_| arm.children().find(|c| is_expr(c.kind())));
+                self.named_arm(h, pat, guard, sty, place);
             }
             let mut es = arm
                 .children()
@@ -7002,7 +7010,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn range_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let ranged = matches!(
             self.kind(ty),
-            Kind::Int(_) | Kind::Char | Kind::Var(_) | Kind::Unknown | Kind::Error
+            Kind::Int(_)
+                | Kind::Char
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Var(_)
+                | Kind::Unknown
+                | Kind::Error
         );
         for end in p.children().filter(|c| is_pattern(c.kind())) {
             let t = if ranged { ty } else { self.unknown() };

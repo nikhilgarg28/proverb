@@ -3335,6 +3335,19 @@ impl<'w> R<'w> {
                 }
                 self.leave(scope);
             }
+            // `matches!(e, p if g)` (`logic.matches`): `p`'s names are in
+            // scope in the guard only
+            Kind::MatchesExpr => {
+                let scope = self.locals.len();
+                for c in n.children() {
+                    if is_pattern(c.kind()) {
+                        self.pattern(c, scope);
+                    } else {
+                        self.walk(c);
+                    }
+                }
+                self.leave(scope);
+            }
             Kind::ClosureExpr | Kind::QuantExpr | Kind::ClosureType => {
                 let owner = self.trusted_body;
                 if n.kind() == Kind::ClosureExpr {
