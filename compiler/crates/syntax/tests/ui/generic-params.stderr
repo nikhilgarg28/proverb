@@ -29,3 +29,16 @@ help: add `,`
   |
 3 | impl<T, Show for Pair<T, T> {}
 
+error[P0010]: expected the parameter's default: a type, a literal or a block, found `>`
+ --> generic-params.prvb:5:10
+  |
+5 | fn h<T = >() {}
+  |          ^ expected the parameter's default: a type, a literal or a block
+
+error[P0010]: a parameter takes no default; only a generic parameter does
+ --> generic-params.prvb:6:25
+  |
+6 | fn read(p: u32, f: Frac = 1) {}
+  |                         ^ a default here
+help: declare it among the generic parameters, as in `fn read<f: Frac = 1>(..)`
+

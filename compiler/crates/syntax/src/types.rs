@@ -227,14 +227,24 @@ impl P<'_> {
             Gt,
             GenericArgs,
             "the type arguments",
-            |p| p.at_type_start() || p.at_any(&[Int, Str, Char, True, False, Minus, LBrace]),
-            |p| match p.nth(0) {
-                Int | Str | Char | True | False | Minus => p.literal(),
-                LBrace => {
-                    p.block();
-                }
-                _ => p.ty(),
-            },
+            P::at_generic_arg,
+            P::generic_arg,
         );
+    }
+
+    pub(crate) fn at_generic_arg(&self) -> bool {
+        self.at_type_start() || self.at_any(&[Int, Str, Char, True, False, Minus, LBrace])
+    }
+
+    /// One generic argument, or a generic parameter's default
+    /// (`gen.param.default`): a type, a literal or a block.
+    pub(crate) fn generic_arg(&mut self) {
+        match self.nth(0) {
+            Int | Str | Char | True | False | Minus => self.literal(),
+            LBrace => {
+                self.block();
+            }
+            _ => self.ty(),
+        }
     }
 }
