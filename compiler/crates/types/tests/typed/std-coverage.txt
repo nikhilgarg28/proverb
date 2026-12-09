@@ -1,6 +1,5 @@
-trees: 1525
-137: a type this stage does not check yet
-110: a value whose model is not computed yet
+trees: 452
+93: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
 25: a declaration with a logical or const parameter
 21: a call whose implementations this stage did not find
@@ -11,6 +10,7 @@ trees: 1525
 3: an accessor
 2: a call of a runtime function in logical code
 2: a type parameter out of place
+2: a type this stage does not check yet
 2: this logical expression (SnapExpr)
 1: a declaration with bounds on its parameters
 1: a logical function type
