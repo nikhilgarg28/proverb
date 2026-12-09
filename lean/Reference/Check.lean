@@ -71,6 +71,8 @@ structure BSt where
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
+  /-- the last call checked and the function it calls -/
+  lastCall : Option (Nat × FnSig) := none
 
 abbrev B := ReaderT BCx (StateM BSt)
 
@@ -563,6 +565,89 @@ partial def resultBase (f : SFile) (n : Nat) : Nat :=
     resultBase f (f.nodes n)[0]!
   else n
 
+/-- What checking found an expression to be, the latest record. -/
+def recorded (n : Nat) : B (Option Ty) := do
+  match ((← get).exprs.toList.reverse.find? (·.1 == n)).map (·.2) with
+  | some t => return some (← shallow t)
+  | none => return none
+
+/-- Whether an operand under `by` is an integer, and signed. -/
+def intOperand (n : Nat) : B (Option Bool) := do
+  match ← recorded n with
+  | some (.int name) => return some (signed name)
+  | some (.var i) => return if (← get).vkinds[i]! == .int then some false else none
+  | _ => return none
+
+/-- Whether an operand is of a built-in scalar type (`ops.trait`). -/
+def builtinScalar (n : Nat) : B Bool := do
+  match ← recorded n with
+  | none | some (.int _) | some (.float _) | some .bool | some .char
+  | some .unknown | some .error | some (.var _) => return true
+  | _ => return false
+
+/-- Whether a conversion may fail on some target (`ops.as.value`); `usize`
+and `isize` are 32 or 64 bits wide. -/
+def narrows (src dst : String) : Bool :=
+  let w := fun (n : String) => if n.endsWith "size" then (32, 64)
+    else ((n.drop 1).toString.toNat!, (n.drop 1).toString.toNat!)
+  let fmax := (w src).2
+  let tmin := (w dst).1
+  match signed src, signed dst with
+  | false, false | true, true => tmin < fmax
+  | false, true => tmin ≤ fmax
+  | true, false => true
+
+partial def throughParens (f : SFile) (e : Nat) : Nat :=
+  if f.kind e == "ParenExpr" && (f.nodes e).size == 1 then throughParens f (f.nodes e)[0]! else e
+
+/-- `ops.by.ops`: 0 if the operation owes a proof, 1 if nothing, 2 if it is
+a call of a library member. -/
+def byOwes (target : Nat) : B Nat := do
+  let f ← file
+  if (← get).logic then return (if f.kind target == "ProveExpr" then 0 else 1)
+  let parts := f.nodes target
+  match f.kind target with
+  | "ProveExpr" => return 0
+  | "BinExpr" | "AssignExpr" =>
+    let op := operator f target
+    let op := if f.kind target == "AssignExpr" && op != "=" && op.endsWith "=" then String.ofList op.toList.dropLast else op
+    let some lhs := parts[0]? | return 1
+    let int ← intOperand lhs
+    if ["+", "-", "*", "/", "%", "<<"].contains op && int.isSome then return 0
+    if ["+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"].contains op && int.isNone && !(← builtinScalar lhs) then return 2
+    return 1
+  | "PrefixExpr" =>
+    if !f.has target "Minus" then return 1
+    let some o := parts[0]? | return 1
+    match ← intOperand o with
+    | some true => return (if f.kind o != "Lit" then 0 else 1)
+    | none => return (if !(← builtinScalar o) then 2 else 1)
+    | _ => return 1
+  | "CastExpr" =>
+    let some v := parts[0]? | return 1
+    match ← recorded v, ← recorded target with
+    | some (.int a), some (.int b) => return (if narrows a b then 0 else 1)
+    | _, _ => return 1
+  | "IndexExpr" =>
+    let some base := parts[0]? | return 1
+    match ← recorded base with
+    | some (.array ..) | some (.slice _) =>
+      let whole := parts[1]?.any fun i => f.kind i == "RangeExpr" && (f.nodes i).isEmpty
+      return (if whole then 1 else 0)
+    | some .unknown | some .error | none => return 1
+    | _ => return 2
+  | _ => return 1
+
+/-- `ops.by.operands`: whether an operand has a name in logic. -/
+partial def byNamed (f : SFile) (n : Nat) : Bool :=
+  match f.kind n with
+  | "PathExpr" | "Lit" => true
+  | "CastExpr" => byNamed f (f.nodes n)[0]!
+  | "ParenExpr" | "FieldExpr" | "IndexExpr" | "BinExpr" | "RangeExpr" | "PrefixExpr" =>
+    (f.nodes n).all (byNamed f)
+  | "ByExpr" => byNamed f (f.nodes n)[0]!
+  | _ => false
+
 /-- The operands of a comparison chain, and each link's operator with its
 first token (`ops.compare.chain`). -/
 def chainParts (f : SFile) (n : Nat) : Array Nat × Array (String × Nat) := Id.run do
@@ -791,7 +876,11 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   -- logical code is not this stage's (TYPES.md), nor are closures
   | "ClosureExpr" | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
-  | "WithPerms" => expr parts[0]! exp
+  | "WithPerms" =>
+    let t ← expr parts[0]! exp
+    if let some (c, s) := (← get).lastCall then
+      if c == parts[0]! then contractArgs n s
+    return t
   | k =>
     unsupported k
     return .unknown
@@ -1460,6 +1549,36 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
 
+/-- `f(..) # (..)`: what is written for each entry of `f`'s `needs`, in
+order or by label. A proof entry takes a proof; which proposition it proves
+is the kernel's (`fn.contract`). -/
+partial def contractArgs (n : Nat) (s : FnSig) : B Unit := do
+  let f ← file
+  let df := (← read).w.files[s.file]!.src
+  let some needs := df.child s.node "Needs" | return
+  let entries := (df.nodes needs).filter (df.kind · == "ContractItem")
+  if entries.isEmpty then return
+  let slots : Array (Option Nat) ← if let some list := f.child n "Args" then
+      let given := f.nodes list
+      if given.size != entries.size then report "P0201" list; return
+      pure (given.map some)
+    else if let some list := f.child n "NamedPerms" then
+      let labels := entries.map fun e => (df.child e "Ident").map df.text
+      let mut slots : Array (Option Nat) := entries.map fun _ => none
+      for e in (f.nodes list).filter (f.kind · == "PermEntry") do
+        let some l := f.child e "Ident" | return
+        let some i := labels.findIdx? (· == some (f.text l)) | return
+        if slots[i]!.isSome then return
+        slots := slots.set! i ((f.nodes e)[0]?)
+      pure slots
+    else return
+  for (entry, slot) in entries.toList.zip slots.toList do
+    let some g := slot | continue
+    if !df.has entry "ProofType" then continue
+    let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+    if f.kind g == "RefExpr" then report "P0202" g
+    let _ ← expr inner (some .proof)
+
 /-- The arguments of a call this stage does not know: each against a type
 not known, which a number then takes. -/
 partial def unknownArgs (n : Nat) : B Unit := do
@@ -1472,6 +1591,7 @@ partial def unknownArgs (n : Nat) : B Unit := do
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
   rememberCallMode n s.retMode
+  modify fun st => { st with lastCall := some (n, s) }
   let vs ← callTypes n s
   for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
   let ps := s.params.map fun p => (p.mode, p.ty.subst vs)
@@ -1760,6 +1880,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   let w := (← read).w
   let sig := w.fns[choice.1]!
   rememberCallMode n sig.retMode
+  modify fun st => { st with lastCall := some (n, sig) }
   let tok := (f.child n "Ident").getD n
   checkVisibility sig.vis sig.visFile tok
   if sig.receiver.isNone then
@@ -1818,6 +1939,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let (i,bound) := candidates[0]!
     let sig := w.fns[i]!
     rememberCallMode n sig.retMode
+    modify fun st => { st with lastCall := some (n, sig) }
     checkVisibility sig.vis sig.visFile tok
     if sig.receiver.isNone then
       unknownArgs n
