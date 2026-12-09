@@ -1,0 +1,16 @@
+{
+  "question": "Does a `matches!` fact with a guard give the guard of the parts in the arm it selects?",
+  "spec": [
+    "logic.matches.use"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "enum Shape { Dot, Line(u32, u32) }\nfn first(s: Shape, a: u32) -> u32 needs(@(matches!(s, Shape::Line(b, _) if b === a))) {\n    match s {\n        Shape::Line(x, _) => { prove!(x === a); x }\n        Shape::Dot => unreachable(_),\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`matches!` takes a pattern and an optional guard, which the parser does not read yet: it reads the arguments as expressions (RFC 0039)"
+  }
+}

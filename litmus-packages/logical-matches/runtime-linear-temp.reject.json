@@ -1,0 +1,17 @@
+{
+  "question": "Is a `matches!` on a value that may not be dropped rejected?",
+  "spec": [
+    "ops.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn make() -> Option<Ticket> { None }\nfn f() -> bool { matches!(make(), None) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "may not be dropped"
+  }
+}
