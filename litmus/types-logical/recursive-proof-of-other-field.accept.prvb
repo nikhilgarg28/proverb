@@ -1,6 +1,6 @@
 //~ question: May a recursive logical type hold a proof about its other fields?
 //~ spec: types.logical.recursive.contents
-//~ rfc: 0030
+//~ rfc: 0031
 
 #[derive(Logical)]
 enum List<A: Logical> { Nil, Cons(A, List<A>) }

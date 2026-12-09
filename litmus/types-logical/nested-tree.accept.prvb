@@ -1,6 +1,6 @@
 //~ question: May a logical enum mention itself inside another logical enum that uses its parameter positively?
 //~ spec: types.logical.recursive.nested, types.logical.recursive.mutual
-//~ rfc: 0030
+//~ rfc: 0031
 
 #[derive(Logical)]
 enum List<A: Logical> { Nil, Cons(A, List<A>) }
