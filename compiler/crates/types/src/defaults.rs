@@ -229,6 +229,7 @@ fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
             types.list(l).iter().any(|&t| mentions(types, t, i))
         }
         Kind::Array(e, _) | Kind::Slice(e) => mentions(types, e, i),
+        Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
         _ => false,
     }
 }

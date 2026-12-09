@@ -108,6 +108,7 @@ partial def zonk (t : Ty) : B Ty := do
   | .adt k as => return .adt k (← as.mapM zonk)
   | .assoc k m as => return .assoc k m (← as.mapM zonk)
   | .ptr e => return .ptr (← zonk e)
+  | .arrow a b => return .arrow (← zonk a) (← zonk b)
   | u => return u
 
 def bind (i : Nat) (t : Ty) : B Unit :=
@@ -120,6 +121,7 @@ private partial def containsAssociated : Ty → Bool
   | .assoc .. => true
   | .adt _ args | .tuple args => args.any containsAssociated
   | .ptr t | .slice t | .array t _ => containsAssociated t
+  | .arrow a b => containsAssociated a || containsAssociated b
   | _ => false
 
 def resolvedType (t : Ty) : B Ty := do
@@ -192,6 +194,10 @@ partial def unify (a b : Ty) : B Bool := do
     if k != l || m != n then return false
     return (← xs.mapM zonk) == (← ys.mapM zonk)
   | .ptr x, .ptr y => unify x y
+  | .nat, .nat | .logicInt, .logicInt | .prop, .prop => return true
+  -- a proposition is outside a proof type's identity
+  | .proof, .proof => return true
+  | .arrow a b, .arrow c d => return (← unify a c) && (← unify b d)
   | .param i, .param j => return i == j
   | _, _ => return false
 
@@ -212,6 +218,7 @@ partial def occurs (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts => ts.any (occurs i)
   | .array e _ | .slice e | .ptr e => occurs i e
+  | .arrow a b => occurs i a || occurs i b
   | _ => false
 
 /-- The explicit parameters of a call that no written argument fixes. One
@@ -389,7 +396,8 @@ def checkCoverage (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
   let pats := (arms.filter (fun a => !f.has a "If")).filterMap (fun a => (f.nodes a)[0]?)
   if ← pats.anyM (wholePattern f) then return
   match ← shallow subject with
-  | .unknown | .error | .never | .var _ | .param _ => return
+  -- which arms a proof has is its proposition's (`logic.prop.match.proof`)
+  | .unknown | .error | .never | .var _ | .param _ | .proof => return
   | .bool =>
     if ["True", "False"].all (fun b => pats.any (fun p => f.kind p == "LitPat" && f.has p b)) then return
   | .adt key parameters =>
@@ -619,9 +627,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- concrete runtime value, even when its enclosing body is trusted.
     if let some t := exp then
       match ← shallow t with
-      | .unknown | .error | .var _ | .param _ | .assoc .. => pure ()
+      | .unknown | .error | .var _ | .param _ | .assoc .. | .proof => pure ()
       | _ => report "P0200" n; return .error
-    return .unknown
+    if let some t := exp then let _ ← unify t .proof
+    return .proof
   -- logical code is not this stage's (TYPES.md), nor are closures
   | "Hole" | "ClosureExpr" | "QuantExpr" | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
@@ -960,6 +969,8 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | .str => return names.contains "PartialEq" || names.contains "Eq"
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
+  -- logical values are compared in the logic, not at run time
+  | .nat | .logicInt | .prop | .proof | .arrow .. => return false
   | .tuple ts => ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
   | .adt k args =>
@@ -1965,6 +1976,7 @@ partial def mentions (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any (mentions i)
   | .array e _ | .slice e | .ptr e => mentions i e
+  | .arrow a b => mentions i a || mentions i b
   | _ => false
 
 /-- The errors of a declaration's defaults (`gen.param.default.check`): a

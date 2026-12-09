@@ -523,6 +523,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             fields: vec![field("x"), field("y")],
             tuple: false,
             logical: false,
+            copy: false,
         }),
     };
     let mut b = B::default();
@@ -549,6 +550,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
                 ("Empty".into(), vec![]),
             ],
             logical: false,
+            copy: false,
         }),
     };
     vec![p, e]
