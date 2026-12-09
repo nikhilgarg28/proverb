@@ -112,8 +112,6 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Abort", "perm", Standing::Family),
     ("Heap", "perm", Standing::Family),
     ("Globals", "perm", Standing::Family),
-    // the class of proof types (`types.class.proof`)
-    ("Proof", "class", Standing::Trait),
 ];
 
 /// Provisional: a name the design places in a module of `std`, the module,
