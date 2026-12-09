@@ -246,6 +246,42 @@ def character (start : Nat) : L Unit := do
     err 2 quote
   push "Char" start
 
+/-- The end of the line that starts at `i`: the index of its newline, or
+the end of the text. -/
+partial def lineEnd (src : ByteArray) (i : Nat) : Nat :=
+  if i ≥ src.size || src.get! i == 10 then i else lineEnd src (i + 1)
+
+/-- The bytes of `[a, b)` with spaces, tabs and carriage returns trimmed off
+the end are empty. -/
+def blank (src : ByteArray) (a b : Nat) : Bool :=
+  (List.range (b - a)).all fun k => let c := src.get! (a + k); c == 32 || c == 9 || c == 13
+
+/-- A fence: a line of three or more `-` at `i`; how many, and where the
+rest of its line starts. -/
+def fence? (src : ByteArray) (i : Nat) : Option (Nat × Nat) :=
+  let e := lineEnd src i
+  let n := (List.range (e - i)).takeWhile (fun k => src.get! (i + k) == 45) |>.length
+  if n ≥ 3 then some (n, i + n) else none
+
+/-- Whether the rest of a fence line, trailing white space aside, is `info`. -/
+def restIs (src : ByteArray) (a : Nat) (info : String) : Bool :=
+  let e := lineEnd src a
+  let b := info.toUTF8
+  a + b.size ≤ e && (List.range b.size).all (fun k => src.get! (a + k) == b.get! k)
+    && blank src (a + b.size) e
+
+/-- From the line after `i`, the end of the first line that is a fence of
+exactly `n` dashes and nothing else, if there is one. -/
+partial def closingFence (src : ByteArray) (n i : Nat) : Option Nat :=
+  let e := lineEnd src i
+  if e ≥ src.size then none
+  else
+    let j := e + 1
+    match fence? src j with
+    | some (m, r) => if m == n && blank src r (lineEnd src r) then some (lineEnd src j)
+                     else closingFence src n j
+    | none => closingFence src n j
+
 mutual
 /-- One token, or the white space or comment at the current byte. -/
 partial def token : L Unit := do
@@ -262,6 +298,16 @@ partial def token : L Unit := do
   else if b == 98 && b1 == 39 then adv 1; character start
   else if b == 39 then character start
   else if isDigit b then number start
+  else if b == 45 && (start == 0 || (← get).src.get! (start - 1) == 10)
+      && (fence? (← get).src start).isSome then
+    -- a fence after the start of the file: one error, the misplaced manifest with it
+    let src := (← get).src
+    let (n, r) := (fence? src start).get!
+    let first := lineEnd src start
+    let stop := if blank src r first then first else (closingFence src n start).getD first
+    adv (stop - start)
+    err 8 start
+    push "Unknown" start
   else if isNameStart b || b ≥ 0x80 then
     if b ≥ 0x80 then modify fun s => { s with uncovered := true }
     nameRun
@@ -293,9 +339,10 @@ partial def rawString (start : Nat) : L Unit := do
 
 partial def punctuation (start : Nat) : L Unit := do
   let s ← get
-  let rest := String.fromUTF8! (s.src.extract s.pos (min s.src.size (s.pos + 3)))
-    |>.toList |>.filter (·.toNat < 128) |> String.ofList
-  match marks.find? (fun (m, _) => rest.startsWith m) with
+  let startsWith (m : String) : Bool :=
+    let b := m.toUTF8
+    s.pos + b.size ≤ s.src.size && (List.range b.size).all (fun k => s.src.get! (s.pos + k) == b.get! k)
+  match marks.find? (fun (m, _) => startsWith m) with
   | some (m, k) => adv m.length; push k start
   | none =>
     -- text that is nothing in Proverb: all of it that touches
@@ -363,6 +410,30 @@ partial def hole : L Bool := do
   go 0
 end
 
+/-- Before the first token: a byte-order mark, a `#!` line, blank lines and
+an embedded manifest. -/
+partial def preamble : L Unit := do
+  let src := (← get).src
+  if src.size ≥ 3 && src.get! 0 == 0xEF && src.get! 1 == 0xBB && src.get! 2 == 0xBF then adv 3
+  let p := (← get).pos
+  let byte := fun i => if i < src.size then src.get! i else 0
+  if byte p == 35 && byte (p + 1) == 33 && byte (p + 2) != 91 then
+    adv (lineEnd src p - p)
+    push "Shebang" p
+  let rec skipBlank (i : Nat) : Nat :=
+    let e := lineEnd src i
+    if blank src i e && e < src.size then skipBlank (e + 1) else i
+  let at_ := skipBlank (← get).pos
+  match fence? src at_ with
+  | none => pure ()
+  | some (n, r) =>
+    modify fun s => { s with pos := at_ }
+    if !restIs src r "proverb" then err 8 at_
+    match closingFence src n at_ with
+    | some stop => adv (stop - at_)
+    | none => err 8 at_; adv (src.size - at_)
+    push "Frontmatter" at_
+
 partial def run : L Unit := do
   if ← atEnd then
     let s ← get
@@ -373,7 +444,7 @@ partial def run : L Unit := do
 
 /-- The tokens of a text, its errors, and whether every name in it is ASCII. -/
 def lex (src : ByteArray) : Array Tok × Array LexError × Bool :=
-  let ((), s) := run.run { src }
+  let ((), s) := (preamble *> run).run { src }
   (s.toks, s.errs, !s.uncovered)
 
 end Reference.Parse
