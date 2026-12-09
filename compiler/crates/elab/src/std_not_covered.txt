@@ -112,8 +112,8 @@ fn std::option::Option::is_none	typed trees: a function with `needs` or `gives`
 fn std::option::Option::unwrap	typed trees: a function with `needs` or `gives`
 fn std::option::Option::get	typed trees: a function with `needs` or `gives`
 fn std::option::impl#1::eq	typed trees: a function with `needs` or `gives`
-fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::option::impl#3::partial_cmp	typed trees: a call whose implementations this stage did not find
+fn std::option::impl#4::cmp	typed trees: a call whose implementations this stage did not find
 fn std::perm::Fungible::same	typed trees: a logic function
 fn std::perm::Charter::join	typed trees: a logic function
 fn std::perm::Charter::valid	typed trees: a logic function
@@ -567,5 +567,5 @@ fn std::result::Result::is_err	typed trees: a function with `needs` or `gives`
 fn std::result::Result::unwrap	typed trees: a function with `needs` or `gives`
 fn std::result::Result::or_abort	typed trees: a function with `needs` or `gives`
 fn std::result::impl#1::eq	typed trees: a function with `needs` or `gives`
-fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::result::impl#3::partial_cmp	typed trees: a call whose implementations this stage did not find
+fn std::result::impl#4::cmp	typed trees: a call whose implementations this stage did not find
