@@ -1,8 +1,8 @@
 # 32. Proposed: `using` blocks (RFC 0030)
 
-**Every rule in this chapter is proposed by
-[RFC 0030](../design/rfcs/0030-using-blocks.md). None is accepted and none
-is implemented.** If the RFC is accepted, `ops.using.as` and
+**Every rule in this chapter is from
+[RFC 0030](../design/rfcs/0030-using-blocks.md), which the owner accepted
+on 2026-12-09. None is implemented yet.** When it is built, `ops.using.as` and
 `ops.using.head` join chapter 6 under "Scopes", `gen.scope.tuple` joins
 chapter 7, `core.check.enter.tuple` joins chapter 13, and the rules listed
 at the end of this chapter are revised or removed. The rules use tuples of
