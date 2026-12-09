@@ -1,0 +1,16 @@
+{
+  "question": "Is a direct call of `Scope::enter` rejected?",
+  "spec": [
+    "ops.using.only"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Scope};\n\npub fn bad(set: &Set<u32>) {\n    let r = Scope::enter(set.lend());\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "enter is called only by using"
+  }
+}
