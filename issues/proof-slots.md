@@ -93,3 +93,9 @@ each was resolved:
 - **Other fixes.** `<<` now cites RFC 0033. P0312's help is per
   operation. The stale RFC 0035 note is removed. The missing examples
   are added: 46 in all.
+
+### 2026-12-09, owner accepts
+
+Nikhil accepted RFC 0036 as proposed. The rules of chapter 37 are accepted
+and not yet implemented. The `_by` member names for the ops traits, and the
+help of P0323 that names them, are RFC 0037's to settle.

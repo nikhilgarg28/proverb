@@ -1,6 +1,6 @@
 # RFC 0036: A proof slot on every primitive operation
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/proof-slots.md
 - **Supersedes:** none
 
