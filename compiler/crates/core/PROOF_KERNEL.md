@@ -32,7 +32,8 @@ recursor `T.rec` (one universe parameter, the motive's), of Lean 4's shape,
 with iota reduction. Mutual and nested types are refused. A single-constructor
 non-recursive type (a structure) is admitted without Lean's structure eta and
 projections, so this kernel accepts fewer conversions on it than Lean's.
-Natural division and remainder (`Nat.div`, `Nat.mod`) compute on numerals only,
+Natural division and remainder (`Nat.div`, `Nat.mod`) and the bit operations
+(`Nat.land`, `Nat.lor`, `Nat.xor`) compute on numerals only,
 as Lean's kernel does, with `n / 0 = 0` and `n % 0 = n`. The deciders
 `Nat.beq` and `Nat.ble` (`Nat -> Nat -> Bool`) compute on numerals and take
 Lean's defining equations on constructors (`beq (n+1) (m+1) = beq n m`,
