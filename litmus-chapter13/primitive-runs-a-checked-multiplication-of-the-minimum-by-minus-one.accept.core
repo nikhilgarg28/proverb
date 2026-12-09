@@ -1,0 +1,8 @@
+#[intrinsic(mul checked)]
+fn op(a0: i8, a1: i8) -> (result: val i8);
+
+fn main() -> (result: val i8) {
+    var r: i8;
+    r := op(-128i8, -1i8);
+    return (copy r)
+}

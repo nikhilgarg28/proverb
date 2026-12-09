@@ -1,0 +1,8 @@
+#[intrinsic(shl checked)]
+fn op(a0: i8, a1: u32) -> (result: val i8);
+
+fn main() -> (result: val i8) {
+    var r: i8;
+    r := op(1i8, 7u32);
+    return (copy r)
+}
