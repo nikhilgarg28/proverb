@@ -134,7 +134,7 @@ fn get_or<T>(o: GOpt<T>, d: T) -> (result: val T) {
     }
 }
 
-fn big_default<Self: Big>(x: &Self) -> (result: val u32) {
+fn big_default<Self: ?Discard + Big>(x: &Self) -> (result: val u32) {
     var a: u32;
     a := Val<Self>::val(&x);
     return (copy a)

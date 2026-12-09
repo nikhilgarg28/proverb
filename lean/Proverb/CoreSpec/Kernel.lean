@@ -538,9 +538,12 @@ structure TraitDecl where
   defaults : List (String × String) := []
 
 /-- The type parameters a trait's member signatures are written over:
-`Self`, bounded by the trait at its own parameters, then those parameters. -/
+`Self`, bounded by the trait at its own parameters, then those parameters.
+`Self` may be linear: any type may implement a trait, so a default body
+never drops a `Self` value. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
-  { name := "Self", bounds := [{ trait := t.name, args := t.params.map .param }] } ::
+  { name := "Self", bounds := [{ trait := t.name, args := t.params.map .param }],
+    maybeLinear := true } ::
     t.params.map ({ name := · })
 
 /-- An implementation: the closed term it gives for the trait's family at
