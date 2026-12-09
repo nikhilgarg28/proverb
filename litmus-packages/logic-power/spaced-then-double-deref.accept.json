@@ -1,0 +1,12 @@
+{
+  "question": "Is `a * **r` a product with a double dereference?",
+  "spec": [
+    "syntax.lex.marks"
+  ],
+  "rfc": "0043",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn scale(a: f64, r: &&f64) -> f64 { a * **r }\n"
+  }
+}

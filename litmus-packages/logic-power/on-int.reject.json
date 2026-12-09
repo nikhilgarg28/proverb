@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`**` is defined on `Nat`"
+    "contains": "`**` is not defined for `Int`"
   }
 }
