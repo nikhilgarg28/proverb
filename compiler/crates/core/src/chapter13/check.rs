@@ -3103,6 +3103,16 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// whose signature is the member's (`Kernel.Program.implsOk`).
 fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     let p = k.program;
+    for t in &p.traits {
+        for s in &t.supers {
+            if !p.traits.iter().any(|u| &u.name == s) {
+                fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
+            }
+            if k.bound_closure(s).contains(&t.name) {
+                fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
+            }
+        }
+    }
     for i in &p.impls {
         let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
@@ -3137,6 +3147,21 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 "two implementations of {} for one type",
                 i.r#trait
             )
+        }
+        // Every supertrait is implemented for the type, under the
+        // implementation's own parameters and bounds.
+        if !t.supers.is_empty() {
+            let mut under = Kernel::new(p);
+            under.scope = i.type_params.clone();
+            for s in &t.supers {
+                if !under.implements(&i.ty, s) {
+                    fail!(
+                        Rule::CheckTrait,
+                        "the implementation of {} has no implementation of its supertrait {s}",
+                        i.r#trait
+                    )
+                }
+            }
         }
         if i.args.len() != t.params.len() {
             fail!(
