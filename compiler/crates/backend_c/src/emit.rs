@@ -62,25 +62,7 @@ impl Emit<'_> {
             Operand::SizeOf(t) => format!("((uint64_t)sizeof({}))", c_type(t)),
             Operand::AlignOf(t) => format!("((uint64_t)_Alignof({}))", c_type(t)),
             Operand::Function(id) => c_function(id),
-            Operand::Integer {
-                bits,
-                signed,
-                value,
-            } => {
-                if bits == 128 {
-                    let raw = value.bits();
-                    let high = (raw >> 64) as u64;
-                    let low = raw as u64;
-                    let tag = if signed { "i128" } else { "u128" };
-                    format!("pv_from_bits_{tag}(UINT64_C({high}), UINT64_C({low}))")
-                } else if let IntegerValue::Signed(n) = value
-                    && n < 0
-                {
-                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(n + 1))
-                } else {
-                    format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
-                }
-            }
+            Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),
             Operand::Char(n) => format!("UINT32_C({n})"),
@@ -536,5 +518,33 @@ fn mode_suffix(mode: Overflow) -> &'static str {
         Overflow::Checked => "",
         Overflow::Wrapping => "_w",
         Overflow::Proved => "_p",
+    }
+}
+
+/// An integer constant as a C expression; a constant expression below 128
+/// bits.
+pub(super) fn constant(o: &Operand) -> String {
+    let Operand::Integer {
+        bits,
+        signed,
+        value,
+    } = *o
+    else {
+        unreachable!("an integer constant")
+    };
+    {
+        if bits == 128 {
+            let raw = value.bits();
+            let high = (raw >> 64) as u64;
+            let low = raw as u64;
+            let tag = if signed { "i128" } else { "u128" };
+            format!("pv_from_bits_{tag}(UINT64_C({high}), UINT64_C({low}))")
+        } else if let IntegerValue::Signed(n) = value
+            && n < 0
+        {
+            format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(n + 1))
+        } else {
+            format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
+        }
     }
 }

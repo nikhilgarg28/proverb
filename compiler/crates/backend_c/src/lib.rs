@@ -310,39 +310,56 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         declaration(p, TypeId(i), &mut state, &mut out)?;
     }
     layout_assertions(p, &mut out)?;
-    for (i, s) in p.statics.iter().enumerate() {
-        if !prepared.emits_static(i) || p.zero_sized(s.ty) {
-            continue;
-        }
-        let init = s
-            .init
-            .iter()
-            .map(|o| match o {
-                Operand::U32(n) => format!("UINT32_C({n})"),
-                Operand::Integer {
-                    bits: 8,
-                    signed: false,
-                    value,
-                } => format!("UINT8_C({value})"),
-                Operand::Bool(b) => b.to_string(),
-                Operand::Char(n) => format!("UINT32_C({n})"),
-                _ => unreachable!(),
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let init = if matches!(p.types[s.ty.0], Type::Array(..)) {
-            format!("{{ .data = {{{init}}} }}")
-        } else {
-            init
-        };
-        writeln!(out, "static const {} pv_static{i} = {init};", c_type(s.ty)).unwrap();
-    }
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
     for (id, f) in p.functions.iter().enumerate() {
         if prepared.emits(id) {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
+    }
+    // After the prototypes: a member table holds function addresses.
+    for (i, s) in p.statics.iter().enumerate() {
+        if !prepared.emits_static(i) || p.zero_sized(s.ty) {
+            continue;
+        }
+        let constant = |o: &Operand, ty: TypeId| -> Result<String> {
+            Ok(match *o {
+                Operand::U32(n) => format!("UINT32_C({n})"),
+                Operand::Integer { bits, .. } if bits == 128 => {
+                    return Err("a 128-bit static initializer is not supported".into());
+                }
+                Operand::Integer { .. } => emit::constant(o),
+                Operand::Bool(b) => b.to_string(),
+                Operand::Char(n) => format!("UINT32_C({n})"),
+                Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
+                _ => unreachable!("verified static initializer"),
+            })
+        };
+        let init = match p.types[s.ty.0] {
+            Type::Array(t, _) => {
+                let parts = s
+                    .init
+                    .iter()
+                    .map(|o| constant(o, t))
+                    .collect::<Result<Vec<_>>>()?;
+                format!("{{ .data = {{{}}} }}", parts.join(", "))
+            }
+            Type::Struct(id) => {
+                let mut parts = vec![];
+                for (f, (o, field)) in s.init.iter().zip(&p.structs[id].fields).enumerate() {
+                    if !p.zero_sized(field.ty) {
+                        parts.push(format!(
+                            ".{} = {}",
+                            field_name(p, id, f),
+                            constant(o, field.ty)?
+                        ));
+                    }
+                }
+                format!("{{ {} }}", parts.join(", "))
+            }
+            _ => constant(&s.init[0], s.ty)?,
+        };
+        writeln!(out, "static const {} pv_static{i} = {init};", c_type(s.ty)).unwrap();
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];

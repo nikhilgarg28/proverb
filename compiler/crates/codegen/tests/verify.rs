@@ -406,7 +406,7 @@ fn diagnoses_revised_runtime_representation_and_constants() {
     );
     revised_rejection(
         |p| p.statics[0].init[0] = Operand::Read(Place::local(LocalId(0))),
-        "closed scalar constant",
+        "closed constant",
     );
     revised_rejection(
         |p| p.statics[0].init[0] = Operand::Bool(true),
