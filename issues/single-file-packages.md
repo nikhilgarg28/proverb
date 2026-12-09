@@ -23,7 +23,7 @@ Its choices, all decided:
 
 ## Log
 
-### 2026-12-09
+### 2026-12-09, RFC 0026
 
 The owner asked to remove the manifest-free directory mode and to design
 single-file scripts after Rust's. Recommendations were given for S1 to S5

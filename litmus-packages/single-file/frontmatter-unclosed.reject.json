@@ -1,0 +1,18 @@
+{
+  "question": "Is an opening frontmatter fence with no closing fence an error?",
+  "spec": [
+    "pkg.script.frontmatter"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/open.prvb": "---proverb\n[dependencies]\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "tools/open.prvb",
+    "contains": "frontmatter"
+  },
+  "unparsed": {
+    "tools/open.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}

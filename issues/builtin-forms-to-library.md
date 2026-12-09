@@ -22,9 +22,11 @@ The recommendation of 2026-12-09, to revisit then:
   `unfold!` (chapter 22 authority), `assume!` (trusted-body authority);
 - library macros: `assert!`, `assert_eq!` and `debug!`, which capture
   source text and evaluate their message lazily;
-- library functions or macros: `abort!`, `snap!`, `model!`, `held!`,
-  which take a place without moving it or consume a value, and could take
-  `&x` or `x` as ordinary arguments.
+- library functions or macros: `snap!`, `model!` and `held!`, which
+  take a place without moving it or consume a value, and could take `&x`
+  or `x` as ordinary arguments;
+- `abort!()` takes nothing and has type `!`: an ordinary function
+  returning `!`, once RFC 0003's Abort permission governs who may call it.
 
 Whether built-ins should look different from macros was raised and left
 open; the recommendation was one `name!` form, with keywords as the
@@ -37,7 +39,7 @@ alternative if a distinction is wanted.
 
 ## Log
 
-### 2026-12-09
+### 2026-12-09, planning the RFC 0006 parser gaps
 
 Raised by the owner while planning the RFC 0006 parser gaps. Recorded as
 later until macros are supported.

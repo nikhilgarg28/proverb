@@ -1,0 +1,19 @@
+{
+  "question": "Is frontmatter in a source file of a package with a Proverb.toml an error?",
+  "spec": [
+    "pkg.script.frontmatter"
+  ],
+  "rfc": "0026",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "---proverb\n[dependencies]\n---\n\npub fn value() -> u32 { 1u32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "frontmatter"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}

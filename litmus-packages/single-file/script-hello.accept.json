@@ -3,7 +3,8 @@
   "spec": [
     "pkg.script",
     "pkg.script.lock",
-    "pkg.root"
+    "pkg.root",
+    "pkg.source"
   ],
   "rfc": "0026",
   "entry": "tools",

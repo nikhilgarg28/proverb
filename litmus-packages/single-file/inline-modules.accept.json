@@ -6,7 +6,7 @@
   "rfc": "0026",
   "entry": "tools",
   "files": {
-    "tools/table.prvb": "mod table {\n    pub mod row {\n        pub fn double(n: u32) -> u32 { n }\n    }\n}\n\nfn main() {\n    let x = table::row::double(2u32);\n}\n"
+    "tools/table.prvb": "mod table {\n    pub mod row {\n        pub fn same(n: u32) -> u32 { n }\n    }\n}\n\nfn main() {\n    let x = table::row::same(2u32);\n}\n"
   },
   "unparsed": {
     "tools/table.prvb": "RFC 0026 script mode, where `mod` is a declaration, is not implemented; this is paper source."

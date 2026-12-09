@@ -2,6 +2,7 @@
   "question": "May a script's frontmatter declare a path dependency, relative to the script's directory?",
   "spec": [
     "pkg.script.frontmatter",
+    "pkg.script.manifest",
     "pkg.script.lock"
   ],
   "rfc": "0026",
