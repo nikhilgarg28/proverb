@@ -828,11 +828,17 @@ default body names in the trait the function that is the body, over `Self: I`
 and the trait's parameters and then the member's own; an implementation that
 names no function for the member uses it at its receiver and arguments.
 A trait's logical members are its interface, a family of types over the
-receiver's snapshot type, the snapshot types of the trait's arguments and
-of its associated types, in that order; a bound brings a variable of the
-interface at the bounded parameter, and an implementation gives a witness,
-which is checked to have the interface at its receiver, arguments and
-associated types. The kernel checks logical calls
+receiver's model type, the model types of the trait's arguments and of its
+associated types, in that order: in logic a run-time value is its model
+([types.logical.model.structural](02-types.md)), so an integer is seen as
+`Nat` or `Int`, any other scalar and a logical type as themselves, and a
+struct or enum as the inductive type its declaration names as its model
+(the one `model t : R` reads into, at its type arguments' models). A type
+parameter, and an associated type of one, stands for itself. A bound
+brings a variable of the interface at the bounded parameter, and an
+implementation gives a witness, which is checked to have the interface at
+its receiver, arguments and associated types; one at a type with no model
+type is rejected. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 The interface and its witnesses exist only in the core: a program never
