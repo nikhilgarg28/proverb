@@ -16,7 +16,7 @@ only the current rules; the history lives here.
   `perm.loc`, `perm.token`, `logic.kept.token`, `ops.using.token`,
   `mem.tokens` and `core.check.enter.token` become `perm.charter`,
   `perm.charter.empty`, `perm.asset`, `perm.deed`, `logic.kept.deed`,
-  `ops.using.deed`, `mem.deeds` and `core.check.enter.deed`.
+  `ops.using.deed`, `mem.deeds` and `core.check.enter.pinned`.
 - Add `perm.record`: a record with indices is declared
   `perm Name(indices) { fields }` and is always `Logical`. It was written
   `#[derive(Logical)] struct Name(indices) { fields }`, which is now

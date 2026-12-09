@@ -1,5 +1,5 @@
 //~ question: May a helper borrow a scope's deed?
-//~ spec: core.check.enter.deed
+//~ spec: core.check.enter.pinned
 
 use std::lifetime::{Alive, Lifetime, Ref};
 
