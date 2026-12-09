@@ -54,9 +54,9 @@ mathematical remainder would fit.
 
 | Proved | Checked |
 |---|---|
-| Index `v[i]` and slice `v[a..b]` | `+`, `-`, `*`, negation |
+| Index `v[i]` and slice `v[a..b]` | `+`, `-`, `*`, `<<`, negation |
 | Division and remainder: divisor is not zero; signed remainder also excludes `MIN % -1` | Narrowing integer conversion |
-| Shifts: amount is less than the width | Signed `MIN / -1`, as an overflow |
+| | Signed `MIN / -1`, as an overflow |
 | `unwrap` and `expect` on `Option` and `Result` | |
 | `split_at`, `swap(i, j)`, `first`, `last` | |
 | A `str` slice `s[a..b]`: bounds, and both ends on character boundaries | |
@@ -89,8 +89,10 @@ The meaning of the program does not change.
 
 r[ops.result-facts]
 Built-in operators give the obvious facts about their results: for unsigned
-`r = x % y`, `r < y`; for `r = x / y` with `y > 0`, `r <= x`; and similarly
-for shifts, `min` and `max`.
+`r = x % y`, `r < y`; for `r = x / y` with `y > 0`, `r <= x`; for
+`r = x >> n`, `r * 2^n <= x < (r + 1) * 2^n`, so `r <= x` when `x >= 0`;
+and similarly for `min` and `max`. The result of `x << n` is the product
+`x * 2^n` (`logic.runtime-arith`).
 
 r[ops.index]
 `v[i]` is bound to the accessor traits `Index` and `IndexMut`, as prefix
@@ -181,22 +183,28 @@ There are no wrapping operators.
 r[ops.int.bits]
 `&`, `|`, `^` and unary `!` act on the `W` bits of same-type integer
 operands, interpreted by `D_W` afterwards, and on `bool`, where `&` and
-`|` evaluate both operands. `<<` and `>>` take a `u32` count `n` and
-require proof that `n < W`. Left shift keeps the low `W` bits of
-`U_W(x) * 2^n` and inserts zero low bits. Unsigned right shift inserts
-zeros; signed right shift copies the sign, giving floor division by
-positive `2^n`, not truncating signed division. Losing bits imposes no
-additional obligation. Compound shifts have the same contracts. The
-logical bit functions operate on finite representations of runtime values;
-logical `Int` itself remains unbounded.
+`|` evaluate both operands. `<<` and `>>` take a count `n` of any
+unsigned integer type and any value, and have their mathematical meaning. `x << n` is `x * 2^n`, an
+arithmetic operation like `*`: checked, aborting when the result does not
+fit the type, and proved where facts show it fits (`ops.checked.elide`).
+`x >> n` is `floor(x / 2^n)`, which always fits: unsigned right shift
+inserts zeros and signed right shift copies the sign, giving floor
+division, not truncating signed division. A count of `W` or more is not an
+error: it shifts every bit out, so `x >> n` is `0` or `-1`, and `x << n`
+is `0` for `x == 0` and does not fit otherwise. Compound shifts have the
+same contracts. The logical bit functions operate on finite
+representations of runtime values; logical `Int` itself remains unbounded.
 
 r[ops.int.shift-methods]
-`checked_shl(n)` and `checked_shr(n)` return `Some` of the ordinary shift
-exactly when `n < W`, otherwise `None`. `wrapping_shl(n)` and
-`wrapping_shr(n)` shift by `n % W`. `overflowing_shl(n)` and
-`overflowing_shr(n)` return that wrapping result and the flag `n >= W`.
-Discarded bits do not set the flag or make a checked result `None`.
-All counts are `u32` and all returned integers have the input's type.
+The shift methods follow `ops.int.variants` with `x * 2^n` as the
+mathematical result of a left shift. `checked_shl(n)` returns `Some(x * 2^n)`
+exactly when it fits, otherwise `None`. `wrapping_shl(n)` returns
+`D_W(U_W(x * 2^n))`, which is `0` once `n >= W`. `overflowing_shl(n)`
+pairs that wrapping result with whether `x * 2^n` does not fit. A right
+shift always fits, so `checked_shr(n)` is `Some(x >> n)`, `wrapping_shr(n)`
+is `x >> n`, and `overflowing_shr(n)` is `(x >> n, false)`, for every
+count. All counts are `u32` and all returned integers have the input's
+type.
 
 r[ops.int.bit-methods]
 Every integer type has total `count_ones`, `count_zeros`, `leading_zeros`,

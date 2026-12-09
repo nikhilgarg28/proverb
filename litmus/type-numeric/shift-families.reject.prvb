@@ -1,7 +1,7 @@
-//~ question: Is the invalid variant of shift families rejected?
+//~ question: Is the overflow flag of a left shift about discarded bits, not the count?
 //~ spec: ops.int.shift-methods
-//~ rfc: 0005
+//~ rfc: 0033
 
-fn wrong() -> (r: (u8, bool)) gives(@(r === (0, true))) {
-    128u8.overflowing_shl(1u32) //~ error[P0312]: overflow flag tests the count
+fn wrong() -> (r: (u8, bool)) gives(@(r === (0, false))) {
+    128u8.overflowing_shl(1u32) //~ error[P0312]: overflow flag reports a result that does not fit
 }

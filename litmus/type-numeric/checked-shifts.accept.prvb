@@ -1,8 +1,9 @@
-//~ question: Do checked left and right shifts accept information loss but reject oversized counts?
+//~ question: Is a checked left shift `None` exactly when bits would be lost, and a checked right shift always `Some`?
 //~ spec: ops.int.shift-methods
-//~ rfc: 0005
+//~ rfc: 0033
 
-fn left() -> (r: Option<u8>) gives(@(r === Some(0))) { 128u8.checked_shl(1u32) }
+fn fits() -> (r: Option<u8>) gives(@(r === Some(128))) { 1u8.checked_shl(7u32) }
+fn lost() -> (r: Option<u8>) gives(@(r === None)) { 128u8.checked_shl(1u32) }
+fn zero_far() -> (r: Option<u8>) gives(@(r === Some(0))) { 0u8.checked_shl(8u32) }
 fn right() -> (r: Option<u8>) gives(@(r === Some(1))) { 3u8.checked_shr(1u32) }
-fn invalid() -> (r: Option<u8>) gives(@(r === None)) { 1u8.checked_shl(8u32) }
-fn invalid_right() -> (r: Option<i8>) gives(@(r === None)) { (-1i8).checked_shr(8u32) }
+fn right_far() -> (r: Option<i8>) gives(@(r === Some(-1))) { (-1i8).checked_shr(8u32) }
