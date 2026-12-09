@@ -368,6 +368,8 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
   | _, .param a => some (.scalar (.var a))
+  | fuel + 1, .ptr T =>
+    some (.scalar (.app (.const "Ptr" []) (Shape.asType (shapeOfTy P fuel T))))
   | fuel + 1, .tuple Us => do
     let shapes ← Us.mapM (shapeOfTy P fuel)
     some (positional "()" shapes)
@@ -671,11 +673,11 @@ def logic (P : Program) : Logic KTm KTy where
   rangesApart _ _ _ _ := .none
 
 def isCopy : Ty → Bool
-  | .bool | .int _ _ | .tuple [] => true
+  | .bool | .int _ _ | .tuple [] | .ptr _ => true
   | _ => false
 
 def isPlain (P : Program) : Ty → Bool
-  | .bool | .int _ _ | .tuple [] => true
+  | .bool | .int _ _ | .tuple [] | .ptr _ => true
   | .named n _ _ => ((P.structs.find? (·.name == n)).map (·.plain)).getD false
   | _ => false
 

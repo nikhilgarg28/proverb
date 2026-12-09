@@ -563,6 +563,10 @@ impl<'p> Kernel<'p> {
                 ty: LogicalTy::Perm { .. },
             } => scalar(unit_ty()),
             Ty::Param { name } => scalar(Tm::Var { x: name.clone() }),
+            Ty::Ptr { target } if fuel > 0 => scalar(app(
+                c("Ptr", &[]),
+                Shape::as_type(self.shape_of_ty_fuel(fuel - 1, target)),
+            )),
             Ty::Tuple { elems } if fuel > 0 => {
                 let shapes = elems
                     .iter()
@@ -1075,7 +1079,7 @@ impl<'p> Kernel<'p> {
 
     pub fn copy(&self, t: &Ty) -> bool {
         match t {
-            Ty::Bool | Ty::Int { .. } => true,
+            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
             Ty::Tuple { elems } => elems.is_empty(),
             _ => false,
         }
@@ -1083,7 +1087,7 @@ impl<'p> Kernel<'p> {
 
     pub fn plain(&self, t: &Ty) -> bool {
         match t {
-            Ty::Bool | Ty::Int { .. } => true,
+            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
             Ty::Tuple { elems } => elems.is_empty(),
             Ty::Named { name, .. } => self
                 .program
