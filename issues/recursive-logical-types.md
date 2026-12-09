@@ -15,7 +15,7 @@ are in the end-to-end subset. Six choices remain.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
-| R1 | Which logical types become kernel inductive declarations? Blocks `core.decl.inductive` | (a) Every logical struct and enum, replacing the sum/product encoding of `Proverb.EnumModel`. (b) Only recursive ones | (a): one representation for one source form; the encoding has no fixed point, and two forms would be told apart by every later stage |
+| R1 | Which logical types become kernel inductive declarations? Blocks `core.decl.inductive` | (a) Every logical struct and enum, replacing the sum/product encoding the kernel adapter uses today (snapshots of runtime types keep it). (b) Only recursive ones | (a): one representation for one source form; the encoding has no fixed point, and two forms would be told apart by every later stage |
 | R2 | Does positivity through a container read its private fields? Blocks `types.logical.recursive.nested` | (a) Yes. (b) No: a container with private fields is never nested through | (a): `Tree` with `Seq<Tree>` children, the owner's example, needs it. Changing a private field so a parameter stops being positive then breaks clients, so RFC 0020's "representation may change" holds only among positive representations |
 | R3 | May a named logic fn be passed as a value of a logical function type (`List::size_by(ts, tree_size)`)? Blocks the measures of `types.logical.size` over generic types | (a) Yes, a named pure logic fn, fully given its generic arguments, is a value of its function type. (b) Only with a logical lambda, a separate RFC | (a): chapter 5 already passes `p: A -> Prop` arguments; (a) needs no new syntax |
 | R4 | May a `perm` record be recursive (an ownership predicate for a linked list)? Blocks nothing in the subset | (a) Not in this RFC. (b) Yes, here | (a): it needs fold and unfold steps for permissions, its own RFC |
@@ -45,3 +45,10 @@ fields out; restricts nesting to parameters bounded by `Logical` at most;
 lists the kernel prelude additions and generated unfolding equations;
 states the dependency on and the tension with RFC 0020; and adds R3, R5
 and R6.
+
+Agent 3 reviewed the kernel side: prelude inductives go through the same
+admission; `Acc` and `WellFounded` are fixed prelude constants (an indexed
+family in `Prop`); prelude constants and recursors may have universe
+parameters; the core program format gains the inductive list
+(`core.syntax.programs`); snapshots of runtime types keep their encoding;
+the kernels are compared on types, constructors and recursors only.
