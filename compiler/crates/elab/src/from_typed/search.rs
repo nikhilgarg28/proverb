@@ -77,6 +77,14 @@ fn derive(
             k.conv(l, a, &refl)
                 .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
         }
+        // `x <= x`, up to conversion.
+        ("Nat.le", [x, _]) => {
+            let refl = c::LogicalTy::Ty {
+                r#type: apps(konst("Nat.le"), [(*x).clone(), (*x).clone()]),
+            };
+            k.conv(l, a, &refl)
+                .then(|| apps(konst("Nat.le.refl"), [(*x).clone()]))
+        }
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
             Some(apps(
