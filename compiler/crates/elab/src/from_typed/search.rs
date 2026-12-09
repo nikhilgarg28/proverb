@@ -2,7 +2,7 @@
 //! asks it at each hole and checks what it returns where the hole stands,
 //! so the search proposes terms and never decides validity itself.
 //!
-//! Three procedures, in order, and `And` by its parts:
+//! Three procedures, in order, then reflexivity and `And` by its parts:
 //!
 //! * facts: the newest fact in scope whose type converts to the goal;
 //! * reflect: a comparison, or its negation, from a fact that its decider
@@ -59,8 +59,16 @@ fn derive(
     if closed(goal) {
         return compute(goal);
     }
-    let (head, _, args) = spine(goal)?;
+    let (head, levels, args) = spine(goal)?;
     match (head, args.as_slice()) {
+        // Reflexivity: both sides are the same up to conversion.
+        ("Eq", [ty, x, _]) if levels == [1] => {
+            let refl = c::LogicalTy::Ty {
+                r#type: c::kernel::eq((*ty).clone(), (*x).clone(), (*x).clone()),
+            };
+            k.conv(l, a, &refl)
+                .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
+        }
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
             Some(apps(
