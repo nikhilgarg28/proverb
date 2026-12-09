@@ -6,7 +6,7 @@
   "rfc": "0023",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::perm::{Asset, Deed};\n\nperm Box(x: Asset<()>) {\n    tag: bool,\n    d: Deed<()>(x, ()),\n}\n\n#[attr(Erase)]\nfn rewrap<x: Asset<()>>()\n    needs(Box(x))\n    gives(Box(x))\n{\n    Box::open();\n    Box::new(true);\n}\n",
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Charter for Credits { .. }\n\nperm Budget(pool: Asset<Credits>) {\n    left: Nat,\n    deed: Deed<Credits>(pool, Credits { n: left }),\n}\n\n#[attr(Erase)]\nfn rewrap<pool: Asset<Credits>>()\n    needs(Budget(pool))\n    gives(Budget(pool))\n{\n    let k = Budget::open();\n    Budget::new(k);\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }
