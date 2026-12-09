@@ -21,6 +21,15 @@ drop of it is the same `case` again.
 Recommended: (a). It keeps today's rule for arms with a payload, writes
 the move in the program, and needs no proof search in `end`.
 
+## K2: a by-value match that moves on some paths only
+
+`match m { Just(x) => .., Nothing => .. }` on a non-plain `m` moves `m` in
+one arm only, and `values.open.join` rejects it (P0305, no run-time drop
+flags). Options include: elaboration writes `Nothing() =>` whenever every
+other arm leaves the scrutinee moved; a surface rule that a by-value match
+moves its scrutinee in every arm; or no change. Left open: a surface
+question for its own proposal. RFC 0034 does not change it.
+
 ## Log
 
 ### 2026-12-09, project thread
@@ -28,3 +37,12 @@ the move in the program, and needs no proof search in `end`.
 Found while building enum drops in elaboration: `fn ignore<T>(m:
 Maybe<T>) {}` has no Core translation. K1 put to the owner with (a)
 recommended; RFC 0034 drafts (a).
+
+### 2026-12-09, RFC 0034 review
+
+A fresh adversarial review found 10 issues, all addressed: the one-path
+match example is a P0305 reject (K2 recorded); a moving arm takes the
+payload's permissions into `L`; `!Discard`, `Drop`, nested, loop and
+overwrite cases are stated or exemplified; the spec text spells out the
+binders, ends and join; printers and IR lowering are in the plan; the
+notation follows the grammar. RFC marked proposed.
