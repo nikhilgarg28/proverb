@@ -8,15 +8,36 @@ pub enum Ordering {
     Greater,
 }
 
+// `a == b` calls `eq` and `a != b` calls `ne` (`ops.trait.compare`, RFC
+// 0037). `ne` is provided and is not overridden.
 pub trait PartialEq: Model {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other));
+    fn ne(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> !(self == other)))
+    { !self.eq(&other) }
 }
 
 pub trait Eq: PartialEq {}
 
+// `a < b` calls `lt`, and `<=`, `>`, `>=` call `le`, `gt`, `ge`
+// (`ops.trait.compare`). They are provided from `partial_cmp` and are not
+// overridden; `PartialOrd` names no order on the model yet, so they state
+// nothing more than `partial_cmp` does.
 pub trait PartialOrd: PartialEq {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>);
+    fn lt(&self, other: &Self) -> bool {
+        match self.partial_cmp(&other) { Some(Ordering::Less) => true, _ => false }
+    }
+    fn le(&self, other: &Self) -> bool {
+        match self.partial_cmp(&other) { Some(Ordering::Less) => true, Some(Ordering::Equal) => true, _ => false }
+    }
+    fn gt(&self, other: &Self) -> bool {
+        match self.partial_cmp(&other) { Some(Ordering::Greater) => true, _ => false }
+    }
+    fn ge(&self, other: &Self) -> bool {
+        match self.partial_cmp(&other) { Some(Ordering::Greater) => true, Some(Ordering::Equal) => true, _ => false }
+    }
 }
 
 pub trait Ord: Eq {

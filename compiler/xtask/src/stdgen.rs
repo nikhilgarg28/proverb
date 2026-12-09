@@ -11,6 +11,7 @@
 //! | `{BYTES}` | its width in bytes |
 //! | `{U}`, `{S}` | the unsigned and the signed type of its width |
 //! | `{MIN}`, `{MAX}` | its least and greatest values |
+//! | `{M}` | its model: `Nat` if unsigned, `Int` if signed |
 //!
 //! A line `#signed` or `#unsigned` starts lines for one kind of type only,
 //! and `#end` ends them. A line that starts with `//#` is a note in the
