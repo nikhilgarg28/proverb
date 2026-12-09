@@ -2058,7 +2058,10 @@ impl<'w> R<'w> {
         self.walk(then);
         self.leave(scope);
         if let Some(e) = els {
-            if let Some(h) = name {
+            // `else` knows the negation of a test by its name; the `else`
+            // of a condition with a `let` knows no name
+            // (`ops.match.named.let`)
+            if let Some(h) = name.filter(|_| !has_let_link(cond)) {
                 self.bind(h, LocalKind::Held);
             }
             self.walk(e);
@@ -3264,6 +3267,9 @@ impl<'w> R<'w> {
                 for c in n.children() {
                     if is_pattern(c.kind()) {
                         self.pattern(c, group);
+                    } else if c.kind() == Kind::Ident {
+                        // `h: let p = e else { .. };` (`ops.match.named.let`)
+                        self.bind_group(group, c, LocalKind::Held);
                     } else if c.kind() == Kind::PermBinds {
                         let named = c
                             .child(Kind::NamedPerms)
@@ -3444,5 +3450,17 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+/// Whether a condition has a `let` link (`ops.match.let-chain`).
+fn has_let_link(cond: Node<'_>) -> bool {
+    match cond.kind() {
+        Kind::LetExpr => true,
+        Kind::BinExpr => cond
+            .children()
+            .filter(|c| !c.is_token())
+            .any(has_let_link),
+        _ => false,
     }
 }

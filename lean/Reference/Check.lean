@@ -1034,18 +1034,35 @@ def cannotFail (p : Nat) (t : Ty) : B Bool := do
       | _ => return false
     | _ => return false
 
-/-- `h: p =>` (`ops.match.named`). -/
-def namedArm (h : Nat) (p : Option Nat) (t : Ty) (place : Bool) : B Unit := do
+/-- Whether a run-time condition states a proposition a name can prove
+(`ops.match.named`): a comparison, `&&`, `||` or `!` of such, a `bool`
+place or literal, or `matches!`. A call states none. -/
+partial def statesProp (f : SFile) (n : Nat) : Bool :=
+  match f.kind n with
+  | "Lit" | "PathExpr" | "FieldExpr" | "MatchesExpr" | "ChainExpr" => true
+  | "ParenExpr" | "PrefixExpr" =>
+    match (f.nodes n)[0]? with
+    | some c => statesProp f c
+    | none => false
+  | "BinExpr" =>
+    let op := operator f n
+    if ["<", "<=", ">", ">=", "==", "!=", "===", "!=="].contains op then true
+    else if op == "&&" || op == "||" then (f.nodes n).all (statesProp f)
+    else false
+  | _ => false
+
+/-- `h: p =>` and `h: p if g =>` (`ops.match.named`). -/
+def namedArm (h : Nat) (p : Option Nat) (guard : Option Nat) (t : Ty) (place : Bool) : B Unit := do
   let f ← file
   modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
   let some p := p | return
-  let mut top := p
-  while f.kind top == "ParenPat" do
-    match (patternsIn f top)[0]? with
-    | some inner => top := inner
-    | none => break
-  if !place || f.kind top == "OrPat" || f.kind top == "RangePat" || (← cannotFail p t) then
+  let sequence := match ← shallow t with
+    | .array .. | .slice _ => true
+    | _ => false
+  if !place || sequence || (← cannotFail p t) then
     report "P0244" h
+  else if let some g := guard then
+    if !statesProp f g then report "P0244" h
 
 
 /-- Read the trait application arguments without choosing a receiver. -/
@@ -1409,6 +1426,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n t exp
     return t
   | "MatchExpr" => matchExpr n exp res
+  | "MatchesExpr" => matchesForm n exp
   | "RefExpr" =>
     if res && (← read).sig.retMode != .val then
       let place := parts[0]!
@@ -1696,6 +1714,10 @@ partial def letStmt (n : Nat) : B Bool := do
     if init.isNone then
       if let some tok := f.child p "Ident" then
         modify fun s => { s with locals := s.locals.modify tok fun l => { l with later := true } }
+  -- `h: let p = e else { .. };` (`ops.match.named.let`)
+  if let some h := f.child n "Ident" then
+    modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
+    if let some e := init then namedLetValue h e
   return diverges
 
 partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
@@ -2814,6 +2836,62 @@ partial def conditionLinks (n : Nat) (cond : Nat) : B Unit := do
         requireRefutable p t
   let some h := f.child n "Ident" | return
   modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
+  let mut links := [cond]
+  while true do
+    match links with
+    | [] => break
+    | c :: rest =>
+      links := rest
+      if f.kind c == "LetExpr" then
+        if let some e := (f.nodes c).find? (fun x => !isPatternKind (f.kind x)) then namedLetValue h e
+      else if f.kind c == "BinExpr" then
+        links := (f.nodes c).toList.reverse ++ links
+
+/-- A named `let` proves its value has the pattern's shape, so the value
+must be a place (`ops.match.named.let`). -/
+partial def namedLetValue (h e : Nat) : B Unit := do
+  let f ← file
+  let inner := if f.kind e == "RefExpr" then ((f.nodes e)[0]?).getD e else e
+  if !(← isPlaceExpr inner) then report "P0244" h
+
+/-- A pattern of logical code (`logic.matches`): logical values are not
+borrowed and have no slices. -/
+partial def logicalPattern (p : Nat) : B Unit := do
+  let f ← file
+  let k := f.kind p
+  let string := k == "LitPat" && (f.children p).any (f.kind · == "Str")
+  if ["SlicePat", "RefPat", "WitnessPat"].contains k || (k == "IdentPat" && f.has p "Mut") || string then
+    report "P0246" p
+    return
+  for c in f.nodes p do
+    if f.kind c == "FieldPat" then
+      for g in f.nodes c do
+        if isPatternKind (f.kind g) then logicalPattern g
+    else if isPatternKind (f.kind c) then logicalPattern c
+
+/-- `matches!(e, p)` and `matches!(e, p if g)` (`logic.matches`,
+`ops.matches`): a proposition in logical code, a `bool` at run time. A
+run-time place is matched where it is, its bindings shared borrows; `p`
+must be able to fail. -/
+partial def matchesForm (n : Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let parts := f.nodes n
+  let logic := (← get).logic
+  let t ← match parts[0]? with
+    | some e => expr e none
+    | none => pure .unknown
+  if let some p := parts[1]?.filter (fun p => isPatternKind (f.kind p)) then
+    if logic then logicalPattern p
+    let place ← match parts[0]? with
+      | some e => if logic then pure false else isPlaceExpr e
+      | none => pure false
+    pattern p t (if place then .shr else .val)
+    requireRefutable p t
+  let result := if logic then Ty.prop else .bool
+  if let some g := parts[2]? then
+    let _ ← expr g (some result)
+  expect n result exp
+  return result
 
 partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   let f ← file
@@ -2834,8 +2912,9 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let pat := ap[0]?.filter (fun p => isPatternKind (f.kind p))
     if let some p := pat then pattern p st mode
     -- `h: p =>` (`ops.match.named`)
-    if let some h := f.child arm "Ident" then namedArm h pat st place
     let rest := ap.extract 1 ap.size
+    if let some h := f.child arm "Ident" then
+      namedArm h pat (if rest.size == 2 then rest[0]? else none) st place
     -- a guard, then the body
     if rest.size == 2 then
       let outer := (← get).guarded
@@ -2908,7 +2987,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
   | "RangePat" =>
     -- integers or characters, each end of the scrutinee's type (`ops.pat.range`)
     let ranged := match ← shallow t with
-      | .int _ | .char | .var _ | .unknown | .error => true
+      | .int _ | .char | .nat | .logicInt | .var _ | .unknown | .error => true
       | _ => false
     for e in patternsIn f n do pattern e (if ranged then t else .unknown) mode
     if !ranged then report "P0200" n
@@ -3296,7 +3375,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

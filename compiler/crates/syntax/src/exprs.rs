@@ -748,7 +748,26 @@ impl P<'_> {
             }
             While => {
                 self.bump();
+                // `while h: let p = e` names the fact of its `let`
+                // (`ops.match.named.let`)
+                let named = (self.at(Ident) && self.nth(1) == Colon).then(|| self.op_span(2));
+                if named.is_some() {
+                    self.bump_n(2);
+                }
                 self.condition();
+                if let Some(span) = named
+                    && !self.had_let
+                {
+                    self.report(|_| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "only a `while let` condition can be named",
+                            span,
+                            "a name for a condition with no `let`",
+                        )
+                        .help("remove the name")
+                    });
+                }
                 self.body("the body of the loop");
                 WhileExpr
             }
@@ -908,7 +927,7 @@ impl P<'_> {
     }
 
     /// `if c { a } else { b }`, and `if h: c` that names the proof of its
-    /// test (`ops.match.named`).
+    /// test (`ops.match.named`, `ops.match.named.let`).
     fn if_expr(&mut self) {
         self.bump();
         let named = (self.at(Ident) && self.nth(1) == Colon).then(|| self.op_span(2));
@@ -916,19 +935,6 @@ impl P<'_> {
             self.bump_n(2);
         }
         self.condition();
-        if let Some(span) = named
-            && self.had_let
-        {
-            self.report(|_| {
-                Diagnostic::new(
-                    codes::EXPECTED,
-                    "a named branch tests a Boolean condition, with no `let`",
-                    span,
-                    "a name for a condition with a `let`",
-                )
-                .help("name the arms of a `match` instead: `h: pattern => ..`")
-            });
-        }
         self.body("what to do when it holds");
         if self.eat(Else) {
             if self.at(If) {
@@ -1300,7 +1306,10 @@ impl P<'_> {
     }
 
     fn at_stmt_start(&self) -> bool {
-        self.at_any(&[Let, Rewrite]) || self.at_item_in_block() || self.at_expr_start()
+        self.at_any(&[Let, Rewrite])
+            || (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let)
+            || self.at_item_in_block()
+            || self.at_expr_start()
     }
 
     fn stmt(&mut self) {
@@ -1314,6 +1323,13 @@ impl P<'_> {
         let m = self.open();
         let attributed = self.at_attribute();
         self.attributes();
+        // `h: let p = e else { .. };` names the fact of the `let`
+        // (`ops.match.named.let`)
+        let named = (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let)
+            .then(|| self.op_span(2));
+        if named.is_some() {
+            self.bump_n(2);
+        }
         match self.nth(0) {
             Let => {
                 self.bump();
@@ -1355,7 +1371,27 @@ impl P<'_> {
                         }
                         self.bump();
                         self.body("what to do when the pattern does not match");
+                    } else if let Some(span) = named {
+                        self.report(|_| {
+                            Diagnostic::new(
+                                codes::EXPECTED,
+                                "only a `let .. else` can be named",
+                                span,
+                                "a name for a `let` with no `else`",
+                            )
+                            .help("remove the name")
+                        });
                     }
+                } else if let Some(span) = named {
+                    self.report(|_| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "only a `let .. else` can be named",
+                            span,
+                            "a name for a `let` with no value",
+                        )
+                        .help("remove the name")
+                    });
                 }
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);

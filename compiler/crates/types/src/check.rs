@@ -2839,6 +2839,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.bind_given_records(list, init);
         }
+        // `h: let p = e else { .. };` (`ops.match.named.let`)
+        if let Some(h) = s.child(K::Ident) {
+            let proof = self.mk(Kind::Proof);
+            self.bind(h, proof, false, Mode::Val);
+            if let Some(e) = init {
+                self.named_let_value(h, e);
+            }
+        }
         if diverges { self.never() } else { self.unit() }
     }
 
@@ -6825,6 +6833,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let proof = self.mk(Kind::Proof);
         self.bind(h, proof, false, Mode::Val);
+        let mut links = vec![cond];
+        while let Some(c) = links.pop() {
+            match c.kind() {
+                K::LetExpr => {
+                    if let Some(e) = c.children().find(|c| is_expr(c.kind())) {
+                        self.named_let_value(h, e);
+                    }
+                }
+                K::BinExpr => links.extend(c.children().filter(|c| !c.is_token())),
+                _ => {}
+            }
+        }
+    }
+
+    /// A named `let` proves its value has the pattern's shape, so the
+    /// value must be a place (`ops.match.named.let`).
+    fn named_let_value(&mut self, h: Node<'r>, e: Node<'r>) {
+        let inner = if e.kind() == K::RefExpr {
+            e.children().find(|c| is_expr(c.kind())).unwrap_or(e)
+        } else {
+            e
+        };
+        if !self.is_place(inner) {
+            self.report(
+                Diagnostic::new(
+                    codes::NAMED_BRANCH,
+                    "a `let` can be named only when its value is a place",
+                    h.span(),
+                    "named here",
+                )
+                .also(e.span(), "the value is not a place")
+                .note("`h: let p = e` names a proof that `e` has the shape `p`, which needs a place")
+                .help("bind the value first: `let v = e;`, then name `let p = v`"),
+            );
+        }
     }
 
     fn if_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {

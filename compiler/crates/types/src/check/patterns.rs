@@ -814,14 +814,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
         result
     }
 
+    /// Whether a run-time condition states a proposition a name can prove
+    /// (`ops.match.named`): a comparison, `&&`, `||` or `!` of such, a
+    /// `bool` place or literal, or `matches!`. A call states none.
+    pub(super) fn states_prop(&self, n: Node<'r>) -> bool {
+        match n.kind() {
+            K::Lit | K::PathExpr | K::FieldExpr | K::MatchesExpr | K::ChainExpr => true,
+            K::ParenExpr | K::PrefixExpr => n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|c| self.states_prop(c)),
+            K::BinExpr => match self.operator(n).0.as_str() {
+                "<" | "<=" | ">" | ">=" | "==" | "!=" | "===" | "!==" => true,
+                "&&" | "||" => n
+                    .children()
+                    .filter(|c| !c.is_token())
+                    .all(|c| self.states_prop(c)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// A pattern of logical code (`logic.matches`): logical values are not
     /// borrowed and have no slices.
     fn logical_pattern(&mut self, p: Node<'r>) {
         let what = match p.kind() {
             K::SlicePat => Some("a slice pattern"),
             K::RefPat => Some("a reference pattern"),
-            K::IdentPat if p.child(K::Mut).is_some() => {
-                Some("a binding mode")
+            K::WitnessPat => Some("a proof pattern"),
+            K::IdentPat if p.child(K::Mut).is_some() => Some("a binding mode"),
+            K::LitPat if p.children().any(|t| t.kind() == K::Str) => {
+                Some("a string literal")
             }
             _ => None,
         };
@@ -833,7 +857,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     p.span(),
                     "here",
                 )
-                .note("`matches!` in logical code matches a model, which is not borrowed and has no slices"),
+                .note("`matches!` in logical code matches a model, which is not borrowed, has no slices and holds no proofs"),
             );
             return;
         }
@@ -889,7 +913,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             None
         };
         let (why, at) = match (why, guard) {
-            (None, Some(g)) if !states_prop(g) => (
+            (None, Some(g)) if !self.states_prop(g) => (
                 Some((
                     "this arm's guard states no proposition, so a name cannot prove it",
                     "a guard the name would leave out",
@@ -1163,27 +1187,4 @@ pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue>
         };
     }
     None
-}
-
-/// Whether a run-time condition states a proposition a name can prove
-/// (`ops.match.named`): a comparison, a connective or `!` of such, a
-/// `bool` place or literal, or `matches!`. A call states none.
-pub(super) fn states_prop(n: Node<'_>) -> bool {
-    match n.kind() {
-        K::Lit | K::PathExpr | K::FieldExpr | K::MatchesExpr | K::ChainExpr => true,
-        K::ParenExpr | K::PrefixExpr => n
-            .children()
-            .find(|c| !c.is_token())
-            .is_some_and(states_prop),
-        K::BinExpr => {
-            let compares = n.children().any(|c| {
-                matches!(c.kind(), K::Lt | K::Gt | K::EqEq | K::EqEqEq | K::Ne | K::NeEq)
-            });
-            compares
-                || n.children()
-                    .filter(|c| !c.is_token())
-                    .all(states_prop)
-        }
-        _ => false,
-    }
 }
