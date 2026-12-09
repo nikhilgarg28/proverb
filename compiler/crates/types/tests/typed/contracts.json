@@ -724,3 +724,243 @@
     }
   }
 }
+{
+  "path": 0,
+  "paths": [
+    "contracts::bump",
+    "std::perm::Abort"
+  ],
+  "file": 0,
+  "node": 236,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    "nat",
+    "prop",
+    {
+      "proof": 0
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [
+    {
+      "node": 261,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "lt",
+          "args": [
+            {
+              "node": 262,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 262,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
+                  }
+                }
+              }
+            },
+            {
+              "node": 266,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "int": "10"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 3,
+          "after": null
+        },
+        {
+          "local": 2,
+          "mode": "shr",
+          "ty": 4,
+          "after": null
+        }
+      ],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "x",
+          "ty": 0,
+          "mutable": false,
+          "node": 242
+        },
+        {
+          "name": "_",
+          "ty": 3,
+          "mutable": false,
+          "node": 256
+        },
+        {
+          "name": "_",
+          "ty": 4,
+          "mutable": false,
+          "node": 270
+        }
+      ],
+      "body": {
+        "node": 277,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 280,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 280,
+                "ty": 0,
+                "role": "runtime",
+                "kind": {
+                  "local": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "contracts::caller",
+    "std::perm::Abort",
+    "contracts::bump"
+  ],
+  "file": 0,
+  "node": 284,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [],
+      "needs": [
+        {
+          "local": 0,
+          "mode": "shr",
+          "ty": 1,
+          "after": null
+        }
+      ],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "_",
+          "ty": 1,
+          "mutable": false,
+          "node": 298
+        }
+      ],
+      "body": {
+        "node": 305,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 308,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "call": {
+              "callee": {
+                "item": 2,
+                "types": [],
+                "logical": [],
+                "impls": []
+              },
+              "args": [
+                {
+                  "node": 314,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "lit": {
+                      "int": "3"
+                    }
+                  }
+                }
+              ],
+              "needs": [
+                "hole",
+                {
+                  "perm": {
+                    "ty": 1,
+                    "mode": "shr"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

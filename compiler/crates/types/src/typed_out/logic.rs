@@ -228,7 +228,12 @@ impl<'a> Emit<'a> {
                 e?
             });
         }
-        Ok(t::ExprKind::Call { callee, args })
+        let needs = self.call_needs(n, sig)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
     }
 
     fn logic_binary(&mut self, n: Node<'a>) -> R<t::ExprKind> {
