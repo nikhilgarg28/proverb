@@ -7,7 +7,7 @@
   "rfc": "0036",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn middle(xs: &[u32], a: usize, b: usize, h: @(a <= b && b <= xs.len())) -> &[u32] {\n    &xs[a..b] by h\n}\n",
+    "app/main.prvb": "fn middle(xs: &[u32], a: usize, b: usize, h: @(a <= b && b <= xs.len())) -> &[u32] {\n    &(xs[a..b] by h)\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   },
   "unparsed": {

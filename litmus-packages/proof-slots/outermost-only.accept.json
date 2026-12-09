@@ -1,7 +1,7 @@
 {
   "question": "Does `by` prove only the outermost operation, the inner one found from it?",
   "spec": [
-    "ops.by.group",
+    "ops.by.target",
     "ops.by.operands"
   ],
   "rfc": "0036",
