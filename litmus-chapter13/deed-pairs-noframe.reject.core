@@ -6,7 +6,7 @@ fn main() -> (result: val u32) {
     unit := Deed::validate<; Bool, Charter.bool, asset, Bool.false>(; &left) -> (before);
     end unit;
     var unit: ();
-    unit := Deed::update<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; left, Eq.refl.{1} Bool Bool.true) -> (updated);
+    unit := Deed::update<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm left, Eq.refl.{1} Bool Bool.true) -> (updated);
     end unit;
     var unit: ();
     unit := Deed::validate<; Bool, Charter.bool, asset, Bool.true>(; &updated) -> (valid);

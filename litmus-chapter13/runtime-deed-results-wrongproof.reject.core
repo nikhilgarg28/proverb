@@ -3,7 +3,7 @@ erased fn make<; s: Bool, h: Eq.{1} Bool s s>() -> (result: val (); at: Asset Bo
     var unit: ();
     unit := Deed::create<; Bool, Charter.bool, s>(; h) -> (asset, deed);
     end unit;
-    return ((); asset, deed)
+    return ((); asset, perm deed)
 }
 
 fn main() -> (result: val u32) {
@@ -11,7 +11,7 @@ fn main() -> (result: val u32) {
     unit := make<; Bool.true, Eq.refl.{1} Bool Bool.true>() -> (loc, first);
     end unit;
     var answer: u32;
-    answer := forward<; loc, Bool.true>(42u32; first) -> (value, valid, returned);
+    answer := forward<; loc, Bool.true>(42u32; perm first) -> (value, valid, returned);
     var unit: ();
     unit := Deed::create<; Bool, Charter.bool, value>(; valid) -> (next loc, next);
     end unit;
@@ -25,5 +25,5 @@ fn forward<; x: Asset Bool, s: Bool>(number: u32; perm borrowed: Deed(Bool, Char
     var unit: ();
     unit := Deed::validate<; Bool, Charter.bool, x, s>(; &borrowed) -> (valid);
     end unit;
-    return (copy number; s, Eq.refl.{1} Bool Bool.false, borrowed)
+    return (copy number; s, Eq.refl.{1} Bool Bool.false, perm borrowed)
 }

@@ -8,7 +8,7 @@ erased fn make<; s: Bool, h: Eq.{1} Bool s s>() -> (result: val (); at: Asset Bo
     var unit: ();
     unit := Deed::create<; Bool, Charter.bool, s>(; h) -> (asset, deed);
     end unit;
-    return ((); asset, deed)
+    return ((); asset, perm deed)
 }
 
 fn main() -> (result: val u32) {
@@ -26,7 +26,7 @@ fn main() -> (result: val u32) {
     unpack initial fields;
     take passed := initial fields.permission;
     var result: Wrapped;
-    result := forward<; asset, Bool.true>(move initial; passed) -> (result asset, returned);
+    result := forward<; asset, Bool.true>(move initial; perm passed) -> (result asset, returned);
     var result fields: Fields<; result asset, Bool.true>;
     unpack result fields;
     put result fields.permission := returned;
@@ -41,5 +41,5 @@ fn main() -> (result: val u32) {
 }
 
 fn forward<; x: Asset Bool, s: Bool>(value: Wrapped; perm borrowed: Deed(Bool, Charter.bool, x, s)) -> (result: val Wrapped; r: Asset Bool, out: Deed(Bool, Charter.bool, r, s)) {
-    return (move value; x, borrowed)
+    return (move value; x, perm borrowed)
 }

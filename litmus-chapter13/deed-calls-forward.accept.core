@@ -1,14 +1,14 @@
 #[erased]
 erased fn relay<; x: Asset Bool, s: Bool>(; perm input: Deed(Bool, Charter.bool, x, s)) -> (result: val (); out: Deed(Bool, Charter.bool, x, s)) {
-    return ((); input)
+    return ((); perm input)
 }
 
 #[erased]
 erased fn worker<; x: Asset Bool, s: Bool>(; perm input: Deed(Bool, Charter.bool, x, s)) -> (result: val (); out: Deed(Bool, Charter.bool, x, s)) {
     var unit: ();
-    unit := relay<; x, s>(; input) -> (output);
+    unit := relay<; x, s>(; perm input) -> (output);
     end unit;
-    return ((); output)
+    return ((); perm output)
 }
 
 fn main() -> (result: val u32) {
@@ -16,13 +16,13 @@ fn main() -> (result: val u32) {
     unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (asset, all);
     end unit;
     var unit: ();
-    unit := Deed::split<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; all) -> (kept, whole);
+    unit := Deed::split<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm all) -> (kept, whole);
     end unit;
     var unit: ();
-    unit := worker<; asset, let _: Bool := Bool.true; #0>(; whole) -> (out);
+    unit := worker<; asset, let _: Bool := Bool.true; #0>(; perm whole) -> (out);
     end unit;
     var unit: ();
-    unit := Deed::join<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; kept, out) -> (joined);
+    unit := Deed::join<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm kept, perm out) -> (joined);
     end unit;
     var unit: ();
     unit := Deed::validate<; Bool, Charter.bool, asset, Charter.join Bool Charter.bool Bool.false Bool.true>(; &joined) -> (result validity);
