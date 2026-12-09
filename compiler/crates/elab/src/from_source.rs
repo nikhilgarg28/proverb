@@ -141,10 +141,7 @@ fn uses_only_covered(
             else {
                 continue;
             };
-            *outcome = Err((
-                "uses",
-                format!("it uses `{used}`, which is not covered"),
-            ));
+            *outcome = Err(("uses", format!("it uses `{used}`, which is not covered")));
             if let Some(t) = target(key) {
                 stopped.insert(t);
             }
