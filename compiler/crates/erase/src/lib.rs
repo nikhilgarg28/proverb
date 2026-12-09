@@ -1,5 +1,6 @@
 //! Checked core → typed runtime IR. Nothing here knows about C.
 
+pub mod chapter13;
 mod dictionary;
 pub mod ir;
 mod lower;

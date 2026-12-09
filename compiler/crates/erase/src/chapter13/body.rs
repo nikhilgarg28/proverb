@@ -1,0 +1,1233 @@
+//! One function instance, lowered: the work item of erasure.
+//!
+//! The lowered function refers to types and callees through tables of its
+//! own ([`Lowered::types`], [`Lowered::callees`]); `link` maps them to the
+//! program's. A `TypeId` in the function, and the struct or enum index of a
+//! `Value::Struct` or `Value::Enum`, is an index into `types`; the function
+//! index of a `Value::Call` or `Operand::Function` is an index into
+//! `callees`.
+
+use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
+use proverb_core::intern::FxMap;
+
+use super::ty::{RTy, Subst, bind};
+use super::{Cx, Instance, unsupported};
+use crate::ir::*;
+use crate::{IntegerValue, Result};
+
+pub(crate) struct Lowered {
+    pub(crate) function: Function,
+    pub(crate) types: Vec<RTy>,
+    pub(crate) callees: Vec<Instance>,
+}
+
+/// A place before it is written in the IR's form: a local and the steps
+/// from it.
+#[derive(Debug, Clone, PartialEq)]
+struct Path {
+    root: LocalId,
+    proj: Vec<Proj>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Proj {
+    Deref,
+    /// A runtime field of a struct or a runtime component of a tuple, by
+    /// its position among the runtime ones.
+    Field(usize),
+    Element(Index),
+    /// A runtime field of the payload of a variant, by position among the
+    /// runtime ones.
+    Payload(usize, usize),
+}
+
+impl Path {
+    fn local(id: LocalId) -> Path {
+        Path {
+            root: id,
+            proj: vec![],
+        }
+    }
+
+    fn then(&self, p: Proj) -> Path {
+        let mut out = self.clone();
+        out.proj.push(p);
+        out
+    }
+
+    /// The IR place, where the IR has a form for it.
+    fn ir(&self) -> Result<Place> {
+        let l = self.root;
+        Ok(match self.proj.as_slice() {
+            [] => Place::Local(l),
+            [Proj::Deref] => Place::Deref(l),
+            [Proj::Field(f)] => Place::Field(l, *f),
+            [Proj::Deref, Proj::Field(f)] => Place::DerefField(l, *f),
+            [Proj::Element(i)] => Place::Element(l, *i),
+            [Proj::Deref, Proj::Element(i)] => Place::DerefElement(l, *i),
+            _ => return Err(unsupported("a place more than one step from a local")),
+        })
+    }
+}
+
+/// What a name stands for.
+#[derive(Debug, Clone)]
+enum Bind {
+    /// A place of this type.
+    Place(Path, Ty),
+    /// A borrowed tuple: one place per component, none for a logical one.
+    Split(Vec<Option<Path>>, Ty),
+    /// Something of a logical type.
+    Erased(Ty),
+}
+
+/// A place of the core, lowered.
+enum PlaceL {
+    Whole(Path, Ty),
+    Split(Vec<Option<Path>>, Ty),
+    /// The payload of a variant: the enum's place, the variant, its payload.
+    Payload(Path, usize, Vec<Ty>),
+    Erased(Ty),
+}
+
+struct Fx<'a, 'p> {
+    cx: &'a Cx<'p>,
+    s: Subst,
+    locals: Vec<Local>,
+    stmts: Vec<Stmt>,
+    types: Vec<RTy>,
+    type_ids: FxMap<RTy, usize>,
+    callees: Vec<Instance>,
+    callee_ids: FxMap<(String, Vec<RTy>), usize>,
+    names: FxMap<String, Bind>,
+    labels: FxMap<String, usize>,
+    next_label: usize,
+}
+
+fn tuple_index(f: &str) -> Result<usize> {
+    f.parse()
+        .map_err(|_| unsupported("a tuple component that is not a number"))
+}
+
+/// The position of `i` among the runtime entries before it.
+fn runtime_position(rts: &[RTy], i: usize) -> usize {
+    rts[..i].iter().filter(|t| t.is_runtime()).count()
+}
+
+impl Fx<'_, '_> {
+    fn emit(&mut self, s: Stmt) -> StmtId {
+        self.stmts.push(s);
+        StmtId(self.stmts.len() - 1)
+    }
+
+    fn type_id(&mut self, t: RTy) -> TypeId {
+        if let Some(id) = self.type_ids.get(&t) {
+            return TypeId(*id);
+        }
+        self.types.push(t.clone());
+        self.type_ids.insert(t, self.types.len() - 1);
+        TypeId(self.types.len() - 1)
+    }
+
+    fn rty(&self, t: &Ty) -> Result<RTy> {
+        self.cx.rty(t)
+    }
+
+    fn close(&self, t: &Ty) -> Ty {
+        self.cx.close(t, &self.s)
+    }
+
+    fn new_local(&mut self, name: &str, t: RTy) -> LocalId {
+        let ty = self.type_id(t);
+        self.locals.push(Local {
+            name: name.to_string(),
+            ty,
+        });
+        LocalId(self.locals.len() - 1)
+    }
+
+    fn temp(&mut self, t: RTy) -> LocalId {
+        let n = self.locals.len();
+        self.new_local(&format!("$t{n}"), t)
+    }
+
+    fn callee(&mut self, name: &str, types: Vec<Ty>) -> Result<usize> {
+        let rts = types
+            .iter()
+            .map(|t| self.rty(t))
+            .collect::<Result<Vec<_>>>()?;
+        let key = (name.to_string(), rts);
+        if let Some(id) = self.callee_ids.get(&key) {
+            return Ok(*id);
+        }
+        self.callees.push(Instance {
+            name: name.to_string(),
+            types,
+            key: key.clone(),
+        });
+        self.callee_ids.insert(key, self.callees.len() - 1);
+        Ok(self.callees.len() - 1)
+    }
+
+    // ---- places and operands ----
+
+    fn place(&mut self, p: &c::Place) -> Result<PlaceL> {
+        Ok(match p {
+            c::Place::Loc { x } => match self.names.get(x) {
+                Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
+                Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
+                Some(Bind::Erased(t)) => PlaceL::Erased(t.clone()),
+                None => return Err(unsupported("a name bound by no statement")),
+            },
+            c::Place::Stat { .. } => return Err(unsupported("a static")),
+            c::Place::Field { p, f } => match self.place(p)? {
+                PlaceL::Whole(path, t) => self.field(path, &t, f)?,
+                PlaceL::Split(parts, t) => {
+                    let i = tuple_index(f)?;
+                    let Ty::Tuple { elems } = &t else {
+                        return Err(unsupported("a split place that is not a tuple"));
+                    };
+                    let ti = elems
+                        .get(i)
+                        .cloned()
+                        .ok_or_else(|| unsupported("a tuple component out of range"))?;
+                    match parts.get(i).cloned().flatten() {
+                        Some(path) => PlaceL::Whole(path, ti),
+                        None => PlaceL::Erased(ti),
+                    }
+                }
+                PlaceL::Payload(path, v, tys) => {
+                    let i = tuple_index(f)?;
+                    let ti = tys
+                        .get(i)
+                        .cloned()
+                        .ok_or_else(|| unsupported("a payload field out of range"))?;
+                    let rts = tys
+                        .iter()
+                        .map(|t| self.rty(t))
+                        .collect::<Result<Vec<_>>>()?;
+                    if rts[i].is_runtime() {
+                        PlaceL::Whole(path.then(Proj::Payload(v, runtime_position(&rts, i))), ti)
+                    } else {
+                        PlaceL::Erased(ti)
+                    }
+                }
+                PlaceL::Erased(_) => PlaceL::Erased(Ty::Logical {
+                    ty: c::LogicalTy::None,
+                }),
+            },
+            c::Place::Elem { p, index, .. } => {
+                let PlaceL::Whole(path, t) = self.place(p)? else {
+                    return Err(unsupported("an element of a place that is not whole"));
+                };
+                let elem = match &t {
+                    Ty::Array { elem, .. } | Ty::Slice { elem } => (**elem).clone(),
+                    Ty::Str => Ty::Int {
+                        width: 8,
+                        signed: false,
+                    },
+                    _ => return Err(unsupported("an element of a value that is not an array")),
+                };
+                let ix = self.index(index)?;
+                PlaceL::Whole(path.then(Proj::Element(ix)), elem)
+            }
+            c::Place::Range { p, lo, hi, .. } => {
+                let PlaceL::Whole(path, t) = self.place(p)? else {
+                    return Err(unsupported("a range of a place that is not whole"));
+                };
+                let (slice, rt) = match &t {
+                    Ty::Array { elem, .. } | Ty::Slice { elem } => (
+                        Ty::Slice { elem: elem.clone() },
+                        RTy::Slice(Box::new(self.rty(elem)?)),
+                    ),
+                    Ty::Str => (Ty::Str, RTy::Str),
+                    _ => return Err(unsupported("a range of a value that is not an array")),
+                };
+                let lo = self.index(lo)?;
+                let hi = self.index(hi)?;
+                let base = path.ir()?;
+                let tmp = self.temp(rt);
+                self.emit(Stmt::Assign(Place::Local(tmp), Value::Range(base, lo, hi)));
+                PlaceL::Whole(Path::local(tmp), slice)
+            }
+            c::Place::Payload { p, variant } => {
+                let PlaceL::Whole(path, t) = self.place(p)? else {
+                    return Err(unsupported("a payload of a place that is not whole"));
+                };
+                let variants = self.cx.enum_variants(&t)?;
+                let v = variants
+                    .iter()
+                    .position(|(n, _)| n == variant)
+                    .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+                PlaceL::Payload(path, v, variants[v].1.clone())
+            }
+        })
+    }
+
+    fn field(&mut self, path: Path, t: &Ty, f: &str) -> Result<PlaceL> {
+        let (tys, i) = match t {
+            Ty::Tuple { elems } => (elems.clone(), tuple_index(f)?),
+            _ => {
+                let fields = self.cx.struct_fields(t)?;
+                let i = fields
+                    .iter()
+                    .position(|(n, _)| n == f)
+                    .ok_or_else(|| unsupported("a field its struct does not declare"))?;
+                (fields.into_iter().map(|e| e.1).collect(), i)
+            }
+        };
+        let rts = tys
+            .iter()
+            .map(|t| self.rty(t))
+            .collect::<Result<Vec<_>>>()?;
+        let ti = tys
+            .get(i)
+            .cloned()
+            .ok_or_else(|| unsupported("a tuple component out of range"))?;
+        Ok(if rts[i].is_runtime() {
+            PlaceL::Whole(path.then(Proj::Field(runtime_position(&rts, i))), ti)
+        } else {
+            PlaceL::Erased(ti)
+        })
+    }
+
+    fn index(&mut self, o: &c::Operand) -> Result<Index> {
+        match o {
+            c::Operand::Const {
+                c: Const::Int { value, .. },
+            } => Ok(Index::Literal(
+                u64::try_from(*value).map_err(|_| unsupported("a negative index"))?,
+            )),
+            c::Operand::Copy { p } | c::Operand::Move { p } => {
+                let PlaceL::Whole(path, t) = self.place(p)? else {
+                    return Err(unsupported("an index that is not a whole place"));
+                };
+                match path.proj.as_slice() {
+                    [] => Ok(Index::Local(path.root)),
+                    [Proj::Deref] => Ok(Index::Deref(path.root)),
+                    _ => {
+                        let rt = self.rty(&t)?;
+                        let tmp = self.temp(rt);
+                        let from = path.ir()?;
+                        self.emit(Stmt::Assign(
+                            Place::Local(tmp),
+                            Value::Use(Operand::Read(from)),
+                        ));
+                        Ok(Index::Local(tmp))
+                    }
+                }
+            }
+            _ => Err(unsupported("an index that is not an integer")),
+        }
+    }
+
+    /// An index fixed where it is evaluated: a literal or a fresh temporary.
+    fn fixed(&mut self, ix: Index, t: RTy) -> Index {
+        match ix {
+            Index::Literal(_) => ix,
+            Index::Local(l) | Index::Deref(l) => {
+                let from = if matches!(ix, Index::Deref(_)) {
+                    Place::Deref(l)
+                } else {
+                    Place::Local(l)
+                };
+                let tmp = self.temp(t);
+                self.emit(Stmt::Assign(
+                    Place::Local(tmp),
+                    Value::Use(Operand::Read(from)),
+                ));
+                Index::Local(tmp)
+            }
+        }
+    }
+
+    fn constant(c: &Const) -> Result<Operand> {
+        Ok(match c {
+            Const::Int {
+                value,
+                width,
+                signed,
+            } => {
+                if *width == 32 && !*signed {
+                    Operand::U32(
+                        u32::try_from(*value)
+                            .map_err(|_| unsupported("a u32 constant out of range"))?,
+                    )
+                } else {
+                    Operand::Integer {
+                        bits: *width,
+                        signed: *signed,
+                        value: if *signed {
+                            IntegerValue::Signed(*value)
+                        } else {
+                            IntegerValue::Unsigned(
+                                u128::try_from(*value)
+                                    .map_err(|_| unsupported("a negative unsigned constant"))?,
+                            )
+                        },
+                    }
+                }
+            }
+            Const::Bool { value } => Operand::Bool(*value),
+            Const::Char { scalar } => Operand::Char(*scalar),
+            Const::Unit => Operand::Unit,
+        })
+    }
+
+    /// The operand, or nothing for a value of a logical type.
+    fn operand(&mut self, o: &c::Operand) -> Result<Option<Operand>> {
+        Ok(match o {
+            c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
+                PlaceL::Whole(path, t) => {
+                    if self.rty(&t)?.is_runtime() {
+                        Some(Operand::Read(path.ir()?))
+                    } else {
+                        None
+                    }
+                }
+                PlaceL::Split(parts, t) => {
+                    let rt = self.rty(&t)?;
+                    let ops = parts
+                        .iter()
+                        .flatten()
+                        .map(|p| p.ir().map(Operand::Read))
+                        .collect::<Result<Vec<_>>>()?;
+                    let tmp = self.temp(rt.clone());
+                    let sid = self.type_id(rt).0;
+                    self.emit(Stmt::Assign(Place::Local(tmp), Value::Struct(sid, ops)));
+                    Some(Operand::Read(Place::Local(tmp)))
+                }
+                PlaceL::Payload(..) => return Err(unsupported("a whole payload as a value")),
+                PlaceL::Erased(_) => None,
+            },
+            c::Operand::Const { c } => Some(Self::constant(c)?),
+            c::Operand::FnAddr { g, types, .. } => {
+                let types = types.iter().map(|t| self.close(t)).collect();
+                Some(Operand::Function(self.callee(g, types)?))
+            }
+        })
+    }
+
+    fn operands(&mut self, os: &[c::Operand]) -> Result<Vec<Operand>> {
+        let mut out = vec![];
+        for o in os {
+            out.extend(self.operand(o)?);
+        }
+        Ok(out)
+    }
+
+    // ---- calls ----
+
+    /// The function a target names and its signature at the target's types,
+    /// or nothing for an erased function.
+    fn resolve(&mut self, f: &c::Target) -> Result<Option<(usize, c::FnSig)>> {
+        let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
+        let g = match &f.callee {
+            Callee::Fn { g } => g.clone(),
+            Callee::Member { r#trait, args, m } => {
+                let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
+                let (recv, rest) = args
+                    .split_first()
+                    .ok_or_else(|| unsupported("a member call with no receiver"))?;
+                let i = self
+                    .cx
+                    .impl_of(recv, r#trait, rest)
+                    .ok_or_else(|| unsupported("a member call with no implementation"))?;
+                match c::kernel::lookup(&i.members, m.as_str()) {
+                    Some(g) => g.clone(),
+                    None => return Err(unsupported("a member its implementation does not name")),
+                }
+            }
+        };
+        let Some(sig) = self.cx.fns.get(g.as_str()).copied() else {
+            return Ok(None);
+        };
+        let s = bind(&sig.type_params, &types)?;
+        let sig = close_sig(self.cx, sig, &s);
+        Ok(Some((self.callee(&g, types)?, sig)))
+    }
+
+    fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
+        if params.len() != args.len() {
+            return Err(unsupported("a call with the wrong number of arguments"));
+        }
+        let mut out = vec![];
+        for ((_, (mode, t)), a) in params.iter().zip(args) {
+            self.arg(*mode, t, a, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    fn arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
+        let lend = |p: Place| match mode {
+            CMode::Mut => Arg::Mutable(p),
+            _ => Arg::Shared(p),
+        };
+        match (mode, a) {
+            (CMode::Val, CArg::Val { o }) => {
+                if let Some(o) = self.operand(o)? {
+                    out.push(Arg::Value(o));
+                }
+            }
+            (CMode::Shr | CMode::Mut, CArg::Shrs { ps } | CArg::Muts { ps }) => {
+                let Ty::Tuple { elems } = t else {
+                    return Err(unsupported("a tuple of places for a parameter not a tuple"));
+                };
+                for (p, et) in ps.iter().zip(elems) {
+                    if !self.rty(et)?.is_runtime() {
+                        continue;
+                    }
+                    let PlaceL::Whole(path, _) = self.place(p)? else {
+                        return Err(unsupported("a part of a tuple of places that is not whole"));
+                    };
+                    out.push(lend(path.ir()?));
+                }
+            }
+            (CMode::Shr | CMode::Mut, CArg::Shr { p } | CArg::Mut { p }) => {
+                let place = self.place(p)?;
+                match (t, place) {
+                    (_, PlaceL::Erased(_)) => {}
+                    (Ty::Tuple { elems }, PlaceL::Whole(path, _)) => {
+                        let rts = elems
+                            .iter()
+                            .map(|t| self.rty(t))
+                            .collect::<Result<Vec<_>>>()?;
+                        for (i, rt) in rts.iter().enumerate() {
+                            if rt.is_runtime() {
+                                let at = path.then(Proj::Field(runtime_position(&rts, i)));
+                                out.push(lend(at.ir()?));
+                            }
+                        }
+                    }
+                    (Ty::Tuple { .. }, PlaceL::Split(parts, _)) => {
+                        for p in parts.iter().flatten() {
+                            out.push(lend(p.ir()?));
+                        }
+                    }
+                    (_, PlaceL::Whole(path, pt)) => {
+                        if self.rty(&pt)?.is_runtime() {
+                            out.push(lend(path.ir()?));
+                        }
+                    }
+                    (_, PlaceL::Split(..) | PlaceL::Payload(..)) => {
+                        return Err(unsupported("lending a split place or a payload"));
+                    }
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "an argument of another mode than its parameter",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The call's value, or nothing for a call of an erased function.
+    fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
+        let Some((id, sig)) = self.resolve(f)? else {
+            return Ok(None);
+        };
+        let args = self.args(&sig.params, args)?;
+        Ok(Some(Value::Call(id, args)))
+    }
+
+    // ---- assignment ----
+
+    /// The one value of a type whose values exist only in checking: the
+    /// result of an erased call.
+    fn zero(&mut self, t: &Ty) -> Result<Option<Value>> {
+        let rt = self.rty(t)?;
+        Ok(match &rt {
+            RTy::Erased => None,
+            RTy::Tuple(ts) if ts.is_empty() => Some(Value::Use(Operand::Unit)),
+            RTy::Tuple(_) => Some(Value::Struct(self.type_id(rt).0, vec![])),
+            RTy::Named { .. } if self.cx.structs.contains_key(named(t)) => {
+                if self
+                    .cx
+                    .struct_fields(t)?
+                    .iter()
+                    .any(|(_, ft)| self.rty(ft).is_ok_and(|r| r.is_runtime()))
+                {
+                    return Err(unsupported(
+                        "an erased call whose result has runtime fields",
+                    ));
+                }
+                Some(Value::Struct(self.type_id(rt).0, vec![]))
+            }
+            _ => return Err(unsupported("an erased call with a runtime result")),
+        })
+    }
+
+    fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
+        Ok(match r {
+            c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
+            c::RVal::Call { f, args, .. } => match self.call(f, args)? {
+                Some(v) => Some(v),
+                None => self.zero(t)?,
+            },
+            c::RVal::CallPtr { o, args } => {
+                let Some(fp) = self.operand(o)? else {
+                    return Err(unsupported("a call through a logical value"));
+                };
+                let pt = match o {
+                    c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
+                        PlaceL::Whole(_, t) => t,
+                        _ => return Err(unsupported("a call through a split place")),
+                    },
+                    _ => return Err(unsupported("a call through a constant")),
+                };
+                let Ty::FnPtr { modes, params, .. } = &pt else {
+                    return Err(unsupported("a call through a value not a function pointer"));
+                };
+                let ps: Vec<(String, (CMode, Ty))> = modes
+                    .iter()
+                    .zip(params)
+                    .map(|(m, t)| (String::new(), (*m, t.clone())))
+                    .collect();
+                let args = self.args(&ps, args)?;
+                Some(Value::CallPtr(fp, args))
+            }
+            c::RVal::Struct { ty, fields, .. } => {
+                let ty = self.close(ty);
+                let decl = self.cx.struct_fields(&ty)?;
+                let mut ops = vec![];
+                for (name, ft) in &decl {
+                    if !self.rty(ft)?.is_runtime() {
+                        continue;
+                    }
+                    let o = c::kernel::lookup(fields, name.as_str())
+                        .ok_or_else(|| unsupported("a struct value missing a runtime field"))?;
+                    ops.extend(self.operand(o)?);
+                }
+                let rt = self.rty(&ty)?;
+                Some(Value::Struct(self.type_id(rt).0, ops))
+            }
+            c::RVal::Variant { ty, v, fields, .. } => {
+                let ty = self.close(ty);
+                let variants = self.cx.enum_variants(&ty)?;
+                let vi = variants
+                    .iter()
+                    .position(|(n, _)| n == v)
+                    .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+                let ops = self.operands(fields)?;
+                let rt = self.rty(&ty)?;
+                Some(Value::Enum(self.type_id(rt).0, vi, ops))
+            }
+            c::RVal::Tuple { elems } => {
+                let rt = self.rty(t)?;
+                if elems.is_empty() {
+                    Some(Value::Use(Operand::Unit))
+                } else {
+                    let ops = self.operands(elems)?;
+                    Some(Value::Struct(self.type_id(rt).0, ops))
+                }
+            }
+            c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
+            c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                Some(o) => Some(Value::ArrayRepeat(o)),
+                None => return Err(unsupported("an array of logical values")),
+            },
+            c::RVal::Len { p } => {
+                let PlaceL::Whole(path, _) = self.place(p)? else {
+                    return Err(unsupported("the length of a place that is not whole"));
+                };
+                let Ty::Int { width, .. } = t else {
+                    return Err(unsupported("a length that is not an integer"));
+                };
+                Some(Value::Len(path.ir()?, *width))
+            }
+        })
+    }
+
+    fn assign(&mut self, p: &c::Place, r: &c::RVal, out: &mut Vec<StmtId>) -> Result<()> {
+        let start = self.stmts.len();
+        let dest = self.place(p)?;
+        let (t, write) = match &dest {
+            PlaceL::Whole(path, t) => (t.clone(), Some(path.clone())),
+            PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
+            PlaceL::Payload(..) => return Err(unsupported("writing a whole payload")),
+        };
+        let value = self.value(r, &t)?;
+        self.flush(start, out);
+        let Some(value) = value else {
+            return Ok(());
+        };
+        match (dest, write) {
+            (_, Some(path)) => {
+                let place = path.ir()?;
+                let id = self.emit(Stmt::Assign(place, value));
+                out.push(id);
+            }
+            (PlaceL::Split(parts, t), None) => {
+                let rt = self.rty(&t)?;
+                let tmp = self.temp(rt);
+                let id = self.emit(Stmt::Assign(Place::Local(tmp), value));
+                out.push(id);
+                for (i, part) in parts.iter().flatten().enumerate() {
+                    let id = self.emit(Stmt::Assign(
+                        part.ir()?,
+                        Value::Use(Operand::Read(Place::Field(tmp, i))),
+                    ));
+                    out.push(id);
+                }
+            }
+            (_, None) => {
+                // A runtime call whose result is logical: run it for its
+                // effects into a place of no size.
+                let tmp = self.temp(RTy::unit());
+                let id = self.emit(Stmt::Assign(Place::Local(tmp), value));
+                out.push(id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Statements emitted since `start` that no block holds yet (temporaries
+    /// of a place or a value) go into `out` in order.
+    fn flush(&mut self, start: usize, out: &mut Vec<StmtId>) {
+        out.extend((start..self.stmts.len()).map(StmtId));
+    }
+
+    // ---- statements ----
+
+    fn bind_local(&mut self, x: &str, t: Ty) -> Result<Option<LocalId>> {
+        let rt = self.rty(&t)?;
+        if !rt.is_runtime() {
+            self.names.insert(x.to_string(), Bind::Erased(t));
+            return Ok(None);
+        }
+        let l = self.new_local(x, rt);
+        self.names
+            .insert(x.to_string(), Bind::Place(Path::local(l), t));
+        Ok(Some(l))
+    }
+
+    /// The statements of a block, the rest of each statement in turn, up to
+    /// the statement that ends it.
+    fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+        let mut out: Vec<StmtId> = vec![];
+        loop {
+            let start = self.stmts.len();
+            let rest: &c::Stmt = match s {
+                c::Stmt::Var { x, ty, rest } => {
+                    let t = self.close(ty);
+                    self.bind_local(x, t)?;
+                    rest
+                }
+                c::Stmt::Assign { p, r, rest } => {
+                    self.assign(p, r, &mut out)?;
+                    rest
+                }
+                c::Stmt::LetE { rest, .. }
+                | c::Stmt::Take { rest, .. }
+                | c::Stmt::Put { rest, .. }
+                | c::Stmt::Unpack { rest, .. }
+                | c::Stmt::Destruct { rest, .. }
+                | c::Stmt::Pack { rest, .. }
+                | c::Stmt::Select { rest, .. } => rest,
+                c::Stmt::Release { x, rest, .. } => {
+                    self.names.remove(x);
+                    rest
+                }
+                c::Stmt::EndE { x, rest } => {
+                    if let Some(Bind::Place(path, _)) = self.names.get(x)
+                        && path.proj.is_empty()
+                    {
+                        let l = path.root;
+                        let id = self.emit(Stmt::End(l));
+                        out.push(id);
+                    }
+                    rest
+                }
+                c::Stmt::Hold { x, p, rest, .. } => {
+                    self.hold(x, p)?;
+                    self.flush(start, &mut out);
+                    rest
+                }
+                c::Stmt::HoldCall {
+                    x, f, args, rest, ..
+                } => {
+                    self.hold_call(x, f, args, &mut out)?;
+                    rest
+                }
+                c::Stmt::Enter { v, f, x, rest, .. } => {
+                    let arg = CArg::Shr {
+                        p: c::Place::Loc { x: x.clone() },
+                    };
+                    let r = c::RVal::Call {
+                        f: f.clone(),
+                        args: vec![arg],
+                        largs: vec![],
+                        binds: vec![],
+                        apart: vec![],
+                    };
+                    self.assign(&c::Place::Loc { x: v.clone() }, &r, &mut out)?;
+                    rest
+                }
+                c::Stmt::Case { o, arms, .. } => {
+                    let id = self.case(o, arms, start, &mut out)?;
+                    out.push(id);
+                    break;
+                }
+                c::Stmt::CasePlace { p, arms, .. } => {
+                    let id = self.case_place(p, arms, start, &mut out)?;
+                    out.push(id);
+                    break;
+                }
+                c::Stmt::Join { j, body, rest, .. } => {
+                    let label = self.label(j);
+                    let saved = self.names.clone();
+                    let after = self.block(body)?;
+                    self.names = saved;
+                    let first = self.block(rest)?;
+                    let looped = self.emit(Stmt::Loop(label, first));
+                    out.push(looped);
+                    out.push(after);
+                    break;
+                }
+                c::Stmt::Loop { l, body, rest, .. } => {
+                    let label = self.label(l);
+                    let saved = self.names.clone();
+                    let inner = self.block(body)?;
+                    self.names = saved;
+                    let looped = self.emit(Stmt::Loop(label, inner));
+                    out.push(looped);
+                    let after = self.block(rest)?;
+                    out.push(after);
+                    break;
+                }
+                c::Stmt::Jump { j: l, .. } | c::Stmt::Break { l, .. } => {
+                    let label = self.find_label(l)?;
+                    let id = self.emit(Stmt::Break(label));
+                    out.push(id);
+                    break;
+                }
+                c::Stmt::Continue { l, .. } => {
+                    let label = self.find_label(l)?;
+                    let id = self.emit(Stmt::Continue(label));
+                    out.push(id);
+                    break;
+                }
+                c::Stmt::Ret { o, .. } => {
+                    let o = self.operand(o)?.unwrap_or(Operand::Unit);
+                    self.flush(start, &mut out);
+                    let id = self.emit(Stmt::Return(o));
+                    out.push(id);
+                    break;
+                }
+                c::Stmt::RetPlaces { ps, .. } => {
+                    self.return_places(ps, &mut out)?;
+                    break;
+                }
+                c::Stmt::Abort => {
+                    let id = self.emit(Stmt::Abort);
+                    out.push(id);
+                    break;
+                }
+            };
+            s = rest;
+        }
+        Ok(self.emit(Stmt::Block(out)))
+    }
+
+    fn label(&mut self, name: &str) -> usize {
+        let id = self.next_label;
+        self.next_label += 1;
+        self.labels.insert(name.to_string(), id);
+        id
+    }
+
+    fn find_label(&self, name: &str) -> Result<usize> {
+        self.labels
+            .get(name)
+            .copied()
+            .ok_or_else(|| unsupported("a jump to a label not in scope"))
+    }
+
+    /// `hold x = M p`: `x` names `p`, with each index fixed at the hold.
+    fn hold(&mut self, x: &str, p: &c::Place) -> Result<()> {
+        let bind = match self.place(p)? {
+            PlaceL::Whole(path, t) => {
+                let mut proj = vec![];
+                for step in path.proj {
+                    proj.push(match step {
+                        Proj::Element(ix) => Proj::Element(self.fixed(
+                            ix,
+                            RTy::Int {
+                                bits: 64,
+                                signed: false,
+                            },
+                        )),
+                        other => other,
+                    });
+                }
+                let path = Path {
+                    root: path.root,
+                    proj,
+                };
+                match &t {
+                    Ty::Tuple { elems } => {
+                        let rts = elems
+                            .iter()
+                            .map(|t| self.rty(t))
+                            .collect::<Result<Vec<_>>>()?;
+                        let parts = rts
+                            .iter()
+                            .enumerate()
+                            .map(|(i, rt)| {
+                                rt.is_runtime()
+                                    .then(|| path.then(Proj::Field(runtime_position(&rts, i))))
+                            })
+                            .collect();
+                        Bind::Split(parts, t)
+                    }
+                    _ => Bind::Place(path, t),
+                }
+            }
+            PlaceL::Split(parts, t) => Bind::Split(parts, t),
+            PlaceL::Erased(t) => Bind::Erased(t),
+            PlaceL::Payload(..) => return Err(unsupported("holding a whole payload")),
+        };
+        self.names.insert(x.to_string(), bind);
+        Ok(())
+    }
+
+    /// `hold x = f(..)`: the accessor returns a pointer per yielded place.
+    fn hold_call(
+        &mut self,
+        x: &str,
+        f: &c::Target,
+        args: &[CArg],
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        let start = self.stmts.len();
+        let Some((id, sig)) = self.resolve(f)? else {
+            return Err(unsupported("an erased accessor"));
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(unsupported("a hold of a call that yields no place"));
+        };
+        let args = self.args(&sig.params, args)?;
+        let rt = result_rty(self.cx, &sig.ret)?;
+        let tmp = self.temp(rt);
+        self.emit(Stmt::Assign(Place::Local(tmp), Value::Call(id, args)));
+        self.flush(start, out);
+        let bind = match components.as_slice() {
+            [(_, t)] => Bind::Place(Path::local(tmp).then(Proj::Deref), t.clone()),
+            _ => {
+                let mut parts = vec![];
+                let mut i = 0;
+                for (_, t) in components {
+                    if self.rty(t)?.is_runtime() {
+                        parts.push(Some(
+                            Path::local(tmp).then(Proj::Field(i)).then(Proj::Deref),
+                        ));
+                        i += 1;
+                    } else {
+                        parts.push(None);
+                    }
+                }
+                Bind::Split(
+                    parts,
+                    Ty::Tuple {
+                        elems: components.iter().map(|c| c.1.clone()).collect(),
+                    },
+                )
+            }
+        };
+        self.names.insert(x.to_string(), bind);
+        Ok(())
+    }
+
+    fn return_places(&mut self, ps: &[c::Place], out: &mut Vec<StmtId>) -> Result<()> {
+        let start = self.stmts.len();
+        let mut addrs = vec![];
+        for p in ps {
+            match self.place(p)? {
+                PlaceL::Whole(path, t) => {
+                    let rt = self.rty(&t)?;
+                    if !rt.is_runtime() {
+                        continue;
+                    }
+                    let place = path.ir()?;
+                    let tmp = self.temp(RTy::Ptr(Box::new(rt)));
+                    self.emit(Stmt::Assign(Place::Local(tmp), Value::Address(place)));
+                    addrs.push((tmp, self.locals[tmp.0].ty));
+                }
+                PlaceL::Erased(_) => {}
+                _ => return Err(unsupported("yielding a split place or a payload")),
+            }
+        }
+        let o = match addrs.as_slice() {
+            [(one, _)] => Operand::Read(Place::Local(*one)),
+            _ => {
+                let rt = RTy::Tuple(
+                    addrs
+                        .iter()
+                        .map(|(_, ty)| self.types[ty.0].clone())
+                        .collect(),
+                );
+                let sid = self.type_id(rt.clone()).0;
+                let tmp = self.temp(rt);
+                let ops = addrs
+                    .iter()
+                    .map(|(a, _)| Operand::Read(Place::Local(*a)))
+                    .collect();
+                self.emit(Stmt::Assign(Place::Local(tmp), Value::Struct(sid, ops)));
+                Operand::Read(Place::Local(tmp))
+            }
+        };
+        self.flush(start, out);
+        let id = self.emit(Stmt::Return(o));
+        out.push(id);
+        Ok(())
+    }
+
+    fn case(
+        &mut self,
+        o: &c::Operand,
+        arms: &[(String, (Vec<String>, c::Stmt))],
+        start: usize,
+        out: &mut Vec<StmtId>,
+    ) -> Result<StmtId> {
+        let t = match o {
+            c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
+                PlaceL::Whole(_, t) | PlaceL::Erased(t) | PlaceL::Split(_, t) => t,
+                PlaceL::Payload(..) => return Err(unsupported("a case on a whole payload")),
+            },
+            c::Operand::Const {
+                c: Const::Bool { .. },
+            } => Ty::Bool,
+            _ => return Err(unsupported("a case on a constant")),
+        };
+        let scrutinee = self
+            .operand(o)?
+            .ok_or_else(|| unsupported("a case on a logical value"))?;
+        self.flush(start, out);
+        if t == Ty::Bool {
+            let arm = |name: &str| {
+                arms.iter()
+                    .find(|a| a.0 == name)
+                    .map(|a| &a.1.1)
+                    .ok_or_else(|| unsupported("a case on bool without both arms"))
+            };
+            let saved = self.names.clone();
+            let yes = self.block(arm("true")?)?;
+            self.names = saved.clone();
+            let no = self.block(arm("false")?)?;
+            self.names = saved;
+            return Ok(self.emit(Stmt::If(scrutinee, yes, no)));
+        }
+        let variants = self.cx.enum_variants(&t)?;
+        let mut out_arms = vec![];
+        let saved = self.names.clone();
+        for (v, (binds, body)) in arms {
+            let vi = variants
+                .iter()
+                .position(|(n, _)| n == v)
+                .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+            let mut locals = vec![];
+            for (x, ft) in binds.iter().zip(&variants[vi].1) {
+                locals.extend(self.bind_local(x, ft.clone())?);
+            }
+            let body = self.block(body)?;
+            self.names = saved.clone();
+            out_arms.push(Arm {
+                variant: vi,
+                binds: locals,
+                body,
+            });
+        }
+        Ok(self.emit(Stmt::Case(scrutinee, out_arms)))
+    }
+
+    fn case_place(
+        &mut self,
+        p: &c::Place,
+        arms: &[(String, c::Stmt)],
+        start: usize,
+        out: &mut Vec<StmtId>,
+    ) -> Result<StmtId> {
+        let PlaceL::Whole(path, t) = self.place(p)? else {
+            return Err(unsupported("a case on a place that is not whole"));
+        };
+        let place = path.ir()?;
+        self.flush(start, out);
+        let saved = self.names.clone();
+        if t == Ty::Bool {
+            let arm = |name: &str| {
+                arms.iter()
+                    .find(|a| a.0 == name)
+                    .map(|a| &a.1)
+                    .ok_or_else(|| unsupported("a case on bool without both arms"))
+            };
+            let yes = self.block(arm("true")?)?;
+            self.names = saved.clone();
+            let no = self.block(arm("false")?)?;
+            self.names = saved;
+            return Ok(self.emit(Stmt::If(Operand::Read(place), yes, no)));
+        }
+        let variants = self.cx.enum_variants(&t)?;
+        let mut out_arms = vec![];
+        for (v, body) in arms {
+            let vi = variants
+                .iter()
+                .position(|(n, _)| n == v)
+                .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+            let body = self.block(body)?;
+            self.names = saved.clone();
+            out_arms.push(Arm {
+                variant: vi,
+                binds: vec![],
+                body,
+            });
+        }
+        Ok(self.emit(Stmt::CasePlace(place, out_arms)))
+    }
+}
+
+fn named(t: &Ty) -> &str {
+    match t {
+        Ty::Named { name, .. } => name,
+        _ => "",
+    }
+}
+
+/// A signature at closed type arguments.
+pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst) -> c::FnSig {
+    let mut out = sig.clone();
+    for p in &mut out.params {
+        p.1.1 = cx.close(&p.1.1, s);
+    }
+    out.ret = match &sig.ret {
+        FnResult::Owned { ty } => FnResult::Owned {
+            ty: cx.close(ty, s),
+        },
+        FnResult::Places { components } => FnResult::Places {
+            components: components
+                .iter()
+                .map(|(m, t)| (*m, cx.close(t, s)))
+                .collect(),
+        },
+    };
+    out
+}
+
+/// The runtime result of a function: its value, or a pointer per yielded
+/// place (a tuple of them for more than one).
+pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
+    Ok(match r {
+        FnResult::Owned { ty } => match cx.rty(ty)? {
+            RTy::Erased => RTy::unit(),
+            t => t,
+        },
+        FnResult::Places { components } => {
+            let mut ptrs = vec![];
+            for (_, t) in components {
+                let rt = cx.rty(t)?;
+                if rt.is_runtime() {
+                    ptrs.push(RTy::Ptr(Box::new(rt)));
+                }
+            }
+            match ptrs.len() {
+                1 => ptrs.pop().unwrap(),
+                _ => RTy::Tuple(ptrs),
+            }
+        }
+    })
+}
+
+/// Lower one instance: the work item.
+pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let sig = cx
+        .fns
+        .get(inst.name.as_str())
+        .copied()
+        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    let s = bind(&sig.type_params, &inst.types)?;
+    let closed = close_sig(cx, sig, &s);
+    let mut fx = Fx {
+        cx,
+        s,
+        locals: vec![],
+        stmts: vec![],
+        types: vec![],
+        type_ids: FxMap::default(),
+        callees: vec![],
+        callee_ids: FxMap::default(),
+        names: FxMap::default(),
+        labels: FxMap::default(),
+        next_label: 0,
+    };
+    let mut params = vec![];
+    for (x, (mode, t)) in &closed.params {
+        let rt = fx.rty(t)?;
+        if !rt.is_runtime() {
+            fx.names.insert(x.clone(), Bind::Erased(t.clone()));
+            continue;
+        }
+        let ir_mode = match mode {
+            CMode::Val => Mode::Value,
+            CMode::Shr => Mode::Shared,
+            CMode::Mut => Mode::Mutable,
+        };
+        match (mode, t) {
+            (CMode::Shr | CMode::Mut, Ty::Tuple { elems }) => {
+                let mut parts = vec![];
+                for (i, et) in elems.iter().enumerate() {
+                    let ert = fx.rty(et)?;
+                    if ert.is_runtime() {
+                        let local = fx.new_local(&format!("{x}.{i}"), ert);
+                        params.push(Param {
+                            local,
+                            mode: ir_mode,
+                        });
+                        parts.push(Some(Path::local(local)));
+                    } else {
+                        parts.push(None);
+                    }
+                }
+                fx.names.insert(x.clone(), Bind::Split(parts, t.clone()));
+            }
+            _ => {
+                let local = fx.new_local(x, rt);
+                params.push(Param {
+                    local,
+                    mode: ir_mode,
+                });
+                fx.names
+                    .insert(x.clone(), Bind::Place(Path::local(local), t.clone()));
+            }
+        }
+    }
+    let result_rt = result_rty(cx, &closed.ret)?;
+    let result = fx.type_id(result_rt);
+    let body = match cx.bodies.get(inst.name.as_str()) {
+        Some(b) => Some(fx.block(b)?),
+        None => None,
+    };
+    let name = if inst.types.is_empty() {
+        inst.name.clone()
+    } else {
+        let args: Vec<String> = inst.key.1.iter().map(|t| t.to_string()).collect();
+        format!("{}<{}>", inst.name, args.join(", "))
+    };
+    Ok(Lowered {
+        function: Function {
+            name,
+            linkage: if sig.c_abi {
+                crate::Linkage::C
+            } else {
+                crate::Linkage::Internal
+            },
+            params,
+            result,
+            locals: fx.locals,
+            body,
+            statements: fx.stmts,
+        },
+        types: fx.types,
+        callees: fx.callees,
+    })
+}
