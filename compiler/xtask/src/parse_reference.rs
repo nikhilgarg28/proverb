@@ -632,6 +632,13 @@ impl Gen {
                 self.block()
             ),
             7 => format!("while {} {}", self.condition(), self.block()),
+            11 => format!(
+                "{}{} by {}{};",
+                self.one(&["let s = ", "x = ", "x += ", "return ", ""]),
+                self.expr(),
+                self.one(&["h", "_", "linear", "lem(a, b)", "h.0", "(h)", "-h"]),
+                self.one(&["", "", " > c", " by g"])
+            ),
             10 => format!(
                 "let {} = {} else {};",
                 self.pat(),
@@ -797,6 +804,13 @@ impl Gen {
             26 => format!("{}..{}", g.expr(), g.expr()),
             27 => g.one(&["..", "..x", "x..", "a..=b"]).into(),
             28 => format!("take {}({})", g.upper(), g.name()),
+            // RFC 0036: a proof slot, in parentheses or bare
+            34 if g.chance(50) => format!(
+                "({} by {}){}",
+                g.expr(),
+                g.one(&["h", "_", "compute", "f(h)", "{ h }"]),
+                g.one(&["", " + 1", " by g"])
+            ),
             31 => {
                 // operators side by side, to fix how each groups with the next
                 let mut s = g.name();
