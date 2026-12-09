@@ -471,7 +471,13 @@ impl Types<'_> {
                 args,
                 needs,
             } => self.logic_call(e, callee, args, needs, s),
-            K::If { cond, then, els } => self.logic_if(e, cond, then, els.as_deref(), s),
+            K::If {
+                cond,
+                then,
+                els,
+                name: None,
+            } => self.logic_if(e, cond, then, els.as_deref(), s),
+            K::If { .. } => unsupported(e.node, "a named `if` in logical code"),
             K::Block(b) => self.logic_block(b, s),
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;

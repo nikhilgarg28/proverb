@@ -214,6 +214,7 @@ impl B {
                 cond: Box::new(cond),
                 then,
                 els: els.map(Box::new),
+                name: None,
             },
         )
     }
@@ -2538,6 +2539,7 @@ fn a_logic_if_on_a_proposition_tests_its_decider() {
             cond: Box::new(cond),
             then,
             els: Some(Box::new(sum)),
+            name: None,
         },
     );
     let body = b.block(nat, vec![], Some(iff));

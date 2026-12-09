@@ -1889,11 +1889,21 @@ impl<'a> Emit<'a> {
     }
 
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        if n.child(K::Colon).is_some() {
-            return unsupported(n, "a named branch");
-        }
         let mut parts = n.children().filter(|c| !c.is_token());
         let cond = parts.next().unwrap();
+        // `if h: c`: `h` is a proof of `c` (`ops.match.named`)
+        let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
+            Some(h) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let prop = self.prop(cond);
+                self.logic = was;
+                let id = t::TermId(self.terms.len() as u32);
+                self.terms.push(prop?);
+                let ty = self.intern(t::Ty::Proof(id));
+                Some(self.declare(h, h.text(self.text), ty, false))
+            }
+            None => None,
+        };
         let then = parts.next().unwrap();
         let els = parts.next();
         if let Some(links) = self.condition_links(cond)? {
@@ -1913,6 +1923,7 @@ impl<'a> Emit<'a> {
                 Some(e) => Some(Box::new(self.expr(e)?)),
                 None => None,
             },
+            name,
         })
     }
 
@@ -1985,6 +1996,7 @@ impl<'a> Emit<'a> {
                     cond: Box::new(lhs),
                     then,
                     els: Some(Box::new(els)),
+                    name: None,
                 })
             }
             _ => self.comparison(n, n, op, Operand::Node(a), Operand::Node(b)),
@@ -2161,6 +2173,7 @@ impl<'a> Emit<'a> {
                     cond: Box::new(e),
                     then: block(rest),
                     els: Some(Box::new(no)),
+                    name: None,
                 },
             );
         }

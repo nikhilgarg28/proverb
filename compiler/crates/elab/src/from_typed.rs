@@ -2043,6 +2043,8 @@ impl<'a> Body<'a> {
             } if e.role == t::Role::Proof => {
                 let x = self.local(*local);
                 self.fact(x, e)?;
+                // a logical name from here on
+                self.contract.push(*local);
             }
             t::Stmt::Expr(e) if e.role == t::Role::Proof => {
                 let x = self.fresh("fact");
@@ -2123,7 +2125,12 @@ impl<'a> Body<'a> {
         use t::ExprKind as K;
         match &e.kind {
             K::Block(b) => self.block(b, dest),
-            K::If { cond, then, els } => self.if_(cond, then, els.as_deref(), dest),
+            K::If {
+                cond,
+                then,
+                els,
+                name,
+            } => self.if_(cond, then, els.as_deref(), *name, dest),
             K::IfLet { links, then, els } => self.if_let(links, then, els.as_deref(), dest),
             K::WhileLet { label, links, body } => {
                 self.loop_(label, Dest::Discard, |fx, i| {
@@ -2282,24 +2289,64 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn if_(&mut self, cond: &t::Expr, then: &t::Block, els: Option<&t::Expr>, dest: Dest) -> R<()> {
+    fn if_(
+        &mut self,
+        cond: &t::Expr,
+        then: &t::Block,
+        els: Option<&t::Expr>,
+        name: Option<t::LocalId>,
+        dest: Dest,
+    ) -> R<()> {
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
         }
+        // `if h: c` (`ops.match.named`): `h` proves `c` in `then` and `!c`
+        // after it, each a fact whose proof the search finds there
+        let named = match name {
+            Some(h) => {
+                let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
+                    return unsupported(cond.node, "a named branch of this type");
+                };
+                let prop = self.logic_term(self.tys.d.term(*p))?;
+                self.contract.push(h);
+                Some((self.local(h), prop))
+            }
+            None => None,
+        };
+        let name_fact = |fx: &mut Self, holds: bool| {
+            if let Some((x, prop)) = &named {
+                let id = fx.next_id;
+                fx.next_id += 1;
+                let r#type = if holds {
+                    prop.clone()
+                } else {
+                    c::kernel::not_prop(prop.clone())
+                };
+                fx.push(Frame::LetE {
+                    x: x.clone(),
+                    ty: c::LogicalTy::Ty { r#type },
+                    value: c::Tm::Hole { id },
+                });
+            }
+        };
         let j = self.fresh("j");
         let h = self.fresh("h");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
             let (s1, a1, w1) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                name_fact(fx, true);
                 fx.block(then, dest.clone())
             })?;
-            let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| match els {
-                Some(e) => fx.expr_into(e, dest.clone()),
-                None => {
-                    fx.unit_into(dest.clone());
-                    Ok(())
+            let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                name_fact(fx, false);
+                match els {
+                    Some(e) => fx.expr_into(e, dest.clone()),
+                    None => {
+                        fx.unit_into(dest.clone());
+                        Ok(())
+                    }
                 }
             })?;
             Ok((((s1, w1), (s2, w2)), a1.into_iter().chain(a2).collect()))
