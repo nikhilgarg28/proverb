@@ -1,0 +1,169 @@
+import Proverb.CoreSpec.KernelLitmus
+
+/-!
+# Chapter 13 programs that run generic functions
+
+Accepted programs whose `main` calls generic functions at several
+instances: values of a type parameter moved in and out, generic structs
+built and taken apart, a generic call at a compound type argument, a trait
+member called through a bound, and a generic enum matched. They are written
+to `litmus-chapter13/` by `Export.lean`, so `cargo xtask diff-run --core`
+runs each by the model of chapter 13, by the model of its erased IR and on
+every backend, and `cargo xtask lean-compare erase` compares their erasure.
+They are the corpus for compiling generic functions through shared bodies
+and witness tables (issues/witness-table-dictionaries.md).
+-/
+namespace Proverb.CoreSpec.Kernel.GenericRunLitmus
+open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
+
+abbrev Sg := FnSig KTm KTy
+
+def T : Ty := .param "T"
+def i32 : Ty := .int 32 true
+def i64 : Ty := .int 64 true
+def u32 : Ty := .int 32 false
+def u64 : Ty := .int 64 false
+
+def int (value : Int) (width : Nat) (signed : Bool) : Operand KTm KTy :=
+  .const (.int value width signed)
+
+/-- `struct GPair<T> { a: T, b: T }` -/
+def gpair (t : Ty) : Ty := .named "GPair" [t] []
+def gpairDecl : StructDecl :=
+  { name := "GPair", typeParams := [{ name := "T" }], fields := [("a", T), ("b", T)], plain := true }
+
+/-- `enum GOpt<T> { None, Some(T) }` -/
+def gopt (t : Ty) : Ty := .named "GOpt" [t] []
+def goptDecl : EnumDecl :=
+  { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [T])], plain := true }
+
+/-- `trait Val { fn val(x: &Self) -> u32; }` -/
+def valTrait : TraitDecl :=
+  { name := "Val", interface := .lam (.sort 1) boolTy
+    members := [("val", { params := [("x", .shr, .param "Self")], ret := .owned u32 })] }
+
+/-- `fn <name>(x: &<t>) -> u32 { <n> }`, the implementation of `Val` for `t`. -/
+def valFn (t : Ty) (n : Int) : Sg × S :=
+  ({ params := [("x", .shr, t)], ret := .owned u32 }, .ret (int n 32 false) [])
+
+def valImpl (t : Ty) (f : String) : Impl :=
+  { ty := t, trait := "Val", witness := star, members := [("val", f)] }
+
+def call (f : String) (types : List Ty) (args : List (Arg KTm KTy)) : RVal KTm KTy :=
+  .call { callee := .fn f, types } args [] [] []
+
+/-- `drop<T>(move p)` (`core.ctx.drop`). -/
+def dropSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("x", .val, T)], ret := .owned (.tuple [])
+    intrinsic := some .drop }
+
+/-- `fn id<T>(x: T) -> T { x }` -/
+def idSig : Sg := { typeParams := [{ name := "T" }], params := [("x", .val, T)], ret := .owned T }
+def idBody : S := .ret (.move (loc "x")) []
+
+/-- `fn mk<T>(x: T, y: T) -> GPair<T> { GPair { a: x, b: y } }` -/
+def mkSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("x", .val, T), ("y", .val, T)], ret := .owned (gpair T) }
+def mkBody : S :=
+  .var "p" (gpair T) (.assign (loc "p")
+    (.struct (gpair T) [("a", .move (loc "x")), ("b", .move (loc "y"))] [])
+    (.ret (.move (loc "p")) []))
+
+/-- `fn swap<T>(p: GPair<T>) -> GPair<T> { GPair { a: p.b, b: p.a } }` -/
+def swapSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("p", .val, gpair T)], ret := .owned (gpair T) }
+def swapBody : S :=
+  .unpack (loc "p") (.var "q" (gpair T) (.assign (loc "q")
+    (.struct (gpair T) [("a", .move (.field (loc "p") "b")), ("b", .move (.field (loc "p") "a"))] [])
+    (.ret (.move (loc "q")) [])))
+
+/-- `fn nest<T>(x: T, y: T) -> GPair<T> { id::<GPair<T>>(mk(x, y)) }`: a
+generic call at a compound type argument. -/
+def nestSig : Sg := mkSig
+def nestBody : S :=
+  .var "p" (gpair T) (.assign (loc "p") (call "mk" [T] [.val (.move (loc "x")), .val (.move (loc "y"))])
+    (.var "q" (gpair T) (.assign (loc "q") (call "id" [gpair T] [.val (.move (loc "p"))])
+      (.ret (.move (loc "q")) []))))
+
+/-- `fn sum<T: Val>(x: &T, y: &T) -> u32 { Val::val(x) + Val::val(y) }` -/
+def sumSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["Val"] }], params := [("x", .shr, T), ("y", .shr, T)]
+    ret := .owned u32 }
+def addSig : Sg :=
+  { params := [("a0", .val, u32), ("a1", .val, u32)], ret := .owned u32
+    intrinsic := some (.arith .add .checked) }
+def sumBody : S :=
+  let val (x : String) : RVal KTm KTy :=
+    .call { callee := .member "Val" [T] "val" } [.shr (loc x)] [] [] []
+  .var "a" u32 (.assign (loc "a") (val "x")
+    (.var "b" u32 (.assign (loc "b") (val "y")
+      (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
+        (.ret (.copy (loc "r")) []))))))
+
+/-- `fn get_or<T>(o: GOpt<T>, d: T) -> T { match o { Some(x) => x, None => abort } }`.
+The arm that keeps `x` drops `d`. (How the `None` arm of a by-value match
+would end `o`, a value of a type that is not plain, is open with the Core
+thread; it aborts meanwhile.) -/
+def getOrSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("o", .val, gopt T), ("d", .val, T)], ret := .owned T }
+def getOrBody : S :=
+  .case (.move (loc "o")) "h"
+    [("None", [], .abort),
+     ("Some", ["x"], .var "u" (.tuple []) (.assign (loc "u") (call "drop" [T] [.val (.move (loc "d"))])
+        (.ret (.move (loc "x")) [])))]
+
+/-- The generic functions every program declares. -/
+def generics : List (String × Sg × S) :=
+  [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
+   ("sum", sumSig, sumBody), ("get_or", getOrSig, getOrBody)]
+
+def withGenerics (P : Program) : Program :=
+  let (u8Sig, u8Body) := valFn (.int 8 false) 10
+  let (u64Sig, u64Body) := valFn u64 20
+  { P with
+    structs := P.structs ++ [gpairDecl]
+    enums := P.enums ++ [goptDecl]
+    traits := P.traits ++ [valTrait]
+    impls := P.impls ++ [valImpl (.int 8 false) "u8_val", valImpl u64 "u64_val"]
+    fns := P.fns ++ [("drop", dropSig), ("add", addSig), ("u8_val", u8Sig), ("u64_val", u64Sig)]
+      ++ generics.map (fun (n, s, _) => (n, s))
+    bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body)]
+      ++ generics.map (fun (n, _, b) => (n, b)) }
+
+/-- A program whose `main` returns `R` and runs `body`. -/
+def program (P : Program) (R : Ty) (body : S) : Program :=
+  let P := withGenerics P
+  { P with fns := P.fns ++ [("main", { params := [], ret := .owned R })], bodies := P.bodies ++ [("main", body)] }
+
+def cases : List (String × Ty × S) := [
+  ("an identity at two instances", i32,
+    .var "a" i32 (.assign (loc "a") (call "id" [i32] [.val (int 5 32 true)])
+      (.var "b" (.int 8 false) (.assign (loc "b") (call "id" [.int 8 false] [.val (int 7 8 false)])
+        (.ret (.copy (loc "a")) []))))),
+  ("a generic pair taken apart and rebuilt", u64,
+    .var "p" (gpair u64) (.assign (loc "p") (call "mk" [u64] [.val (int 1 64 false), .val (int 2 64 false)])
+      (.var "q" (gpair u64) (.assign (loc "q") (call "swap" [u64] [.val (.move (loc "p"))])
+        (.ret (.copy (.field (loc "q") "a")) []))))),
+  ("a generic call at a compound type argument", i64,
+    .var "q" (gpair i64) (.assign (loc "q") (call "nest" [i64] [.val (int 3 64 true), .val (int 4 64 true)])
+      (.ret (.copy (.field (loc "q") "b")) []))),
+  ("a member called through a bound at two instances", u32,
+    .var "a" (.int 8 false) (.assign (loc "a") (.use (int 1 8 false))
+      (.var "b" u64 (.assign (loc "b") (.use (int 2 64 false))
+        (.var "x" u32 (.assign (loc "x") (call "sum" [.int 8 false] [.shr (loc "a"), .shr (loc "a")])
+          (.var "y" u32 (.assign (loc "y") (call "sum" [u64] [.shr (loc "b"), .shr (loc "b")])
+            (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "x")), .val (.copy (loc "y"))])
+              (.ret (.copy (loc "r")) []))))))))))),
+  ("a generic enum with a payload", i64,
+    .var "o" (gopt i64) (.assign (loc "o") (.variant (gopt i64) "Some" [int 9 64 true] [])
+      (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
+        (.ret (.copy (loc "r")) []))))),
+  ("a generic enum with no payload aborts", i64,
+    .var "o" (gopt i64) (.assign (loc "o") (.variant (gopt i64) "None" [] [])
+      (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
+        (.ret (.copy (loc "r")) [])))))]
+
+def programs (base : Program) : List (String × Program) :=
+  cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body)
+
+end Proverb.CoreSpec.Kernel.GenericRunLitmus

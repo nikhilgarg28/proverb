@@ -146,9 +146,10 @@ def readCells (l : Loc) (n : Nat) : M (List Cell) := do
   let h ← get
   let some (some b) := h.blocks[l.block]? | stuck "a freed or unallocated block"
   if l.off + n > b.size then stuck "a read P outside its block"
-  let cells := (List.range n).map fun i => b[l.off + i]!
-  if cells.any (fun | .empty => true | _ => false) then stuck "a read P of an empty cell"
-  pure cells
+  -- An empty cell may be read as part of a value: the cells past a
+  -- variant's payload are empty. A step that needs a cell's value (an
+  -- operand of a primitive, a branch, a tag, a pointer) is stuck on it.
+  pure ((List.range n).map fun i => b[l.off + i]!)
 
 def writeCells (l : Loc) (cs : List Cell) : M Unit := do
   let h ← get
