@@ -1,0 +1,8 @@
+#[intrinsic(sub checked)]
+fn op(a0: i32, a1: i32) -> (result: val i32);
+
+fn main() -> (result: val i32) {
+    var r: i32;
+    r := op(-5i32, 7i32);
+    return (copy r)
+}

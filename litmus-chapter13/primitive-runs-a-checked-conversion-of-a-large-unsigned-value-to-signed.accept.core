@@ -1,0 +1,8 @@
+#[intrinsic(convert checked)]
+fn op(a0: u64) -> (result: val i64);
+
+fn main() -> (result: val i64) {
+    var r: i64;
+    r := op(9223372036854775808u64);
+    return (copy r)
+}

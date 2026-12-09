@@ -158,7 +158,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 228);
+    assert_eq!(paths.len(), 304);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",

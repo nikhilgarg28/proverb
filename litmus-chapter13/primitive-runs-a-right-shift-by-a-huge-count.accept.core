@@ -1,0 +1,8 @@
+#[intrinsic(shr checked)]
+fn op(a0: u32, a1: u64) -> (result: val u32);
+
+fn main() -> (result: val u32) {
+    var r: u32;
+    r := op(7u32, 9223372036854775808u64);
+    return (copy r)
+}

@@ -1,0 +1,8 @@
+#[intrinsic(convert checked)]
+fn op(a0: u8) -> (result: val i32);
+
+fn main() -> (result: val i32) {
+    var r: i32;
+    r := op(200u8);
+    return (copy r)
+}
