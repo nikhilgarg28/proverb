@@ -22,18 +22,22 @@ end-to-end subset:
 - range patterns;
 - slice patterns, and `..` in tuples;
 - constant patterns;
-- `if let`, `let .. else` and `while let`.
+- `if let`, `let .. else` and `while let`, with let chains
+  (`if let Some(x) = m && x > 0`);
+- Rust's binding of a tested value, `n @ 13..=19` and `rest @ ..`, told
+  from the proof pattern `Arm(w) @ h` by what stands before `@`.
 
 It revises `logic.match.refine` so that the forms it cannot replace into
-get facts instead. Binding a value while testing it (Rust's `n @ pat`) is
-left to [match-binding-spelling](../../issues/match-binding-spelling.md).
+get facts instead. The owner decided M1 to M10 on 2026-12-09, with let
+chains in the subset (M4 b), and `n @ pattern` as Rust spells it, which
+closes [match-binding-spelling](../../issues/match-binding-spelling.md).
 
-Accepting this RFC authorizes chapter 31's rules and the 31 package
+Accepting this RFC authorizes chapter 31's rules and the 36 package
 examples under `litmus-packages/match-forms/`. Nothing here has run:
 
-- 18 of the examples use syntax the parser does not read yet and are
+- 22 of the examples use syntax the parser does not read yet and are
   marked `unparsed`;
-- the other 13 parse today, but no stage checks their verdicts.
+- the other 14 parse today, but no stage checks their verdicts.
 
 The core needs no new form. Elaboration compiles every `match`,
 `if let`, `let .. else` and `while let` with one match compiler. The
@@ -104,7 +108,11 @@ compiler.
   - the arm knows the length the pattern requires;
   - it knows that each written part is the element at its index;
   - it knows nothing about the parts under `..`;
-  - `..` binds nothing (M1).
+  - `..` binds nothing, unless written `rest @ ..` (M1).
+- **`ops.pat.bind`.** `x @ p` binds the whole value `p` matched, as in
+  Rust, with `p`'s facts. A new name before `@` makes this form; a
+  constructor of a proposition makes the proof pattern. Only `x @ y` with
+  two new names could be either, and it is an error.
 
 ### Matching
 
@@ -155,9 +163,11 @@ compiler.
   place and no `break` leaves this loop, the code after the loop knows
   that the place does not match.
 
-Let chains (`if let p = e && c`) are not in this RFC (M4). They change
-how `&&` reads in a condition, and they can come later without changing
-these rules.
+- **Let chains** (M4). An `if` or `while` condition may join Boolean
+  links and `let` links with `&&`. Each `let`'s bindings reach the links
+  after it and the first branch. The `else` knows that some link failed,
+  link by link. A `let` link is never under `||`, `!` or brackets, and its
+  scrutinee holds no bare `&&` or `||`, as in Rust 2024.
 
 ### Revision of `logic.match.refine`
 
@@ -172,8 +182,6 @@ the ones that keep replacement.
 
 ### What is not proposed
 
-- Binding a whole value inside a pattern (`n @ p`), and binding the
-  middle of a slice. Both wait for match-binding-spelling.
 - Struct-like enum variants (`V { x, y }`): enums have tuple variants
   only.
 - Patterns on `str` other than literals and constants.
@@ -185,6 +193,7 @@ the ones that keep replacement.
 | Rule | Examples |
 |---|---|
 | `ops.pat.forms` | `litmus-packages/match-forms/nested-forms.accept.json`, `litmus-packages/match-forms/two-rests.reject.json` |
+| `ops.pat.bind` | `litmus-packages/match-forms/bind-range.accept.json`, `litmus-packages/match-forms/bind-slice-rest.accept.json`, `litmus-packages/match-forms/bind-twice.reject.json` |
 | `ops.pat.const` | `litmus-packages/match-forms/const-generic-pattern.reject.json`, `litmus-packages/match-forms/const-pattern.accept.json` |
 | `ops.pat.modes` | `litmus-packages/match-forms/reference-mode-move.reject.json`, `litmus-packages/match-forms/reference-mode.accept.json` |
 | `ops.pat.linear` | `litmus-packages/match-forms/linear-borrowed.accept.json`, `litmus-packages/match-forms/linear-dropped.reject.json` |
@@ -196,7 +205,7 @@ the ones that keep replacement.
 | `ops.match.exhaustive` | `litmus-packages/match-forms/guard-not-covering.reject.json`, `litmus-packages/match-forms/u8-covered.accept.json`, `litmus-packages/match-forms/u8-gap.reject.json` |
 | `ops.match.unreachable` | `litmus-packages/match-forms/arm-after-catch-all.reject.json`, `litmus-packages/match-forms/arm-reached.accept.json` |
 | `ops.match.facts` | `litmus-packages/match-forms/earlier-arm-false.accept.json`, `litmus-packages/match-forms/guard-not-known.reject.json` |
-| `ops.match.if-let` | `litmus-packages/match-forms/if-let-else-binding.reject.json`, `litmus-packages/match-forms/if-let-else.accept.json` |
+| `ops.match.if-let` | `litmus-packages/match-forms/if-let-else-binding.reject.json`, `litmus-packages/match-forms/if-let-else.accept.json`, `litmus-packages/match-forms/let-chain.accept.json`, `litmus-packages/match-forms/let-chain-or.reject.json` |
 | `ops.match.let-else` | `litmus-packages/match-forms/let-else-falls-through.reject.json`, `litmus-packages/match-forms/let-else-returns.accept.json` |
 | `ops.match.while-let` | `litmus-packages/match-forms/while-let-break.reject.json`, `litmus-packages/match-forms/while-let-drains.accept.json` |
 
@@ -232,9 +241,11 @@ the ones that keep replacement.
 - **Only inclusive ranges (M2 b).** Rust stabilized exclusive range
   patterns because `0..N` matches how bounds are written. Nothing makes
   them harder to check.
-- **A rest binding spelled `..rest` now (M1 b).** This would settle part
-  of match-binding-spelling before its RFC. It is better decided together
-  with that issue.
+- **A rest binding spelled `..rest` (M1 b)** and **`pattern as n`** for
+  bindings. Both avoid `@`, but `@`'s two uses never meet except in
+  `x @ y`, and Rust's spelling is what readers know.
+- **No let chains (M4 a).** Simpler, but `if let Some(x) = m && x > 0`
+  would need a nested `if` and a duplicated `else`.
 
 ## Prior art
 
@@ -245,6 +256,8 @@ Rust's patterns are the model:
 - slice patterns (RFC 2359);
 - `let else` (RFC 3137);
 - default binding modes (RFC 2005);
+- `@` bindings, with bindings after `@` (stable in 1.56);
+- let chains (RFC 2497, stable in the 2024 edition);
 - its exhaustiveness and usefulness checking, including its treatment of
   `usize` and `isize`.
 
@@ -257,8 +270,8 @@ Proverb differs from Rust in three ways:
 
 ## Unresolved questions
 
-M1 to M10 are in [issues/match-forms.md](../../issues/match-forms.md),
-each with a recommendation.
+None. M1 to M10 are decided in
+[issues/match-forms.md](../../issues/match-forms.md).
 
 Implementation order, once the RFC is accepted:
 

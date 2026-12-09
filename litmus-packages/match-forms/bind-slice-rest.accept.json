@@ -1,0 +1,15 @@
+{
+  "question": "Does `rest @ ..` bind the middle of a slice with the length that remains?",
+  "spec": [
+    "ops.pat.bind"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[u32]) -> usize {\n    match v {\n        [first, rest @ .., last] => { prove!(rest.len() + 2 == v.len()); rest.len() }\n        _ => 0,\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
+  }
+}
