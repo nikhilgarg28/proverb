@@ -133,3 +133,11 @@ The owner chose (b): shared bodies are byte-level, erasure writes the
 layout rule once as IR arithmetic over the witnesses, the backends gain
 the four small forms, and the Lean IR interpreter moves to byte-addressed
 memory with a twin of `native_layout`.
+
+### 2026-12-09, owner decision on W5
+The owner took (b): one slot stack per thread for every backend, managed
+by emitted code (save the top on entry, bump per slot with an alignment
+and overflow check, restore on return). The owner plans a live-data
+shadow stack for fibers; the slot stack is built behind those three
+operations so it can later be backed by that stack instead of being a
+third one.
