@@ -19,35 +19,58 @@ is less and no type parameter occurs in it more often; it is *not larger*
 when its size is not more and no type parameter occurs in it more often.
 Either relation then holds for every choice of the parameters.
 
+A goal is a receiver with the trait's type arguments, `X, B..` for
+`X: Tr<B..>` or for `<X as Tr<B..>>::N`. One goal is *below* another,
+`H, A..`, when `X` is smaller than `H`, or `X` is not larger than `H` and
+the whole list `X, B..` is smaller than `H, A..`. Both rules below use this
+one relation, so finding implementations and working out associated types,
+which call on each other, go down together: along any chain of steps the
+pair (receiver's size, goal's size) decreases in lexicographic order, which
+cannot go on forever, and each step has finitely many next steps.
+Logical and constant arguments take no part: the search matches
+implementations by types only, and a logical argument's equality is a
+proof obligation (`gen.trait.logical`), not a search step.
+
+An implementation's head, `H` and `A..` in `impl<..> Tr<A..> for H`,
+names no associated type.
+
 ## Rules
 
 `core.check.impl.founded`, revised: Every bound of an implementation `impl<..> Tr<A..> for H`,
 written in its parameter list or its `where` clause, `X: Tr2<B..>`, has
 this form: `X` and `B..` name no associated type; every type parameter
-of the bound occurs in `H` or `A..`; and either `X` is smaller than `H`,
-or `X` is not larger than `H` and the list `X, B..` is smaller than the
-list `H, A..`. A bound may fix an associated type, `Tr2<N = U>`, when `U`
+of the bound occurs in `H` or `A..`; and `X, B..` is below `H, A..`.
+A bound may fix an associated type, `Tr2<N = U>`, when `U`
 names no associated type and its parameters occur in `H` or `A..`. So
 `impl<T: Eq> Eq for Option<T>` and
 `impl<D, T: Descend<Wrap<D>>> Descend<D> for Wrap<T>` are allowed, and
-`impl<T> P for Wrap<T> where Wrap<Wrap<T>>: P` is an error. Finding an
-implementation then ends for every program: each step to a bound makes
-the pair of the receiver's size and the whole goal's size smaller, first
-by the receiver. The compiler checks the form once per implementation and
+`impl<T> P for Wrap<T> where Wrap<Wrap<T>>: P` is an error. A bound such as
+`where I::Item: Clone` on `impl<I: Iterator> Clone for Peekable<I>` is an
+error: `I::Item` may be any type, larger than `Peekable<I>`. The
+`where` clause of an implementation with no trait (`impl<T> Wrap<T> ..`)
+is an assumption of its members, not a step of the search, and is not
+limited. The compiler checks the form once per implementation and
 runs no other termination analysis, and no limit on depth is a rule of
 the language.
 
 r[core.check.impl.founded.assoc]
 An associated type an implementation defines, `type N = R` in
 `impl<..> Tr<A..> for H`, may name an associated type,
-`<X as Tr2<B..>>::M` or `X::M`, only when `X` and `B..` name none and the
-list `X, B..` is smaller than the list `H, A..`. A definition that names
+`<X as Tr2<B..>>::M` or `X::M`, only when `X` and `B..` name none and
+`X, B..` is below `H, A..`. A default written in the trait obeys this
+rule at each implementation that takes it, with that implementation's
+`H` and `A..` in place of `Self` and the trait's parameters. A definition that names
 no associated type may be any type: `type Next = Wrap<Wrap<T>>`. So
 `type Item = S::Item` in `impl<S: Source> Source for Wrap<S>` is allowed,
 and `type Inner = S::Inner` in `impl Shape for S`, which names itself, is
 an error. The structural model of a type (`types.logical.model.structural`)
-is such a definition for each type, its arguments' models over smaller
-types, and a written `impl Model` obeys this rule like any other.
+is such a definition for each type, and within the rule: a struct, tuple
+or enum `S<P..>` has the logical type of its field models, which is
+indexed by `P..` as `S` is and names no associated type; an array or
+slice has the sequence of its element's model, `ModelOf<T>` with `T`
+smaller; a reference has its referent's model, `ModelOf<T>`; every other
+form's model names no associated type. A written `impl Model` obeys this
+rule like any other.
 
 r[core.check.trait.acyclic]
 A trait requires its supertraits, and each bound of its `where` clause:
@@ -56,10 +79,13 @@ implementation must meet them, checked where it is declared, and a bound
 by the trait gives them wherever it is assumed. The traits one trait
 requires, followed from trait to trait, never lead back to it:
 `trait A: B {}` with `trait B: A {}` is an error, and so is
-`trait Endless where ModelOf<Self>: Endless`. The bound of an
-associated type declared in a trait, `type Item: Model`, requires
-nothing of the trait and is not followed: it is used where the program
-names that associated type.
+`trait Endless where ModelOf<Self>: Endless`. A trait is one point of this graph whatever its
+arguments. The bound of an associated type declared in a trait,
+`type Item: Model`, requires nothing of the trait and is not followed: it
+is used where the program names that associated type. What an
+implementation's own trait requires is never given by that
+implementation while it is being checked: it is met from other
+implementations and the bounds in scope, or not at all.
 
 `gen.derive.impl`, revised: A trait is made derivable by implementing it for the shape types
 and writing one `derive impl`, which says how the implementation for a
@@ -69,7 +95,9 @@ trait in `#[derive]`, it gives the implementation `impl<P..> Tr for S<P..>`
 with the bound `P: Tr` for each type parameter `P` that a field of `S`
 mentions. Its `where` clause, with `S<P..>` in place of its parameter,
 must hold where the derive is written, with those bounds assumed and that
-implementation itself available; it is not a bound of the implementation.
+implementation available as an implementation, which gives what its
+trait requires only if that is met otherwise (`core.check.trait.acyclic`);
+it is not a bound of the implementation.
 So the implementation meets `core.check.impl.founded`, and coherence is
 unaffected.
 
