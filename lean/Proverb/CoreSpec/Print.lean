@@ -294,9 +294,9 @@ def result : CoreSpec.Result KTm KTy → String
   | .places cs => "(" ++ commas (cs.map fun (x, t) => (if x then "&mut " else "&") ++ ty t) ++ ")"
 
 def opMode : CoreSpec.OpMode → String
-  | .checked => "checked"
   | .proved => "proved"
   | .wrapping => "wrapping"
+  | .overflowing => "overflowing"
 
 def intrinsic : CoreSpec.Intrinsic → String
   | .arith op m => (match op with

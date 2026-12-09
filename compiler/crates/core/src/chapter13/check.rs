@@ -3237,31 +3237,51 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         return false;
     }
     let logicals = sig.generic.len();
+    // An overflowing operation returns its wrapped result and a `bool`.
+    let result = |m: OpMode, a: &Ty, r: &Ty| match (m, r) {
+        (OpMode::Overflowing, Ty::Tuple { elems }) => {
+            matches!(elems.as_slice(), [v, Ty::Bool] if same_scalar(v, a))
+        }
+        (OpMode::Overflowing, _) => false,
+        _ => same_scalar(r, a),
+    };
     match (i, ins.as_slice()) {
         (I::Arith { op, mode }, [a, b]) => {
             int_of(a).is_some()
-                && same_scalar(r, a)
+                && result(mode, a, r)
                 && logicals == proofs(mode)
                 && if matches!(op, A::Shl | A::Shr) {
                     int_of(b).is_some()
                 } else {
                     same_scalar(a, b)
                 }
-                && (mode == OpMode::Checked
-                    || matches!(
-                        op,
-                        A::Add | A::Sub | A::Mul | A::Shl | A::Shr | A::Div | A::Rem
-                    ))
+                // Division has no wrapped result for a zero divisor, and the
+                // bitwise operations and `>>` never leave the type.
+                && match op {
+                    A::Add | A::Sub | A::Mul | A::Shl => true,
+                    A::Div | A::Rem => mode == OpMode::Proved,
+                    A::And | A::Or | A::Xor | A::Shr => mode == OpMode::Wrapping,
+                }
         }
         (I::Cmp { .. }, [a, b]) => *r == Ty::Bool && same_scalar(a, b) && logicals == 0,
         (I::Not, [a]) => {
             same_scalar(r, a) && (int_of(a).is_some() || **a == Ty::Bool) && logicals == 0
         }
         (I::Neg { mode }, [a]) => {
-            same_scalar(r, a) && int_of(a).map(|x| x.1) == Some(true) && logicals == proofs(mode)
+            result(mode, a, r) && int_of(a).map(|x| x.1) == Some(true) && logicals == proofs(mode)
         }
         (I::Convert { mode }, [a]) => {
-            int_of(a).is_some() && int_of(r).is_some() && logicals == proofs(mode)
+            let v = match (mode, r) {
+                (OpMode::Overflowing, Ty::Tuple { elems }) => match elems.as_slice() {
+                    [v, Ty::Bool] => Some(v),
+                    _ => None,
+                },
+                (OpMode::Overflowing, _) => None,
+                _ => Some(r),
+            };
+            int_of(a).is_some()
+                && v.is_some_and(|v| int_of(v).is_some())
+                && logicals == proofs(mode)
         }
         _ => false,
     }
@@ -3314,11 +3334,16 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
                 .collect(),
             indices: vec![],
         };
-        let unit = matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+        let unit =
+            matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
         if !(sig.drop_def
             && sig.intrinsic.is_none()
             && !sig.erased
-            && sig.type_params.iter().map(|q| &q.name).eq(ps.iter().map(|q| &q.name))
+            && sig
+                .type_params
+                .iter()
+                .map(|q| &q.name)
+                .eq(ps.iter().map(|q| &q.name))
             && sig.params.len() == 1
             && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
             && sig.needs.is_empty()

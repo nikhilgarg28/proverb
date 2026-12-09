@@ -296,18 +296,25 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
 /-- A primitive operation on its operands' cells, giving a value P of type
 `R` (`core.check.prim`, `CoreSpec.Prim`). -/
 partial def prim (i : Intrinsic) (R : Kernel.Ty) (operands : List (List Cell)) : M (List Cell) := do
-  let result : Prim.Result ← match i, R, operands with
-    | .arith op mode, .int w s, [[.int a], [.int b]] => pure (Prim.arith op mode w s a b)
+  -- An overflowing operation gives the pair of its wrapped result and its
+  -- flag; `R` is the pair's type.
+  let (R, overflowing) := match i, R with
+    | .arith _ .overflowing, .tuple [v, _] | .neg .overflowing, .tuple [v, _]
+    | .convert .overflowing, .tuple [v, _] => (v, true)
+    | _, _ => (R, false)
+  let one (flag : Bool) : M Prim.Result := match i, R, operands with
+    | .arith op mode, .int w s, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
     | .cmp op, _, [[.int a], [.int b]] => pure (.bool (Prim.cmp op a b))
     | .cmp op, _, [[.bool a], [.bool b]] =>
       pure (.bool (Prim.cmp op (if a then 1 else 0) (if b then 1 else 0)))
     | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
     | .not, .int w s, [[.int a]] => pure (.int (Prim.not w s a))
     | .not, _, [[.bool a]] => pure (.bool !a)
-    | .neg mode, .int w s, [[.int a]] => pure (Prim.neg mode w s a)
-    | .convert mode, .int w s, [[.int a]] => pure (Prim.convert mode w s a)
+    | .neg mode, .int w s, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
+    | .convert mode, .int w s, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
     | _, _, _ => stuck "a primitive operation on operands of another type"
-  ofPrim result
+  let value ← ofPrim (← one false)
+  if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value
 
 /-- Run a function at type arguments with its parameters bound. -/
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do

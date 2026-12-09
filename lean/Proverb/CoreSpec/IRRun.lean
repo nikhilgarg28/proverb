@@ -327,6 +327,8 @@ partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M
 partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Image
   | .use o => return (← operand P fr o).1
   | .prim op mode a b => do
+    -- An operation's width is its operands'; a flag's result is a `bool`.
+    let width ← if mode == .flag then pure (← operand P fr a).2 else pure dest
     let a ← cell P fr a
     let b ← cell P fr b
     let compare (c : CmpOp) : M Image :=
@@ -335,7 +337,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
       | .bool x, .bool y => pure (scalar (.bool (Prim.cmp c x.toNat y.toNat)) 1)
       | _, _ => stuck "a comparison of operands of another type"
     let arith (o : ArithOp) : M Image :=
-      match intType dest, a, b with
+      match intType width, a, b with
       | some (w, s), .int x, .int y => ofPrim P dest (Prim.arith o mode w s x y)
       | _, .bool x, .bool y =>
         match o with
@@ -357,12 +359,13 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     | _, .bool x => pure (scalar (.bool !x) 1)
     | _, _ => stuck "a complement of an operand of another type"
   | .neg mode o => do
-    match intType dest, ← cell P fr o with
+    let width ← if mode == .flag then pure (← operand P fr o).2 else pure dest
+    match intType width, ← cell P fr o with
     | some (w, s), .int x => ofPrim P dest (Prim.neg mode w s x)
     | _, _ => stuck "a negation of an operand of another type"
   | .convert mode o t => do
     match intType t, ← cell P fr o with
-    | some (w, s), .int x => ofPrim P t (Prim.convert mode w s x)
+    | some (w, s), .int x => ofPrim P dest (Prim.convert mode w s x)
     | _, _ => stuck "a conversion of an operand of another type"
   | .call g as => callFn P g (as.map (·, fr))
   | .callPtr o as => do

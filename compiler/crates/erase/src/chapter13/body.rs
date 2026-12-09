@@ -546,51 +546,93 @@ impl Fx<'_, '_> {
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
-        let mode = |m: c::OpMode| match m {
-            c::OpMode::Checked => Overflow::Checked,
-            c::OpMode::Proved => Overflow::Proved,
-            c::OpMode::Wrapping => Overflow::Wrapping,
+        // An overflowing operation (`core.check.prim`) gives the pair of its
+        // wrapped result and whether the exact one did not fit: two machine
+        // operations, `Wrapping` and `Flag`, into temporaries.
+        let overflowing = matches!(
+            i,
+            c::Intrinsic::Arith {
+                mode: c::OpMode::Overflowing,
+                ..
+            } | c::Intrinsic::Neg {
+                mode: c::OpMode::Overflowing
+            } | c::Intrinsic::Convert {
+                mode: c::OpMode::Overflowing
+            }
+        );
+        let (value_ty, pair) = match (overflowing, result_rty(self.cx, ret)?) {
+            (false, rt) => (rt, None),
+            (true, RTy::Tuple(ts)) if ts.len() == 2 => (ts[0].clone(), Some(RTy::Tuple(ts))),
+            (true, _) => {
+                return Err(unsupported(
+                    "an overflowing operation without a pair result",
+                ));
+            }
         };
-        Ok(match (i, operands.as_slice()) {
-            (c::Intrinsic::Arith { op, mode: m }, [a, b]) => {
-                let op = match op {
-                    c::ArithOp::Add => Op::Add,
-                    c::ArithOp::Sub => Op::Sub,
-                    c::ArithOp::Mul => Op::Mul,
-                    c::ArithOp::Div => Op::Div,
-                    c::ArithOp::Rem => Op::Mod,
-                    c::ArithOp::And => Op::BitAnd,
-                    c::ArithOp::Or => Op::BitOr,
-                    c::ArithOp::Xor => Op::BitXor,
-                    c::ArithOp::Shl => Op::Shl,
-                    c::ArithOp::Shr => Op::Shr,
-                };
-                Value::Prim(op, mode(m), a.clone(), b.clone())
-            }
-            (c::Intrinsic::Cmp { op }, [a, b]) => {
-                let op = match op {
-                    c::CmpOp::Eq => Op::Eq,
-                    c::CmpOp::Ne => Op::Ne,
-                    c::CmpOp::Lt => Op::Lt,
-                    c::CmpOp::Le => Op::Le,
-                    c::CmpOp::Gt => Op::Gt,
-                    c::CmpOp::Ge => Op::Ge,
-                };
-                Value::Prim(op, Overflow::Checked, a.clone(), b.clone())
-            }
-            (c::Intrinsic::Not, [a]) => Value::Not(a.clone()),
-            (c::Intrinsic::Neg { mode: m }, [a]) => Value::Neg(mode(m), a.clone()),
-            // `drop<T>` (`core.ctx.drop`) at the type erasure instantiates:
-            // the drop glue of that type. The core has no type that
-            // implements `Drop` yet, so the glue of every type is empty and
-            // the drop is no operation.
-            (c::Intrinsic::Drop, [_]) => Value::Use(Operand::Unit),
-            (c::Intrinsic::Convert { mode: m }, [a]) => {
-                let rt = result_rty(self.cx, ret)?;
-                Value::Convert(mode(m), a.clone(), self.type_id(rt))
-            }
-            _ => return Err(unsupported("a primitive operation with the wrong operands")),
-        })
+        let mode = |m: c::OpMode, flag: bool| match (m, flag) {
+            (c::OpMode::Proved, _) => Overflow::Proved,
+            (_, true) => Overflow::Flag,
+            _ => Overflow::Wrapping,
+        };
+        let to = self.type_id(value_ty.clone());
+        let op = |flag: bool| -> Result<Value> {
+            Ok(match (i, operands.as_slice()) {
+                (c::Intrinsic::Arith { op, mode: m }, [a, b]) => {
+                    let (op, m) = match op {
+                        c::ArithOp::Add => (Op::Add, mode(m, flag)),
+                        c::ArithOp::Sub => (Op::Sub, mode(m, flag)),
+                        c::ArithOp::Mul => (Op::Mul, mode(m, flag)),
+                        c::ArithOp::Div => (Op::Div, mode(m, flag)),
+                        c::ArithOp::Rem => (Op::Mod, mode(m, flag)),
+                        c::ArithOp::Shl => (Op::Shl, mode(m, flag)),
+                        c::ArithOp::Shr => (Op::Shr, mode(m, flag)),
+                        // Bitwise operations never leave their type: the IR
+                        // gives them no mode.
+                        c::ArithOp::And => (Op::BitAnd, Overflow::Checked),
+                        c::ArithOp::Or => (Op::BitOr, Overflow::Checked),
+                        c::ArithOp::Xor => (Op::BitXor, Overflow::Checked),
+                    };
+                    Value::Prim(op, m, a.clone(), b.clone())
+                }
+                (c::Intrinsic::Cmp { op }, [a, b]) => {
+                    let op = match op {
+                        c::CmpOp::Eq => Op::Eq,
+                        c::CmpOp::Ne => Op::Ne,
+                        c::CmpOp::Lt => Op::Lt,
+                        c::CmpOp::Le => Op::Le,
+                        c::CmpOp::Gt => Op::Gt,
+                        c::CmpOp::Ge => Op::Ge,
+                    };
+                    Value::Prim(op, Overflow::Checked, a.clone(), b.clone())
+                }
+                (c::Intrinsic::Not, [a]) => Value::Not(a.clone()),
+                (c::Intrinsic::Neg { mode: m }, [a]) => Value::Neg(mode(m, flag), a.clone()),
+                // `drop<T>` (`core.ctx.drop`) at the type erasure
+                // instantiates: the drop glue of that type. The core has no
+                // type that implements `Drop` yet, so the glue of every type
+                // is empty and the drop is no operation.
+                (c::Intrinsic::Drop, [_]) => Value::Use(Operand::Unit),
+                (c::Intrinsic::Convert { mode: m }, [a]) => {
+                    Value::Convert(mode(m, flag), a.clone(), to)
+                }
+                _ => return Err(unsupported("a primitive operation with the wrong operands")),
+            })
+        };
+        let Some(pair) = pair else {
+            return op(false);
+        };
+        let (value, flag) = (op(false)?, op(true)?);
+        let v = self.temp(value_ty);
+        self.emit(Stmt::Assign(Place::local(v), value));
+        let f = self.temp(RTy::Bool);
+        self.emit(Stmt::Assign(Place::local(f), flag));
+        Ok(Value::Struct(
+            self.type_id(pair).0,
+            vec![
+                Operand::Read(Place::local(v)),
+                Operand::Read(Place::local(f)),
+            ],
+        ))
     }
 
     // ---- assignment ----

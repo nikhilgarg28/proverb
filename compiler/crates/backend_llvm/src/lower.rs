@@ -124,6 +124,22 @@ impl Lower<'_> {
         self.abort(message);
         self.label(&yes);
     }
+    /// An operation's value under its mode, given whether its exact result
+    /// `fits` (an `i1`): a checked one aborts with `message` unless it does,
+    /// and a flag is the `bool` whether it does not.
+    fn overflow(&mut self, mode: Overflow, value: String, fits: &str, message: usize) -> String {
+        match mode {
+            Overflow::Flag => {
+                let overflowed = self.expr(format!("xor i1 {fits}, true"));
+                self.expr(format!("zext i1 {overflowed} to i8"))
+            }
+            Overflow::Checked => {
+                self.require(fits, message);
+                value
+            }
+            Overflow::Proved | Overflow::Wrapping => value,
+        }
+    }
     fn index(&mut self, i: Index) -> String {
         match i {
             Index::Literal(n) => n.to_string(),
@@ -445,13 +461,14 @@ impl Lower<'_> {
                             _ => ("mul", 2),
                         };
                         match mode {
-                            Overflow::Checked => {
+                            Overflow::Checked | Overflow::Flag => {
                                 let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
                                 let overflow =
                                     self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
                                 let fits = self.expr(format!("xor i1 {overflow}, true"));
-                                self.require(&fits, error);
-                                self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
+                                let value =
+                                    self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"));
+                                self.overflow(*mode, value, &fits, error)
                             }
                             // Proved: Core showed the result fits, which is
                             // what `nsw`/`nuw` promise the optimizer.
@@ -534,16 +551,18 @@ impl Lower<'_> {
                             self.expr(format!("select i1 {big}, {ty} {fill}, {ty} {r}"))
                         } else {
                             let r = self.expr(format!("shl {ty} {}, {count}", a.v));
-                            if *mode == Overflow::Checked {
+                            let value = self.expr(format!("select i1 {big}, {ty} 0, {ty} {r}"));
+                            if matches!(mode, Overflow::Checked | Overflow::Flag) {
                                 let back = self.expr(format!("{right} {ty} {r}, {count}"));
                                 let exact = self.expr(format!("icmp eq {ty} {back}, {}", a.v));
                                 let small = self.expr(format!("xor i1 {big}, true"));
                                 let kept = self.expr(format!("and i1 {small}, {exact}"));
                                 let zero = self.expr(format!("icmp eq {ty} {}, 0", a.v));
                                 let fits = self.expr(format!("or i1 {zero}, {kept}"));
-                                self.require(&fits, 12);
+                                self.overflow(*mode, value, &fits, 12)
+                            } else {
+                                value
                             }
-                            self.expr(format!("select i1 {big}, {ty} 0, {ty} {r}"))
                         }
                     }
                     Op::BitAnd | Op::BitOr | Op::BitXor => {
@@ -587,15 +606,15 @@ impl Lower<'_> {
                 let x = self.operand(o);
                 let ty = scalar(self.p, x.ty).unwrap();
                 let v = match mode {
-                    Overflow::Checked => {
+                    Overflow::Checked | Overflow::Flag => {
                         let pair = self.expr(format!(
                             "call {{ {ty}, i1 }} @llvm.ssub.with.overflow.{ty}({ty} 0, {ty} {})",
                             x.v
                         ));
                         let overflow = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
                         let fits = self.expr(format!("xor i1 {overflow}, true"));
-                        self.require(&fits, 10);
-                        self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
+                        let value = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"));
+                        self.overflow(*mode, value, &fits, 10)
                     }
                     Overflow::Proved => self.expr(format!("sub nsw {ty} 0, {}", x.v)),
                     Overflow::Wrapping => self.expr(format!("sub {ty} 0, {}", x.v)),
@@ -612,7 +631,15 @@ impl Lower<'_> {
                 let (fb, fs) = shape(&self.p.types[x.ty.0]);
                 let (tb, ts) = shape(&self.p.types[to.0]);
                 let (from, target) = (format!("i{fb}"), format!("i{tb}"));
-                if *mode == Overflow::Checked {
+                let v = if tb == fb {
+                    x.v.clone()
+                } else if tb < fb {
+                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                } else {
+                    let ext = if fs { "sext" } else { "zext" };
+                    self.expr(format!("{ext} {from} {} to {target}", x.v))
+                };
+                let v = if matches!(mode, Overflow::Checked | Overflow::Flag) {
                     // Compare in a type wide enough for both ranges.
                     let wide = format!("i{}", fb.max(tb) + 1);
                     let ext = if fs { "sext" } else { "zext" };
@@ -625,15 +652,9 @@ impl Lower<'_> {
                     let ge = self.expr(format!("icmp sge {wide} {w}, {lo}"));
                     let le = self.expr(format!("icmp sle {wide} {w}, {hi}"));
                     let fits = self.expr(format!("and i1 {ge}, {le}"));
-                    self.require(&fits, 11);
-                }
-                let v = if tb == fb {
-                    x.v.clone()
-                } else if tb < fb {
-                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                    self.overflow(*mode, v, &fits, 11)
                 } else {
-                    let ext = if fs { "sext" } else { "zext" };
-                    self.expr(format!("{ext} {from} {} to {target}", x.v))
+                    v
                 };
                 Val { ty: expected, v }
             }

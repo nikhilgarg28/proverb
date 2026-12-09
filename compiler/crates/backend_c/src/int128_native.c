@@ -21,6 +21,14 @@ static inline bool pv_lt_u128(pv_u128 a, pv_u128 b) { return a < b; }
 static inline bool pv_eq_i128(pv_i128 a, pv_i128 b) { return a == b; }
 static inline bool pv_ne_i128(pv_i128 a, pv_i128 b) { return a != b; }
 static inline bool pv_lt_i128(pv_i128 a, pv_i128 b) { return a < b; }
+/* Overflow flags: whether the exact result does not fit. */
+#define PV_WIDE_FLAGS(tag, ty) \
+static inline bool pv_add_o_##tag(ty a, ty b) { ty r; return __builtin_add_overflow(a, b, &r); } \
+static inline bool pv_sub_o_##tag(ty a, ty b) { ty r; return __builtin_sub_overflow(a, b, &r); } \
+static inline bool pv_mul_o_##tag(ty a, ty b) { ty r; return __builtin_mul_overflow(a, b, &r); }
+PV_WIDE_FLAGS(u128, pv_u128)
+PV_WIDE_FLAGS(i128, pv_i128)
+#undef PV_WIDE_FLAGS
 #define PV_WIDE_CHECKED(tag, ty) \
 static inline ty pv_add_##tag(ty a, ty b) { \
     ty r; if (__builtin_add_overflow(a, b, &r)) pv_abort("integer addition overflow"); return r; \

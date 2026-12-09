@@ -11,10 +11,13 @@ compared with them (`cargo xtask diff-run --core`).
 An operation computes its exact result, then its mode meets a result its
 type cannot represent (issues/ir-primitive-modes.md):
 
-* checked: the program aborts;
+* checked: the program aborts (the IR's checked operations; chapter 13
+  has none, RFC 0003);
 * wrapping: the result is taken modulo `2^width` into the type's range;
 * proved: Core holds a proof that the result fits, so a result that does not
-  fit is undefined behaviour.
+  fit is undefined behaviour;
+* flag: not the result but a `bool`, whether it does not fit. A chapter 13
+  overflowing operation is the pair of its wrapping and its flag operation.
 
 Division and remainder round toward zero. A zero divisor aborts unless the
 operation is proved, where it is undefined. `MIN / -1` is out of range like
@@ -25,6 +28,22 @@ operation is proved, where it is undefined (the owner's decision of
 2026-12-09: the mathematical meaning, as for `+` and `*`).
 -/
 namespace Proverb.CoreSpec.Prim
+
+/-- How an operation meets a result its type cannot represent: the IR's
+modes. -/
+inductive Mode where
+  | checked | proved | wrapping | flag
+  deriving Repr, DecidableEq, Inhabited, BEq
+
+def Mode.name : Mode → String
+  | .checked => "checked" | .proved => "proved" | .wrapping => "wrapping" | .flag => "flag"
+
+/-- A chapter 13 mode as the IR's; an overflowing operation is two, its
+wrapping one and its flag (`flag` chooses). -/
+def _root_.Proverb.CoreSpec.OpMode.mode (flag : Bool) : OpMode → Mode
+  | .proved => .proved
+  | .wrapping => .wrapping
+  | .overflowing => if flag then .flag else .wrapping
 
 /-- What a primitive operation gives. -/
 inductive Result where
@@ -47,17 +66,18 @@ def wrap (width : Nat) (signed : Bool) (v : Int) : Int :=
   if signed && r ≥ 2 ^ (width - 1) then r - m else r
 
 /-- The exact result `v`, met by the mode. -/
-def byMode (mode : OpMode) (width : Nat) (signed : Bool) (v : Int) : Result :=
-  if fits width signed v then .int v
+def byMode (mode : Mode) (width : Nat) (signed : Bool) (v : Int) : Result :=
+  if mode == .flag then .bool !(fits width signed v)
+  else if fits width signed v then .int v
   else match mode with
     | .checked => .abort
-    | .wrapping => .int (wrap width signed v)
+    | .wrapping | .flag => .int (wrap width signed v)
     | .proved => .undefined "a proved operation whose result does not fit"
 
 /-- The unsigned bits of `v` at a width. -/
 def bits (width : Nat) (v : Int) : Nat := (v % (2 ^ width : Int)).toNat
 
-def arith (op : ArithOp) (mode : OpMode) (width : Nat) (signed : Bool) (a b : Int) : Result :=
+def arith (op : ArithOp) (mode : Mode) (width : Nat) (signed : Bool) (a b : Int) : Result :=
   let bitwise (f : Nat → Nat → Nat) : Result :=
     .int (wrap width signed (f (bits width a) (bits width b)))
   match op with
@@ -95,11 +115,11 @@ def cmp (op : CmpOp) (a b : Int) : Bool :=
 def not (width : Nat) (signed : Bool) (a : Int) : Int :=
   wrap width signed (-a - 1)
 
-def neg (mode : OpMode) (width : Nat) (signed : Bool) (a : Int) : Result :=
+def neg (mode : Mode) (width : Nat) (signed : Bool) (a : Int) : Result :=
   byMode mode width signed (-a)
 
 /-- A conversion to the integer type of `width` bits: the same value. -/
-def convert (mode : OpMode) (width : Nat) (signed : Bool) (a : Int) : Result :=
+def convert (mode : Mode) (width : Nat) (signed : Bool) (a : Int) : Result :=
   byMode mode width signed a
 
 end Proverb.CoreSpec.Prim

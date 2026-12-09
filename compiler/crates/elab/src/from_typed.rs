@@ -219,6 +219,9 @@ pub struct ElabFn {
     pub sig: c::FnSig,
     pub body: Option<c::Stmt>,
     pub origins: Origins,
+    /// The primitive operations the body calls, by name, with their
+    /// signatures (`core.check.prim`).
+    pub prims: BTreeMap<String, c::FnSig>,
 }
 
 /// Elaborate one declaration.
@@ -229,19 +232,20 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
             let sig = tys.sig(f, &names)?;
-            let (body, origins) = match &f.body {
+            let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let scope = sig.type_params.clone();
-                    let (s, chain) = Body::new(tys, f, names, scope, d.node)?.run(b)?;
-                    (Some(s), Origins { chain })
+                    let ((s, chain), prims) = Body::new(tys, f, names, scope, d.node)?.run(b)?;
+                    (Some(s), Origins { chain }, prims)
                 }
-                None => (None, Origins::default()),
+                None => (None, Origins::default(), BTreeMap::new()),
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
                 name,
                 sig,
                 body,
                 origins,
+                prims,
             })))
         }
         t::DeclKind::Struct(s) => {
@@ -318,7 +322,7 @@ pub fn elaborate_program_with_origins(
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program::default();
     let mut origins = Vec::new();
-    p.fns.push((DROP.into(), drop_sig()));
+    let mut prims = BTreeMap::new();
     for d in decls {
         match elaborate(env, d)? {
             Elaborated::Fn(f) => {
@@ -327,7 +331,9 @@ pub fn elaborate_program_with_origins(
                     sig,
                     body,
                     origins: o,
+                    prims: ps,
                 } = *f;
+                prims.extend(ps);
                 origins.push(FnOrigins {
                     name: name.clone(),
                     file: d.file,
@@ -343,7 +349,69 @@ pub fn elaborate_program_with_origins(
             Elaborated::Enum(e) => p.enums.push(e),
         }
     }
+    // The primitives first, by name, so the program does not depend on
+    // which declaration asked for one first.
+    let mut fns = vec![(DROP.to_string(), drop_sig())];
+    fns.extend(prims);
+    fns.append(&mut p.fns);
+    p.fns = fns;
     Ok((p, origins))
+}
+
+/// The primitive operation for `op` on operands of types `ins` with a
+/// result of type `ret` (`ops.split`, `core.check.prim`), named by the
+/// operation and the operand types. Operations that cannot fail (`>>`,
+/// the bitwise operators, comparisons and `!`) take no proof; `>>` and the
+/// bitwise operators are wrapping, which for them is exact. A bare
+/// `+ - * <<`, negation, `/` and `%` are proved (RFC 0003: `a + b` means
+/// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
+/// test), and their proof is a hole elaboration cannot fill yet.
+fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
+    use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
+    use t::PrimOp as P;
+    let arith = |op| I::Arith {
+        op,
+        mode: c::OpMode::Wrapping,
+    };
+    let (key, i) = match op {
+        P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
+        P::Shr => ("shr", arith(A::Shr)),
+        P::BitAnd => ("and", arith(A::And)),
+        P::BitOr => ("or", arith(A::Or)),
+        P::BitXor => ("xor", arith(A::Xor)),
+        P::Eq => ("eq", I::Cmp { op: C::Eq }),
+        P::Ne => ("ne", I::Cmp { op: C::Ne }),
+        P::Lt => ("lt", I::Cmp { op: C::Lt }),
+        P::Le => ("le", I::Cmp { op: C::Le }),
+        P::Gt => ("gt", I::Cmp { op: C::Gt }),
+        P::Ge => ("ge", I::Cmp { op: C::Ge }),
+        P::Not => ("not", I::Not),
+    };
+    let mut name = format!("${key}");
+    for u in ins {
+        name.push('.');
+        name.push_str(&c::print::ty(u));
+    }
+    let sig = c::FnSig {
+        type_params: vec![],
+        generic: vec![],
+        params: ins
+            .iter()
+            .enumerate()
+            .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
+            .collect(),
+        needs: vec![],
+        ret: c::FnResult::Owned { ty: ret.clone() },
+        result: "result".into(),
+        gives: vec![],
+        scope_enter: false,
+        scope_exit: false,
+        c_abi: false,
+        drop_def: false,
+        erased: false,
+        intrinsic: Some(i),
+    };
+    c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
 
 /// Core names for the locals of a function: a source name stays as it is
@@ -761,6 +829,8 @@ struct Body<'a> {
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
     doomed: BTreeMap<String, Vec<String>>,
+    /// The primitive operations called, by name.
+    prims: BTreeMap<String, c::FnSig>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -840,6 +910,7 @@ impl<'a> Body<'a> {
             owned,
             scope,
             doomed: BTreeMap::new(),
+            prims: BTreeMap::new(),
         })
     }
 
@@ -853,7 +924,7 @@ impl<'a> Body<'a> {
         self.tys.env.classes(&self.scope).copy(t)
     }
 
-    fn run(mut self, b: &t::Block) -> R<Closed> {
+    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
         for s in &b.stmts {
             self.stmt(s)?;
         }
@@ -869,7 +940,7 @@ impl<'a> Body<'a> {
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
-        Ok(close(mem::take(&mut self.seg.frames), tail))
+        Ok((close(mem::take(&mut self.seg.frames), tail), self.prims))
     }
 
     fn fresh(&mut self, what: &str) -> String {
@@ -1978,6 +2049,29 @@ impl<'a> Body<'a> {
                 c::RVal::Call {
                     f,
                     args: self.args(args)?,
+                    largs: vec![],
+                    binds: vec![],
+                    apart: vec![],
+                }
+            }
+            K::Prim { op, args } => {
+                let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
+                let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
+                    return unsupported(e.node, "this operator on these operands");
+                };
+                self.prims.insert(g.clone(), sig);
+                let args = self
+                    .operands(args)?
+                    .into_iter()
+                    .map(|o| c::Arg::Val { o })
+                    .collect();
+                c::RVal::Call {
+                    f: c::Target {
+                        callee: c::Callee::Fn { g },
+                        types: vec![],
+                        indices: vec![],
+                    },
+                    args,
                     largs: vec![],
                     binds: vec![],
                     apart: vec![],

@@ -217,18 +217,17 @@ def IOp.name : IOp → String
   | .shl => "shl" | .shr => "shr" | .and => "and" | .or => "or" | .xor => "xor"
   | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
 
-/-- A primitive operation's mode is chapter 13's (`OpMode`); a comparison
-and a bitwise operation are always `checked`. -/
-def _root_.Proverb.CoreSpec.OpMode.name : OpMode → String
-  | .checked => "checked" | .proved => "proved" | .wrapping => "wrapping"
+/-- A primitive operation's mode (`Prim.Mode`); a comparison and a bitwise
+operation are always `checked`, which for them tests nothing. -/
+abbrev IOverflow := Prim.Mode
 
 inductive IValue where
   | use (o : IOperand)
-  | prim (op : IOp) (mode : OpMode) (a b : IOperand)
+  | prim (op : IOp) (mode : IOverflow) (a b : IOperand)
   | not (o : IOperand)
-  | neg (mode : OpMode) (o : IOperand)
+  | neg (mode : IOverflow) (o : IOperand)
   /-- A conversion to an integer type. -/
-  | convert (mode : OpMode) (o : IOperand) (t : IType)
+  | convert (mode : IOverflow) (o : IOperand) (t : IType)
   | call (f : String) (args : List IArg)
   | callPtr (o : IOperand) (args : List IArg)
   | struct (name : String) (os : List IOperand)
@@ -1119,35 +1118,57 @@ def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy))
   pure out
 
 /-- A primitive operation: its runtime arguments are its operands, and its
-proofs, if any, are erased already (`core.check.prim`). -/
+proofs, if any, are erased already (`core.check.prim`). An overflowing
+operation gives the pair of its wrapped result and whether the exact one
+did not fit: two machine operations, `wrapping` and `flag`, into
+temporaries. -/
 def intrinsic (i : Intrinsic) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
-  match i, os with
-  | .arith op mode, [a, b] =>
-    let op ← match op with
-      | .add => pure IOp.add | .sub => pure .sub | .mul => pure .mul
-      | .div => pure .div | .rem => pure .mod
-      | .and => pure .and | .or => pure .or | .xor => pure .xor
-      | .shl => pure .shl | .shr => pure .shr
-    pure (.prim op mode a b)
-  | .cmp op, [a, b] =>
-    let op := match op with
-      | .eq => IOp.eq | .ne => .ne | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
-    pure (.prim op .checked a b)
-  | .not, [a] => pure (.not a)
-  | .neg mode, [a] => pure (.neg mode a)
-  -- `drop<T>` (`core.ctx.drop`) at the type erasure instantiates: the
-  -- drop glue of that type. The core has no type that implements `Drop`
-  -- yet, so the glue of every type is empty and the drop is no operation.
-  | .drop, [_] => pure (.use .unit)
-  | .convert mode, [a] =>
-    match ret with
-    | .owned (.int 32 false) => pure (.convert mode a .u32)
-    | .owned (.int w s) => pure (.convert mode a (.int w s))
-    | _ => throwE (unsupported "a conversion to a type not an integer")
-  | _, _ => throwE (unsupported "a primitive operation with the wrong operands")
+  let overflowing := match i with
+    | .arith _ .overflowing | .neg .overflowing | .convert .overflowing => true
+    | _ => false
+  let (valueTy, pair) ← match overflowing, ret with
+    | false, .owned t => pure (t, none)
+    | true, .owned (.tuple [t, f]) => pure (t, some (.tuple [t, f] : Kernel.Ty))
+    | _, _ => throwE (unsupported "an overflowing operation without a pair result")
+  let op (flag : Bool) : LM IValue := match i, os with
+    | .arith op mode, [a, b] => do
+      let m := mode.mode flag
+      let (op, m) := match op with
+        | .add => (IOp.add, m) | .sub => (.sub, m) | .mul => (.mul, m)
+        | .div => (.div, m) | .rem => (.mod, m)
+        | .shl => (.shl, m) | .shr => (.shr, m)
+        -- Bitwise operations never leave their type: the IR gives them no
+        -- mode.
+        | .and => (.and, .checked) | .or => (.or, .checked) | .xor => (.xor, .checked)
+      pure (.prim op m a b)
+    | .cmp op, [a, b] =>
+      let op := match op with
+        | .eq => IOp.eq | .ne => .ne | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
+      pure (.prim op .checked a b)
+    | .not, [a] => pure (.not a)
+    | .neg mode, [a] => pure (.neg (mode.mode flag) a)
+    -- `drop<T>` (`core.ctx.drop`) at the type erasure instantiates: the
+    -- drop glue of that type. The core has no type that implements `Drop`
+    -- yet, so the glue of every type is empty and the drop is no operation.
+    | .drop, [_] => pure (.use .unit)
+    | .convert mode, [a] =>
+      match valueTy with
+      | .int 32 false => pure (.convert (mode.mode flag) a .u32)
+      | .int w s => pure (.convert (mode.mode flag) a (.int w s))
+      | _ => throwE (unsupported "a conversion to a type not an integer")
+    | _, _ => throwE (unsupported "a primitive operation with the wrong operands")
+  let some pair := pair | op false
+  let value ← op false
+  let flag ← op true
+  let v ← liftM (temp (← liftE (rty P valueTy)))
+  emit (.assign ⟨v, []⟩ value)
+  let f ← liftM (temp .bool)
+  emit (.assign ⟨f, []⟩ flag)
+  let pt ← liftE (rty P pair)
+  pure (.struct pt.show [.read ⟨v, []⟩, .read ⟨f, []⟩])
 
 /-- The address of the dynamic place an operand moves or copies. -/
 def dynSource : Operand KTm KTy → LM Nat
@@ -1230,7 +1251,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   if let some v ← callShared P f as none then return some v
   let some (g, types, params, ret, i) ← target P f | pure none
   let as ← args P params as
-  if let some i := i then return some (← intrinsic i ret as)
+  if let some i := i then return some (← intrinsic P i ret as)
   pure (some (.call (← liftM (callee P g types)) as))
 
 /-- The one value of a type whose values exist only in checking. -/
@@ -1918,7 +1939,7 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
         | .mut => .mutable p]
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
     let value ← match intr with
-      | some i => intrinsic i implRet args
+      | some i => intrinsic P i implRet args
       | none => do pure (IValue.call (← liftM (callee P g types)) args)
     let retRt ← liftE (resultRty P closedRet)
     if mentionsParam ret then

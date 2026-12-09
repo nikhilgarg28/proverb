@@ -79,6 +79,7 @@ impl Canon<'_> {
             Overflow::Checked => "checked",
             Overflow::Proved => "proved",
             Overflow::Wrapping => "wrapping",
+            Overflow::Flag => "flag",
         }
     }
 

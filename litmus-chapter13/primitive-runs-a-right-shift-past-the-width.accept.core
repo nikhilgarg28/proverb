@@ -1,4 +1,4 @@
-#[intrinsic(shr checked)]
+#[intrinsic(shr wrapping)]
 fn op(a0: u8, a1: u32) -> (result: val u8);
 
 fn main() -> (result: val u8) {

@@ -91,7 +91,7 @@ def sumSig : Sg :=
     ret := .owned u32 }
 def addSig : Sg :=
   { params := [("a0", .val, u32), ("a1", .val, u32)], ret := .owned u32
-    intrinsic := some (.arith .add .checked) }
+    intrinsic := some (.arith .add .wrapping) }
 def sumBody : S :=
   let val (x : String) : RVal KTm KTy :=
     .call { callee := .member "Val" [T] "val" } [.shr (loc x)] [] [] []

@@ -440,19 +440,21 @@ static inline pv_u128 pv_shl_w_u128(pv_u128 a, uint32_t b) { return b >= 128 ? p
 static inline pv_i128 pv_shl_w_i128(pv_i128 a, uint32_t b) { return b >= 128 ? pv_from_bits_i128(0, 0) : pv_rawshl_i128(a, b); }
 static inline pv_u128 pv_shl_p_u128(pv_u128 a, uint32_t b) { return pv_shl_w_u128(a, b); }
 static inline pv_i128 pv_shl_p_i128(pv_i128 a, uint32_t b) { return pv_shl_w_i128(a, b); }
+static inline bool pv_shl_o_u128(pv_u128 a, uint32_t b) {
+    if (pv_eq_u128(a, pv_from_bits_u128(0, 0))) return false;
+    return b >= 128 || !pv_eq_u128(pv_rawshr_u128(pv_rawshl_u128(a, b), b), a);
+}
+static inline bool pv_shl_o_i128(pv_i128 a, uint32_t b) {
+    if (pv_eq_i128(a, pv_from_bits_i128(0, 0))) return false;
+    return b >= 128 || !pv_eq_i128(pv_rawshr_i128(pv_rawshl_i128(a, b), b), a);
+}
 static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t b) {
-    if (pv_eq_u128(a, pv_from_bits_u128(0, 0))) return a;
-    if (b >= 128) pv_abort("integer shift overflow");
-    pv_u128 r = pv_rawshl_u128(a, b);
-    if (!pv_eq_u128(pv_rawshr_u128(r, b), a)) pv_abort("integer shift overflow");
-    return r;
+    if (pv_shl_o_u128(a, b)) pv_abort("integer shift overflow");
+    return pv_shl_w_u128(a, b);
 }
 static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t b) {
-    if (pv_eq_i128(a, pv_from_bits_i128(0, 0))) return a;
-    if (b >= 128) pv_abort("integer shift overflow");
-    pv_i128 r = pv_rawshl_i128(a, b);
-    if (!pv_eq_i128(pv_rawshr_i128(r, b), a)) pv_abort("integer shift overflow");
-    return r;
+    if (pv_shl_o_i128(a, b)) pv_abort("integer shift overflow");
+    return pv_shl_w_i128(a, b);
 }
 "#;
 
@@ -504,26 +506,67 @@ fn integer_helpers(p: &Program, out: &mut String) {
         };
         let zero = "if (b == 0) pv_abort(\"integer division by zero\"); ";
         let min_neg = format!("a == INT{bits}_MIN && b == -1");
+        // Overflow flags: whether the exact result does not fit. The checked
+        // operation aborts on its flag.
+        let mul_magnitudes = "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0);";
+        for (op, body) in [
+            (
+                "add",
+                if signed {
+                    format!(
+                        "return (b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b);"
+                    )
+                } else {
+                    format!("return (uint64_t)b > (uint64_t)UINT{bits}_MAX - a;")
+                },
+            ),
+            (
+                "sub",
+                if signed {
+                    format!(
+                        "return (b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b);"
+                    )
+                } else {
+                    "return a < b;".to_string()
+                },
+            ),
+            (
+                "mul",
+                if signed {
+                    format!(
+                        "{mul_magnitudes} uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; return y && x > limit / y;"
+                    )
+                } else {
+                    format!("return b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b;")
+                },
+            ),
+        ] {
+            writeln!(
+                out,
+                "static inline bool pv_{op}_o_{tag}({ty} a, {ty} b) {{ {body} }}"
+            )
+            .unwrap();
+        }
         for op in ["add", "sub", "mul", "div", "mod", "band", "bor", "bxor"] {
             let rhs = ty;
             let body = match op {
                 "add" if signed => format!(
-                    "if ((b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
+                    "if (pv_add_o_{tag}(a, b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
                 ),
                 "sub" if signed => format!(
-                    "if ((b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                    "if (pv_sub_o_{tag}(a, b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
                 ),
                 "add" => format!(
-                    "if ((uint64_t)b > (uint64_t)UINT{bits}_MAX - a) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
+                    "if (pv_add_o_{tag}(a, b)) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
                 ),
                 "sub" => format!(
-                    "if (a < b) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                    "if (pv_sub_o_{tag}(a, b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
                 ),
                 "mul" if signed => format!(
-                    "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0); uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; if (y && x > limit / y) pv_abort(\"integer multiplication overflow\"); return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
+                    "if (pv_mul_o_{tag}(a, b)) pv_abort(\"integer multiplication overflow\"); {mul_magnitudes} return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
                 ),
                 "mul" => format!(
-                    "if (b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
+                    "if (pv_mul_o_{tag}(a, b)) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
                 ),
                 "div" if signed => format!(
                     "{zero}if ({min_neg}) pv_abort(\"integer division overflow\"); return ({ty})(a / b);"
@@ -574,7 +617,12 @@ fn integer_helpers(p: &Program, out: &mut String) {
         }
         writeln!(
             out,
-            "static inline {ty} pv_shl_{tag}({ty} a, uint32_t b) {{ if (a == 0) return 0; if (b >= {bits}) pv_abort(\"integer shift overflow\"); {ty} r = pv_shl_w_{tag}(a, b); if (pv_shr_{tag}(r, b) != a) pv_abort(\"integer shift overflow\"); return r; }}"
+            "static inline bool pv_shl_o_{tag}({ty} a, uint32_t b) {{ return a != 0 && (b >= {bits} || pv_shr_{tag}(pv_shl_w_{tag}(a, b), b) != a); }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {ty} pv_shl_{tag}({ty} a, uint32_t b) {{ if (pv_shl_o_{tag}(a, b)) pv_abort(\"integer shift overflow\"); return pv_shl_w_{tag}(a, b); }}"
         )
         .unwrap();
         // A shift count, clamped to 255: past the widest type, every count
@@ -657,7 +705,12 @@ fn integer_helpers(p: &Program, out: &mut String) {
         )
         .unwrap();
         if signed {
-            writeln!(out, "static inline {ty} pv_neg_{tag}({ty} a) {{ if (a == INT{bits}_MIN) pv_abort(\"integer negation overflow\"); return ({ty})-a; }}").unwrap();
+            writeln!(
+                out,
+                "static inline bool pv_neg_o_{tag}({ty} a) {{ return a == INT{bits}_MIN; }}"
+            )
+            .unwrap();
+            writeln!(out, "static inline {ty} pv_neg_{tag}({ty} a) {{ if (pv_neg_o_{tag}(a)) pv_abort(\"integer negation overflow\"); return ({ty})-a; }}").unwrap();
             let wrap = decode(&format!("UINT64_C(0) - (uint64_t)({u})a"));
             writeln!(
                 out,
@@ -731,17 +784,19 @@ fn integer_helpers(p: &Program, out: &mut String) {
                 format!("(uint64_t)a > (uint64_t){limit}")
             });
         }
-        let check = if tests.is_empty() {
-            String::new()
+        let overflows = if tests.is_empty() {
+            "false".to_string()
         } else {
-            format!(
-                "if (({})) pv_abort(\"integer conversion overflow\"); ",
-                tests.join(") || (")
-            )
+            format!("({})", tests.join(") || ("))
         };
         writeln!(
             out,
-            "static inline {to} pv_conv_{ft}_{tt}({from} a) {{ {check}return ({to})a; }}"
+            "static inline bool pv_conv_o_{ft}_{tt}({from} a) {{ (void)a; return {overflows}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_{ft}_{tt}({from} a) {{ if (pv_conv_o_{ft}_{tt}(a)) pv_abort(\"integer conversion overflow\"); return ({to})a; }}"
         )
         .unwrap();
         writeln!(

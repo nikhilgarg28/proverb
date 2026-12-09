@@ -567,19 +567,30 @@ def primCases : List TraitCase :=
   let prim (name : String) (sig : Sig) (bodies : List (String × S) := []) (expect : String) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("op", sig)], bodies := bodies ++ [("pair_get", pairGetBody)],
       sig := callerSig, body := retBool true, expect }
-  [ prim "a checked addition" (primSig (.arith .add .checked) [u8, u8] u8) (expect := "ok"),
+  [ prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
+    prim "an overflowing addition" (primSig (.arith .add .overflowing) [u8, u8] (.tuple [u8, .bool]))
+      (expect := "ok"),
+    prim "an overflowing addition that returns only the value"
+      (primSig (.arith .add .overflowing) [u8, u8] u8) (expect := "core.check.prim"),
     prim "a proved division with its proof parameter"
       (primSig (.arith .div .proved) [u8, u8] u8 nonZero) (expect := "ok"),
+    prim "a wrapping division" (primSig (.arith .div .wrapping) [u8, u8] u8)
+      (expect := "core.check.prim"),
+    prim "a wrapping bitwise and" (primSig (.arith .and .wrapping) [u8, u8] u8) (expect := "ok"),
+    prim "an overflowing bitwise and" (primSig (.arith .and .overflowing) [u8, u8] (.tuple [u8, .bool]))
+      (expect := "core.check.prim"),
     prim "a comparison" (primSig (.cmp .lt) [u8, u8] .bool) (expect := "ok"),
-    prim "a shift by another integer type" (primSig (.arith .shl .checked) [u8, .int 32 false] u8)
+    prim "a shift by another integer type" (primSig (.arith .shl .wrapping) [u8, .int 32 false] u8)
       (expect := "ok"),
-    prim "an addition of two types" (primSig (.arith .add .checked) [u8, .bool] u8)
+    prim "an addition of two types" (primSig (.arith .add .wrapping) [u8, .bool] u8)
       (expect := "core.check.prim"),
     prim "a proved division without a proof parameter" (primSig (.arith .div .proved) [u8, u8] u8)
       (expect := "core.check.prim"),
-    prim "a negation of an unsigned integer" (primSig (.neg .checked) [u8] u8)
+    prim "a negation of an unsigned integer" (primSig (.neg .wrapping) [u8] u8)
       (expect := "core.check.prim"),
-    prim "a primitive operation with a body" (primSig (.arith .add .checked) [u8, u8] u8)
+    prim "an overflowing conversion" (primSig (.convert .overflowing) [.int 32 false] (.tuple [u8, .bool]))
+      (expect := "ok"),
+    prim "a primitive operation with a body" (primSig (.arith .add .wrapping) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 
 /-- `drop<T>(move p)` (`core.ctx.drop`), a primitive with one type parameter. -/
