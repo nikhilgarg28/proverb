@@ -29,6 +29,9 @@ enum Arguments {
     Format,
     /// A configuration predicate (`cfg.helpers`), read by its own grammar.
     Predicate,
+    /// An expression, `,`, a pattern and an optional `if` guard
+    /// (`logic.matches`), read as a `match` arm's pattern and guard.
+    Match,
 }
 
 pub(crate) struct Form {
@@ -89,6 +92,11 @@ const FORMS: &[Form] = &[
         arguments: exprs(1, 2, "a condition and an optional message"),
     },
     Form {
+        name: "matches",
+        kind: MatchesExpr,
+        arguments: Arguments::Match,
+    },
+    Form {
         name: "assert_eq",
         kind: AssertEqExpr,
         arguments: exprs(2, 3, "two values and an optional message"),
@@ -129,6 +137,23 @@ impl P<'_> {
                 );
             }
             Arguments::Predicate => self.cfg_arguments(),
+            Arguments::Match => {
+                let open = self.tok(0);
+                self.bump();
+                let no_struct = self.enter_brackets();
+                self.expr();
+                if self.expect(Comma, "`,` and the pattern to match") {
+                    self.pat_top();
+                    if self.eat(If) {
+                        self.expr();
+                    }
+                }
+                self.eat(Comma);
+                self.leave_brackets(no_struct);
+                if !self.eat(RParen) {
+                    self.unclosed(open, "the arguments");
+                }
+            }
             Arguments::Format => {
                 let open = self.tok(0);
                 self.bump();
