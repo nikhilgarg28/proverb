@@ -89,6 +89,9 @@ fn closed(t: &Tm) -> bool {
             shape_closed(s) && values.iter().all(closed)
         }
         Tm::ShapeTy { s } => shape_closed(s),
+        Tm::Cases { s, t, r, arms } => {
+            shape_closed(s) && closed(t) && closed(r) && arms.iter().all(closed)
+        }
         _ => true,
     }
 }
@@ -134,6 +137,12 @@ fn raw(t: &Tm) -> String {
         }
         Tm::IsBool { t, value } => format!("@({} === {value})", term(t)),
         Tm::ShapeTy { s } => format!("Snap({})", shape(s)),
+        Tm::Cases { t, r, arms, .. } => format!(
+            "cases {} : {} {{{}}}",
+            atom(t),
+            atom(r),
+            commas(arms.iter().map(term))
+        ),
         Tm::Unrepresented { what } => format!("unrepresented({what})"),
         Tm::Hole { id } => format!("?{id}"),
         Tm::Now { id, x } => format!("now{id}({x})"),
