@@ -321,7 +321,26 @@ impl Verify<'_> {
                 self.ty(Type::Char)
             }
             Operand::Unit => self.ty(Type::Unit),
+            Operand::SizeOf(t) | Operand::AlignOf(t) => {
+                if t.0 >= self.p.types.len() {
+                    return Err(format!("unknown type {}", t.0));
+                }
+                self.u64()
+            }
         }
+    }
+    fn u64(&self) -> Result<TypeId> {
+        self.ty(Type::Integer {
+            bits: 64,
+            signed: false,
+        })
+    }
+    fn pointer(&self, o: &Operand) -> Result<TypeId> {
+        let t = self.operand(o)?;
+        if !matches!(self.p.types[t.0], Type::Pointer(_)) {
+            return Err("a byte offset or copy needs a pointer".into());
+        }
+        Ok(t)
     }
     fn expect(&self, actual: TypeId, expected: TypeId) -> Result<()> {
         if actual == expected {
@@ -565,6 +584,14 @@ impl Verify<'_> {
                 }
                 Ok(*to)
             }
+            Value::Offset(base, bytes) => {
+                self.pointer(base)?;
+                self.expect(self.operand(bytes)?, self.u64()?)?;
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("a byte offset assigned to a non-pointer".into());
+                }
+                Ok(expected)
+            }
         }
     }
     fn arguments(
@@ -733,6 +760,11 @@ impl Verify<'_> {
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
+                    Stmt::CopyBytes(dst, src, n) => {
+                        self.pointer(dst)?;
+                        self.pointer(src)?;
+                        self.expect(self.operand(n)?, self.u64()?)?;
+                    }
                 }
                 Ok(())
             })();

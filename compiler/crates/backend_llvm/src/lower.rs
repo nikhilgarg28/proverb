@@ -50,6 +50,12 @@ impl Lower<'_> {
     fn type_id(&self, t: Type) -> TypeId {
         self.type_ids[&t]
     }
+    fn u64(&self) -> TypeId {
+        self.type_id(Type::Integer {
+            bits: 64,
+            signed: false,
+        })
+    }
     fn stack(&mut self, t: TypeId) -> String {
         let size = self.layouts[t.0].size;
         if size == 0 {
@@ -216,6 +222,14 @@ impl Lower<'_> {
                 ty: self.type_id(Type::Unit),
                 v: "null".into(),
             },
+            Operand::SizeOf(t) => Val {
+                ty: self.u64(),
+                v: self.layouts[t.0].size.to_string(),
+            },
+            Operand::AlignOf(t) => Val {
+                ty: self.u64(),
+                v: self.layouts[t.0].align.to_string(),
+            },
             Operand::Function(id) => {
                 let f = &self.p.functions[id];
                 Val {
@@ -340,6 +354,14 @@ impl Lower<'_> {
                 ty: *t,
                 v: self.operand(o).v,
             },
+            Value::Offset(base, bytes) => {
+                let base = self.operand(base).v;
+                let bytes = self.operand(bytes).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("getelementptr i8, ptr {base}, i64 {bytes}")),
+                }
+            }
             Value::Address(p) => {
                 let (v, t) = self.place(p);
                 Val {
@@ -668,6 +690,15 @@ impl Lower<'_> {
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
+            Stmt::CopyBytes(dst, src, n) => {
+                let dst = self.operand(&dst).v;
+                let src = self.operand(&src).v;
+                let n = self.operand(&n).v;
+                // The ranges never overlap; memmove is the declared form.
+                self.ins(format!(
+                    "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
+                ));
+            }
             Stmt::Block(ss) => {
                 for s in ss {
                     if !self.stmt(s) {

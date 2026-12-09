@@ -165,6 +165,11 @@ pub enum Operand {
     Bool(bool),
     Char(u32),
     Unit,
+    /// The size in bytes of a concrete type, as a `u64`, by the backends'
+    /// layout rule (`proverb_codegen::native_layout`).
+    SizeOf(TypeId),
+    /// The alignment in bytes of a concrete type, as a `u64`.
+    AlignOf(TypeId),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Arg {
@@ -227,6 +232,10 @@ pub enum Value {
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
+    /// A pointer plus a number of bytes (a `u64`), as a pointer of the
+    /// destination's type: how a shared generic body reaches a field whose
+    /// offset it computes from witnesses.
+    Offset(Operand, Operand),
     Array(Vec<Operand>),
     ArrayRepeat(Operand),
     Range(Place, Index, Index),
@@ -262,6 +271,64 @@ pub enum Stmt {
     End(LocalId),
     Assert(Operand),
     Store(LocalId, Operand),
+    /// Copy a number of bytes (a `u64`) from the second pointer to the
+    /// first; the ranges do not overlap. How a shared generic body moves a
+    /// value whose size it knows only from a witness.
+    CopyBytes(Operand, Operand, Operand),
+}
+
+impl Stmt {
+    /// Every operand the statement reads directly (not those of the
+    /// statements it contains, nor indices and places).
+    pub fn operands(&self) -> Vec<&Operand> {
+        fn args(args: &[Arg]) -> impl Iterator<Item = &Operand> {
+            args.iter().filter_map(|a| match a {
+                Arg::Value(o) => Some(o),
+                _ => None,
+            })
+        }
+        match self {
+            Stmt::Assign(_, v) => match v {
+                Value::Use(o)
+                | Value::Not(o)
+                | Value::Neg(_, o)
+                | Value::Convert(_, o, _)
+                | Value::CharConversion(o)
+                | Value::FloatBitConversion(o)
+                | Value::PointerCast(o, _)
+                | Value::ArrayRepeat(o) => vec![o],
+                Value::Prim(_, _, a, b) | Value::Offset(a, b) => vec![a, b],
+                Value::Call(_, a) => args(a).collect(),
+                Value::CallPtr(o, a) => {
+                    let mut out = vec![o];
+                    out.extend(args(a));
+                    out
+                }
+                Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
+                    os.iter().collect()
+                }
+                Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => vec![],
+            },
+            Stmt::If(o, ..)
+            | Stmt::Case(o, _)
+            | Stmt::Return(o)
+            | Stmt::Assert(o)
+            | Stmt::Store(_, o) => {
+                vec![o]
+            }
+            Stmt::CopyBytes(a, b, n) => vec![a, b, n],
+            Stmt::Block(_)
+            | Stmt::CasePlace(..)
+            | Stmt::CaseMove(..)
+            | Stmt::CaseShared(..)
+            | Stmt::Loop(..)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::Unreachable
+            | Stmt::Abort
+            | Stmt::End(_) => vec![],
+        }
+    }
 }
 
 impl Program {
