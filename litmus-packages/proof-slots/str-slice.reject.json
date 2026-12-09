@@ -1,0 +1,19 @@
+{
+  "question": "Is `by` rejected on a `str` slice, whose obligation belongs to a library member?",
+  "spec": [
+    "ops.by.ops"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn head(s: &str, n: usize, h: @(n <= s.len())) -> &str {\n    &s[0..n] by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "write the method"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
