@@ -720,6 +720,13 @@ impl Gen {
                 g.expr(),
                 g.name()
             ),
+            // RFC 0042: a named condition, where it belongs and elsewhere
+            5 if g.chance(30) => format!(
+                "({}: {}){}",
+                g.one(&["h", "_", "x"]),
+                g.expr(),
+                g.one(&["", " && b", " || b", " ==> b", " == b"])
+            ),
             5 => format!("({}, {})", g.expr(), g.expr()),
             6 => format!("[{}]", g.comma(3, |g| g.expr())),
             7 => format!("[{}; {}]", g.expr(), g.expr()),
