@@ -339,7 +339,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       Forall₂ (fun T U => K.convTy S.logic [] T U) Ts (Us.filter fun U => !U.isLogical) →
       Forall₂ (fun t U => ∃ A, U = .logical A ∧ K.isPerm A = false ∧ K.hasType S.logic t A)
         lts (Us.filter fun U => U.isLogical) →
-      RValOk S (.variant ty v os lts) ty (K.variant ty v (ts ++ lts)) S1
+      RValOk S (.variant ty v os lts) ty (K.variant ty v (mergePayload Us ts lts)) S1
   | tuple {S S1 os Ts ts} :
       OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
   | array {S S1 U os Ts ts} :

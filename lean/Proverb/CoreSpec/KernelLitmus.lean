@@ -372,6 +372,24 @@ def boundSig (bounds : List String) : Sig :=
 /-- `fn main() -> Flag::Out<Pair> { true }` -/
 def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] []) }
 
+/-- `T::Out` for the bound `T: Flag`. -/
+def outOf (T : Ty) : Ty := .assoc "Flag" "Out" [T] []
+
+/-- `fn id_out<T: Flag>(x: T::Out) -> (T::Out; pf: @(result = x))`: a value
+of an associated type of a type parameter has an opaque snapshot type. -/
+def idOutSig : Sig :=
+  { typeParams := [{ name := "T", bounds := ["Flag"] }], params := [("x", .val, outOf (.param "T"))]
+    ret := .owned (outOf (.param "T"))
+    gives := [("pf", .ty (eq (.var "T::Flag::Out") (v "result") (v "x")))] }
+
+def idOutBody : S := .ret (.move (loc "x")) [.term (refl (.var "T::Flag::Out") (v "x"))]
+
+/-- `let r = id_out::<Pair>(true); r`, with the fact at `Pair::Out = bool`. -/
+def idOutCaller (b : Bool) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "id_out", types := [pair] } [.val (.const (.bool b))] [] ["pf"] [])
+      (.ret (.copy (loc "r")) []))
+
 /-- A program-level case: the declarations it changes, its `main`, and the
 rule that rejects it, or `"ok"`. -/
 structure TraitCase where
@@ -379,6 +397,7 @@ structure TraitCase where
   impls : List Impl := [flagImpl]
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
+  statics : List StaticDecl := []
   sig : Sig
   body : S
   expect : String
@@ -406,6 +425,19 @@ def traitCases : List TraitCase := [
     expect := "core.check.trait" },
   { name := "two implementations for one type", impls := [flagImpl, flagImpl], sig := concreteSig,
     body := getOf pair "p", expect := "core.check.trait" },
+  { name := "a value of an associated type of a type parameter",
+    fns := [("pair_get", pairGetSig), ("id_out", idOutSig)],
+    bodies := [("pair_get", pairGetBody), ("id_out", idOutBody)],
+    sig := callerSig, body := retBool true, expect := "ok" },
+  { name := "a fact at an associated type instantiated",
+    fns := [("pair_get", pairGetSig), ("id_out", idOutSig)],
+    bodies := [("pair_get", pairGetBody), ("id_out", idOutBody)],
+    sig := callerSig, body := idOutCaller true, expect := "ok" },
+  { name := "an associated type's snapshot is not the receiver's",
+    fns := [("pair_get", pairGetSig),
+      ("id_out", { idOutSig with gives := [("pf", .ty (eq (.var "T") (v "result") (v "x")))] })],
+    bodies := [("pair_get", pairGetBody), ("id_out", .ret (.move (loc "x")) [.term (refl (.var "T") (v "x"))])],
+    sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
     expect := "fn.erase" }]
@@ -415,7 +447,63 @@ implementations and functions, and its `main`. -/
 def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
     traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
-    fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)] }
+    fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
+    statics := P.statics ++ t.statics }
+
+/-- `static LIMIT: u8 = 5`. -/
+def limit (init : Const := .int 5 8 false) (mutable := false) : StaticDecl :=
+  { name := "LIMIT", ty := u8, init, mutable }
+
+/-- A string literal's static: `str`, initialized with its text. -/
+def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
+
+/-- Statics (`core.check.static`): their content is their initializer's
+term; a string literal is a static of type `str`, never an operand. -/
+def staticCases : List TraitCase := [
+  { name := "a static's value is its initializer", statics := [limit], sig := fiveSig 5,
+    body := .ret (.copy (.stat "LIMIT")) [.term (refl (intTy 8 false) (intConst 5 8 false))], expect := "ok" },
+  { name := "a static whose initializer has another type", statics := [limit (.bool true)],
+    sig := fiveSig 5, body := fiveBody 5, expect := "core.check.static" },
+  { name := "a static mut is not a place of the core", statics := [limit (mutable := true)],
+    sig := fiveSig 5,
+    body := .ret (.copy (.stat "LIMIT")) [.term (refl (intTy 8 false) (intConst 5 8 false))],
+    expect := "core.check.static" },
+  { name := "a string literal's static held shared", statics := [hello], sig := callerSig,
+    body := .hold "h" false (.stat "%str0") [] (.release "h" [] (retBool true)), expect := "ok" },
+  { name := "a string literal's static held by &mut", statics := [hello], sig := callerSig,
+    body := .hold "h" true (.stat "%str0") [] (.release "h" [] (retBool true)), expect := "core.check.static" },
+  { name := "a string constant as an operand", sig := callerSig,
+    body := .ret (.const (.str "hello")) [], expect := "core.ctx.unsized" }]
+
+/-- `fn op(a: A, b: B) -> R` marked as the primitive operation `i`, with
+`proofs` proof parameters. -/
+def primSig (i : Intrinsic) (ins : List Ty) (r : Ty) (proofs : List (String × KTy) := []) : Sig :=
+  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T)), generic := proofs
+    ret := .owned r, intrinsic := some i }
+
+def nonZero : List (String × KTy) :=
+  [("pf", .ty (.app (c "Not") (eq (intTy 8 false) (v "a1") (intConst 0 8 false))))]
+
+/-- Primitive operations (`core.check.prim`): a bodyless function marked
+with the operation, whose signature has the operation's shape. -/
+def primCases : List TraitCase :=
+  let prim (name : String) (sig : Sig) (bodies : List (String × S) := []) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("op", sig)], bodies := bodies ++ [("pair_get", pairGetBody)],
+      sig := callerSig, body := retBool true, expect }
+  [ prim "a checked addition" (primSig (.arith .add .checked) [u8, u8] u8) (expect := "ok"),
+    prim "a proved division with its proof parameter"
+      (primSig (.arith .div .proved) [u8, u8] u8 nonZero) (expect := "ok"),
+    prim "a comparison" (primSig (.cmp .lt) [u8, u8] .bool) (expect := "ok"),
+    prim "a shift by another integer type" (primSig (.arith .shl .checked) [u8, .int 32 false] u8)
+      (expect := "ok"),
+    prim "an addition of two types" (primSig (.arith .add .checked) [u8, .bool] u8)
+      (expect := "core.check.prim"),
+    prim "a proved division without a proof parameter" (primSig (.arith .div .proved) [u8, u8] u8)
+      (expect := "core.check.prim"),
+    prim "a negation of an unsigned integer" (primSig (.neg .checked) [u8] u8)
+      (expect := "core.check.prim"),
+    prim "a primitive operation with a body" (primSig (.arith .add .checked) [u8, u8] u8)
+      [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 
 structure Case where
   name : String
@@ -541,6 +629,8 @@ def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   cases.map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
-  traitCases.map fun t => (s!"trait members, {t.name}", traitProgram P t)
+  traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
+  staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
+  primCases.map fun t => (s!"primitive operations, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus

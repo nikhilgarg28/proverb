@@ -43,6 +43,7 @@ def toy : Logic String LTy where
     | .bool b => toString b
     | .char c => toString c
     | .unit => "()"
+    | .str s => s.quote
   fnAddr g := "fn " ++ g
   part
     | t, .field f => t ++ "." ++ f
