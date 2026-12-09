@@ -298,10 +298,19 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             }))
         }
         t::DeclKind::Trait(tr) => {
-            if !tr.supertraits.is_empty() {
-                return unsupported(d.node, "a trait with supertraits");
-            }
+            let supers = tr
+                .supertraits
+                .iter()
+                .map(|b| {
+                    if b.args.is_empty() {
+                        Ok(tys.path(b.r#trait))
+                    } else {
+                        unsupported(d.node, "a supertrait with type arguments")
+                    }
+                })
+                .collect::<R<Vec<_>>>()?;
             Ok(Elaborated::Trait(c::TraitDecl {
+                supers,
                 name,
                 interface: trivial_interface(),
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
