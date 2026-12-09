@@ -30,6 +30,21 @@ enum Class {
 
 const PREFIX: u8 = 29;
 
+/// Which way a comparison points, for chains (`ops.compare.chain`).
+#[derive(Clone, Copy, PartialEq)]
+enum Direction {
+    Up,
+    Down,
+    Equal,
+    Unequal,
+}
+
+impl Direction {
+    fn ordered(self) -> bool {
+        matches!(self, Direction::Up | Direction::Down)
+    }
+}
+
 impl P<'_> {
     /// The operator at the current token, if one is there.
     fn infix(&self) -> Option<Infix> {
@@ -132,6 +147,42 @@ impl P<'_> {
         self.no_struct = before;
     }
 
+    /// The condition of `if` or `while`: links joined by `&&`, each a
+    /// Boolean expression or `let p = e` (`ops.match.if-let`).
+    fn condition(&mut self) {
+        let before = std::mem::replace(&mut self.no_struct, true);
+        self.link = true;
+        self.expr();
+        self.link = false;
+        self.no_struct = before;
+    }
+
+    /// `let p = e` in a condition. The expression holds no `&&` or `||`
+    /// outside brackets. Read where it may not stand too, and reported.
+    fn let_link(&mut self, link: bool) -> Closed {
+        if !link {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a `let` here is not a link of a condition",
+                    p.tok(0).span(),
+                    "not a link",
+                )
+                .note(
+                    "`let p = e` stands in the condition of `if` or `while`, \
+                     alone or joined to other links by `&&`, never in brackets or after `!`",
+                )
+            });
+        }
+        let m = self.open();
+        self.bump();
+        self.pat_top();
+        self.expect(Eq, "`=` and the value to match");
+        // above `&&`, so that `&&` and `||` end the value
+        self.expr_bp(13);
+        self.close(m, LetExpr)
+    }
+
     /// An expression inside brackets of its own, where `{` after a path is
     /// a struct literal again.
     pub(crate) fn expr_in_brackets(&mut self) {
@@ -147,13 +198,44 @@ impl P<'_> {
             self.expr_bp(min);
             return Some(self.close(attributed, AttributedForm));
         }
-        let mut lhs = self.prefix_expr()?;
-        let mut compared: Option<Span> = None;
+        // a range is not a bound of a range (`ops.precedence.chain`)
+        let mut ranged = self.at_any(&[DotDot, DotDotEq]).then(|| self.op_span(1));
+        // a `let` link stands at the top of a condition, or after `&&` there
+        let link = std::mem::replace(&mut self.link, false);
+        let mut has_let = self.at(Let);
+        let mut lhs = if has_let {
+            self.let_link(link)
+        } else {
+            match self.prefix_expr() {
+                Some(lhs) => lhs,
+                None => {
+                    self.had_let = false;
+                    return None;
+                }
+            }
+        };
         while let Some(op) = self.infix() {
             if op.left < min || (op.class == Class::Cast && self.no_cast) {
                 break;
             }
-            let op_span = Span::new(self.tok(0).start, self.tok(op.tokens - 1).end);
+            let and = op.class == Class::Other && self.at(Amp) && op.tokens == 2;
+            if !and && (has_let || self.nth(op.tokens) == Let) {
+                let span = self.op_span(op.tokens);
+                let text = self.text_at(span).to_string();
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        format!("a `let` is not an operand of `{text}`"),
+                        span,
+                        "here",
+                    )
+                    .note("the links of a condition are joined by `&&` alone")
+                    .help("put the `let` in a condition of its own, or write a `match`")
+                });
+            }
+            if !and {
+                has_let = false;
+            }
             let m = self.open_before(lhs);
             match op.class {
                 Class::Cast => {
@@ -163,6 +245,20 @@ impl P<'_> {
                     continue;
                 }
                 Class::Range => {
+                    let span = self.op_span(1);
+                    if let Some(first) = ranged {
+                        self.report(|_| {
+                            Diagnostic::new(
+                                codes::CHAINED_RANGE,
+                                "a range cannot be a bound of another range",
+                                span,
+                                "the second range",
+                            )
+                            .also(first, "the first range")
+                            .help("put the range that is a bound in parentheses")
+                        });
+                    }
+                    ranged = Some(span);
                     self.bump();
                     // `a..` has no right side
                     if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
@@ -171,47 +267,107 @@ impl P<'_> {
                     lhs = self.close(m, RangeExpr);
                     continue;
                 }
-                _ => {}
-            }
-            if op.class == Class::Compare {
-                if let Some(first) = compared {
-                    self.report(|p| {
-                        let one = &p.text[first.start as usize..first.end as usize];
-                        let two = &p.text[op_span.start as usize..op_span.end as usize];
-                        Diagnostic::new(
-                            codes::CHAINED_COMPARISON,
-                            "a comparison cannot be compared again",
-                            op_span,
-                            "the second comparison",
-                        )
-                        .also(first, "the first comparison")
-                        .note(format!(
-                            "`a {one} b {two} c` would compare the `bool` that `a {one} b` gives with `c`"
-                        ))
-                        .help(format!(
-                            "to compare both pairs, join two comparisons: `a {one} b && b {two} c`"
-                        ))
-                    });
+                Class::Compare => {
+                    lhs = self.comparisons(m, op, min);
+                    ranged = None;
+                    continue;
                 }
-                compared = Some(op_span);
-            } else {
-                compared = None;
+                Class::Assign | Class::Other => {}
             }
+            ranged = None;
             self.bump_n(op.tokens);
+            self.link = link && and;
             if self.expr_bp(op.right).is_none() {
                 // the right side is missing; it has been reported
             }
+            has_let |= and && self.had_let;
             let kind = if op.class == Class::Assign {
                 AssignExpr
             } else {
                 BinExpr
             };
             lhs = self.close(m, kind);
-            if op.class != Class::Compare {
-                compared = None;
+        }
+        self.had_let = has_let;
+        Some(lhs)
+    }
+
+    /// The span of the operator of `tokens` tokens at the current token.
+    fn op_span(&self, tokens: usize) -> Span {
+        Span::new(self.tok(0).start, self.tok(tokens - 1).end)
+    }
+
+    /// A comparison, or a chain of them in one direction
+    /// (`ops.compare.chain`): `a < b` is a `BinExpr`, and `0 <= i < n` one
+    /// `ChainExpr` of its operands and operators in order. A chain that
+    /// mixes `<` with `>`, or holds `!=` or `!==`, is reported, and read as
+    /// a chain all the same.
+    fn comparisons(&mut self, m: crate::parser::Open, first: Infix, min: u8) -> Closed {
+        let mut ops: Vec<(Direction, Span)> = Vec::new();
+        let mut op = first;
+        loop {
+            let span = self.op_span(op.tokens);
+            let direction = self.direction();
+            if let Some(&(earlier, earlier_span)) = ops.first() {
+                let wrong = if direction == Direction::Unequal {
+                    Some(span)
+                } else if ops.len() == 1 && earlier == Direction::Unequal {
+                    Some(earlier_span)
+                } else {
+                    let set = ops.iter().map(|(d, _)| *d).find(|d| d.ordered());
+                    set.filter(|d| direction.ordered() && *d != direction)
+                        .map(|_| span)
+                };
+                if let Some(at) = wrong {
+                    let text = |s: Span| self.text[s.start as usize..s.end as usize].to_string();
+                    let message = if self.text_at(at).starts_with('!') {
+                        format!("`{}` does not chain", self.text_at(at))
+                    } else {
+                        let other = ops
+                            .iter()
+                            .find(|(d, _)| d.ordered() && *d != direction)
+                            .map(|(_, s)| text(*s))
+                            .unwrap_or_default();
+                        format!("`{}` and `{}` cannot be in one chain", other, text(span))
+                    };
+                    let reading = ops
+                        .iter()
+                        .map(|(_, s)| text(*s))
+                        .chain([text(span)])
+                        .collect::<Vec<_>>();
+                    self.report(|_| {
+                        Diagnostic::new(codes::CHAINED_COMPARISON, message, at, "here")
+                            .note("comparisons chain only in one direction: `<`, `<=` and `==`, or `>`, `>=` and `==`")
+                            .help(format!(
+                                "join the comparisons with `&&`: `a {} b && b {} c`",
+                                reading[0], reading[1]
+                            ))
+                    });
+                }
+            }
+            ops.push((direction, span));
+            self.bump_n(op.tokens);
+            self.expr_bp(op.right);
+            match self.infix() {
+                Some(next) if next.class == Class::Compare && next.left >= min => op = next,
+                _ => break,
             }
         }
-        Some(lhs)
+        self.close(m, if ops.len() == 1 { BinExpr } else { ChainExpr })
+    }
+
+    fn text_at(&self, s: Span) -> &str {
+        &self.text[s.start as usize..s.end as usize]
+    }
+
+    /// The direction of the comparison at the current token.
+    fn direction(&self) -> Direction {
+        match self.nth(0) {
+            Lt => Direction::Up,
+            Gt => Direction::Down,
+            EqEq | EqEqEq => Direction::Equal,
+            _ => Direction::Unequal,
+        }
     }
 
     fn prefix_expr(&mut self) -> Option<Closed> {
@@ -515,7 +671,7 @@ impl P<'_> {
             }
             While => {
                 self.bump();
-                self.head_expr();
+                self.condition();
                 self.body("the body of the loop");
                 WhileExpr
             }
@@ -526,7 +682,7 @@ impl P<'_> {
             }
             For => {
                 self.bump();
-                self.pat();
+                self.pat_top();
                 self.expect(In, "`in` and what to go through");
                 self.head_expr();
                 self.body("the body of the loop");
@@ -680,9 +836,28 @@ impl P<'_> {
         }
     }
 
+    /// `if c { a } else { b }`, and `if h: c` that names the proof of its
+    /// test (`ops.match.named`).
     fn if_expr(&mut self) {
         self.bump();
-        self.head_expr();
+        let named = (self.at(Ident) && self.nth(1) == Colon).then(|| self.op_span(2));
+        if named.is_some() {
+            self.bump_n(2);
+        }
+        self.condition();
+        if let Some(span) = named
+            && self.had_let
+        {
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a named branch tests a Boolean condition, with no `let`",
+                    span,
+                    "a name for a condition with a `let`",
+                )
+                .help("name the arms of a `match` instead: `h: pattern => ..`")
+            });
+        }
         self.body("what to do when it holds");
         if self.eat(Else) {
             if self.at(If) {
@@ -720,7 +895,7 @@ impl P<'_> {
             if self.at(Ident) && self.nth(1) == Colon {
                 self.bump_n(2);
             }
-            self.pat();
+            self.pat_top();
             if self.eat(If) {
                 self.expr();
             }
@@ -1071,7 +1246,7 @@ impl P<'_> {
         match self.nth(0) {
             Let => {
                 self.bump();
-                self.pat();
+                self.pat_top();
                 if self.eat(Hash) {
                     // the names of the permissions and proofs a call gives
                     let b = self.open();
@@ -1094,6 +1269,22 @@ impl P<'_> {
                 }
                 if self.eat(Eq) {
                     self.expr();
+                    // `let p = e else { .. };` (`ops.match.let-else`)
+                    if self.at(Else) {
+                        if self.pos > 0 && self.tok_before().kind == RBrace {
+                            self.report(|p| {
+                                Diagnostic::new(
+                                    codes::EXPECTED,
+                                    "the value of a `let .. else` cannot end with `}`",
+                                    p.tok(0).span(),
+                                    "read as the `else` of what comes before",
+                                )
+                                .help("put the value in parentheses")
+                            });
+                        }
+                        self.bump();
+                        self.body("what to do when the pattern does not match");
+                    }
                 }
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);

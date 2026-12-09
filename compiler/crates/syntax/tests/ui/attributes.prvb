@@ -1,0 +1,22 @@
+// The attributes are a closed set (`syntax.attr`); three old spellings
+// name their new forms.
+#[inline]
+fn f() {}
+
+#[cfg_attr(test, derive(Copy))]
+struct S {}
+
+#[derive(Model)]
+#[model(derive(PartialEquiv))]
+struct M { x: u32 }
+
+#[test]
+#[ignore]
+fn later() {}
+#[test(ignore = "slow")]
+fn slow() {}
+#[test(skip)]
+fn skipped() {}
+
+#[when(false, inline)]
+fn g() {}

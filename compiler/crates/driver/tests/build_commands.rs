@@ -1674,7 +1674,7 @@ fn inline_modules_and_path_attributes_use_logical_identities() {
     w.write("Proverb.toml", "[package]\nname = \"paths\"\n");
     w.write(
         "src/lib.prvb",
-        "#[cfg_attr(true, path = \"chosen.prvb\")]\nmod source;\n\
+        "#[when(true, path = \"chosen.prvb\")]\nmod source;\n\
          mod inline {\n\
             mod child;\n\
             fn helper() -> u32 { crate::source::value() }\n\
@@ -1778,7 +1778,7 @@ fn cfg_selects_list_elements_and_validates_the_remaining_form() {
     w.write(
         "src/main.prvb",
         r#"
-#[cfg_attr(all(), cfg_attr(true, derive(Copy)))]
+#[when(all(), when(true, derive(Copy)))]
 struct Pair { #[cfg(false)] gone: Missing, kept: u32 }
 enum Shape { Value(#[cfg(false)] Missing, u32), #[cfg(false)] Hidden(Missing) }
 fn pick(#[cfg(false)] gone: Missing, x: u32) -> u32 { x }
@@ -1816,7 +1816,7 @@ fn main() {
             "unknown configuration option",
         ),
         (
-            "#[cfg_attr(false, unimplemented)] fn main() {}",
+            "#[when(false, decreases(1))] fn main() {}",
             "unsupported conditional attribute",
         ),
         (
@@ -2306,7 +2306,7 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
         "src/lib.prvb",
         "#[test]\nfn aborts() { assert(false); }\n\
         #[cfg(test)] mod inner { #[test] fn survives() {} }\n\
-        #[test] #[ignore = \"fixture\"] fn ignored() {}\n",
+        #[test(ignore = \"fixture\")] fn ignored() {}\n",
     );
     success(w.run(&["check"]));
     let output = w.run(&["test", "--", "--test-threads", "1"]);
@@ -3545,8 +3545,7 @@ mod tests {
     #[test]
     fn fails() -> TestResult { expect(answer() == 3u32) }
 
-    #[test]
-    #[ignore]
+    #[test(ignore)]
     fn ignored() { abort!(); }
 }
 "#,
