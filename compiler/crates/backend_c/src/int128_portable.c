@@ -152,9 +152,11 @@ static inline pv_wide_quot_rem pv_wide_divmod(pv_u128 n, pv_u128 d) {
     return (pv_wide_quot_rem){q, n};
 }
 static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) {
+    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
     return pv_wide_divmod(a, b).quotient;
 }
 static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) {
+    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
     return pv_wide_divmod(a, b).remainder;
 }
 static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
@@ -165,7 +167,7 @@ static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
     return pv_wide_negative(a) != pv_wide_negative(b) ? pv_wide_neg_bits(q) : q;
 }
 static inline pv_i128 pv_mod_i128(pv_i128 a, pv_i128 b) {
-    /* Core separately proves this cannot be MIN % -1. */
+    /* MIN % -1 is 0: the magnitude of MIN divides evenly. */
     pv_u128 r = pv_mod_u128(pv_wide_magnitude(a), pv_wide_magnitude(b));
     return pv_wide_negative(a) ? pv_wide_neg_bits(r) : r;
 }
@@ -176,3 +178,31 @@ static inline pv_u128 pv_bxor_u128(pv_u128 a, pv_u128 b) { return (pv_u128){a.hi
 static inline pv_i128 pv_band_i128(pv_i128 a, pv_i128 b) { return pv_band_u128(a, b); }
 static inline pv_i128 pv_bor_i128(pv_i128 a, pv_i128 b) { return pv_bor_u128(a, b); }
 static inline pv_i128 pv_bxor_i128(pv_i128 a, pv_i128 b) { return pv_bxor_u128(a, b); }
+
+/* Division by zero aborts in every mode (issues/ir-primitive-modes.md). */
+static inline pv_u128 pv_wide_nonzero(pv_u128 b) {
+    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    return b;
+}
+/* Wrapping: the result modulo 2^128. */
+static inline pv_u128 pv_wide_mul_bits(pv_u128 a, pv_u128 b) {
+    pv_u128 r = pv_wide_mul_words(a.lo, b.lo);
+    r.hi += a.hi * b.lo + a.lo * b.hi;
+    return r;
+}
+static inline pv_u128 pv_add_w_u128(pv_u128 a, pv_u128 b) { return pv_wide_add_bits(a, b); }
+static inline pv_u128 pv_sub_w_u128(pv_u128 a, pv_u128 b) { return pv_wide_sub_bits(a, b); }
+static inline pv_u128 pv_mul_w_u128(pv_u128 a, pv_u128 b) { return pv_wide_mul_bits(a, b); }
+static inline pv_i128 pv_add_w_i128(pv_i128 a, pv_i128 b) { return pv_wide_add_bits(a, b); }
+static inline pv_i128 pv_sub_w_i128(pv_i128 a, pv_i128 b) { return pv_wide_sub_bits(a, b); }
+static inline pv_i128 pv_mul_w_i128(pv_i128 a, pv_i128 b) { return pv_wide_mul_bits(a, b); }
+static inline pv_u128 pv_div_w_u128(pv_u128 a, pv_u128 b) { return pv_div_u128(a, pv_wide_nonzero(b)); }
+static inline pv_u128 pv_mod_w_u128(pv_u128 a, pv_u128 b) { return pv_mod_u128(a, pv_wide_nonzero(b)); }
+static inline pv_i128 pv_div_w_i128(pv_i128 a, pv_i128 b) {
+    pv_u128 q = pv_div_u128(pv_wide_magnitude(a), pv_wide_magnitude(pv_wide_nonzero(b)));
+    return pv_wide_negative(a) != pv_wide_negative(b) ? pv_wide_neg_bits(q) : q;
+}
+static inline pv_i128 pv_mod_w_i128(pv_i128 a, pv_i128 b) {
+    pv_u128 r = pv_mod_u128(pv_wide_magnitude(a), pv_wide_magnitude(pv_wide_nonzero(b)));
+    return pv_wide_negative(a) ? pv_wide_neg_bits(r) : r;
+}

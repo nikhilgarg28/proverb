@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.Prim
 
 /-!
 # Chapter 13 core, run
@@ -25,8 +26,9 @@ without invalidating it.
 
 Each static is a block allocated before the run starts and holding its
 initializer; a `str` static holds one cell per byte of its text, and its
-place is that block with the text's length. Primitive operations are not
-here yet. A call P of a function with no body is stuck.
+place is that block with the text's length. Primitive operations compute as
+in `CoreSpec.Prim`; a shift is stuck. A call P of any other function with no
+body is stuck.
 
 Fuel bounds the steps of a run, so that a program that loops is reported,
 not run forever. Nothing is proved about this interpreter.
@@ -199,6 +201,14 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) : M (Option (
       pure ((runtimeSig P g).map fun _ => (g, types))
     | [] => stuck "a member call P with no receiver"
 
+/-- The cells of a primitive operation's result; its abort, or its
+undefined behaviour. -/
+def ofPrim : Prim.Result → M (List Cell)
+  | .int v => pure [.int v]
+  | .bool b => pure [.bool b]
+  | .abort => throw .abort
+  | .undefined why => stuck why
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -282,10 +292,29 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
   | .shrs ps | .muts ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 
+/-- A primitive operation on its operands' cells, giving a value P of type
+`R` (`core.check.prim`, `CoreSpec.Prim`). -/
+partial def prim (i : Intrinsic) (R : Kernel.Ty) (operands : List (List Cell)) : M (List Cell) := do
+  let result : Prim.Result ← match i, R, operands with
+    | .arith op mode, .int w s, [[.int a], [.int b]] => pure (Prim.arith op mode w s a b)
+    | .cmp op, _, [[.int a], [.int b]] => pure (.bool (Prim.cmp op a b))
+    | .cmp op, _, [[.bool a], [.bool b]] =>
+      pure (.bool (Prim.cmp op (if a then 1 else 0) (if b then 1 else 0)))
+    | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
+    | .not, .int w s, [[.int a]] => pure (.int (Prim.not w s a))
+    | .not, _, [[.bool a]] => pure (.bool !a)
+    | .neg mode, .int w s, [[.int a]] => pure (Prim.neg mode w s a)
+    | .convert mode, .int w s, [[.int a]] => pure (Prim.convert mode w s a)
+    | _, _, _ => stuck "a primitive operation on operands of another type"
+  ofPrim result
+
 /-- Run a function at type arguments with its parameters bound. -/
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
   tick
   let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+  if let some i := sig.intrinsic then
+    let .owned R := sig.ret | stuck "a primitive operation that returns places"
+    return .ret (← prim i R (← args.mapM (read P)))
   let some body := P.bodies.lookup g | stuck s!"{g} has no body to run"
   let fr : Frame := {
     types := (sig.typeParams.map TyParam.name).zip types

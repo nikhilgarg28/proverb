@@ -195,8 +195,29 @@ inductive IArg where
   | mutable (p : IPlace)
   deriving Inhabited
 
+/-- A machine operation on two operands of one type. -/
+inductive IOp where
+  | add | sub | mul | div | mod | shl | shr | and | or | xor
+  | eq | ne | lt | le | gt | ge
+  deriving BEq, Inhabited
+
+def IOp.name : IOp → String
+  | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div" | .mod => "mod"
+  | .shl => "shl" | .shr => "shr" | .and => "and" | .or => "or" | .xor => "xor"
+  | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
+
+/-- A primitive operation's mode is chapter 13's (`OpMode`); a comparison
+and a bitwise operation are always `checked`. -/
+def _root_.Proverb.CoreSpec.OpMode.name : OpMode → String
+  | .checked => "checked" | .proved => "proved" | .wrapping => "wrapping"
+
 inductive IValue where
   | use (o : IOperand)
+  | prim (op : IOp) (mode : OpMode) (a b : IOperand)
+  | not (o : IOperand)
+  | neg (mode : OpMode) (o : IOperand)
+  /-- A conversion to an integer type. -/
+  | convert (mode : OpMode) (o : IOperand) (t : IType)
   | call (f : String) (args : List IArg)
   | callPtr (o : IOperand) (args : List IArg)
   | struct (name : String) (os : List IOperand)
@@ -299,7 +320,11 @@ def temp (t : RTy) : FxM Nat := do
 def instanceName (g : String) (keys : List RTy) : String :=
   if keys.isEmpty then g else g ++ "<" ++ ", ".intercalate (keys.map RTy.show) ++ ">"
 
+/-- The instance of a function at type arguments. A primitive operation has
+none: its calls are machine operations (`intrinsic`). -/
 def callee (g : String) (types : List Kernel.Ty) : FxM String := do
+  if (P.fns.lookup g).any (·.intrinsic.isSome) then
+    throw (unsupported "a primitive operation used as a function value")
   let keys ← types.mapM (rtyM P)
   let key := instanceName g keys
   let fx ← get
@@ -524,10 +549,11 @@ def resultRty : Result KTm KTy → Except String RTy
     | [one] => pure one
     | _ => pure (.tuple ptrs)
 
-/-- The function a call target names, its parameters and result at the
-target's types; none for an erased function. -/
-def resolve (f : Target KTm KTy) :
-    LM (Option (String × List (String × Mode × Kernel.Ty) × Result KTm KTy)) := do
+/-- The function a call target names, its type arguments, and its
+parameters, result and primitive operation at them; none for an erased
+function. -/
+def target (f : Target KTm KTy) :
+    LM (Option (String × List Kernel.Ty × List (String × Mode × Kernel.Ty) × Result KTm KTy × Option Intrinsic)) := do
   let types ← f.types.mapM fun t => liftM (closeTy P t)
   let g ← match f.callee with
     | .fn g => pure g
@@ -541,6 +567,13 @@ def resolve (f : Target KTm KTy) :
   let some sig := runtimeSig P g | pure none
   let s ← liftE (bindTypes sig.typeParams types)
   let (params, ret) := closeSig P sig s
+  pure (some (g, types, params, ret, sig.intrinsic))
+
+/-- The instance a call target names, its parameters and result; none for
+an erased function. -/
+def resolve (f : Target KTm KTy) :
+    LM (Option (String × List (String × Mode × Kernel.Ty) × Result KTm KTy)) := do
+  let some (g, types, params, ret, _) ← target P f | pure none
   pure (some (← liftM (callee P g types), params, ret))
 
 def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
@@ -585,9 +618,40 @@ def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy))
     out := out ++ (← arg P m t a)
   pure out
 
+/-- A primitive operation: its runtime arguments are its operands, and its
+proofs, if any, are erased already (`core.check.prim`). -/
+def intrinsic (i : Intrinsic) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
+  let os ← as.mapM fun
+    | .value o => pure o
+    | _ => throwE (unsupported "a primitive operation on a borrowed place")
+  match i, os with
+  | .arith op mode, [a, b] =>
+    let op ← match op with
+      | .add => pure IOp.add | .sub => pure .sub | .mul => pure .mul
+      | .div => pure .div | .rem => pure .mod
+      | .and => pure .and | .or => pure .or | .xor => pure .xor
+      -- Their meaning at counts past the width is undecided
+      -- (issues/ir-primitive-modes.md).
+      | .shl | .shr => throwE (unsupported "a shift")
+    pure (.prim op mode a b)
+  | .cmp op, [a, b] =>
+    let op := match op with
+      | .eq => IOp.eq | .ne => .ne | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
+    pure (.prim op .checked a b)
+  | .not, [a] => pure (.not a)
+  | .neg mode, [a] => pure (.neg mode a)
+  | .convert mode, [a] =>
+    match ret with
+    | .owned (.int 32 false) => pure (.convert mode a .u32)
+    | .owned (.int w s) => pure (.convert mode a (.int w s))
+    | _ => throwE (unsupported "a conversion to a type not an integer")
+  | _, _ => throwE (unsupported "a primitive operation with the wrong operands")
+
 def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := do
-  let some (g, params, _) ← resolve P f | pure none
-  pure (some (.call g (← args P params as)))
+  let some (g, types, params, ret, i) ← target P f | pure none
+  let as ← args P params as
+  if let some i := i then return some (← intrinsic i ret as)
+  pure (some (.call (← liftM (callee P g types)) as))
 
 /-- The one value of a type whose values exist only in checking. -/
 def zero (t : Kernel.Ty) : LM (Option IValue) := do
@@ -1018,7 +1082,7 @@ they ask for, lowered and linked. -/
 def link (P : Kernel.Program) : Except String IProgram := do
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
-    if sig.erased || !sig.typeParams.isEmpty then continue
+    if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
     if queue.any (·.key == name) then throw (unsupported "two functions of one name")
     queue := queue.push { name, types := [], key := name }
   let mut next := 0
@@ -1119,6 +1183,10 @@ def IValue.json : IValue → Json
   | .arrayRepeat o => tagged "arrayRepeat" o.json
   | .range p lo hi => tagged "range" (arr [p.json, lo.json, hi.json])
   | .len p b => tagged "len" (arr [p.json, toJson b])
+  | .prim op m a b => tagged "prim" (arr [toJson op.name, toJson m.name, a.json, b.json])
+  | .not o => tagged "not" o.json
+  | .neg m o => tagged "neg" (arr [toJson m.name, o.json])
+  | .convert m o t => tagged "convert" (arr [toJson m.name, o.json, t.json])
 
 partial def IStmt.json : IStmt → Json
   | .block ss => tagged "block" (arr (ss.map IStmt.json))

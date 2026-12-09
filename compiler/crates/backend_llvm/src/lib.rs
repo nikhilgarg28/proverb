@@ -207,4 +207,6 @@ const MESSAGES: &[&str] = &[
     "proverb: core function reached its end\n",
     "proverb: integer division by zero\n",
     "proverb: integer division overflow\n",
+    "proverb: integer negation overflow\n",
+    "proverb: integer conversion overflow\n",
 ];

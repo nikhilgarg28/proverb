@@ -139,6 +139,12 @@ def operand (P : IProgram) (fr : Frame) : IOperand → Run.M (List Cell)
   | .char c => pure [.char c]
   | .unit => pure []
 
+/-- The width and signedness of an integer type. -/
+def intType : IType → Option (Nat × Bool)
+  | .u32 => some (32, false)
+  | .int w s => some (w, s)
+  | _ => none
+
 def lookupFn (P : IProgram) (g : String) : Run.M IFunction :=
   match P.functions.find? (·.name == g) with
   | some f => pure f
@@ -175,6 +181,44 @@ partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : R
 
 partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → Run.M (List Cell)
   | .use o => operand P fr o
+  | .prim op mode a b => do
+    let a ← operand P fr a
+    let b ← operand P fr b
+    let compare (c : CmpOp) : Run.M (List Cell) :=
+      match a, b with
+      | [.int x], [.int y] | [.char x], [.char y] => pure [.bool (Prim.cmp c x y)]
+      | [.bool x], [.bool y] => pure [.bool (Prim.cmp c x.toNat y.toNat)]
+      | _, _ => stuck "a comparison of operands of another type"
+    let arith (o : ArithOp) : Run.M (List Cell) :=
+      match intType dest, a, b with
+      | some (w, s), [.int x], [.int y] => Run.ofPrim (Prim.arith o mode w s x y)
+      | _, [.bool x], [.bool y] =>
+        match o with
+        | .and => pure [.bool (x && y)]
+        | .or => pure [.bool (x || y)]
+        | .xor => pure [.bool (x != y)]
+        | _ => stuck "arithmetic on booleans"
+      | _, _, _ => stuck "arithmetic on operands of another type"
+    match op with
+    | .add => arith .add | .sub => arith .sub | .mul => arith .mul
+    | .div => arith .div | .mod => arith .rem
+    | .shl => arith .shl | .shr => arith .shr
+    | .and => arith .and | .or => arith .or | .xor => arith .xor
+    | .eq => compare .eq | .ne => compare .ne | .lt => compare .lt
+    | .le => compare .le | .gt => compare .gt | .ge => compare .ge
+  | .not o => do
+    match intType dest, ← operand P fr o with
+    | some (w, s), [.int x] => pure [.int (Prim.not w s x)]
+    | _, [.bool x] => pure [.bool !x]
+    | _, _ => stuck "a complement of an operand of another type"
+  | .neg mode o => do
+    match intType dest, ← operand P fr o with
+    | some (w, s), [.int x] => Run.ofPrim (Prim.neg mode w s x)
+    | _, _ => stuck "a negation of an operand of another type"
+  | .convert mode o t => do
+    match intType t, ← operand P fr o with
+    | some (w, s), [.int x] => Run.ofPrim (Prim.convert mode w s x)
+    | _, _ => stuck "a conversion of an operand of another type"
   | .call g as => callFn P g (as.map (·, fr))
   | .callPtr o as => do
     match ← operand P fr o with

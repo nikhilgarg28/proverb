@@ -403,83 +403,267 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
 }
 "#;
 
+/// The C helper suffix of an integer type: `u32`, `i64`, ...; `U32` is
+/// `u32`.
+pub(crate) fn integer_tag(t: &Type) -> Option<(u32, bool)> {
+    match *t {
+        Type::U32 => Some((32, false)),
+        Type::Integer { bits, signed } => Some((bits, signed)),
+        _ => None,
+    }
+}
+
 /// C11 helpers avoid signed overflow, negative shifts and integer-promotion UB.
+///
+/// For each integer type of at most 64 bits: `pv_<op>_<tag>` is the checked
+/// operation, `pv_<op>_w_<tag>` the wrapping one and `pv_<op>_p_<tag>` the
+/// proved one (`issues/ir-primitive-modes.md`); `pv_conv[_w|_p]_<from>_<to>`
+/// converts between two of them.
 fn integer_helpers(p: &Program, out: &mut String) {
-    for bits in [8, 16, 32, 64] {
-        if !p
-            .types
-            .iter()
-            .any(|t| matches!(t, Type::Integer { bits: b, .. } if *b == bits))
+    let mut kinds = std::collections::BTreeSet::new();
+    for t in &p.types {
+        if let Some((bits, signed)) = integer_tag(t)
+            && bits <= 64
         {
+            kinds.insert((bits, signed));
+        }
+    }
+    for bits in [8, 16, 32, 64] {
+        if !kinds.iter().any(|k| k.0 == bits) {
             continue;
         }
         let u = format!("uint{bits}_t");
         let i = format!("int{bits}_t");
         writeln!(out, "static inline {i} pv_decode_i{bits}({u} x) {{ return x <= INT{bits}_MAX ? ({i})x : ({i})(-1 - ({i})(UINT{bits}_MAX - x)); }}").unwrap();
-        for signed in [false, true] {
-            if !p.types.contains(&Type::Integer { bits, signed }) {
-                continue;
+    }
+    for &(bits, signed) in &kinds {
+        let u = format!("uint{bits}_t");
+        let i = format!("int{bits}_t");
+        let prefix = if signed { "i" } else { "u" };
+        let ty = if signed { &i } else { &u };
+        let tag = format!("{prefix}{bits}");
+        let decode = |x: &str| {
+            if signed {
+                format!("pv_decode_i{bits}(({u})({x}))")
+            } else {
+                format!("({u})({x})")
             }
-            let prefix = if signed { "i" } else { "u" };
-            let ty = if signed { &i } else { &u };
-            let tag = format!("{prefix}{bits}");
-            for op in [
-                "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
-            ] {
-                let rhs = if matches!(op, "shl" | "shr") {
-                    "uint32_t"
-                } else {
-                    ty
-                };
-                write!(out, "static inline {ty} pv_{op}_{tag}({ty} a, {rhs} b) {{ ").unwrap();
-                let decode = |x: &str| {
-                    if signed {
-                        format!("pv_decode_i{bits}(({u})({x}))")
-                    } else {
-                        format!("({u})({x})")
+        };
+        let zero = "if (b == 0) pv_abort(\"integer division by zero\"); ";
+        let min_neg = format!("a == INT{bits}_MIN && b == -1");
+        for op in [
+            "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
+        ] {
+            let rhs = if matches!(op, "shl" | "shr") {
+                "uint32_t"
+            } else {
+                ty
+            };
+            let body = match op {
+                "add" if signed => format!(
+                    "if ((b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
+                ),
+                "sub" if signed => format!(
+                    "if ((b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                ),
+                "add" => format!(
+                    "if ((uint64_t)b > (uint64_t)UINT{bits}_MAX - a) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
+                ),
+                "sub" => format!(
+                    "if (a < b) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                ),
+                "mul" if signed => format!(
+                    "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0); uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; if (y && x > limit / y) pv_abort(\"integer multiplication overflow\"); return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
+                ),
+                "mul" => format!(
+                    "if (b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
+                ),
+                "div" if signed => format!(
+                    "{zero}if ({min_neg}) pv_abort(\"integer division overflow\"); return ({ty})(a / b);"
+                ),
+                "div" => format!("{zero}return ({ty})(a / b);"),
+                // `MIN % -1` is 0; C leaves it undefined.
+                "mod" if signed => format!("{zero}return b == -1 ? 0 : ({ty})(a % b);"),
+                "mod" => format!("{zero}return ({ty})(a % b);"),
+                "shl" => format!("return {};", decode(&format!("(uint64_t)({u})a << b"))),
+                "shr" if signed => format!(
+                    "return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
+                ),
+                "shr" => format!("return ({ty})(a >> b);"),
+                _ => {
+                    let op = match op {
+                        "band" => "&",
+                        "bor" => "|",
+                        _ => "^",
+                    };
+                    format!("return {};", decode(&format!("({u})a {op} ({u})b")))
+                }
+            };
+            writeln!(
+                out,
+                "static inline {ty} pv_{op}_{tag}({ty} a, {rhs} b) {{ {body} }}"
+            )
+            .unwrap();
+        }
+        // Wrapping: the result modulo 2^bits; a division by zero aborts.
+        for (op, c) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
+            let body = decode(&format!("(uint64_t)({u})a {c} (uint64_t)({u})b"));
+            writeln!(
+                out,
+                "static inline {ty} pv_{op}_w_{tag}({ty} a, {ty} b) {{ return {body}; }}"
+            )
+            .unwrap();
+        }
+        let (div_w, mod_w) = if signed {
+            (
+                format!("{zero}return {min_neg} ? a : ({ty})(a / b);"),
+                format!("{zero}return b == -1 ? 0 : ({ty})(a % b);"),
+            )
+        } else {
+            (
+                format!("{zero}return ({ty})(a / b);"),
+                format!("{zero}return ({ty})(a % b);"),
+            )
+        };
+        writeln!(
+            out,
+            "static inline {ty} pv_div_w_{tag}({ty} a, {ty} b) {{ {div_w} }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {ty} pv_mod_w_{tag}({ty} a, {ty} b) {{ {mod_w} }}"
+        )
+        .unwrap();
+        // Proved: Core proved the checked operation does not abort. The
+        // arithmetic is done unsigned so that C's promotions add no UB.
+        for (op, c) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
+            let body = decode(&format!("(uint64_t)({u})a {c} (uint64_t)({u})b"));
+            writeln!(
+                out,
+                "static inline {ty} pv_{op}_p_{tag}({ty} a, {ty} b) {{ return {body}; }}"
+            )
+            .unwrap();
+        }
+        writeln!(
+            out,
+            "static inline {ty} pv_div_p_{tag}({ty} a, {ty} b) {{ return ({ty})(a / b); }}"
+        )
+        .unwrap();
+        let mod_p = if signed {
+            format!("return b == -1 ? 0 : ({ty})(a % b);")
+        } else {
+            format!("return ({ty})(a % b);")
+        };
+        writeln!(
+            out,
+            "static inline {ty} pv_mod_p_{tag}({ty} a, {ty} b) {{ {mod_p} }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {ty} pv_not_{tag}({ty} a) {{ return {}; }}",
+            decode(&format!("~({u})a"))
+        )
+        .unwrap();
+        if signed {
+            writeln!(out, "static inline {ty} pv_neg_{tag}({ty} a) {{ if (a == INT{bits}_MIN) pv_abort(\"integer negation overflow\"); return ({ty})-a; }}").unwrap();
+            let wrap = decode(&format!("UINT64_C(0) - (uint64_t)({u})a"));
+            writeln!(
+                out,
+                "static inline {ty} pv_neg_w_{tag}({ty} a) {{ return {wrap}; }}"
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "static inline {ty} pv_neg_p_{tag}({ty} a) {{ return {wrap}; }}"
+            )
+            .unwrap();
+        }
+    }
+    // Conversions, for each pair of integer types a conversion uses.
+    let mut pairs = std::collections::BTreeSet::new();
+    for f in &p.functions {
+        for st in &f.statements {
+            if let Stmt::Assign(_, Value::Convert(_, o, to)) = st {
+                let from = match *o {
+                    Operand::Read(ref place) => integer_tag(&p.types[p.place_ty(f, place).0]),
+                    Operand::U32(_) => integer_tag(&Type::U32),
+                    Operand::Integer { bits, signed, .. } => {
+                        integer_tag(&Type::Integer { bits, signed })
                     }
+                    _ => None,
                 };
-                let body = match op {
-                    "add" if signed => format!(
-                        "if ((b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
-                    ),
-                    "sub" if signed => format!(
-                        "if ((b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
-                    ),
-                    "add" => format!(
-                        "if ((uint64_t)b > (uint64_t)UINT{bits}_MAX - a) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
-                    ),
-                    "sub" => format!(
-                        "if (a < b) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
-                    ),
-                    "mul" if signed => format!(
-                        "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0); uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; if (y && x > limit / y) pv_abort(\"integer multiplication overflow\"); return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
-                    ),
-                    "mul" => format!(
-                        "if (b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
-                    ),
-                    "div" if signed => format!(
-                        "if (a == INT{bits}_MIN && b == -1) pv_abort(\"integer division overflow\"); return ({ty})(a / b);"
-                    ),
-                    "div" => "return a / b;".into(),
-                    "mod" => "return a % b;".into(),
-                    "shl" => format!("return {};", decode(&format!("(uint64_t)({u})a << b"))),
-                    "shr" if signed => format!(
-                        "return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
-                    ),
-                    "shr" => "return a >> b;".into(),
-                    _ => {
-                        let op = match op {
-                            "band" => "&",
-                            "bor" => "|",
-                            _ => "^",
-                        };
-                        format!("return {};", decode(&format!("({u})a {op} ({u})b")))
-                    }
-                };
-                writeln!(out, "{body} }}").unwrap();
+                if let (Some(a), Some(b)) = (from, integer_tag(&p.types[to.0])) {
+                    pairs.insert((a, b));
+                }
             }
         }
+    }
+    for ((fb, fs), (tb, ts)) in pairs {
+        let from = format!("{}int{fb}_t", if fs { "" } else { "u" });
+        let to = format!("{}int{tb}_t", if ts { "" } else { "u" });
+        let (ft, tt) = (
+            format!("{}{fb}", if fs { "i" } else { "u" }),
+            format!("{}{tb}", if ts { "i" } else { "u" }),
+        );
+        let wrap = if ts {
+            format!("pv_decode_i{tb}((uint{tb}_t)(uint64_t)a)")
+        } else {
+            format!("({to})(uint64_t)a")
+        };
+        // Test only the bounds the source's range can cross; C rejects a
+        // comparison that is always true.
+        let max = |bits: u32, signed: bool| -> u128 {
+            if signed {
+                (1u128 << (bits - 1)) - 1
+            } else {
+                (1u128 << bits) - 1
+            }
+        };
+        let mut tests = vec![];
+        if fs && (!ts || tb < fb) {
+            tests.push(if ts {
+                format!("a < INT{tb}_MIN")
+            } else {
+                "a < 0".into()
+            });
+        }
+        if max(fb, fs) > max(tb, ts) {
+            let limit = if ts {
+                format!("INT{tb}_MAX")
+            } else {
+                format!("UINT{tb}_MAX")
+            };
+            tests.push(if fs {
+                format!("a > 0 && (uint64_t)a > (uint64_t){limit}")
+            } else {
+                format!("(uint64_t)a > (uint64_t){limit}")
+            });
+        }
+        let check = if tests.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "if (({})) pv_abort(\"integer conversion overflow\"); ",
+                tests.join(") || (")
+            )
+        };
+        writeln!(
+            out,
+            "static inline {to} pv_conv_{ft}_{tt}({from} a) {{ {check}return ({to})a; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_w_{ft}_{tt}({from} a) {{ return {wrap}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_p_{ft}_{tt}({from} a) {{ return {wrap}; }}"
+        )
+        .unwrap();
     }
 }
 

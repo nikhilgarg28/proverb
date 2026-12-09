@@ -1,0 +1,94 @@
+import Proverb.CoreSpec.Syntax
+
+/-!
+# Primitive operations
+
+What a primitive operation computes (`core.check.prim`), on integers as
+mathematical values: the run of chapter 13 Core (`CoreSpec.Run`) and the run
+of the erased IR (`CoreSpec.IRRun`) both use it, and the compiled program is
+compared with them (`cargo xtask diff-run --core`).
+
+An operation computes its exact result, then its mode meets a result its
+type cannot represent (issues/ir-primitive-modes.md):
+
+* checked: the program aborts;
+* wrapping: the result is taken modulo `2^width` into the type's range;
+* proved: Core holds a proof that the result fits, so a result that does not
+  fit is undefined behaviour.
+
+Division and remainder round toward zero. A zero divisor aborts unless the
+operation is proved, where it is undefined. `MIN / -1` is out of range like
+any other result, and `MIN % -1` is `0`. Bitwise operations act on the two's
+complement bits of the width. Shifts are not here: their meaning at counts
+past the width is undecided.
+-/
+namespace Proverb.CoreSpec.Prim
+
+/-- What a primitive operation gives. -/
+inductive Result where
+  | int (v : Int)
+  | bool (b : Bool)
+  | abort
+  /-- Undefined behaviour, or an operation this model does not run. -/
+  | undefined (why : String)
+  deriving Inhabited, Repr, BEq
+
+/-- Whether `v` is a value of the integer type of `width` bits. -/
+def fits (width : Nat) (signed : Bool) (v : Int) : Bool :=
+  if signed then -(2 ^ (width - 1) : Int) ≤ v && v < 2 ^ (width - 1)
+  else 0 ≤ v && v < 2 ^ width
+
+/-- The value of the type congruent to `v` modulo `2^width`. -/
+def wrap (width : Nat) (signed : Bool) (v : Int) : Int :=
+  let m : Int := 2 ^ width
+  let r := v % m
+  if signed && r ≥ 2 ^ (width - 1) then r - m else r
+
+/-- The exact result `v`, met by the mode. -/
+def byMode (mode : OpMode) (width : Nat) (signed : Bool) (v : Int) : Result :=
+  if fits width signed v then .int v
+  else match mode with
+    | .checked => .abort
+    | .wrapping => .int (wrap width signed v)
+    | .proved => .undefined "a proved operation whose result does not fit"
+
+/-- The unsigned bits of `v` at a width. -/
+def bits (width : Nat) (v : Int) : Nat := (v % (2 ^ width : Int)).toNat
+
+def arith (op : ArithOp) (mode : OpMode) (width : Nat) (signed : Bool) (a b : Int) : Result :=
+  let bitwise (f : Nat → Nat → Nat) : Result :=
+    .int (wrap width signed (f (bits width a) (bits width b)))
+  match op with
+  | .add => byMode mode width signed (a + b)
+  | .sub => byMode mode width signed (a - b)
+  | .mul => byMode mode width signed (a * b)
+  | .div | .rem =>
+    if b == 0 then
+      if mode == .proved then .undefined "a proved division by zero" else .abort
+    else byMode mode width signed (if op == .div then a.tdiv b else a.tmod b)
+  | .and => bitwise Nat.land
+  | .or => bitwise Nat.lor
+  | .xor => bitwise Nat.xor
+  | .shl | .shr => .undefined "a shift, whose meaning is not decided yet"
+
+def cmp (op : CmpOp) (a b : Int) : Bool :=
+  match op with
+  | .eq => a == b
+  | .ne => a != b
+  | .lt => a < b
+  | .le => a ≤ b
+  | .gt => a > b
+  | .ge => a ≥ b
+
+/-- `!a` on an integer: the complement of its bits. -/
+def not (width : Nat) (signed : Bool) (a : Int) : Int :=
+  wrap width signed (-a - 1)
+
+def neg (mode : OpMode) (width : Nat) (signed : Bool) (a : Int) : Result :=
+  byMode mode width signed (-a)
+
+/-- A conversion to the integer type of `width` bits: the same value. -/
+def convert (mode : OpMode) (width : Nat) (signed : Bool) (a : Int) : Result :=
+  byMode mode width signed a
+
+end Proverb.CoreSpec.Prim

@@ -344,6 +344,16 @@ impl Verify<'_> {
         }
         Ok(())
     }
+    /// The backends implement not, negation and conversion only up to 64
+    /// bits so far (`issues/ir-primitive-modes.md`).
+    fn narrow(&self, t: TypeId) -> Result<()> {
+        if matches!(self.p.types[t.0], Type::Integer { bits: 128, .. }) {
+            return Err(
+                "not, negation and conversion of 128-bit integers are not implemented yet".into(),
+            );
+        }
+        Ok(())
+    }
     fn pointee(&self, l: LocalId) -> Result<TypeId> {
         match self.p.types[self.local(l)?.0] {
             Type::Pointer(t) => Ok(t),
@@ -436,30 +446,74 @@ impl Verify<'_> {
                 }),
                 _ => Err("invalid float bit conversion".into()),
             },
-            Value::Prim(op, a, b) => {
+            Value::Prim(op, mode, a, b) => {
                 let a = self.operand(a)?;
-                let right = if matches!(op, Op::Shl | Op::Shr) {
-                    self.ty(Type::U32)?
-                } else {
-                    a
-                };
-                self.expect(self.operand(b)?, right)?;
-                let numeric = matches!(self.p.types[a.0], Type::U32 | Type::Integer { .. });
-                let bool_op = matches!(
-                    op,
-                    Op::Eq | Op::Lt | Op::Ne | Op::BitAnd | Op::BitOr | Op::BitXor
+                let b = self.operand(b)?;
+                let integer =
+                    |t: TypeId| matches!(self.p.types[t.0], Type::U32 | Type::Integer { .. });
+                let (is_char, is_bool) = (
+                    self.p.types[a.0] == Type::Char,
+                    self.p.types[a.0] == Type::Bool,
                 );
-                let comparison = matches!(op, Op::Eq | Op::Ne | Op::Lt);
-                let is_char = self.p.types[a.0] == Type::Char;
-                let is_bool = self.p.types[a.0] == Type::Bool;
-                if !(numeric || (bool_op && is_bool) || (comparison && is_char)) {
+                let arithmetic = matches!(
+                    op,
+                    Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Mod | Op::Shl | Op::Shr
+                );
+                if !arithmetic && *mode != Overflow::Checked {
+                    return Err("only arithmetic carries an overflow mode".into());
+                }
+                // Shift counts stay u32 until shift semantics are decided.
+                if matches!(op, Op::Shl | Op::Shr) {
+                    self.expect(b, self.ty(Type::U32)?)?;
+                    if !integer(a) {
+                        return Err("primitive type mismatch: a shift requires an integer".into());
+                    }
+                    return Ok(a);
+                }
+                self.expect(b, a)?;
+                let bitwise = matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor);
+                if !(integer(a)
+                    || ((bitwise || op.is_comparison()) && is_bool)
+                    || (op.is_comparison() && is_char))
+                {
                     return Err("primitive type mismatch: requires integer operands (or bool for comparisons and bitwise operations)".into());
                 }
-                if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
+                if op.is_comparison() {
                     self.ty(Type::Bool)
                 } else {
                     Ok(a)
                 }
+            }
+            Value::Not(o) => {
+                let t = self.operand(o)?;
+                self.narrow(t)?;
+                match self.p.types[t.0] {
+                    Type::U32 | Type::Integer { .. } | Type::Bool => Ok(t),
+                    _ => Err("not requires an integer or bool".into()),
+                }
+            }
+            Value::Neg(_, o) => {
+                let t = self.operand(o)?;
+                self.narrow(t)?;
+                match self.p.types[t.0] {
+                    Type::Integer { signed: true, .. } => Ok(t),
+                    _ => Err("negation requires a signed integer".into()),
+                }
+            }
+            Value::Convert(_, o, to) => {
+                let from = self.operand(o)?;
+                let integer = |t: TypeId| {
+                    matches!(
+                        self.p.types.get(t.0),
+                        Some(Type::U32 | Type::Integer { .. })
+                    )
+                };
+                if !integer(from) || !integer(*to) {
+                    return Err("conversion requires integers".into());
+                }
+                self.narrow(from)?;
+                self.narrow(*to)?;
+                Ok(*to)
             }
             Value::Call(id, args) => {
                 let f = self

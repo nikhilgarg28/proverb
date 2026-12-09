@@ -68,3 +68,18 @@ promises), and wrapping shifts mask the amount (`b mod width`) instead of
 reducing `a * 2^b` modulo `2^width`. A proved shift needs `b < width`.
 Put to the owner as one question: shifts by the specification's
 mathematical reading (above), or by Rust's.
+
+### 2026-12-09, PR #132 (built, except shifts)
+Built as the table says for everything but shifts. The IR's `Prim` carries
+`Overflow::{Checked, Proved, Wrapping}`, and the IR gained `<=`, `>`, `>=`,
+`Not`, `Neg(mode)` and `Convert(mode, to)`; the verifier, C, Cranelift and
+LLVM implement them (LLVM's proved `+ - *` carry `nsw`/`nuw`). Chapter 13
+erasure lowers a call of a primitive operation to the operation; such a
+function is never an instance or a function value. The Lean side states the
+arithmetic once (`CoreSpec/Prim.lean`) for both interpreters, and
+`CoreSpec/PrimRunLitmus.lean` adds 43 runnable programs at the edges of each
+mode to `litmus-chapter13/`; `diff-run --core` agrees on all 91 runnable
+programs across the Lean Core run, the Lean IR run, C, Cranelift and LLVM,
+and `lean-compare erase` on all 104 programs. Shifts stay in their one old
+form (count `u32`) and chapter 13 erasure reports a shift as not supported
+until the shift question is answered. The issue stays open for that.

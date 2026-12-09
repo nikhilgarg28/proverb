@@ -102,7 +102,14 @@ impl Fx<'_, '_> {
         self.new_local(&format!("$t{n}"), t)
     }
 
+    /// The instance of a function at type arguments. A primitive operation
+    /// has none: its calls are machine operations (`Self::intrinsic`).
     fn callee(&mut self, name: &str, types: Vec<Ty>) -> Result<usize> {
+        if self.cx.fns.get(name).is_some_and(|s| s.intrinsic.is_some()) {
+            return Err(unsupported(
+                "a primitive operation used as a function value",
+            ));
+        }
         let rts = types
             .iter()
             .map(|t| self.rty(t))
@@ -369,9 +376,9 @@ impl Fx<'_, '_> {
 
     // ---- calls ----
 
-    /// The function a target names and its signature at the target's types,
-    /// or nothing for an erased function.
-    fn resolve(&mut self, f: &c::Target) -> Result<Option<(usize, c::FnSig)>> {
+    /// The function a target names, its type arguments, and its signature
+    /// at them, or nothing for an erased function.
+    fn target(&mut self, f: &c::Target) -> Result<Option<(String, Vec<Ty>, c::FnSig)>> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
         let g = match &f.callee {
             Callee::Fn { g } => g.clone(),
@@ -395,6 +402,15 @@ impl Fx<'_, '_> {
         };
         let s = bind(&sig.type_params, &types)?;
         let sig = close_sig(self.cx, sig, &s);
+        Ok(Some((g, types, sig)))
+    }
+
+    /// The instance a target calls and its signature, or nothing for an
+    /// erased function.
+    fn resolve(&mut self, f: &c::Target) -> Result<Option<(usize, c::FnSig)>> {
+        let Some((g, types, sig)) = self.target(f)? else {
+            return Ok(None);
+        };
         Ok(Some((self.callee(&g, types)?, sig)))
     }
 
@@ -476,11 +492,69 @@ impl Fx<'_, '_> {
 
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
-        let Some((id, sig)) = self.resolve(f)? else {
+        let Some((g, types, sig)) = self.target(f)? else {
             return Ok(None);
         };
         let args = self.args(&sig.params, args)?;
-        Ok(Some(Value::Call(id, args)))
+        if let Some(i) = sig.intrinsic {
+            return self.intrinsic(i, &sig.ret, args).map(Some);
+        }
+        Ok(Some(Value::Call(self.callee(&g, types)?, args)))
+    }
+
+    /// A primitive operation: its runtime arguments are its operands, and
+    /// its proofs, if any, are erased already (`core.check.prim`).
+    fn intrinsic(&mut self, i: c::Intrinsic, ret: &FnResult, args: Vec<Arg>) -> Result<Value> {
+        let operands = args
+            .into_iter()
+            .map(|a| match a {
+                Arg::Value(o) => Ok(o),
+                _ => Err(unsupported("a primitive operation on a borrowed place")),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mode = |m: c::OpMode| match m {
+            c::OpMode::Checked => Overflow::Checked,
+            c::OpMode::Proved => Overflow::Proved,
+            c::OpMode::Wrapping => Overflow::Wrapping,
+        };
+        Ok(match (i, operands.as_slice()) {
+            (c::Intrinsic::Arith { op, mode: m }, [a, b]) => {
+                let op = match op {
+                    c::ArithOp::Add => Op::Add,
+                    c::ArithOp::Sub => Op::Sub,
+                    c::ArithOp::Mul => Op::Mul,
+                    c::ArithOp::Div => Op::Div,
+                    c::ArithOp::Rem => Op::Mod,
+                    c::ArithOp::And => Op::BitAnd,
+                    c::ArithOp::Or => Op::BitOr,
+                    c::ArithOp::Xor => Op::BitXor,
+                    // Their meaning at counts past the width is undecided
+                    // (issues/ir-primitive-modes.md).
+                    c::ArithOp::Shl | c::ArithOp::Shr => {
+                        return Err(unsupported("a shift"));
+                    }
+                };
+                Value::Prim(op, mode(m), a.clone(), b.clone())
+            }
+            (c::Intrinsic::Cmp { op }, [a, b]) => {
+                let op = match op {
+                    c::CmpOp::Eq => Op::Eq,
+                    c::CmpOp::Ne => Op::Ne,
+                    c::CmpOp::Lt => Op::Lt,
+                    c::CmpOp::Le => Op::Le,
+                    c::CmpOp::Gt => Op::Gt,
+                    c::CmpOp::Ge => Op::Ge,
+                };
+                Value::Prim(op, Overflow::Checked, a.clone(), b.clone())
+            }
+            (c::Intrinsic::Not, [a]) => Value::Not(a.clone()),
+            (c::Intrinsic::Neg { mode: m }, [a]) => Value::Neg(mode(m), a.clone()),
+            (c::Intrinsic::Convert { mode: m }, [a]) => {
+                let rt = result_rty(self.cx, ret)?;
+                Value::Convert(mode(m), a.clone(), self.type_id(rt))
+            }
+            _ => return Err(unsupported("a primitive operation with the wrong operands")),
+        })
     }
 
     // ---- assignment ----

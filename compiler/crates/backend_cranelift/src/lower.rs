@@ -255,19 +255,144 @@ impl Lower<'_, '_> {
     }
 
     fn wide_div_rem(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
-        if signed && op == Op::Div {
-            let min = self.wide_constant(i128::MIN as u128);
-            let x = self.b.ins().icmp(IntCC::NotEqual, a, min);
-            let y = self.b.ins().icmp_imm_s(IntCC::NotEqual, b, -1);
-            let valid = self.b.ins().bor(x, y);
-            self.require(valid, 8);
-        }
-        // Core proves nonzero divisors and the signed remainder exclusion.
+        // `div_rem` has excluded a zero divisor and `MIN / -1`.
         let idx = 2 * usize::from(op == Op::Mod) + usize::from(signed);
         let decl = &self.shared.imports.wide_div_rem.as_ref().unwrap()[idx];
         let reference = self.reference(decl);
         let call = self.b.ins().call(reference, &[a, b]);
         self.b.inst_results(call)[0]
+    }
+
+    /// Division and remainder in a mode (`issues/ir-primitive-modes.md`): a
+    /// zero divisor aborts unless proved absent; `MIN / -1` aborts when
+    /// checked and is `MIN` when wrapping; `MIN % -1` is 0. The machine
+    /// instruction is only ever given a divisor it cannot trap on.
+    fn div_rem(
+        &mut self,
+        op: Op,
+        mode: Overflow,
+        signed: bool,
+        bits: u32,
+        a: ir::Value,
+        mut b: ir::Value,
+    ) -> ir::Value {
+        if mode != Overflow::Proved {
+            let nonzero = if bits == 128 {
+                let zero = self.wide_constant(0);
+                self.b.ins().icmp(IntCC::NotEqual, b, zero)
+            } else {
+                self.b.ins().icmp_imm_s(IntCC::NotEqual, b, 0)
+            };
+            self.require(nonzero, 9);
+        }
+        let mut wrapped = None;
+        if signed {
+            let minus_one = if bits == 128 {
+                let m = self.wide_constant(u128::MAX);
+                self.b.ins().icmp(IntCC::Equal, b, m)
+            } else {
+                self.b.ins().icmp_imm_s(IntCC::Equal, b, -1)
+            };
+            let is_min = if bits == 128 {
+                let min = self.wide_constant(i128::MIN as u128);
+                self.b.ins().icmp(IntCC::Equal, a, min)
+            } else {
+                let min = -(1i128 << (bits - 1)) as i64;
+                self.b.ins().icmp_imm_s(IntCC::Equal, a, min)
+            };
+            let overflow = self.b.ins().band(is_min, minus_one);
+            if op == Op::Div && mode == Overflow::Checked {
+                let fits = self.b.ins().bxor_imm_u(overflow, 1);
+                self.require(fits, 8);
+            }
+            if op == Op::Mod || mode == Overflow::Wrapping {
+                // x / -1 is -x and x % -1 is 0: divide by 1 instead, so the
+                // instruction never sees MIN / -1, and fix the quotient up.
+                let ty = self.b.func.dfg.value_type(b);
+                let one = if bits == 128 {
+                    self.wide_constant(1)
+                } else {
+                    self.b.ins().iconst(ty, 1)
+                };
+                b = self.b.ins().select(minus_one, one, b);
+                wrapped = Some(minus_one);
+            }
+        }
+        let value = if bits == 128 {
+            self.wide_div_rem(op, signed, a, b)
+        } else {
+            match (op, signed) {
+                (Op::Div, true) => self.b.ins().sdiv(a, b),
+                (Op::Div, false) => self.b.ins().udiv(a, b),
+                (_, true) => self.b.ins().srem(a, b),
+                (_, false) => self.b.ins().urem(a, b),
+            }
+        };
+        match (op, wrapped) {
+            (Op::Div, Some(minus_one)) => {
+                let negated = self.b.ins().ineg(a);
+                self.b.ins().select(minus_one, negated, value)
+            }
+            _ => value,
+        }
+    }
+
+    /// An integer converted to another integer type of at most 64 bits.
+    fn convert(&mut self, mode: Overflow, v: Value, to: TypeId) -> ir::Value {
+        let shape = |t: &Type| match *t {
+            Type::U32 => (32, false),
+            Type::Integer { bits, signed } => (bits, signed),
+            _ => unreachable!("verified conversion"),
+        };
+        let (fb, fs) = shape(&self.shared.p.types[v.ty.0]);
+        let (tb, ts) = shape(&self.shared.p.types[to.0]);
+        let target = self.scalar(to).unwrap();
+        let wide = if fb == 64 {
+            v.value
+        } else if fs {
+            self.b.ins().sextend(types::I64, v.value)
+        } else {
+            self.b.ins().uextend(types::I64, v.value)
+        };
+        if mode == Overflow::Checked {
+            let max_t: u64 = if ts {
+                (1u64 << (tb - 1)) - 1
+            } else if tb == 64 {
+                u64::MAX
+            } else {
+                (1u64 << tb) - 1
+            };
+            let mut fits = vec![];
+            if fs {
+                let lo = if ts { -(1i128 << (tb - 1)) as i64 } else { 0 };
+                fits.push(
+                    self.b
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, wide, lo),
+                );
+                if max_t <= i64::MAX as u64 {
+                    fits.push(self.b.ins().icmp_imm_s(
+                        IntCC::SignedLessThanOrEqual,
+                        wide,
+                        max_t as i64,
+                    ));
+                }
+            } else if max_t != u64::MAX {
+                fits.push(self.b.ins().icmp_imm_u(
+                    IntCC::UnsignedLessThanOrEqual,
+                    wide,
+                    max_t as i64,
+                ));
+            }
+            for f in fits {
+                self.require(f, 11);
+            }
+        }
+        if tb == 64 {
+            wide
+        } else {
+            self.b.ins().ireduce(target, wide)
+        }
     }
 
     fn operand(&mut self, o: &Operand) -> Value {
@@ -610,7 +735,7 @@ impl Lower<'_, '_> {
                 ty: expected,
                 value: self.operand(o).value,
             },
-            proverb_erase::Value::Prim(op, a, b) => {
+            proverb_erase::Value::Prim(op, mode, a, b) => {
                 let left = self.operand(a);
                 let operand_ty = self.shared.p.types[left.ty.0].clone();
                 let a = left.value;
@@ -620,15 +745,14 @@ impl Lower<'_, '_> {
                     Type::Integer { bits, .. } => bits,
                     _ => 32,
                 };
-                let (value, ty) = match op {
-                    Op::Add | Op::Sub if bits == 128 => {
+                let (value, ty) = match (op, mode) {
+                    (Op::Add | Op::Sub, Overflow::Checked) if bits == 128 => {
                         (self.wide_add_sub(*op, signed, a, b), operand_ty)
                     }
-                    Op::Mul if bits == 128 => (self.wide_mul(signed, a, b), operand_ty),
-                    Op::Div | Op::Mod if bits == 128 => {
-                        (self.wide_div_rem(*op, signed, a, b), operand_ty)
+                    (Op::Mul, Overflow::Checked) if bits == 128 => {
+                        (self.wide_mul(signed, a, b), operand_ty)
                     }
-                    Op::Add | Op::Sub | Op::Mul => {
+                    (Op::Add | Op::Sub | Op::Mul, Overflow::Checked) => {
                         let (value, overflow) = match (op, signed) {
                             (Op::Add, true) => self.b.ins().sadd_overflow(a, b),
                             (Op::Add, false) => self.b.ins().uadd_overflow(a, b),
@@ -648,24 +772,15 @@ impl Lower<'_, '_> {
                         );
                         (value, operand_ty)
                     }
-                    Op::Div | Op::Mod => {
-                        if signed {
-                            let min = -(1i128 << (bits - 1)) as i64;
-                            let x = self.b.ins().icmp_imm_s(IntCC::NotEqual, a, min);
-                            let y = self.b.ins().icmp_imm_s(IntCC::NotEqual, b, -1);
-                            let valid = self.b.ins().bor(x, y);
-                            self.require(valid, 8);
-                        }
-                        let value = match (op, signed) {
-                            (Op::Div, true) => self.b.ins().sdiv(a, b),
-                            (Op::Div, false) => self.b.ins().udiv(a, b),
-                            (_, true) => self.b.ins().srem(a, b),
-                            (_, false) => self.b.ins().urem(a, b),
-                        };
-                        (value, operand_ty)
+                    // Wrapping and proved arithmetic is the machine's.
+                    (Op::Add, _) => (self.b.ins().iadd(a, b), operand_ty),
+                    (Op::Sub, _) => (self.b.ins().isub(a, b), operand_ty),
+                    (Op::Mul, _) => (self.b.ins().imul(a, b), operand_ty),
+                    (Op::Div | Op::Mod, _) => {
+                        (self.div_rem(*op, *mode, signed, bits, a, b), operand_ty)
                     }
-                    Op::Shl => (self.b.ins().ishl(a, b), operand_ty),
-                    Op::Shr => (
+                    (Op::Shl, _) => (self.b.ins().ishl(a, b), operand_ty),
+                    (Op::Shr, _) => (
                         if signed {
                             self.b.ins().sshr(a, b)
                         } else {
@@ -673,28 +788,56 @@ impl Lower<'_, '_> {
                         },
                         operand_ty,
                     ),
-                    Op::BitAnd => (self.b.ins().band(a, b), operand_ty),
-                    Op::BitOr => (self.b.ins().bor(a, b), operand_ty),
-                    Op::BitXor => (self.b.ins().bxor(a, b), operand_ty),
-                    Op::Eq => (self.b.ins().icmp(IntCC::Equal, a, b), Type::Bool),
-                    Op::Lt => (
-                        self.b.ins().icmp(
-                            if signed {
-                                IntCC::SignedLessThan
-                            } else {
-                                IntCC::UnsignedLessThan
-                            },
-                            a,
-                            b,
-                        ),
-                        Type::Bool,
-                    ),
-                    Op::Ne => (self.b.ins().icmp(IntCC::NotEqual, a, b), Type::Bool),
+                    (Op::BitAnd, _) => (self.b.ins().band(a, b), operand_ty),
+                    (Op::BitOr, _) => (self.b.ins().bor(a, b), operand_ty),
+                    (Op::BitXor, _) => (self.b.ins().bxor(a, b), operand_ty),
+                    (Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, _) => {
+                        let cc = match (op, signed) {
+                            (Op::Eq, _) => IntCC::Equal,
+                            (Op::Ne, _) => IntCC::NotEqual,
+                            (Op::Lt, true) => IntCC::SignedLessThan,
+                            (Op::Lt, false) => IntCC::UnsignedLessThan,
+                            (Op::Le, true) => IntCC::SignedLessThanOrEqual,
+                            (Op::Le, false) => IntCC::UnsignedLessThanOrEqual,
+                            (Op::Gt, true) => IntCC::SignedGreaterThan,
+                            (Op::Gt, false) => IntCC::UnsignedGreaterThan,
+                            (_, true) => IntCC::SignedGreaterThanOrEqual,
+                            (_, false) => IntCC::UnsignedGreaterThanOrEqual,
+                        };
+                        (self.b.ins().icmp(cc, a, b), Type::Bool)
+                    }
                 };
                 Value {
                     ty: self.type_id(ty),
                     value,
                 }
+            }
+            proverb_erase::Value::Not(o) => {
+                let v = self.operand(o);
+                let value = if self.shared.p.types[v.ty.0] == Type::Bool {
+                    self.b.ins().bxor_imm_u(v.value, 1)
+                } else {
+                    self.b.ins().bnot(v.value)
+                };
+                Value { ty: v.ty, value }
+            }
+            proverb_erase::Value::Neg(mode, o) => {
+                let v = self.operand(o);
+                if *mode == Overflow::Checked {
+                    let Type::Integer { bits, .. } = self.shared.p.types[v.ty.0] else {
+                        unreachable!("verified negation")
+                    };
+                    let min = -(1i128 << (bits - 1)) as i64;
+                    let fits = self.b.ins().icmp_imm_s(IntCC::NotEqual, v.value, min);
+                    self.require(fits, 10);
+                }
+                let value = self.b.ins().ineg(v.value);
+                Value { ty: v.ty, value }
+            }
+            proverb_erase::Value::Convert(mode, o, to) => {
+                let v = self.operand(o);
+                let value = self.convert(*mode, v, *to);
+                Value { ty: *to, value }
             }
             proverb_erase::Value::Call(id, args) => {
                 let values = args

@@ -386,7 +386,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                 } else {
                     self.operand_ty(&a)
                 };
-                (Value::Prim(op, a, b), ty)
+                (Value::Prim(op, legacy_overflow(op), a, b), ty)
             }
             c::RVal::Call(name, args, _, _) => {
                 let id = *self
@@ -1205,4 +1205,14 @@ pub(super) fn function<'p>(
         },
         l.extra_types,
     ))
+}
+
+/// The mode of an operation of the old core: it tested every overflow at
+/// run time except a left shift's, which truncated.
+pub(crate) fn legacy_overflow(op: Op) -> Overflow {
+    if op == Op::Shl {
+        Overflow::Wrapping
+    } else {
+        Overflow::Checked
+    }
 }

@@ -374,7 +374,7 @@ impl Lower<'_> {
                 let args = self.args(args);
                 self.call(&p.v, &abi, t, &args)
             }
-            Value::Prim(op, a, b) => {
+            Value::Prim(op, mode, a, b) => {
                 let a = self.operand(a);
                 let b = self.operand(b);
                 let ty = scalar(self.p, a.ty).unwrap();
@@ -391,24 +391,59 @@ impl Lower<'_> {
                             Op::Sub => ("sub", 1),
                             _ => ("mul", 2),
                         };
-                        let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
-                        let overflow = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
-                        let fits = self.expr(format!("xor i1 {overflow}, true"));
-                        self.require(&fits, error);
-                        self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
+                        match mode {
+                            Overflow::Checked => {
+                                let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
+                                let overflow =
+                                    self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
+                                let fits = self.expr(format!("xor i1 {overflow}, true"));
+                                self.require(&fits, error);
+                                self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
+                            }
+                            // Proved: Core showed the result fits, which is
+                            // what `nsw`/`nuw` promise the optimizer.
+                            Overflow::Proved => {
+                                let flag = if signed { "nsw" } else { "nuw" };
+                                self.expr(format!("{inst} {flag} {ty} {}, {}", a.v, b.v))
+                            }
+                            Overflow::Wrapping => {
+                                self.expr(format!("{inst} {ty} {}, {}", a.v, b.v))
+                            }
+                        }
                     }
                     Op::Div | Op::Mod => {
-                        let valid = self.expr(format!("icmp ne {ty} {}, 0", b.v));
-                        self.require(&valid, 8);
-                        if signed {
-                            let min = IntegerValue::signed_min(bits);
-                            let x = self.expr(format!("icmp ne {ty} {}, {min}", a.v));
-                            let y = self.expr(format!("icmp ne {ty} {}, -1", b.v));
-                            let valid = self.expr(format!("or i1 {x}, {y}"));
-                            self.require(&valid, 9);
+                        // A zero divisor aborts unless proved absent;
+                        // `MIN / -1` aborts when checked and is `MIN` when
+                        // wrapping; `MIN % -1` is 0. The instruction is
+                        // never given `MIN / -1`, which LLVM leaves undefined.
+                        if *mode != Overflow::Proved {
+                            let valid = self.expr(format!("icmp ne {ty} {}, 0", b.v));
+                            self.require(&valid, 8);
                         }
                         let inst = if *op == Op::Div { "div" } else { "rem" };
-                        self.expr(format!("{sign}{inst} {ty} {}, {}", a.v, b.v))
+                        if signed {
+                            let min = IntegerValue::signed_min(bits);
+                            let is_min = self.expr(format!("icmp eq {ty} {}, {min}", a.v));
+                            let minus_one = self.expr(format!("icmp eq {ty} {}, -1", b.v));
+                            if *op == Op::Div && *mode == Overflow::Checked {
+                                let overflow = self.expr(format!("and i1 {is_min}, {minus_one}"));
+                                let valid = self.expr(format!("xor i1 {overflow}, true"));
+                                self.require(&valid, 9);
+                            }
+                            let divisor =
+                                self.expr(format!("select i1 {minus_one}, {ty} 1, {ty} {}", b.v));
+                            let r = self.expr(format!("s{inst} {ty} {}, {divisor}", a.v));
+                            if *op == Op::Div {
+                                let negated = self.expr(format!("sub {ty} 0, {}", a.v));
+                                self.expr(format!(
+                                    "select i1 {minus_one}, {ty} {negated}, {ty} {r}"
+                                ))
+                            } else {
+                                r
+                            }
+                        } else {
+                            self.expr(format!("u{inst} {ty} {}, {}", a.v, b.v))
+                        }
                     }
                     Op::Shl | Op::Shr | Op::BitAnd | Op::BitOr | Op::BitXor => {
                         let inst = match op {
@@ -431,21 +466,86 @@ impl Lower<'_> {
                         };
                         self.expr(format!("{inst} {ty} {}, {count}", a.v))
                     }
-                    Op::Eq | Op::Lt | Op::Ne => {
-                        let op = match op {
-                            Op::Eq => "eq",
-                            Op::Lt if signed => "slt",
-                            Op::Lt => "ult",
-                            _ => "ne",
+                    Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                        let op = match (op, signed) {
+                            (Op::Eq, _) => "eq",
+                            (Op::Ne, _) => "ne",
+                            (Op::Lt, true) => "slt",
+                            (Op::Lt, false) => "ult",
+                            (Op::Le, true) => "sle",
+                            (Op::Le, false) => "ule",
+                            (Op::Gt, true) => "sgt",
+                            (Op::Gt, false) => "ugt",
+                            (_, true) => "sge",
+                            (_, false) => "uge",
                         };
-                        let bit = self.expr(format!(
-                            "icmp {op} {} {}, {}",
-                            scalar(self.p, a.ty).unwrap(),
-                            a.v,
-                            b.v
-                        ));
+                        let bit = self.expr(format!("icmp {op} {ty} {}, {}", a.v, b.v));
                         self.expr(format!("zext i1 {bit} to i8"))
                     }
+                };
+                Val { ty: expected, v }
+            }
+            Value::Not(o) => {
+                let x = self.operand(o);
+                let ty = scalar(self.p, x.ty).unwrap();
+                let v = if self.p.types[x.ty.0] == Type::Bool {
+                    self.expr(format!("xor i8 {}, 1", x.v))
+                } else {
+                    self.expr(format!("xor {ty} {}, -1", x.v))
+                };
+                Val { ty: expected, v }
+            }
+            Value::Neg(mode, o) => {
+                let x = self.operand(o);
+                let ty = scalar(self.p, x.ty).unwrap();
+                let v = match mode {
+                    Overflow::Checked => {
+                        let pair = self.expr(format!(
+                            "call {{ {ty}, i1 }} @llvm.ssub.with.overflow.{ty}({ty} 0, {ty} {})",
+                            x.v
+                        ));
+                        let overflow = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
+                        let fits = self.expr(format!("xor i1 {overflow}, true"));
+                        self.require(&fits, 10);
+                        self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
+                    }
+                    Overflow::Proved => self.expr(format!("sub nsw {ty} 0, {}", x.v)),
+                    Overflow::Wrapping => self.expr(format!("sub {ty} 0, {}", x.v)),
+                };
+                Val { ty: expected, v }
+            }
+            Value::Convert(mode, o, to) => {
+                let x = self.operand(o);
+                let shape = |t: &Type| match *t {
+                    Type::U32 => (32, false),
+                    Type::Integer { bits, signed } => (bits, signed),
+                    _ => unreachable!("verified conversion"),
+                };
+                let (fb, fs) = shape(&self.p.types[x.ty.0]);
+                let (tb, ts) = shape(&self.p.types[to.0]);
+                let (from, target) = (format!("i{fb}"), format!("i{tb}"));
+                if *mode == Overflow::Checked {
+                    // Compare in a type wide enough for both ranges.
+                    let wide = format!("i{}", fb.max(tb) + 1);
+                    let ext = if fs { "sext" } else { "zext" };
+                    let w = self.expr(format!("{ext} {from} {} to {wide}", x.v));
+                    let (lo, hi): (i128, i128) = if ts {
+                        (-(1i128 << (tb - 1)), (1i128 << (tb - 1)) - 1)
+                    } else {
+                        (0, (1i128 << tb) - 1)
+                    };
+                    let ge = self.expr(format!("icmp sge {wide} {w}, {lo}"));
+                    let le = self.expr(format!("icmp sle {wide} {w}, {hi}"));
+                    let fits = self.expr(format!("and i1 {ge}, {le}"));
+                    self.require(&fits, 11);
+                }
+                let v = if tb == fb {
+                    x.v.clone()
+                } else if tb < fb {
+                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                } else {
+                    let ext = if fs { "sext" } else { "zext" };
+                    self.expr(format!("{ext} {from} {} to {target}", x.v))
                 };
                 Val { ty: expected, v }
             }

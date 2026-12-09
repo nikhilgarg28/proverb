@@ -80,6 +80,66 @@ impl Emit<'_> {
             Operand::Unit => "(void)0".into(),
         }
     }
+    /// A binary primitive operation; comparisons other than `==`, `!=`
+    /// and `<` have been rewritten to those.
+    fn prim(&self, op: Op, mode: Overflow, a: &Operand, b: &Operand) -> String {
+        let ty = &self.p.types[self.operand_ty(a).0];
+        let (x, y) = (self.operand(a), self.operand(b));
+        // Shifts keep their one form until their meaning is decided.
+        let mode = if matches!(op, Op::Shl | Op::Shr) {
+            Overflow::Checked
+        } else {
+            mode
+        };
+        let name = match op {
+            Op::Add => "add",
+            Op::Sub => "sub",
+            Op::Mul => "mul",
+            Op::Div => "div",
+            Op::Mod => "mod",
+            Op::Shl => "shl",
+            Op::Shr => "shr",
+            Op::BitAnd => "band",
+            Op::BitOr => "bor",
+            Op::BitXor => "bxor",
+            Op::Eq => "eq",
+            Op::Ne => "ne",
+            Op::Lt => "lt",
+            Op::Le | Op::Gt | Op::Ge => unreachable!("rewritten to <"),
+        };
+        match integer_tag(ty) {
+            // 128-bit integers have helpers for every operation; a proved one
+            // is its checked one, which cannot abort on the inputs it is given.
+            Some((128, signed)) => {
+                let suffix = if mode == Overflow::Wrapping { "_w" } else { "" };
+                format!(
+                    "pv_{name}{suffix}_{}128({x}, {y})",
+                    if signed { "i" } else { "u" }
+                )
+            }
+            Some((bits, signed))
+                if !op.is_comparison() && !matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor) =>
+            {
+                format!(
+                    "pv_{name}{}_{}{bits}({x}, {y})",
+                    mode_suffix(mode),
+                    if signed { "i" } else { "u" }
+                )
+            }
+            _ => {
+                let c = match op {
+                    Op::BitAnd => "&",
+                    Op::BitOr => "|",
+                    Op::BitXor => "^",
+                    Op::Eq => "==",
+                    Op::Ne => "!=",
+                    Op::Lt => "<",
+                    _ => unreachable!("arithmetic on a non-integer"),
+                };
+                format!("({x} {c} {y})")
+            }
+        }
+    }
     fn value(&self, v: &Value) -> String {
         match v {
             Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o) => {
@@ -137,62 +197,41 @@ impl Emit<'_> {
                     .join(", ");
                 format!("({})({args})", self.operand(o))
             }
-            Value::Prim(op, a, b) => {
-                let ty = &self.p.types[self.operand_ty(a).0];
-                let (a, b) = (self.operand(a), self.operand(b));
-                if let Type::Integer { bits, signed } = ty
-                    && (*bits == 128 || !matches!(op, Op::Eq | Op::Lt | Op::Ne))
-                {
-                    let op = match op {
-                        Op::Add => "add",
-                        Op::Sub => "sub",
-                        Op::Mul => "mul",
-                        Op::Div => "div",
-                        Op::Mod => "mod",
-                        Op::Shl => "shl",
-                        Op::Shr => "shr",
-                        Op::BitAnd => "band",
-                        Op::BitOr => "bor",
-                        Op::BitXor => "bxor",
-                        Op::Eq => "eq",
-                        Op::Ne => "ne",
-                        Op::Lt => "lt",
-                    };
-                    return format!(
-                        "pv_{op}_{}{bits}({a}, {b})",
-                        if *signed { "i" } else { "u" }
-                    );
-                }
-                match op {
-                    Op::Add => format!("pv_add({a}, {b})"),
-                    Op::Sub => format!("pv_sub({a}, {b})"),
-                    Op::Mul => format!("pv_mul({a}, {b})"),
-                    Op::Div
-                    | Op::Mod
-                    | Op::Shl
-                    | Op::Shr
-                    | Op::BitAnd
-                    | Op::BitOr
-                    | Op::BitXor
-                    | Op::Eq
-                    | Op::Lt
-                    | Op::Ne => {
-                        let op = match op {
-                            Op::Div => "/",
-                            Op::Mod => "%",
-                            Op::Shl => "<<",
-                            Op::Shr => ">>",
-                            Op::BitAnd => "&",
-                            Op::BitOr => "|",
-                            Op::BitXor => "^",
-                            Op::Eq => "==",
-                            Op::Lt => "<",
-                            Op::Ne => "!=",
-                            _ => unreachable!(),
-                        };
-                        format!("({a} {op} {b})")
-                    }
-                }
+            Value::Prim(op, mode, a, b) => {
+                // `a > b` is `b < a`, `a <= b` is `!(b < a)`, `a >= b` is `!(a < b)`.
+                let (op, a, b, negate) = match op {
+                    Op::Gt => (Op::Lt, b, a, false),
+                    Op::Le => (Op::Lt, b, a, true),
+                    Op::Ge => (Op::Lt, a, b, true),
+                    _ => (*op, a, b, false),
+                };
+                let e = self.prim(op, *mode, a, b);
+                if negate { format!("(!{e})") } else { e }
+            }
+            Value::Not(o) => match integer_tag(&self.p.types[self.operand_ty(o).0]) {
+                Some((bits, signed)) => format!(
+                    "pv_not_{}{bits}({})",
+                    if signed { "i" } else { "u" },
+                    self.operand(o)
+                ),
+                None => format!("(!{})", self.operand(o)),
+            },
+            Value::Neg(mode, o) => {
+                let (bits, _) = integer_tag(&self.p.types[self.operand_ty(o).0]).unwrap();
+                format!("pv_neg{}_i{bits}({})", mode_suffix(*mode), self.operand(o))
+            }
+            Value::Convert(mode, o, to) => {
+                let tag = |t: TypeId| {
+                    let (bits, signed) = integer_tag(&self.p.types[t.0]).unwrap();
+                    format!("{}{bits}", if signed { "i" } else { "u" })
+                };
+                format!(
+                    "pv_conv{}_{}_{}({})",
+                    mode_suffix(*mode),
+                    tag(self.operand_ty(o)),
+                    tag(*to),
+                    self.operand(o)
+                )
             }
             Value::Call(id, args) => {
                 let args = args
@@ -457,4 +496,12 @@ pub(super) fn function(p: &Program, id: usize) -> String {
     e.depth = 0;
     e.line("}");
     e.out
+}
+
+fn mode_suffix(mode: Overflow) -> &'static str {
+    match mode {
+        Overflow::Checked => "",
+        Overflow::Wrapping => "_w",
+        Overflow::Proved => "_p",
+    }
 }
