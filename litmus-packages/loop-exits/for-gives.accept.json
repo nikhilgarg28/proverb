@@ -1,0 +1,16 @@
+{
+  "question": "Does a `for` loop take a `gives`, proved at the end of the iteration and at each `break`, from facts the loop does not change?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pos(n: u32) needs(@(n > 0)) {}\nfn f(n: u32, k: u32) needs(@(k > 0)) {\n    let _ # (e) = for i in 0..n gives(@(k > 0)) {\n        if i == k { break; }\n    };\n    pos(k)#(e);\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
+  }
+}
