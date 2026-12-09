@@ -49,6 +49,15 @@ def fiveSig (n : Int) : Sig :=
 def fiveBody (n : Int) : S :=
   .ret (.const (.int n 8 false)) [.term (refl (intTy 8 false) (intConst 5 8 false))]
 
+/-- `fn wide() -> (uW; pf: @(result = n))` returning the constant `n` of
+the integer type of width `w`. -/
+def wideSig (n : Int) (w : Nat) (signed : Bool) : Sig :=
+  { params := [], ret := .owned (.int w signed)
+    gives := [("pf", .ty (eq (intTy w signed) (v "result") (intConst n w signed)))] }
+
+def wideBody (n : Int) (w : Nat) (signed : Bool) : S :=
+  .ret (.const (.int n w signed)) [.term (refl (intTy w signed) (intConst n w signed))]
+
 /-- `fn make(x: bool) -> (Pair; pf: @(result.<f> = x))`. -/
 def makeSig : Sig :=
   { params := [("x", .val, .bool)], ret := .owned pair
@@ -622,6 +631,10 @@ def cases : List Case := [
   ⟨"an integer constant is its snapshot", fiveSig 5, fiveBody 5, "ok"⟩,
   ⟨"the proof is of another constant", fiveSig 6, fiveBody 5, "core.check.join"⟩,
   ⟨"a constant out of range", fiveSig 5, fiveBody 300, "core.check.literal"⟩,
+  ⟨"the largest u128 constant", wideSig (2^128 - 1) 128 false, wideBody (2^128 - 1) 128 false, "ok"⟩,
+  ⟨"the smallest i128 constant", wideSig (-2^127) 128 true, wideBody (-2^127) 128 true, "ok"⟩,
+  ⟨"an i128 constant past its range", wideSig (2^127) 128 true, wideBody (2^127) 128 true,
+    "core.check.literal"⟩,
   ⟨"a field of a struct value built here", makeSig, makeBody (.copy (loc "x")), "ok"⟩,
   ⟨"the field holds another value", makeSig, makeBody (.const (.bool true)), "core.check.join"⟩,
   ⟨"a needs proof at a call", callerSig, callerBody true, "ok"⟩,
