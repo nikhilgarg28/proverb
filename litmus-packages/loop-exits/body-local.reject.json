@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "nothing named `j` is in scope"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
   }
 }
