@@ -1392,7 +1392,6 @@ fn run(
             bound_nodes: vec![],
             default: None,
             in_contract: false,
-            proof: false,
         }];
         outer.extend(tr.generics.clone());
         let lw = lower::Types {
