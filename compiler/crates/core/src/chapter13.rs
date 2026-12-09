@@ -541,6 +541,10 @@ pub struct TyParam {
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
     pub maybe_linear: bool,
+    /// Bounded `Copy` (`types.param.copy`): its values may be copied
+    /// (`core.check.generic`).
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -654,6 +658,10 @@ pub struct EnumDecl {
     /// plain when this holds and every payload is plain.
     #[serde(default)]
     pub plain: bool,
+    /// Declared `Copy` (`types.class.copy`). The enum is Copy when this
+    /// holds and every payload is Copy.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -671,6 +679,10 @@ pub struct StructDecl {
     /// obligation until `destruct`.
     #[serde(default)]
     pub linear: bool,
+    /// Declared `Copy` (`types.class.copy`). The struct is Copy when this
+    /// holds and every field is Copy.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical

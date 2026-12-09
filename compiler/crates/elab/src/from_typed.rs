@@ -75,6 +75,7 @@ pub fn drop_sig() -> c::FnSig {
             name: "T".into(),
             bounds: vec![],
             maybe_linear: false,
+            copy: false,
         }],
         generic: vec![],
         params: vec![(
@@ -161,10 +162,15 @@ impl Env {
         env
     }
 
-    /// `core`'s plain, over the declarations as Core has them; an
-    /// associated type is not looked through.
-    fn plain(&self, t: &c::Ty) -> bool {
-        c::kernel::is_plain(&self.adts.0, &self.adts.1, &|t| t.clone(), t)
+    /// Core's classes over the declarations as Core has them, under the
+    /// type parameters `scope`; an associated type is not looked through.
+    fn classes<'a>(&'a self, scope: &'a [c::TyParam]) -> c::kernel::Classes<'a> {
+        c::kernel::Classes {
+            structs: &self.adts.0,
+            enums: &self.adts.1,
+            scope,
+            norm: &|t: &c::Ty| t.clone(),
+        }
     }
 
     /// A value of the type exists only in checking.
@@ -225,7 +231,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let sig = tys.sig(f, &names)?;
             let (body, origins) = match &f.body {
                 Some(b) => {
-                    let (s, chain) = Body::new(tys, f, names, d.node)?.run(b)?;
+                    let scope = sig.type_params.clone();
+                    let (s, chain) = Body::new(tys, f, names, scope, d.node)?.run(b)?;
                     (Some(s), Origins { chain })
                 }
                 None => (None, Origins::default()),
@@ -252,6 +259,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 indices: vec![],
                 plain: NO_CLEANUP,
                 linear: false,
+                copy: NOT_COPY,
                 fields,
             }))
         }
@@ -272,6 +280,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
                 plain: NO_CLEANUP,
+                copy: NOT_COPY,
             }))
         }
         _ => unsupported(d.node, "this kind of declaration"),
@@ -305,6 +314,10 @@ pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
 /// is (and none is linear); Core decides plainness from this and the field
 /// types.
 const NO_CLEANUP: bool = true;
+
+/// Whether a struct or enum is declared `Copy`: the typed tree does not
+/// say yet, so none is.
+const NOT_COPY: bool = false;
 
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.
@@ -440,8 +453,9 @@ impl Types<'_> {
                 Ok(c::TyParam {
                     name: p.name.clone(),
                     bounds,
-                    // The typed tree does not yet say `?Discard`.
+                    // The typed tree does not yet say `?Discard` or `Copy`.
                     maybe_linear: false,
+                    copy: false,
                 })
             })
             .collect()
@@ -715,6 +729,8 @@ struct Body<'a> {
     /// The type of each owned local: by-value parameters, declared locals
     /// and temporaries. A parameter held by `&` or `&mut` is not dropped.
     owned: BTreeMap<String, c::Ty>,
+    /// The function's type parameters, as Core declares them.
+    scope: Vec<c::TyParam>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -760,7 +776,13 @@ fn root(p: &c::Place) -> Option<&str> {
 }
 
 impl<'a> Body<'a> {
-    fn new(tys: Types<'a>, f: &'a t::FnDecl, names: Vec<String>, at: t::NodeId) -> R<Body<'a>> {
+    fn new(
+        tys: Types<'a>,
+        f: &'a t::FnDecl,
+        names: Vec<String>,
+        scope: Vec<c::TyParam>,
+        at: t::NodeId,
+    ) -> R<Body<'a>> {
         let params: Vec<String> = f
             .params
             .iter()
@@ -786,7 +808,18 @@ impl<'a> Body<'a> {
             seg: Seg::new(flow),
             loops: vec![],
             owned,
+            scope,
         })
+    }
+
+    /// Core's plain (`core.ctx`) in this function.
+    fn plain(&self, t: &c::Ty) -> bool {
+        self.tys.env.classes(&self.scope).plain(t)
+    }
+
+    /// Core's Copy (`core.check.copy`) in this function.
+    fn copy(&self, t: &c::Ty) -> bool {
+        self.tys.env.classes(&self.scope).copy(t)
     }
 
     fn run(mut self, b: &t::Block) -> R<Closed> {
@@ -912,7 +945,7 @@ impl<'a> Body<'a> {
     /// plain type; `drop<T>` for a type parameter; the drops of the fields,
     /// after opening the place, for a struct or tuple.
     fn drop_value(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
-        if self.tys.env.plain(ty) {
+        if self.plain(ty) {
             return Ok(());
         }
         match ty {
@@ -1366,7 +1399,7 @@ impl<'a> Body<'a> {
                         let t = self.temp(ty.clone());
                         self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
                         let tp = c::Place::Loc { x: t.clone() };
-                        o = if ty.is_copy() {
+                        o = if self.copy(&ty) {
                             c::Operand::Copy { p: tp }
                         } else {
                             self.seg.flow.whole.remove(&t);
@@ -1374,7 +1407,7 @@ impl<'a> Body<'a> {
                         };
                     }
                     let ty = self.ty(place)?;
-                    if self.tys.env.plain(&ty) {
+                    if self.plain(&ty) {
                         self.push(Frame::Clear { p: p.clone() });
                     } else {
                         self.drop_value(p.clone(), &ty)?;
@@ -1624,7 +1657,7 @@ impl<'a> Body<'a> {
                     self.expr_into(e, Dest::Discard)?;
                     return Ok(c::Operand::Const { c: c::Const::Unit });
                 }
-                let copy = ty.is_copy();
+                let copy = self.copy(&ty);
                 let x = self.temp(ty);
                 let p = c::Place::Loc { x: x.clone() };
                 self.expr_into(e, Dest::Place(p.clone(), e.node))?;
@@ -2314,7 +2347,7 @@ impl<'a> Body<'a> {
         for (x, place, by_value) in &row.binds {
             let name = self.local(*x);
             let ty = self.tys.ty(arm.pat.node, self.f_local_ty(*x))?;
-            let o = if ty.is_copy() {
+            let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *by_value {
                 if let c::Place::Loc { x } = place {

@@ -3267,8 +3267,46 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     }
 }
 
+/// A Copy type has no cleanup: no `Drop`, not `!Discard`
+/// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
+fn copy_decls_ok(p: &Program) -> Chk<()> {
+    let cleanup = |name: &str| {
+        Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
+    };
+    for d in &p.structs {
+        if d.copy && (!d.plain || d.linear) {
+            return cleanup(&d.name);
+        }
+    }
+    for d in &p.enums {
+        if d.copy && !d.plain {
+            return cleanup(&d.name);
+        }
+    }
+    // A permission record's functions have no type parameters.
+    let params = p
+        .structs
+        .iter()
+        .map(|d| (&d.name, &d.type_params))
+        .chain(p.enums.iter().map(|d| (&d.name, &d.type_params)))
+        .chain(p.fns.iter().map(|(n, s)| (n, &s.type_params)))
+        .chain(p.trusted.iter().map(|(n, s)| (n, &s.type_params)))
+        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, &s.type_params)));
+    for (name, ps) in params {
+        if ps.iter().any(|q| q.copy && q.maybe_linear) {
+            return Err(CoreError::new(
+                Rule::CheckCopy,
+                "a type parameter is both Copy and ?Discard",
+            )
+            .in_decl(name));
+        }
+    }
+    Ok(())
+}
+
 pub fn check_program(p: &Program) -> Chk<()> {
     let mut k = Kernel::new(p);
+    copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
