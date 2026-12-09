@@ -245,6 +245,8 @@ struct Emit<'a> {
     /// whether a pattern emitted since this was last cleared binds a part
     /// that is not `Copy` by value: one that moves out of what it matches
     moves: bool,
+    /// inside logical code: expressions are terms and propositions
+    logic: bool,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -341,6 +343,7 @@ impl<'a> Emit<'a> {
             locals: Vec::new(),
             local_index: HashMap::new(),
             moves: false,
+            logic: false,
         }
     }
 
@@ -754,13 +757,33 @@ impl<'a> Emit<'a> {
     /// The function a call at `n` calls, with every argument checking
     /// found for it.
     fn callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
+        let (sig, callee) = self.any_callee(n)?;
+        if sig.logic {
+            return unsupported(n, "a call of a logic function");
+        }
+        Ok((sig, callee))
+    }
+
+    /// The function a call calls, a logic function included.
+    fn any_callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
         let body = self.body;
         let Some(call) = body.calls.get(&n.index()) else {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if sig.logic {
-            return unsupported(n, "a call of a logic function");
+        let callee_decl = self
+            .resolved
+            .world
+            .file(sig.file)
+            .parsed
+            .tree
+            .node(sig.node);
+        if crate::items::contract_entries(callee_decl, K::Needs)
+            .next()
+            .is_some()
+        {
+            // the entries a call passes are not in typed trees yet
+            return unsupported(n, "a call of a function with `needs`");
         }
         if !sig.unit_needs.is_empty()
             || !sig.record_needs.is_empty()
@@ -1196,6 +1219,13 @@ impl<'a> Emit<'a> {
     }
 
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
+            return self.term(n);
+        }
+        self.expr_inner(n)
+    }
+
+    fn expr_inner(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
             K::ParenExpr => {
                 let inner = n
