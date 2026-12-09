@@ -1,0 +1,12 @@
+{
+  "question": "Does the first arm that matches win, so the second arm knows the first did not?",
+  "spec": [
+    "match.order"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) -> u32 {\n    match n {\n        0 => 1,\n        _ => 10 / n,\n    }\n}\n"
+  }
+}

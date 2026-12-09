@@ -1,0 +1,16 @@
+{
+  "question": "Is a guard checked only after its pattern, so it cannot see a name the pattern did not bind?",
+  "spec": [
+    "match.order"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(m: Option<u32>) -> u32 {\n    match m {\n        None if x > 0 => 0,\n        Some(x) => x,\n        None => 1,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`x` is not"
+  }
+}

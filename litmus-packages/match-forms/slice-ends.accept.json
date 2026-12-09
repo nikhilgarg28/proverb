@@ -1,0 +1,15 @@
+{
+  "question": "Do slice patterns of every length cover a slice, and does the last arm know the length?",
+  "spec": [
+    "pat.slice"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[u32]) -> u32 {\n    match v {\n        [] => 0,\n        [x] => *x,\n        [first, .., last] => { prove!(v.len() >= 2); *first + *last }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
+  }
+}
