@@ -1,0 +1,17 @@
+// A linear payload moved out by if-let and let-else.
+#[derive(!Discard)]
+enum Ticket { Seat(u32) }
+fn use_it(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n } }
+struct P { a: u32, b: u32 }
+fn sum(p: P) -> u32 { let P { a, b } = p; if a == 1 { b } else { a } }
+fn take(o: Option<Ticket>) -> u32 {
+    if let Some(t) = o { use_it(t) } else { 0 }
+}
+fn take_else(o: Option<Ticket>) -> u32 {
+    let Some(t) = o else { return 1; };
+    use_it(t)
+}
+fn main() -> u32 {
+    if take(Some(Ticket::Seat(4))) == 4 && take(None) == 0 && sum(P { a: 1, b: 3 }) == 3
+       && take_else(Some(Ticket::Seat(6))) == 6 && take_else(None) == 1 { 42 } else { 0 }
+}
