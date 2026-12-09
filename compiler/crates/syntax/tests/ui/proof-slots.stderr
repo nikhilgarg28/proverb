@@ -1,0 +1,39 @@
+error[P0021]: `e by p` ends the expression, but `>` follows it
+ --> proof-slots.prvb:3:16
+  |
+3 |     a + b by h > c
+  |                ^ after the proof
+  |
+  = `by p` proves the outermost operation of the expression before it
+help: put `e by p` in parentheses to use its value: `(a + b by h) > c`
+
+error[P0021]: `e by p` ends the expression, but `by` follows it
+ --> proof-slots.prvb:6:16
+  |
+6 |     a + b by h by g
+  |                ^^ after the proof
+  |
+  = `by p` proves the outermost operation of the expression before it
+help: put `e by p` in parentheses to use its value: `(a + b by h) > c`
+
+error[P0021]: in the head of `if`, `while`, `for` or `match`, `e by p` is in parentheses
+ --> proof-slots.prvb:9:14
+  |
+9 |     if a + b by h > 0 { 1 } else { 0 }
+  |              ^^ a proof in the head
+help: write `(e by p)`
+
+error[P0010]: expected `{` and what to do when it holds, found `>`
+ --> proof-slots.prvb:9:19
+  |
+9 |     if a + b by h > 0 { 1 } else { 0 }
+  |                   ^ expected `{`
+  |
+  = a body is always in braces, and a condition needs no parentheses: `if x > 0 { .. }`
+
+error[P0010]: expected a proof after `by`: a name, a call, or a proof in parentheses, found `-`
+  --> proof-slots.prvb:12:14
+   |
+12 |     a + b by -h
+   |              ^ expected a proof after `by`: a name, a call, or a proof in parentheses
+
