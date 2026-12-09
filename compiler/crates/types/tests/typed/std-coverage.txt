@@ -11,6 +11,7 @@ trees: 1086
 4: a type of the standard library's permissions
 3: an accessor
 3: an associated type with bounds or indices
+3: this logical expression (ClosureExpr)
 2: a call of a runtime function in logical code
 2: a proposition named by its declaration
 2: a type parameter out of place
@@ -19,3 +20,4 @@ trees: 1086
 1: a declaration with bounds on its parameters
 1: a logical function type
 1: a struct with logical, proof or permission fields
+1: this statement

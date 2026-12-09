@@ -293,19 +293,31 @@ fn associated_declarations_preserve_abstract_copy_and_discard_evidence() {
     "#,
     );
     proverb_core::check_program(&good.program).unwrap();
-    let bad = elaborate(
-        r#"
+    // an unused associated definition still satisfies its declared
+    // classes; the type checker reports it (`gen.assoc.discard`)
+    let source = PackageSource {
+        name: "generic_test".into(),
+        standard: false,
+        shown_under: "generic_test".into(),
+        files: vec![(
+            "main.prvb".into(),
+            r#"
         trait Family { type Out: Copy; }
         struct Number { }
         #[derive(!Discard)]
         struct Linear { }
         impl Family for Number { type Out = Linear; }
         fn main() { }
-    "#,
-    );
+    "#
+            .into(),
+        )],
+    };
+    let resolved = resolve(vec![source]);
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let shown = checked.render(&resolved);
     assert!(
-        proverb_core::check_program(&bad.program).is_err(),
-        "unused associated definitions must satisfy their declared classes"
+        shown.contains("P0225") && shown.contains("`Linear` is not `Copy`"),
+        "{shown}"
     );
     let linear = elaborate(
         r#"

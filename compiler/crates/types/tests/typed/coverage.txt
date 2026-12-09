@@ -1,4 +1,4 @@
-trees: 260
+trees: 262
 28: a declaration with a logical or const parameter
 26: a type this stage does not check yet
 12: a call this stage did not resolve to a function
@@ -11,7 +11,6 @@ trees: 260
 3: an accessor
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
-2: a proof type, whose proposition is not typed yet
 2: this expression (ArrayExpr)
 2: this name as a value
 1: `#` after something that is not a call

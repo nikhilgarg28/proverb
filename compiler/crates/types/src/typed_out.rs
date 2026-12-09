@@ -984,7 +984,14 @@ impl<'a> Emit<'a> {
     // ---- statements and blocks ---------------------------------------
 
     fn block(&mut self, n: Node<'a>) -> R<t::Block> {
-        let ty = self.expr_ty(n)?;
+        // a block that gives a proof has the type of its tail, which names
+        // the proposition
+        let proof = self
+            .body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof);
+        let ty = if proof { None } else { Some(self.expr_ty(n)?) };
         let mut stmts = Vec::new();
         let mut tail = None;
         let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
@@ -1008,6 +1015,11 @@ impl<'a> Emit<'a> {
                 _ => return unsupported(*s, "this statement"),
             }
         }
+        let ty = match (ty, &tail) {
+            (Some(ty), _) => ty,
+            (None, Some(tail)) => tail.ty,
+            (None, None) => return unsupported(n, "a proof block with no final expression"),
+        };
         Ok(t::Block {
             node: t::NodeId(n.index()),
             ty,
@@ -1387,6 +1399,9 @@ impl<'a> Emit<'a> {
         // a proof in a runtime body: its type names its proposition
         if matches!(n.kind(), K::ProveExpr | K::AssumeExpr) {
             return self.prove(n);
+        }
+        if n.kind() == K::UnfoldExpr {
+            return self.unfold(n);
         }
         if n.kind() == K::PathExpr
             && self
