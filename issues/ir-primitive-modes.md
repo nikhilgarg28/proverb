@@ -58,3 +58,13 @@ rejected by the checker unless proved.
 
 The old pipeline's operations map to these without losing a test: `+ - *
 / %` and `>>` to checked, `<<` to wrapping (it truncated).
+
+### 2026-12-09, Core thread
+The Core thread proposes Rust's semantics throughout. That agrees with the
+table above on division, negation and conversion. On shifts it differs:
+checked `<<` and `>>` abort iff `b >= width` (so checked `<<` may lose
+bits: its result is not the mathematical one that `core.check.prim`
+promises), and wrapping shifts mask the amount (`b mod width`) instead of
+reducing `a * 2^b` modulo `2^width`. A proved shift needs `b < width`.
+Put to the owner as one question: shifts by the specification's
+mathematical reading (above), or by Rust's.
