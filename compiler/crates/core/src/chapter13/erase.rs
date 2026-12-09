@@ -4,7 +4,7 @@
 //! `lean/Proverb/CoreSpec`, message for message.
 
 use super::check::Chk;
-use super::kernel::Kernel;
+use super::kernel::{Kernel, lookup};
 use super::{Arg, Callee, FnResult, FnSig, LArg, Mode, Operand, Place, RVal, Stmt};
 
 macro_rules! need {
@@ -98,7 +98,7 @@ fn erased_rval(k: &Kernel<'_>, r: &RVal) -> Chk<()> {
         RVal::Use { o } => no_static(operand_ok(o)),
         RVal::Call { f, args, largs, .. } => {
             let Some(fs) = k.sig(&f.callee) else {
-                return Err("core.check.call: no such function".into());
+                return Err(super::check::no_sig(&f.callee));
             };
             need!(
                 fs.erased,
@@ -206,7 +206,7 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
 
 /// `erasedAcyclic`: repeatedly remove an erased function that calls no
 /// erased function still left; any left over call each other in a cycle.
-pub fn erased_acyclic(fns: &[(&str, &Stmt)]) -> Chk<()> {
+pub fn erased_acyclic<'a>(impls: &'a [super::Impl], fns: &[(&'a str, &Stmt)]) -> Chk<()> {
     let mut left: Vec<(&str, Vec<&str>)> = fns
         .iter()
         .map(|(name, body)| {
@@ -214,9 +214,17 @@ pub fn erased_acyclic(fns: &[(&str, &Stmt)]) -> Chk<()> {
             callees(body, &mut cs);
             let calls = cs
                 .into_iter()
-                .filter_map(|c| match c {
-                    Callee::Fn { g } if fns.iter().any(|e| e.0 == g) => Some(g.as_str()),
-                    _ => None,
+                .flat_map(|c| -> Vec<&'a str> {
+                    match c {
+                        Callee::Fn { g } => fns.iter().filter(|e| e.0 == g).map(|e| e.0).collect(),
+                        // A member call stands for every implementation's function.
+                        Callee::Member { r#trait, m, .. } => impls
+                            .iter()
+                            .filter(|i| &i.r#trait == r#trait)
+                            .filter_map(|i| lookup(&i.members, m.as_str()))
+                            .filter_map(|g| fns.iter().find(|e| e.0 == g).map(|e| e.0))
+                            .collect(),
+                    }
                 })
                 .collect();
             (*name, calls)
