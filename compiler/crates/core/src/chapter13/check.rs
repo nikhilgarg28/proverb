@@ -1693,9 +1693,11 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Rule::SyntaxStatements,
                     "the payload's logical fields do not match the variant"
                 );
-                let mut values = terms;
-                values.extend(logical.iter().cloned());
-                Ok((ty.clone(), k.variant(ty, v, values), s1))
+                Ok((
+                    ty.clone(),
+                    k.variant(ty, v, merge_payload(&us, terms, logical)),
+                    s1,
+                ))
             }
             RVal::Tuple { elems } => {
                 let (types, ts, s1) = self.operands(s, elems)?;
@@ -3078,6 +3080,23 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
 /// Every erased function has a body unless it is trusted, the erased
 /// functions call each other with no cycle, and every body checks
 /// (`Kernel.Program.check`).
+/// A payload's values in the order of its types: the runtime values and
+/// the logical values, each in its own order (`Context.mergePayload`).
+fn merge_payload(us: &[Ty], ts: Vec<Tm>, lts: &[Tm]) -> Vec<Tm> {
+    let (mut ts, mut lts) = (ts.into_iter(), lts.iter().cloned());
+    let mut out = vec![];
+    for u in us {
+        let next = if u.is_logical() {
+            lts.next()
+        } else {
+            ts.next()
+        };
+        let Some(t) = next else { break };
+        out.push(t);
+    }
+    out
+}
+
 /// The width and signedness of an integer type.
 fn int_of(t: &Ty) -> Option<(u32, bool)> {
     match t {

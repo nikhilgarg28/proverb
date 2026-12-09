@@ -774,7 +774,7 @@ def rval (S : State Tm LT) : RVal Tm LT → M (CTy Tm LT × Tm × State Tm LT)
         | .logical A => !K.isPerm A && O.hasType S.logic e.1 A
         | _ => false)
       (err "core.syntax.statements" "the payload's logical fields do not match the variant")
-    pure (ty, K.variant ty v (ts ++ lts), S1)
+    pure (ty, K.variant ty v (mergePayload Us ts lts), S1)
   | .tuple os => do
     let (Ts, ts, S1) ← operands K D O S os
     pure (.tuple Ts, K.tuple (.tuple Ts) ts, S1)
