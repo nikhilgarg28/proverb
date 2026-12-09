@@ -1431,3 +1431,83 @@ fn a_match_that_moves_in_one_arm_moves_in_every_arm() {
     assert!(!text.contains("Skip =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
 }
+
+/// `fn or_else<T>(m: Opt<T>, d: T) -> T { match m { Opt::None => d,
+/// Opt::Some(x) => x } }`: `m` is moved in every arm, and `d`, moved in
+/// `None` only, is dropped as `Some` ends (owner decision 2026-12-09).
+#[test]
+fn a_local_moved_in_one_arm_is_dropped_at_the_end_of_the_others() {
+    let e = generic_opt();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Opt");
+    let opt_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let m = b.local("m", opt_t);
+    let d = b.local("d", tp);
+    let x = b.local("x", tp);
+    let scrut = b.mov(m);
+    let none = b.pat(
+        opt_t,
+        t::PatKind::Variant {
+            variant: "None".into(),
+            fields: vec![],
+        },
+    );
+    let rd = b.mov(d);
+    let a1 = b.arm(none, None, rd);
+    let px = b.bind(x);
+    let some = b.pat(
+        opt_t,
+        t::PatKind::Variant {
+            variant: "Some".into(),
+            fields: vec![px],
+        },
+    );
+    let rx = b.mov(x);
+    let a2 = b.arm(some, None, rx);
+    let mt = b.match_(tp, scrut, vec![a1, a2]);
+    let body = b.block(tp, vec![], Some(mt));
+    let f = generic(b.func(
+        "app::or_else",
+        vec![(m, t::Mode::Val), (d, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = checks(&[e, f]);
+    let text = body_of(&p, "app::or_else").to_string();
+    assert!(text.contains("None() =>"), "{text}");
+    assert!(text.contains(":= move d;"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `fn keep<T>(c: bool, d: T, f: T) -> T { if c { d } else { f } }`: each
+/// branch drops the parameter the other returns.
+#[test]
+fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let bool_ = b.bool();
+    let c_ = b.local("c", bool_);
+    let d = b.local("d", tp);
+    let f_ = b.local("f", tp);
+    let md = b.mov(d);
+    let mf = b.mov(f_);
+    let then = b.block(tp, vec![], Some(md));
+    let els = b.block_e(tp, vec![], Some(mf));
+    let cond = b.copy(c_);
+    let iff = b.if_(tp, cond, then, Some(els));
+    let body = b.block(tp, vec![], Some(iff));
+    let f = generic(b.func(
+        "app::keep",
+        vec![(c_, t::Mode::Val), (d, t::Mode::Val), (f_, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = checks(&[f]);
+    let text = body_of(&p, "app::keep").to_string();
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}

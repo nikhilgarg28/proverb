@@ -731,6 +731,10 @@ struct Body<'a> {
     owned: BTreeMap<String, c::Ty>,
     /// The function's type parameters, as Core declares them.
     scope: Vec<c::TyParam>,
+    /// For a join point, the locals that some paths to it move and others
+    /// do not: each path that reaches it with one whole drops it there
+    /// (`values.open.join`, owner decision 2026-12-09).
+    doomed: BTreeMap<String, Vec<String>>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -809,6 +813,7 @@ impl<'a> Body<'a> {
             loops: vec![],
             owned,
             scope,
+            doomed: BTreeMap::new(),
         })
     }
 
@@ -1211,6 +1216,9 @@ impl<'a> Body<'a> {
             if self.ended() {
                 return Ok(None);
             }
+            if let Exit::Jump(j) = &exit {
+                self.drop_doomed(j)?;
+            }
             self.end_to(depth)?;
             let flow = self.seg.flow.clone();
             let s = match exit {
@@ -1227,6 +1235,78 @@ impl<'a> Body<'a> {
         let arrives = r?;
         let tail = child.tail.take().expect("an arm ends");
         Ok((close(child.frames, tail), arrives, child.written))
+    }
+
+    /// The owned locals of `scope`, not plain, that some of `arrivals` have
+    /// whole and others moved-out.
+    fn doomed_at(&self, scope: &[String], arrivals: &[Flow]) -> Vec<String> {
+        scope
+            .iter()
+            .filter(|x| {
+                self.owned.get(*x).is_some_and(|ty| !self.plain(ty))
+                    && arrivals.iter().any(|a| a.whole.contains(*x))
+                    && arrivals
+                        .iter()
+                        .any(|a| !a.whole.contains(*x) && !a.open.contains_key(*x))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Drop the locals doomed at `j` that this path has whole, each moved
+    /// to a temporary that the drop then ends, so that every path reaches
+    /// `j` with them moved-out.
+    fn drop_doomed(&mut self, j: &str) -> R<()> {
+        let Some(xs) = self.doomed.get(j).cloned() else {
+            return Ok(());
+        };
+        for x in xs.iter().rev() {
+            if !self.seg.flow.whole.contains(x) {
+                continue;
+            }
+            let ty = self.owned[x].clone();
+            let t = self.temp(ty);
+            self.write(
+                c::Place::Loc { x: t.clone() },
+                c::RVal::Use {
+                    o: c::Operand::Move {
+                        p: c::Place::Loc { x: x.clone() },
+                    },
+                },
+            );
+            self.seg.flow.whole.remove(x);
+            self.end(&t)?;
+        }
+        Ok(())
+    }
+
+    /// Run `paths`, which builds the paths to the join point `j` and gives
+    /// the flows that arrive there, and run it again with the locals it
+    /// finds doomed at `j` dropped on the paths that have them whole.
+    fn with_drops<T>(
+        &mut self,
+        j: &str,
+        scope: &[String],
+        mut paths: impl FnMut(&mut Self) -> R<(T, Vec<Flow>)>,
+    ) -> R<(T, Vec<Flow>)> {
+        let fresh = self.fresh;
+        let marks: Vec<(usize, usize)> = self
+            .loops
+            .iter()
+            .map(|l| (l.conts.len(), l.breaks.len()))
+            .collect();
+        let (out, arrivals) = paths(self)?;
+        let doomed = self.doomed_at(scope, &arrivals);
+        if doomed.is_empty() {
+            return Ok((out, arrivals));
+        }
+        self.fresh = fresh;
+        for (l, (c, b)) in self.loops.iter_mut().zip(marks) {
+            l.conts.truncate(c);
+            l.breaks.truncate(b);
+        }
+        self.doomed.insert(j.to_string(), doomed);
+        paths(self)
     }
 
     /// The flow after a join of `arrivals` over the locals `base`: those
@@ -1474,15 +1554,18 @@ impl<'a> Body<'a> {
         let h = self.fresh("h");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
-        let (s1, a1, w1) = self.arm(depth, Exit::Jump(j.clone()), |fx| {
-            fx.block(then, dest.clone())
-        })?;
-        let (s2, a2, w2) = self.arm(depth, Exit::Jump(j.clone()), |fx| match els {
-            Some(e) => fx.expr_into(e, dest.clone()),
-            None => {
-                fx.unit_into(dest.clone());
-                Ok(())
-            }
+        let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
+            let (s1, a1, w1) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                fx.block(then, dest.clone())
+            })?;
+            let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| match els {
+                Some(e) => fx.expr_into(e, dest.clone()),
+                None => {
+                    fx.unit_into(dest.clone());
+                    Ok(())
+                }
+            })?;
+            Ok((((s1, w1), (s2, w2)), a1.into_iter().chain(a2).collect()))
         })?;
         let case = c::Stmt::Case {
             o,
@@ -1495,7 +1578,6 @@ impl<'a> Body<'a> {
         let children = vec![s1.1, s2.1];
         let written: BTreeSet<String> = w1.union(&w2).cloned().collect();
         self.seg.written.extend(written.iter().cloned());
-        let arrivals: Vec<Flow> = a1.into_iter().chain(a2).collect();
         if arrivals.is_empty() {
             self.end_with(case, children);
             return Ok(());
@@ -2002,68 +2084,79 @@ impl<'a> Body<'a> {
         }
         let inner = self.seg.flow.clone();
         let inner_depth = inner.scope.len();
-        let mut arrivals = vec![];
-        let mut written = BTreeSet::new();
+        let ((rest, written), ends) = self.with_drops(&end, &base.scope, |fx| {
+            let mut arrivals = vec![];
+            let mut written = BTreeSet::new();
 
-        // The tree, on a path of its own that ends in jumps.
-        let (tree, tree_arrives, tree_written) = {
-            let child = Seg::new(inner.clone());
-            let parent = mem::replace(&mut self.seg, child);
-            let r = self.tree(rows, arms, &exits, &end, inner_depth, &dest, &mut arrivals);
-            let mut child = mem::replace(&mut self.seg, parent);
-            r?;
-            let tail = child.tail.take().expect("a match tree ends");
-            (close(child.frames, tail), (), child.written)
-        };
-        let () = tree_arrives;
-        written.extend(tree_written);
+            // The tree, on a path of its own that ends in jumps.
+            let (tree, tree_arrives, tree_written) = {
+                let child = Seg::new(inner.clone());
+                let parent = mem::replace(&mut fx.seg, child);
+                let r = fx.tree(
+                    rows.clone(),
+                    arms,
+                    &exits,
+                    &end,
+                    inner_depth,
+                    &dest,
+                    &mut arrivals,
+                );
+                let mut child = mem::replace(&mut fx.seg, parent);
+                r?;
+                let tail = child.tail.take().expect("a match tree ends");
+                (close(child.frames, tail), (), child.written)
+            };
+            let () = tree_arrives;
+            written.extend(tree_written);
 
-        // Each arm's join point: its body, then the end.
-        let mut rest = tree;
-        for (i, exit) in exits.iter().enumerate().rev() {
-            let ArmExit::Join(j) = exit else { continue };
-            let entries: Vec<Flow> = arrivals
+            // Each arm's join point: its body, then the end.
+            let mut rest = tree;
+            for (i, exit) in exits.iter().enumerate().rev() {
+                let ArmExit::Join(j) = exit else { continue };
+                let entries: Vec<Flow> = arrivals
+                    .iter()
+                    .filter(|(a, _)| a == j)
+                    .map(|(_, f)| f.clone())
+                    .collect();
+                let (flow, listed) = fx.merge(&inner.scope, &entries, &written);
+                let at = fx.at;
+                let child = Seg::new(flow);
+                let parent = mem::replace(&mut fx.seg, child);
+                let r = (|| {
+                    fx.at = arms[i].body.node;
+                    fx.expr_into(&arms[i].body, dest.clone())?;
+                    fx.leave_to(inner_depth, depth, &end, &mut arrivals)?;
+                    Ok(())
+                })();
+                let mut child = mem::replace(&mut fx.seg, parent);
+                fx.at = at;
+                r?;
+                written.extend(child.written.iter().cloned());
+                let tail = child.tail.take().expect("an arm ends");
+                let body = close(child.frames, tail);
+                let node = fx.at;
+                rest = (
+                    c::Stmt::Join {
+                        j: j.clone(),
+                        listed,
+                        params: vec![],
+                        body: Box::new(body.0),
+                        rest: Box::new(rest.0),
+                    },
+                    vec![Origin {
+                        node,
+                        children: vec![body.1, rest.1],
+                    }],
+                );
+            }
+            let ends: Vec<Flow> = arrivals
                 .iter()
-                .filter(|(a, _)| a == j)
+                .filter(|(a, _)| *a == end)
                 .map(|(_, f)| f.clone())
                 .collect();
-            let (flow, listed) = self.merge(&inner.scope, &entries, &written);
-            let at = self.at;
-            let child = Seg::new(flow);
-            let parent = mem::replace(&mut self.seg, child);
-            let r = (|| {
-                self.at = arms[i].body.node;
-                self.expr_into(&arms[i].body, dest.clone())?;
-                self.leave_to(inner_depth, depth, &end, &mut arrivals)?;
-                Ok(())
-            })();
-            let mut child = mem::replace(&mut self.seg, parent);
-            self.at = at;
-            r?;
-            written.extend(child.written.iter().cloned());
-            let tail = child.tail.take().expect("an arm ends");
-            let body = close(child.frames, tail);
-            let node = self.at;
-            rest = (
-                c::Stmt::Join {
-                    j: j.clone(),
-                    listed,
-                    params: vec![],
-                    body: Box::new(body.0),
-                    rest: Box::new(rest.0),
-                },
-                vec![Origin {
-                    node,
-                    children: vec![body.1, rest.1],
-                }],
-            );
-        }
+            Ok(((rest, written), ends))
+        })?;
         self.seg.written.extend(written.iter().cloned());
-        let ends: Vec<Flow> = arrivals
-            .iter()
-            .filter(|(a, _)| *a == end)
-            .map(|(_, f)| f.clone())
-            .collect();
         self.seg.flow = inner;
         if ends.is_empty() {
             self.seg.tail = Some(rest);
@@ -2095,6 +2188,7 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        self.drop_doomed(end)?;
         self.end_to(inner)?;
         self.end_to(outer)?;
         arrivals.push((end.to_string(), self.seg.flow.clone()));
