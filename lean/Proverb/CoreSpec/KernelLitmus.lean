@@ -1039,12 +1039,59 @@ def withDecls (base : Program) : Program :=
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
 
+/-! ## Holes and current values filled in (`elab.hole`, `logic.capture`) -/
+
+/-- `fn main(x: bool; h: @(x = true)) -> bool { r := check(copy x; <proof>); return copy r }` -/
+def holeSig (withFact : Bool) : Sig :=
+  { params := [("x", .val, .bool)]
+    needs := if withFact then [{ name := "h", ty := .ty (eq boolTy (v "x") (c "Bool.true")) }] else []
+    ret := .owned .bool }
+
+def holeBody (proof : KTm) : S :=
+  .var "r" .bool
+    (.assign (loc "r")
+      (.call { callee := .fn "check" } [.val (.copy (loc "x"))] [.term proof] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- `var y: bool; y := true; let e: @(<y here> = true) := refl; return copy y` -/
+def nowBody (y : KTm) : S :=
+  .var "y" .bool
+    (.assign (loc "y") (.use (.const (.bool true)))
+      (.letE "e" (.ty (eq boolTy y (c "Bool.true"))) (refl boolTy (c "Bool.true"))
+        (.ret (.copy (loc "y")) [])))
+
+def nowSig : Sig := { params := [], ret := .owned .bool }
+
+/-- A program whose holes and current values are filled in, with what each
+should resolve to, or the rule that rejects. -/
+structure FillCase where
+  name : String
+  sig : Sig
+  body : S
+  expect : Except String (List (Nat × KTm))
+
+def fillCases : List FillCase := [
+  ⟨"a hole is the fact in scope", holeSig true, holeBody (.hole 0), .ok [(0, v "h")]⟩,
+  ⟨"a hole with no fact for it", holeSig false, holeBody (.hole 0), .error "elab.hole"⟩,
+  ⟨"a current value is the local's content", nowSig, nowBody (.now 0 "y"),
+    .ok [(0, c "Bool.true")]⟩,
+  ⟨"a current value of a local not yet whole", nowSig,
+    .var "y" .bool (.letE "e" (.ty (eq boolTy (.now 0 "y") (c "Bool.true")))
+      (refl boolTy (c "Bool.true")) (.ret (.const (.bool true)) [])), .error "core.syntax.terms"⟩]
+
+/-- The same programs with what they resolve to written in, and a hole the
+ordinary checker meets. -/
+def filledCases : List Case := [
+  ⟨"a hole filled with the fact in scope", holeSig true, holeBody (v "h"), "ok"⟩,
+  ⟨"a current value filled with the content", nowSig, nowBody (c "Bool.true"), "ok"⟩,
+  ⟨"a hole left in a checked program", holeSig true, holeBody (.hole 0), "core.syntax.terms"⟩]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  cases.map (fun t =>
+  (cases ++ filledCases).map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
@@ -1054,5 +1101,11 @@ def programs (base : Program) : List (String × Program) :=
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map fun t => (s!"copies, {t.name}", traitProgram P t)
+
+/-- Each fill case as a program of its own, its function `main`. -/
+def fillPrograms (base : Program) : List (String × Program) :=
+  let P := withDecls base
+  fillCases.map fun t =>
+    (s!"holes, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })
 
 end Proverb.CoreSpec.Kernel.KernelLitmus

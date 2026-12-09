@@ -579,7 +579,15 @@ def main (args : List String) : IO UInt32 := do
         let kind := if f.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
         IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
-      IO.println s!"wrote {programs.length} programs to {dir}"
+      let fills := CoreSpec.Kernel.KernelLitmus.fillPrograms base
+      for (name, P) in fills do
+        let f ← match CoreSpec.Kernel.fillFixture prelude name P with
+          | .ok f => pure f
+          | .error e => throw (IO.userError s!"{name}: {e}")
+        let kind := if f.accept then "accept" else "reject"
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
+      IO.println s!"wrote {programs.length + fills.length} programs to {dir}"
       pure 0
   | ["fuzz", n, file] =>
       let some count := n.toNat? | do IO.eprintln "fuzz: the count is not a number"; pure 1

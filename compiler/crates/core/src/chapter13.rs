@@ -96,6 +96,18 @@ pub enum Tm {
     Unrepresented {
         what: String,
     },
+    /// A proof left for the checker to find (`elab.hole`): elaboration
+    /// writes the term found in its place, so a checked program has none.
+    Hole {
+        id: u32,
+    },
+    /// The content of local `x` where the term stands (`logic.capture`):
+    /// elaboration writes that content in its place, so a checked program
+    /// has none.
+    Now {
+        id: u32,
+        x: String,
+    },
 }
 
 /// The snapshot type of a runtime type (`Kernel.Shape`).
@@ -872,6 +884,11 @@ pub struct Fixture {
     pub accept: bool,
     pub error: Option<error::CoreError>,
     pub program: Program,
+    /// For a program elaboration fills in (`elab.hole`): what each hole
+    /// and current value resolves to, by function and id. The verdict is
+    /// then the fill's.
+    #[serde(default)]
+    pub fills: Option<Vec<(String, Vec<(u32, Tm)>)>>,
 }
 
 /// An `i128` as a decimal string in JSON.

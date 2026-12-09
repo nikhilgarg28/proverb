@@ -62,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 298);
+    assert_eq!(count, 305);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -79,7 +79,23 @@ fn the_checker_agrees_with_the_model_on_every_program() {
     let mut disagreements = vec![];
     for path in &paths {
         let fixture: Fixture = serde_json::from_value(read(path)).unwrap();
-        let verdict = super::check::check_program(&fixture.program.after(&prelude));
+        let whole = fixture.program.after(&prelude);
+        if let Some(want) = &fixture.fills {
+            // A program to fill in: the fill's verdict, and what it resolves to.
+            let got = super::check::fill_program(&whole);
+            let same = match &got {
+                Ok(fs) => fixture.error.is_none() && fs == want,
+                Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
+            };
+            if !same {
+                disagreements.push(format!(
+                    "{}: model {:?} {:?}, compiler {:?}",
+                    fixture.name, fixture.error, want, got
+                ));
+            }
+            continue;
+        }
+        let verdict = super::check::check_program(&whole);
         if verdict.as_ref().err() != fixture.error.as_ref() {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
@@ -158,7 +174,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 298);
+    assert_eq!(paths.len(), 305);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
