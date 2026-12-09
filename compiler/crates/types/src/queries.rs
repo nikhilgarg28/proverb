@@ -79,7 +79,7 @@ fn parameter(trait_scope: bool, n: u32) -> String {
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Dependency {
+pub(crate) enum Dependency {
     Trait(ItemId),
     Data(ItemId),
     Tuple(usize),
@@ -88,6 +88,29 @@ enum Dependency {
     Root(&'static str),
     Arrow,
 }
+impl Dependency {
+    /// A total order, for a canonical list of a program's declarations.
+    fn rank(&self) -> (u8, u64, &str) {
+        match self {
+            Dependency::Trait(id) => (0, id.0.into(), ""),
+            Dependency::Data(id) => (1, id.0.into(), ""),
+            Dependency::Tuple(n) => (2, *n as u64, ""),
+            Dependency::Atom(n) => (3, 0, n),
+            Dependency::Root(n) => (4, 0, n),
+            Dependency::Arrow => (5, 0, ""),
+        }
+    }
+}
+
+/// The trait solver's programs that a package's queries have found
+/// coherent, terminating and well formed, each by the declarations it
+/// holds. A program is made of those declarations alone, so the verdict
+/// is the same for every query that builds it: checked once, not at
+/// every call. Only a success is kept, so a failure is reported the same
+/// way whichever query meets it first.
+#[derive(Default)]
+pub(crate) struct CheckedPrograms(std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>);
+
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
@@ -616,9 +639,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn finish(&mut self) -> Result<()> {
         self.assemble()?;
+        let mut key = self.seen.clone();
+        key.sort_by(|a, b| a.rank().cmp(&b.rank()));
+        let checked = &self.sigs.checked_programs.0;
+        if checked.lock().is_ok_and(|c| c.contains(&key)) {
+            return Ok(());
+        }
         matching::check_coherence(&self.program.generics.impls)?;
         termination::check(&self.program)?;
-        declarations::check(&self.program)
+        declarations::check(&self.program)?;
+        if let Ok(mut c) = checked.lock() {
+            c.insert(key);
+        }
+        Ok(())
     }
 }
 /// Complete metadata and coherence precede the termination verdict. An
