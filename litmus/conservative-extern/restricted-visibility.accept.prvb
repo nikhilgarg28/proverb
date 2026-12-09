@@ -3,3 +3,5 @@
 
 pub(mod) extern fn module_fn(x: u32) -> u32 { x }
 pub(pkg) extern fn package_fn(x: u32) -> u32 { x }
+//~ run: module_fn(1) => 1
+//~ run: package_fn(2) => 2

@@ -7,4 +7,4 @@ fn Point(x: u32) -> Point { Point { x } }
 // file: app/main.prvb
 use dep::geometry::Point as P;
 fn f() -> P { P { x: 3 } }
-
+//~ run: f().x => 3

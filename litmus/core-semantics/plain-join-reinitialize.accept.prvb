@@ -8,3 +8,5 @@ fn f(b: bool, p: Plain) -> u32 {
     p = Plain { value: 9u32 };
     p.value
 }
+//~ run: f(true, Plain { value: 1 }) => 9
+//~ run: f(false, Plain { value: 1 }) => 9

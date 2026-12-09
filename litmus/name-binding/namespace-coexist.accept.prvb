@@ -4,4 +4,4 @@
 struct Size { value: u32 }
 fn Size() -> u32 { 7 }
 fn make() -> Size { Size { value: Size() } }
-
+//~ run: make().value => 7
