@@ -1573,7 +1573,16 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     let bool_ = b.bool();
     let w = b.local("w", u32_);
     let h = b.local("h", u32_);
-    let prim = |b: &mut B, ty, op, args| b.e(ty, K::Prim { op, args });
+    let prim = |b: &mut B, ty, op, args| {
+        b.e(
+            ty,
+            K::Prim {
+                op,
+                args,
+                proof: None,
+            },
+        )
+    };
     let (w1, h1, w2, h2) = (b.copy(w), b.copy(h), b.copy(w), b.copy(h));
     let mul = prim(&mut b, u32_, t::PrimOp::BitAnd, vec![w1, h1]);
     let add = prim(&mut b, u32_, t::PrimOp::BitOr, vec![w2, h2]);
@@ -1601,25 +1610,50 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
 }
 
-/// `/` and a bare `+` are proved (RFC 0003): their proof is a hole that
-/// elaboration cannot fill yet.
+/// `fn half(w: u32, d: u32) -> u32 needs h: @(d != 0) { w / d }`: `/` is
+/// proved (RFC 0003), its proof a hole the checker fills with `h`, over the
+/// operands at the operation.
 #[test]
-fn a_proved_operator_is_not_supported_yet() {
+fn a_proved_operator_takes_its_proof_from_scope() {
     let mut b = B::default();
-    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let u32_ = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
     let w = b.local("w", u32_);
-    let (w1, w2) = (b.copy(w), b.copy(w));
+    let d = b.local("d", u32_);
+    let md = b.model(d, nat);
+    let zero = b.nat_lit(0);
+    let ne = b.op(prop, t::LogicOp::Ne, vec![md, zero]);
+    let h_ty = b.proof_of(ne);
+    let h = b.local("h", h_ty);
+    let (w1, d1) = (b.copy(w), b.copy(d));
     let div = b.e(
         u32_,
         K::Prim {
             op: t::PrimOp::Div,
-            args: vec![w1, w2],
+            args: vec![w1, d1],
+            proof: None,
         },
     );
     let body = b.block(u32_, vec![], Some(div));
-    let f = b.func("app::half", vec![(w, t::Mode::Val)], u32_, body);
-    let err = elaborate_program(&env(std::slice::from_ref(&f)), &[f]).expect_err("unsupported");
-    assert_eq!(err.construct, "this operator on these operands");
+    let mut f = b.func(
+        "app::half",
+        vec![(w, t::Mode::Val), (d, t::Mode::Val)],
+        u32_,
+        body,
+    );
+    fn_decl(&mut f).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[f]);
+    let text = body_of(&p, "app::half").to_string();
+    assert!(
+        text.contains("$div.proved.u32.u32(copy w, copy d; h)"),
+        "{text}"
+    );
 }
 
 /// `trait Size { fn size(&self) -> i32; }`, `impl Size for Point { fn

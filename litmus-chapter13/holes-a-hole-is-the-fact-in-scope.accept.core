@@ -13,6 +13,8 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
+fn takes_true<; p: True>() -> (result: val bool);
+
 fn main(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool) {
     var r: bool;
     r := check(copy x; ?0);

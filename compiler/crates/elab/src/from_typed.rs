@@ -515,8 +515,25 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         op,
         mode: c::OpMode::Wrapping,
     };
+    // A bare `+ - * / % <<` and unary `-` are proved: the operation takes
+    // a proof that its result is exact (RFC 0003, `ops.by.prop`).
+    let proved = |op| I::Arith {
+        op,
+        mode: c::OpMode::Proved,
+    };
     let (key, i) = match op {
-        P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
+        P::Add => ("add.proved", proved(A::Add)),
+        P::Sub => ("sub.proved", proved(A::Sub)),
+        P::Mul => ("mul.proved", proved(A::Mul)),
+        P::Div => ("div.proved", proved(A::Div)),
+        P::Rem => ("rem.proved", proved(A::Rem)),
+        P::Shl => ("shl.proved", proved(A::Shl)),
+        P::Neg => (
+            "neg.proved",
+            I::Neg {
+                mode: c::OpMode::Proved,
+            },
+        ),
         P::Shr => ("shr", arith(A::Shr)),
         P::BitAnd => ("and", arith(A::And)),
         P::BitOr => ("or", arith(A::Or)),
@@ -534,15 +551,31 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         name.push('.');
         name.push_str(&c::print::ty(u));
     }
+    let params: Vec<(String, (c::Mode, c::Ty))> = ins
+        .iter()
+        .enumerate()
+        .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
+        .collect();
+    // The proof is owed after the operands it speaks of (`div(o1, o2; t)`).
+    let needs = if i.proved() {
+        let named: Vec<(&str, &c::Ty)> = params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
+        vec![c::NeedsParam {
+            name: "h".to_string(),
+            mode: c::Mode::Val,
+            ty: c::LogicalTy::Ty {
+                r#type: c::check::prim_bound(i, &named, ret)?,
+            },
+            perm: false,
+            after: None,
+        }]
+    } else {
+        vec![]
+    };
     let sig = c::FnSig {
         type_params: vec![],
         generic: vec![],
-        params: ins
-            .iter()
-            .enumerate()
-            .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
-            .collect(),
-        needs: vec![],
+        params,
+        needs,
         ret: c::FnResult::Owned { ty: ret.clone() },
         result: "result".into(),
         gives: vec![],
@@ -2408,17 +2441,32 @@ impl<'a> Body<'a> {
                     apart: vec![],
                 }
             }
-            K::Prim { op, args } => {
+            K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
                 let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
+                let proved = !sig.needs.is_empty();
                 self.prims.insert(g.clone(), sig);
                 let args = self
                     .operands(args)?
                     .into_iter()
                     .map(|o| c::Arg::Val { o })
                     .collect();
+                // `(e by p)` passes `p`; with no `by` the proof is a hole.
+                let largs = match (proved, proof) {
+                    (false, _) => vec![],
+                    (true, Some(p)) => vec![c::LArg::Term {
+                        t: self.logic_term(p)?,
+                    }],
+                    (true, None) => {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        vec![c::LArg::Term {
+                            t: c::Tm::Hole { id },
+                        }]
+                    }
+                };
                 c::RVal::Call {
                     f: c::Target {
                         callee: c::Callee::Fn { g },
@@ -2426,7 +2474,7 @@ impl<'a> Body<'a> {
                         indices: vec![],
                     },
                     args,
-                    largs: vec![],
+                    largs,
                     binds: vec![],
                     apart: vec![],
                 }

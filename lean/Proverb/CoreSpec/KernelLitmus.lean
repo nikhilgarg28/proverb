@@ -650,7 +650,8 @@ def staticCases : List TraitCase := [
 /-- `fn op(a: A, b: B) -> R` marked as the primitive operation `i`, with
 `proofs` proof parameters. -/
 def primSig (i : Intrinsic) (ins : List Ty) (r : Ty) (proofs : List (String × KTy) := []) : Sig :=
-  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T)), generic := proofs
+  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T))
+    needs := proofs.map fun (x, A) => { name := x, ty := A }
     ret := .owned r, intrinsic := some i }
 
 /-- One proof parameter of the proposition `p`. -/
@@ -670,7 +671,22 @@ def primCases : List TraitCase :=
   let prim (name : String) (sig : Sig) (bodies : List (String × S) := []) (expect : String) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("op", sig)], bodies := bodies ++ [("pair_get", pairGetBody)],
       sig := callerSig, body := retBool true, expect }
-  [ prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
+  -- `fn main(x: u8, y: u8; h: <fact>) -> u8 { r := op(copy x, copy y; <proof>); return copy r }`:
+  -- the proof is owed at the call, over the operands' contents there.
+  let call (name : String) (fact : KTm) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits))],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], needs := [{ name := "h", ty := .ty fact }],
+               ret := .owned u8 },
+      body := .var "r" u8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term (v "h")] [] [])
+        (.ret (.copy (loc "r")) [])),
+      expect }
+  let sumXY := natLt (apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]) (.nat 256)
+  [ call "a proved addition called with a proof over its operands" sumXY "ok",
+    call "a proved addition called with a proof over other values"
+      (natLt (apps (c "Nat.add") [intModel 8 false "y", intModel 8 false "y"]) (.nat 256)) "core.check.call",
+    prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
     prim "an overflowing addition" (primSig (.arith .add .overflowing) [u8, u8] (.tuple [u8, .bool]))
       (expect := "ok"),
     prim "an overflowing addition that returns only the value"
@@ -1029,13 +1045,19 @@ def cases : List Case := [
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
     .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases
 
+/-- `fn takes_true<p: @True>() -> bool`, a trusted declaration with a proof
+in its generic group, as a proved primitive has. -/
+def takesTrueSig : Sig :=
+  { generic := [("p", .ty (c "True"))], params := [], ret := .owned .bool }
+
 /-- The base program with this file's declarations after its own: `Pair`,
 `check`, the record `Box` and a linear permission type `Token`. -/
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
-    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig)]
+    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
+      ("takes_true", takesTrueSig)]
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
 
@@ -1062,6 +1084,15 @@ def nowBody (y : KTm) : S :=
 
 def nowSig : Sig := { params := [], ret := .owned .bool }
 
+/-- `fn main(; g: @True) -> bool { r := takes_true::<<proof>>(); return copy r }` -/
+def indexSig : Sig :=
+  { params := [], needs := [{ name := "g", ty := .ty (c "True") }], ret := .owned .bool }
+
+def indexBody (proof : KTm) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "takes_true", indices := [proof] } [] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
 /-- A program whose holes and current values are filled in, with what each
 should resolve to, or the rule that rejects. -/
 structure FillCase where
@@ -1073,6 +1104,8 @@ structure FillCase where
 def fillCases : List FillCase := [
   ⟨"a hole is the fact in scope", holeSig true, holeBody (.hole 0), .ok [(0, v "h")]⟩,
   ⟨"a hole with no fact for it", holeSig false, holeBody (.hole 0), .error "elab.hole"⟩,
+  ⟨"a hole in a call's index is the fact in scope", indexSig, indexBody (.hole 0),
+    .ok [(0, v "g")]⟩,
   ⟨"a current value is the local's content", nowSig, nowBody (.now 0 "y"),
     .ok [(0, c "Bool.true")]⟩,
   ⟨"a current value of a local not yet whole", nowSig,
@@ -1084,6 +1117,7 @@ ordinary checker meets. -/
 def filledCases : List Case := [
   ⟨"a hole filled with the fact in scope", holeSig true, holeBody (v "h"), "ok"⟩,
   ⟨"a current value filled with the content", nowSig, nowBody (c "Bool.true"), "ok"⟩,
+  ⟨"an index filled with the fact in scope", indexSig, indexBody (v "g"), "ok"⟩,
   ⟨"a hole left in a checked program", holeSig true, holeBody (.hole 0), "core.syntax.terms"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the

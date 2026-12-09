@@ -25,12 +25,14 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
+fn takes_true<; p: True>() -> (result: val bool);
+
 fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
 #[intrinsic(shl proved)]
-fn op<; pf: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0)) 256>(a0: u8, a1: u32) -> (result: val u8);
+fn op(a0: u8, a1: u32; pf: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0)) 256) -> (result: val u8);
 
 fn main() -> (result: val bool) {
     return (true)

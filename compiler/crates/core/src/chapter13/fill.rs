@@ -1,8 +1,8 @@
 //! Writing what the checker's fill pass found (`check::fill_program`,
 //! `elab.hole`) into a body: each `hole i` and `now i x` whose id has an
 //! entry becomes its term. The fill pass resolves them at the logical
-//! arguments of calls, jumps, loops and returns, at `let` and at
-//! `absurd`; those are the sites written here.
+//! arguments and indices of calls, the arguments of jumps, loops and
+//! returns, `let` and `absurd`; those are the sites written here.
 
 use super::{LArg, RVal, Stmt, Tm};
 
@@ -21,7 +21,8 @@ impl Stmt {
         loop {
             s = match s {
                 Stmt::Assign { r, rest, .. } => {
-                    if let RVal::Call { largs: ls, .. } = r {
+                    if let RVal::Call { f, largs: ls, .. } = r {
+                        f.indices.iter_mut().for_each(|t| *t = t.fill(fs));
                         largs(ls, fs);
                     }
                     rest
@@ -34,8 +35,9 @@ impl Stmt {
                     rest
                 }
                 Stmt::HoldCall {
-                    largs: ls, rest, ..
+                    f, largs: ls, rest, ..
                 } => {
+                    f.indices.iter_mut().for_each(|t| *t = t.fill(fs));
                     largs(ls, fs);
                     rest
                 }

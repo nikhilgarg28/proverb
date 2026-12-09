@@ -306,8 +306,9 @@ def sameScalar : CTy Tm LT → CTy Tm LT → Bool
   | _, _ => false
 
 /-- The signature has the shape of the primitive operation
-(`core.check.prim`): runtime parameters by value, one proof parameter
-exactly when the operation is proved, no permissions, no type parameters,
+(`core.check.prim`): runtime parameters by value, one proof entry in
+`needs` (after the parameters it mentions) exactly when the operation is
+proved, no generic group, no permissions, no type parameters,
 and the operation's types. A shift's amount may be any unsigned integer type (RFC 0033). An
 overflowing operation returns its wrapped result and a `bool`. Each
 operation takes the modes it has: `+`, `-`, `*`, `<<`, negation and
@@ -324,29 +325,30 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
       | _ => false
     else sameScalar r a
   let ins := sig.params.map (·.2)
-  ins.all (·.1 == .val) && sig.needs.isEmpty && !sig.erased &&
+  ins.all (·.1 == .val) && sig.needs.all (fun q => !q.perm && q.mode == .val) && !sig.erased &&
+  sig.generic.isEmpty &&
   match i, sig.typeParams, ins.map (·.2), sig.ret with
   | .drop, [T], [CTy.param a], .owned (.tuple []) =>
-    a == T.name && T.bounds.isEmpty && sig.generic.isEmpty && sig.gives.isEmpty
+    a == T.name && T.bounds.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty
   | _, _ :: _, _, _ => false
   | _, [], _, _ =>
   match i, ins.map (·.2), sig.ret with
   | .arith op m, [a, b], .owned r =>
-    a.intOf?.isSome && result m a r && sig.generic.length == proofs m &&
+    a.intOf?.isSome && result m a r && sig.needs.length == proofs m &&
       (if op == .shl || op == .shr then (b.intOf?.map (·.2)) == some false else sameScalar a b) &&
       (match op with
        | .add | .sub | .mul | .shl => true
        | .div | .rem => m == .proved
        | .and | .or | .xor | .shr => m == .wrapping)
-  | .cmp _, [a, b], .owned .bool => sameScalar a b && sig.generic.isEmpty
+  | .cmp _, [a, b], .owned .bool => sameScalar a b && sig.needs.isEmpty
   | .not, [a], .owned r =>
-    sameScalar r a && (a.intOf?.isSome || a matches .bool) && sig.generic.isEmpty
+    sameScalar r a && (a.intOf?.isSome || a matches .bool) && sig.needs.isEmpty
   | .neg m, [a], .owned r =>
-    result m a r && (a.intOf?.map (·.2)) == some true && sig.generic.length == proofs m
+    result m a r && (a.intOf?.map (·.2)) == some true && sig.needs.length == proofs m
   | .convert m, [a], .owned r =>
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
     a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&
-      sig.generic.length == proofs m
+      sig.needs.length == proofs m
   | _, _, _ => false
 
 /-- `IndicesOk`. -/
@@ -672,12 +674,22 @@ def noSig : Callee Tm LT → CoreError
   | .fn _ => (err "core.check.call" "no such function")
   | .member I _ m => (err "core.check.trait" s!"{I}::{m} has no implementation for this receiver")
 
+/-- A call's indices with their holes and current values filled in where
+the call stands (`elab.hole`), each at its parameter's type. -/
+def indicesHere (S : State Tm LT) (σ : Inst Tm LT) : List Tm → List (String × LT) → M Tm (List Tm)
+  | t :: ts, (y, A) :: ps => do
+    let t ← termHere O S t (K.subst σ A)
+    pure (t :: (← indicesHere S (σ.bind y t) ts ps))
+  | ts, _ => pure ts
+
 /-- `Passes`. -/
 def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : List (LArg Tm LT))
     (us : List Tm) :
     M Tm (FnSig Tm LT × Inst Tm LT × State Tm LT × List (RPlace Tm × Tm) ×
       List (RPlace Tm × Mode) × List (String × Mode)) := do
   let some fs := D.sig f.callee | throw (noSig f.callee)
+  let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types } f.indices fs.generic
+  let f := { f with indices := idx }
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")

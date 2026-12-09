@@ -298,6 +298,9 @@ impl Types<'_> {
                 k::app(k::c("Int.neg", &[]), at(s, 0, Sort::Int)?)
             }
             O::Div | O::Rem => return unsupported(node, "division in logic"),
+            O::BitAnd | O::BitOr | O::BitXor | O::Shl | O::Shr | O::Complement => {
+                return unsupported(node, "a bit operation in logic");
+            }
             O::Lt | O::Le | O::Gt | O::Ge => {
                 let (a, b) = two(s, common)?;
                 let (a, b) = if matches!(op, O::Gt | O::Ge) {

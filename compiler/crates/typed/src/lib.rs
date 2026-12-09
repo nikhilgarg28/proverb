@@ -310,6 +310,16 @@ pub enum LogicOp {
     Not,
     Implies,
     Iff,
+    /// `&`, `|`, `^` on `Nat` and `Int`: the set operations on their bits
+    /// (`ops.trait.logic`)
+    BitAnd,
+    BitOr,
+    BitXor,
+    /// `a << n` is `a * pow2(n)`, `a >> n` the floor of `a / pow2(n)`
+    Shl,
+    Shr,
+    /// `!a` on an `Int`: `-a - 1`
+    Complement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -438,6 +448,10 @@ pub enum ExprKind {
     Prim {
         op: PrimOp,
         args: Vec<Expr>,
+        /// The proof of its obligation given with `by` (RFC 0036), role
+        /// `Proof`; `None` when it is found (a hole).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<Box<Expr>>,
     },
 
     // Calls: a method, an overloaded operator and an overloaded form are
