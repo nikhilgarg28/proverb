@@ -684,6 +684,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-typed"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "proverb-types"
 version = "0.0.0"
 dependencies = [

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["xtask", "crates/core", "crates/target_config", "crates/syntax", "crates/std", "crates/resolve", "crates/types", "crates/elab", "crates/driver", "crates/package", "crates/erase", "crates/backend_c", "crates/backend_cranelift", "crates/backend_llvm", "crates/codegen", "crates/testkit"]
+members = ["xtask", "crates/core", "crates/target_config", "crates/syntax", "crates/std", "crates/resolve", "crates/types", "crates/typed", "crates/elab", "crates/driver", "crates/package", "crates/erase", "crates/backend_c", "crates/backend_cranelift", "crates/backend_llvm", "crates/codegen", "crates/testkit"]
 
 [workspace.package]
 edition = "2024"

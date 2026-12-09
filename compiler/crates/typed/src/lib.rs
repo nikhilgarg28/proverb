@@ -1,0 +1,651 @@
+//! The typed tree of one declaration: what type checking hands to
+//! elaboration, and what the Lean elaboration model reads
+//! (`lean/Reference/Typed.lean`), so that elaboration is tested alone.
+//!
+//! The tree is self-contained. Types live in the declaration's own type
+//! table and nodes refer to them by [`TyId`]; terms that types mention (the
+//! indices of a type) live in its term table, by [`TermId`]; item paths in
+//! its path table, by [`PathId`]. Other declarations are named by their
+//! canonical path, never by a number of another table. A declaration that
+//! uses a form type checking does not cover yet gets no tree. Tables are filled in
+//! first-use order, so the tree of a declaration is the same bytes whatever
+//! the number of threads.
+//!
+//! Nothing is left for elaboration to infer: every implicit step of the
+//! source is a node (a move or a copy, an automatic borrow or dereference,
+//! a method or an operator as a call with the implementation chosen for
+//! each bound). Every node keeps its syntax node id, so a diagnostic or a
+//! core error maps back to its span.
+
+use serde::{Deserialize, Serialize};
+
+/// The index of a canonical item path in [`TypedDecl::paths`]: a path such
+/// as `std::option::Option`, `app::Point::norm`, or `std::ops::Add::add`
+/// for a trait member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PathId(pub u32);
+
+/// The index of a type in [`TypedDecl::tys`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct TyId(pub u32);
+
+/// The index of a term in [`TypedDecl::terms`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct TermId(pub u32);
+
+/// The index of a local in [`FnDecl::locals`]: a runtime binding or a
+/// logical one (a generic logical parameter, a quantifier's or a witness
+/// pattern's binder, a `needs` or `gives` name, `result`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LocalId(pub u32);
+
+/// A syntax node of the declaration's file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct NodeId(pub u32);
+
+/// One declaration with its tables. The crate holds no hash map, so the
+/// serialized form is byte-identical from run to run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypedDecl {
+    /// The declaration's own path is `paths[path]`.
+    pub path: PathId,
+    pub paths: Vec<String>,
+    pub file: u32,
+    pub node: NodeId,
+    pub tys: Vec<Ty>,
+    pub terms: Vec<Expr>,
+    pub kind: DeclKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeclKind {
+    /// A runtime function, method, trait member body or closure body.
+    Fn(FnDecl),
+    /// A `logic fn`: its body has the role of a term or a proposition.
+    LogicFn(FnDecl),
+    Static {
+        ty: TyId,
+        mutable: bool,
+        init: Expr,
+    },
+    Struct(StructDecl),
+    Enum(EnumDecl),
+    Perm(PermDecl),
+    Trait(TraitDecl),
+    Impl(ImplDecl),
+}
+
+/// How a parameter or a borrow holds its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Val,
+    Shr,
+    Mut,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TyParam {
+    pub name: String,
+    pub bounds: Vec<TraitRef>,
+    pub default: Option<TyId>,
+}
+
+/// `Trait<T..>` as a bound or an implemented trait.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraitRef {
+    pub r#trait: PathId,
+    pub args: Vec<TyId>,
+}
+
+/// A logical parameter `y: A`, with an optional default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogicalParam {
+    pub name: String,
+    pub ty: TyId,
+    pub default: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Param {
+    pub local: LocalId,
+    pub mode: Mode,
+    pub ty: TyId,
+}
+
+/// An entry of `needs`: a proposition or a permission, with its mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Need {
+    pub local: LocalId,
+    pub mode: Mode,
+    pub ty: TyId,
+    /// A permission taken by `&mut` and given back at another type.
+    pub after: Option<TyId>,
+}
+
+/// An entry of `gives`: a name and its type (a proposition or a
+/// permission), which may mention the parameters, `result` and `final x`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Give {
+    pub local: LocalId,
+    pub ty: TyId,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FnAttrs {
+    pub erased: bool,
+    pub trusted: bool,
+    pub c_abi: bool,
+    /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
+    pub lang: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LocalDecl {
+    pub name: String,
+    pub ty: TyId,
+    pub mutable: bool,
+    pub node: NodeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FnDecl {
+    pub type_params: Vec<TyParam>,
+    /// The generic logical group, each with its default (RFC 0027).
+    pub generic: Vec<(LocalId, Option<Expr>)>,
+    pub params: Vec<Param>,
+    pub needs: Vec<Need>,
+    pub ret: TyId,
+    /// The name of the result in `gives`.
+    pub result: Option<LocalId>,
+    pub gives: Vec<Give>,
+    pub attrs: FnAttrs,
+    /// Every binding of the body, parameters first, in source order.
+    pub locals: Vec<LocalDecl>,
+    pub body: Option<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FieldDecl {
+    pub name: String,
+    pub ty: TyId,
+    pub public: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StructDecl {
+    pub type_params: Vec<TyParam>,
+    pub indices: Vec<LogicalParam>,
+    pub fields: Vec<FieldDecl>,
+    /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
+    pub tuple: bool,
+    pub logical: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnumDecl {
+    pub type_params: Vec<TyParam>,
+    pub variants: Vec<(String, Vec<FieldDecl>)>,
+    pub logical: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PermDecl {
+    pub type_params: Vec<TyParam>,
+    pub indices: Vec<LogicalParam>,
+    pub fields: Vec<FieldDecl>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraitDecl {
+    pub type_params: Vec<TyParam>,
+    pub supertraits: Vec<TraitRef>,
+    pub assocs: Vec<String>,
+    /// Members, by the path of their declaration.
+    pub members: Vec<(String, PathId)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImplDecl {
+    pub type_params: Vec<TyParam>,
+    pub r#trait: Option<TraitRef>,
+    pub self_ty: TyId,
+    pub assoc_tys: Vec<(String, TyId)>,
+    pub members: Vec<(String, PathId)>,
+}
+
+/// What an expression is in the logic's eyes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    Runtime,
+    Term,
+    Prop,
+    /// An expression whose type is `@P`.
+    Proof,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Expr {
+    pub node: NodeId,
+    pub ty: TyId,
+    pub role: Role,
+    pub kind: ExprKind,
+}
+
+/// A literal, typed after literal fallback.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Lit {
+    /// Decimal digits, so a literal of any width round-trips.
+    Int(String),
+    Float(String),
+    Bool(bool),
+    Char(u32),
+    Str(String),
+    Unit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UseMode {
+    Move,
+    Copy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Quantifier {
+    Forall,
+    Exists,
+}
+
+/// The implementation that meets one bound of a callee.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImplRef {
+    /// A declared implementation at these type arguments.
+    Impl { path: PathId, args: Vec<TyId> },
+    /// The bound of a type parameter in scope.
+    Bound { param: String, r#trait: PathId },
+    /// One the compiler provides: a tuple's classes, a tuple scope
+    /// (RFC 0030), a closure type's trait (RFC 0024).
+    Builtin { r#trait: PathId, ty: TyId },
+}
+
+/// A called function or trait member, with every argument the source left
+/// implicit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Callee {
+    pub item: PathId,
+    pub types: Vec<TyId>,
+    pub logical: Vec<Expr>,
+    /// One per bound of the callee and of its trait, in declaration order.
+    pub impls: Vec<ImplRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Capture {
+    pub local: LocalId,
+    pub mode: Mode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Closure {
+    /// The closure type's generated item (RFC 0024).
+    pub ty: PathId,
+    pub is_move: bool,
+    pub captures: Vec<Capture>,
+    pub params: Vec<Param>,
+    pub body: Box<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExprKind {
+    // Values and places.
+    Lit(Lit),
+    Local(LocalId),
+    Static(PathId),
+    /// A function item as a value, with its arguments.
+    FnItem(Callee),
+    /// A struct or tuple field; a tuple's fields are `0`, `1`, ..
+    Field {
+        base: Box<Expr>,
+        field: String,
+    },
+    /// `base[index]`; `via` is the `Index` member when not built in.
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+        via: Option<Callee>,
+    },
+    /// `*base`, written or automatic; `via` is the `Deref` member when not
+    /// built in.
+    Deref {
+        base: Box<Expr>,
+        via: Option<Callee>,
+    },
+    /// A place read by value: every read is marked a move or a copy.
+    Use {
+        mode: UseMode,
+        place: Box<Expr>,
+    },
+    /// `&p` or `&mut p`, written or automatic, as an argument: the
+    /// language has no reference types, so its type is the place's.
+    Borrow {
+        mode: Mode,
+        place: Box<Expr>,
+    },
+    /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024).
+    PlaceTuple {
+        mode: Mode,
+        places: Vec<Expr>,
+    },
+
+    // Construction.
+    Tuple(Vec<Expr>),
+    Array(Vec<Expr>),
+    Repeat {
+        value: Box<Expr>,
+        len: u64,
+    },
+    Struct {
+        fields: Vec<(String, Expr)>,
+        base: Option<Box<Expr>>,
+    },
+    Variant {
+        variant: String,
+        fields: Vec<Expr>,
+    },
+    Closure(Box<Closure>),
+
+    // Calls: a method, an operator and an overloaded form are all `Call`.
+    Call {
+        callee: Callee,
+        args: Vec<Expr>,
+    },
+    CallPtr {
+        f: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    Cast {
+        value: Box<Expr>,
+    },
+
+    // Control.
+    Block(Block),
+    If {
+        cond: Box<Expr>,
+        then: Block,
+        els: Option<Box<Expr>>,
+    },
+    /// Also `if let`, `let .. else` and `while let`, written out.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+    Loop {
+        label: Option<String>,
+        body: Block,
+    },
+    While {
+        label: Option<String>,
+        cond: Box<Expr>,
+        body: Block,
+    },
+    For {
+        label: Option<String>,
+        pat: Pat,
+        iter: Box<Expr>,
+        next: Callee,
+        body: Block,
+    },
+    /// `with<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    With {
+        key: Option<Pat>,
+        heads: Vec<Expr>,
+        pat: Option<Pat>,
+        scope: ImplRef,
+        body: Block,
+    },
+    Break {
+        label: Option<String>,
+        value: Option<Box<Expr>>,
+    },
+    Continue {
+        label: Option<String>,
+    },
+    Return(Option<Box<Expr>>),
+    /// `e?` with the `Try` protocol's members.
+    Try {
+        value: Box<Expr>,
+        protocol: Callee,
+    },
+    Abort,
+
+    // Logical forms.
+    Quant {
+        quantifier: Quantifier,
+        binders: Vec<LocalId>,
+        body: Box<Expr>,
+    },
+    Prove(Box<Expr>),
+    Unfold {
+        item: PathId,
+        body: Box<Expr>,
+    },
+    Assume(Box<Expr>),
+    Model(Box<Expr>),
+    Snap(Box<Expr>),
+    Final(LocalId),
+    Take(Box<Expr>),
+    /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
+    /// strings), lowered by elaboration.
+    Builtin {
+        name: String,
+        args: Vec<Expr>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BindMode {
+    ByValue,
+    ByRef,
+    ByRefMut,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pat {
+    pub node: NodeId,
+    pub ty: TyId,
+    pub kind: PatKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PatKind {
+    Wild,
+    /// A binding, after default binding modes.
+    Bind {
+        local: LocalId,
+        mode: BindMode,
+        sub: Option<Box<Pat>>,
+    },
+    Lit(Lit),
+    Range {
+        lo: Option<Lit>,
+        hi: Option<Lit>,
+        inclusive: bool,
+    },
+    Tuple(Vec<Pat>),
+    Struct {
+        fields: Vec<(String, Pat)>,
+        rest: bool,
+    },
+    Variant {
+        variant: String,
+        fields: Vec<Pat>,
+    },
+    Slice {
+        prefix: Vec<Pat>,
+        rest: Option<Box<Pat>>,
+        suffix: Vec<Pat>,
+    },
+    Or(Vec<Pat>),
+    /// Through a reference, written or by default binding modes.
+    Deref(Box<Pat>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Stmt {
+    Let {
+        pat: Pat,
+        init: Option<Expr>,
+        els: Option<Block>,
+    },
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub node: NodeId,
+    pub ty: TyId,
+    pub stmts: Vec<Stmt>,
+    pub tail: Option<Box<Expr>>,
+}
+
+/// A source type, closed and canonical.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ty {
+    /// `usize` and `u64` are distinct types (`types.primitive`).
+    Int(IntTy),
+    Bool,
+    Char,
+    Float {
+        width: u32,
+    },
+    Str,
+    Never,
+    Tuple(Vec<TyId>),
+    Array {
+        elem: TyId,
+        len: LenKey,
+    },
+    Slice(TyId),
+    Ptr(TyId),
+    /// A struct, enum, union or `perm` (its declaration says which): its
+    /// indices are terms, outside type identity.
+    Adt {
+        path: PathId,
+        args: Vec<TyId>,
+        indices: Vec<TermId>,
+    },
+    Param(String),
+    Assoc {
+        r#trait: PathId,
+        name: String,
+        args: Vec<TyId>,
+    },
+    FnPtr {
+        modes: Vec<Mode>,
+        params: Vec<TyId>,
+        ret: TyId,
+    },
+    Closure(PathId),
+    // Logical types.
+    Nat,
+    IntLogic,
+    Prop,
+    /// `@P`, the type of a proof of the proposition term `P`.
+    Proof(TermId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IntTy {
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    U128,
+    Usize,
+}
+
+/// An array length as part of a type's identity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LenKey {
+    Lit(u64),
+    Param(String),
+}
+
+impl TypedDecl {
+    pub fn ty(&self, id: TyId) -> &Ty {
+        &self.tys[id.0 as usize]
+    }
+
+    pub fn term(&self, id: TermId) -> &Expr {
+        &self.terms[id.0 as usize]
+    }
+
+    pub fn path_of(&self, id: PathId) -> &str {
+        &self.paths[id.0 as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The JSON form reads back unchanged.
+    #[test]
+    fn a_declaration_round_trips_through_json() {
+        let unit = TyId(1);
+        let decl = TypedDecl {
+            path: PathId(0),
+            paths: vec!["app::main".into()],
+            file: 0,
+            node: NodeId(3),
+            tys: vec![Ty::Bool, Ty::Tuple(vec![])],
+            terms: vec![],
+            kind: DeclKind::Fn(FnDecl {
+                type_params: vec![],
+                generic: vec![],
+                params: vec![],
+                needs: vec![],
+                ret: unit,
+                result: None,
+                gives: vec![],
+                attrs: FnAttrs::default(),
+                locals: vec![],
+                body: Some(Block {
+                    node: NodeId(4),
+                    ty: unit,
+                    stmts: vec![],
+                    tail: None,
+                }),
+            }),
+        };
+        let text = serde_json::to_string(&decl).unwrap();
+        let back: TypedDecl = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, decl);
+    }
+}
