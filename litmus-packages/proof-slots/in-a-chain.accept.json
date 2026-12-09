@@ -1,7 +1,7 @@
 {
   "question": "In a comparison chain, does `by` in parentheses prove an operand's operation?",
   "spec": [
-    "ops.by.group"
+    "ops.by.target"
   ],
   "rfc": "0036",
   "entry": "app",

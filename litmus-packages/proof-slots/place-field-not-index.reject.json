@@ -1,0 +1,20 @@
+{
+  "question": "Is `by` on a place that does not end in an indexing rejected?",
+  "spec": [
+    "ops.by.place",
+    "ops.by.ops"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct P { a: u32 }\nfn f(p: &mut P, h: @(p.a < 10)) {\n    (p.a by h) = 0;\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs no proof"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

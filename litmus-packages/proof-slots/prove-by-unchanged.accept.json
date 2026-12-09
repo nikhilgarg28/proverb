@@ -1,0 +1,12 @@
+{
+  "question": "Is `prove!(P) by e` still accepted, as the proof slot of `prove!`?",
+  "spec": [
+    "ops.by.ops"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(a: u32, h: @(a < 10)) {\n    prove!(a < 10) by h;\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}
