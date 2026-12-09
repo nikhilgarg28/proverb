@@ -1,5 +1,5 @@
 {
-  "question": "Is a name in scope across a different operator of a mixed chain?",
+  "question": "Is a name in scope after the chain it is an operand of?",
   "spec": [
     "logic.facts.flow.named"
   ],
