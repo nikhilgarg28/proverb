@@ -325,13 +325,18 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         let constant = |o: &Operand, ty: TypeId| -> Result<String> {
             Ok(match *o {
                 Operand::U32(n) => format!("UINT32_C({n})"),
-                Operand::Integer { bits, .. } if bits == 128 => {
+                Operand::Integer { bits: 128, .. } => {
                     return Err("a 128-bit static initializer is not supported".into());
                 }
                 Operand::Integer { .. } => emit::constant(o),
                 Operand::Bool(b) => b.to_string(),
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
+                // A witness in a member table.
+                Operand::SizeOf(t) if p.zero_sized(t) => "UINT64_C(0)".into(),
+                Operand::AlignOf(t) if p.zero_sized(t) => "UINT64_C(1)".into(),
+                Operand::SizeOf(t) => format!("((uint64_t)sizeof({}))", c_type(t)),
+                Operand::AlignOf(t) => format!("((uint64_t)_Alignof({}))", c_type(t)),
                 _ => unreachable!("verified static initializer"),
             })
         };

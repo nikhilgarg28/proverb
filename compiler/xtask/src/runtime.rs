@@ -157,7 +157,7 @@ pub fn compare_core(root: &Path) -> bool {
             }
         }
     }
-    let (mut ran, mut skipped, mut bad) = (0, 0, 0);
+    let (mut ran, mut skipped, mut bad, mut through_shared) = (0, 0, 0, 0);
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         let v: serde_json::Value = match serde_json::from_str(line) {
             Ok(v) => v,
@@ -185,9 +185,25 @@ pub fn compare_core(root: &Path) -> bool {
             eprintln!("error: core-run ran {name}, which the corpus does not hold");
             return false;
         };
-        let got = proverb_erase::chapter13::Checked13::new(program)
-            .and_then(|c| proverb_erase::chapter13::erase(&c, 1))
-            .map_err(|e| e.to_string());
+        use proverb_erase::chapter13 as ch13;
+        let erase = |policy: ch13::Policy<'_>| {
+            ch13::Checked13::new(program)
+                .and_then(|c| ch13::erase_with(&c, policy, 1))
+                .map_err(|e| e.to_string())
+        };
+        let specialized = erase(&ch13::specialize_all);
+        // Every instance through its shared body, where that changes the
+        // program.
+        let shared = erase(&ch13::share_all);
+        let mut policies = vec![("", specialized.clone())];
+        let same = match (&specialized, &shared) {
+            (Ok(a), Ok(b)) => serde_json::to_string(a).ok() == serde_json::to_string(b).ok(),
+            _ => false,
+        };
+        if !same {
+            policies.push((" shared", shared));
+            through_shared += 1;
+        }
         ran += 1;
         type Run = fn(&proverb_erase::Program) -> Result<String, String>;
         let backends: [(&str, Run); 6] = [
@@ -210,16 +226,18 @@ pub fn compare_core(root: &Path) -> bool {
                 proverb_testkit::run_ir_native(ir, true, true)
             }),
         ];
-        for (label, run) in backends {
-            let got = got.as_ref().map_err(Clone::clone).and_then(run);
-            if got.as_deref() != Ok(want) {
-                eprintln!("{name}: Lean {want}, {label} {got:?}");
-                bad += 1;
+        for (policy, got) in &policies {
+            for (label, run) in backends {
+                let got = got.as_ref().map_err(Clone::clone).and_then(run);
+                if got.as_deref() != Ok(want) {
+                    eprintln!("{name}: Lean {want}, {label}{policy} {got:?}");
+                    bad += 1;
+                }
             }
         }
     }
     println!(
-        "chapter 13 runtime: {ran} programs compared with the Lean run, {skipped} skipped, {bad} disagreements"
+        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies), {skipped} skipped, {bad} disagreements"
     );
     bad == 0 && ran > 0
 }

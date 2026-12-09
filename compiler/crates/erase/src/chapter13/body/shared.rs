@@ -1,0 +1,1129 @@
+//! Shared bodies of generic functions, their adapters and the thunks of
+//! member tables (issues/witness-table-dictionaries.md, build notes 3-5).
+//!
+//! A type is *dynamic* when it mentions a type parameter of the shared body.
+//! The shared ABI of a generic function takes, before its own parameters, a
+//! size and an alignment (`u64`) per type parameter and a member-table
+//! pointer per bound, in declaration order; a parameter of dynamic type, by
+//! value or by reference, comes as a byte pointer, and a dynamic result goes
+//! through a byte pointer passed last, the function returning `()`.
+//!
+//! In the body, each dynamic local is a slot of the slot stack made on
+//! entry, and each place of dynamic type is a local holding its address.
+//! The sizes, alignments and offsets of the dynamic types the body names
+//! are computed on entry, by the backends' layout rule as IR arithmetic
+//! (`proverb_codegen::native_layout`, `CoreSpec.Layout`). A move or copy of
+//! a dynamic value copies its bytes; a field of concrete type under a
+//! dynamic place is read through a typed pointer at its offset.
+
+use super::super::{Kind, runtime_members, trait_decl};
+use super::*;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+/// The state of a shared body.
+pub(super) struct Shared {
+    /// The size and alignment of each type parameter.
+    params: FxMap<String, (Operand, Operand)>,
+    /// The member-table pointer of each bound: (type parameter, trait).
+    tables: FxMap<(String, String), LocalId>,
+    /// Where a dynamic result is written.
+    out: Option<(LocalId, Ty)>,
+    /// The slot stack's top on entry.
+    mark: LocalId,
+    /// The statements run on entry, in order, and every statement they
+    /// contain: `flush` leaves them out of the block being built.
+    pub(super) prologue: Vec<StmtId>,
+    pub(super) prologue_ids: HashSet<usize>,
+    /// The layouts computed so far (a core type is not hashable).
+    layouts: Vec<(Ty, Rc<Layout>)>,
+    /// The runtime result of a body whose result is concrete.
+    result: RTy,
+}
+
+/// The layout of a dynamic type, as operands computed on entry.
+struct Layout {
+    size: Operand,
+    align: Operand,
+    /// The offset of each field of a struct or tuple; none for a logical one.
+    fields: Vec<Option<Operand>>,
+    /// The offsets of each variant's payload fields, for an enum.
+    variants: Vec<Vec<Option<Operand>>>,
+}
+
+fn u64_rty() -> RTy {
+    RTy::Int {
+        bits: 64,
+        signed: false,
+    }
+}
+
+fn u64_const(n: u64) -> Operand {
+    Operand::Integer {
+        bits: 64,
+        signed: false,
+        value: IntegerValue::Unsigned(u128::from(n)),
+    }
+}
+
+pub(crate) fn byte_ptr() -> RTy {
+    RTy::Ptr(Box::new(RTy::Int {
+        bits: 8,
+        signed: false,
+    }))
+}
+
+/// Whether a type mentions a type parameter.
+fn mentions_param(t: &Ty) -> bool {
+    match t {
+        Ty::Param { .. } => true,
+        Ty::Ptr { target } => mentions_param(target),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => mentions_param(elem),
+        Ty::Tuple { elems } => elems.iter().any(mentions_param),
+        Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(mentions_param),
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            params.iter().any(mentions_param) || mentions_param(ret)
+        }
+        _ => false,
+    }
+}
+
+/// The runtime type of a parameter or result in the shared ABI: a byte
+/// pointer for a dynamic type, else its own.
+fn abi_rty(cx: &Cx<'_>, t: &Ty) -> Result<RTy> {
+    if mentions_param(t) {
+        Ok(byte_ptr())
+    } else {
+        cx.rty(t)
+    }
+}
+
+/// The function-pointer type of a member-table entry: the shared ABI of the
+/// trait member's signature, its receiver `Self` the one dynamic type.
+pub(crate) fn thunk_abi(cx: &Cx<'_>, sig: &c::FnSig) -> Result<RTy> {
+    if !sig.type_params.is_empty() {
+        return Err(unsupported("a generic trait member through a bound"));
+    }
+    let mut ps = vec![];
+    for (_, (mode, t)) in &sig.params {
+        let rt = abi_rty(cx, t)?;
+        if !rt.is_runtime() {
+            continue;
+        }
+        let mode = if mentions_param(t) {
+            Mode::Value
+        } else {
+            super::super::link::mode(*mode)
+        };
+        ps.push((mode, rt));
+    }
+    let FnResult::Owned { ty } = &sig.ret else {
+        return Err(unsupported(
+            "a trait member that returns places, through a bound",
+        ));
+    };
+    let ret = if mentions_param(ty) {
+        ps.push((Mode::Value, byte_ptr()));
+        RTy::unit()
+    } else {
+        cx.rty(ty)?
+    };
+    Ok(RTy::FnPtr(ps, Box::new(ret)))
+}
+
+impl Fx<'_, '_> {
+    fn sh(&mut self) -> &mut Shared {
+        self.shared.as_mut().expect("a shared body")
+    }
+
+    /// Whether `t` is dynamic in the body being lowered.
+    pub(super) fn is_dyn(&self, t: &Ty) -> bool {
+        self.shared.is_some() && mentions_param(t)
+    }
+
+    /// A statement run on entry.
+    fn entry(&mut self, s: Stmt) -> StmtId {
+        let id = self.emit(s);
+        let sh = self.sh();
+        sh.prologue.push(id);
+        sh.prologue_ids.insert(id.0);
+        id
+    }
+
+    /// A statement inside one run on entry.
+    fn entry_child(&mut self, s: Stmt) -> StmtId {
+        let id = self.emit(s);
+        self.sh().prologue_ids.insert(id.0);
+        id
+    }
+
+    /// `v`, of type `u64`, in a temporary set on entry.
+    fn entry_u64(&mut self, v: Value) -> Operand {
+        let t = self.temp(u64_rty());
+        self.entry(Stmt::Assign(Place::local(t), v));
+        Operand::Read(Place::local(t))
+    }
+
+    fn add(&mut self, a: Operand, b: Operand) -> Operand {
+        self.entry_u64(Value::Prim(Op::Add, Overflow::Checked, a, b))
+    }
+
+    /// `n` rounded up to a multiple of `a`, a power of two.
+    fn align_up(&mut self, n: Operand, a: Operand) -> Operand {
+        let up = self.add(n, a.clone());
+        let up = self.entry_u64(Value::Prim(Op::Sub, Overflow::Wrapping, up, u64_const(1)));
+        let mask = self.entry_u64(Value::Prim(Op::Sub, Overflow::Wrapping, u64_const(0), a));
+        self.entry_u64(Value::Prim(Op::BitAnd, Overflow::Checked, up, mask))
+    }
+
+    fn max(&mut self, a: Operand, b: Operand) -> Operand {
+        let t = self.temp(u64_rty());
+        let less = self.temp(RTy::Bool);
+        self.entry(Stmt::Assign(
+            Place::local(less),
+            Value::Prim(Op::Lt, Overflow::Checked, a.clone(), b.clone()),
+        ));
+        let yes = self.entry_child(Stmt::Assign(Place::local(t), Value::Use(b)));
+        let no = self.entry_child(Stmt::Assign(Place::local(t), Value::Use(a)));
+        self.entry(Stmt::If(Operand::Read(Place::local(less)), yes, no));
+        Operand::Read(Place::local(t))
+    }
+
+    /// The size and alignment of a type: constants for a concrete one.
+    fn witness(&mut self, t: &Ty) -> Result<(Operand, Operand)> {
+        if let Ty::Param { name } = t {
+            return self
+                .sh()
+                .params
+                .get(name)
+                .cloned()
+                .ok_or_else(|| unsupported("a type parameter of another function"));
+        }
+        if let Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            ..
+        } = t
+            && let Some(Ty::Param { name: p }) = args.first()
+        {
+            if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
+                return Ok((l.size.clone(), l.align.clone()));
+            }
+            // From the member table of the bound, read once on entry.
+            let table = *self
+                .sh()
+                .tables
+                .get(&(p.clone(), r#trait.clone()))
+                .ok_or_else(|| unsupported("an associated type through a bound not declared"))?;
+            let at = runtime_members(self.cx, r#trait)?.len()
+                + 2 * trait_decl(self.cx, r#trait)?
+                    .assocs
+                    .iter()
+                    .position(|a| a == name)
+                    .ok_or_else(|| unsupported("an associated type its trait does not declare"))?;
+            let entry = Place::local(table).deref();
+            let size = self.entry_u64(Value::Use(Operand::Read(entry.clone().field(at))));
+            let align = self.entry_u64(Value::Use(Operand::Read(entry.field(at + 1))));
+            let l = Layout {
+                size: size.clone(),
+                align: align.clone(),
+                fields: vec![],
+                variants: vec![],
+            };
+            self.sh().layouts.push((t.clone(), Rc::new(l)));
+            return Ok((size, align));
+        }
+        if self.is_dyn(t) {
+            let l = self.layout(t)?;
+            return Ok((l.size.clone(), l.align.clone()));
+        }
+        let rt = self.rty(t)?;
+        if !rt.is_runtime() {
+            return Ok((u64_const(0), u64_const(1)));
+        }
+        let id = self.type_id(rt);
+        Ok((Operand::SizeOf(id), Operand::AlignOf(id)))
+    }
+
+    /// Fields in order, each at the next multiple of its alignment.
+    fn tuple_layout(&mut self, ts: &[Ty]) -> Result<Layout> {
+        let mut size = u64_const(0);
+        let mut align = u64_const(1);
+        let mut fields = vec![];
+        for t in ts {
+            if !self.is_dyn(t) && !self.rty(t)?.is_runtime() {
+                fields.push(None);
+                continue;
+            }
+            let (s, a) = self.witness(t)?;
+            let at = self.align_up(size, a.clone());
+            fields.push(Some(at.clone()));
+            size = self.add(at, s);
+            align = self.max(align, a);
+        }
+        let size = self.align_up(size, align.clone());
+        Ok(Layout {
+            size,
+            align,
+            fields,
+            variants: vec![],
+        })
+    }
+
+    /// The layout of a dynamic struct, tuple or enum, computed on entry once.
+    fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
+        if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
+            return Ok(l.clone());
+        }
+        let l = match t {
+            Ty::Tuple { elems } => self.tuple_layout(elems)?,
+            Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
+                let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
+                self.tuple_layout(&fields)?
+            }
+            Ty::Named { name, .. } if self.cx.enums.contains_key(name.as_str()) => {
+                let mut payloads = vec![];
+                for (_, ts) in self.cx.enum_variants(t)? {
+                    payloads.push(self.tuple_layout(&ts)?);
+                }
+                let mut union_size = u64_const(0);
+                let mut union_align = u64_const(1);
+                for p in &payloads {
+                    union_size = self.max(union_size, p.size.clone());
+                    union_align = self.max(union_align, p.align.clone());
+                }
+                let start = self.align_up(u64_const(4), union_align.clone());
+                let align = self.max(u64_const(4), union_align);
+                let end = self.add(start.clone(), union_size.clone());
+                let filled = self.align_up(end, align.clone());
+                // With no payload bytes the enum is its tag.
+                let empty = self.temp(RTy::Bool);
+                self.entry(Stmt::Assign(
+                    Place::local(empty),
+                    Value::Prim(Op::Eq, Overflow::Checked, union_size, u64_const(0)),
+                ));
+                let size = self.temp(u64_rty());
+                let al = self.temp(u64_rty());
+                let tag_size =
+                    self.entry_child(Stmt::Assign(Place::local(size), Value::Use(u64_const(4))));
+                let tag_align =
+                    self.entry_child(Stmt::Assign(Place::local(al), Value::Use(u64_const(4))));
+                let yes = self.entry_child(Stmt::Block(vec![tag_size, tag_align]));
+                let full_size =
+                    self.entry_child(Stmt::Assign(Place::local(size), Value::Use(filled)));
+                let full_align =
+                    self.entry_child(Stmt::Assign(Place::local(al), Value::Use(align)));
+                let no = self.entry_child(Stmt::Block(vec![full_size, full_align]));
+                self.entry(Stmt::If(Operand::Read(Place::local(empty)), yes, no));
+                let mut variants = vec![];
+                for p in payloads {
+                    let mut offs = vec![];
+                    for f in p.fields {
+                        offs.push(f.map(|off| self.add(off, start.clone())));
+                    }
+                    variants.push(offs);
+                }
+                Layout {
+                    size: Operand::Read(Place::local(size)),
+                    align: Operand::Read(Place::local(al)),
+                    fields: vec![],
+                    variants,
+                }
+            }
+            _ => return Err(unsupported("a value of this generic type in a shared body")),
+        };
+        let l = Rc::new(l);
+        self.sh().layouts.push((t.clone(), l.clone()));
+        Ok(l)
+    }
+
+    /// A slot for a dynamic local, made on entry.
+    pub(super) fn dyn_slot(&mut self, x: &str, t: &Ty) -> Result<LocalId> {
+        let (size, align) = self.witness(t)?;
+        let l = self.new_local(x, byte_ptr());
+        self.entry(Stmt::Assign(Place::local(l), Value::Slot(size, align)));
+        Ok(l)
+    }
+
+    /// A pointer `at` bytes past the address in local `l`, of type `*rt`.
+    fn offset(&mut self, l: LocalId, at: Operand, rt: RTy) -> LocalId {
+        let tmp = self.temp(RTy::Ptr(Box::new(rt)));
+        self.emit(Stmt::Assign(
+            Place::local(tmp),
+            Value::Offset(Operand::Read(Place::local(l)), at),
+        ));
+        tmp
+    }
+
+    /// The place of field `f` of the dynamic place whose address is in `l`.
+    pub(super) fn dyn_field(&mut self, l: LocalId, t: &Ty, f: &str) -> Result<PlaceL> {
+        let (tys, i) = match t {
+            Ty::Tuple { elems } => (elems.clone(), tuple_index(f)?),
+            _ => {
+                let fields = self.cx.struct_fields(t)?;
+                let i = fields
+                    .iter()
+                    .position(|(n, _)| n == f)
+                    .ok_or_else(|| unsupported("a field its struct does not declare"))?;
+                (fields.into_iter().map(|e| e.1).collect(), i)
+            }
+        };
+        let ft = tys[i].clone();
+        let layout = self.layout(t)?;
+        let Some(at) = layout.fields[i].clone() else {
+            return Ok(PlaceL::Erased(ft));
+        };
+        self.dyn_part(l, at, ft)
+    }
+
+    /// The place of type `t` at `at` bytes past the address in `l`.
+    fn dyn_part(&mut self, l: LocalId, at: Operand, t: Ty) -> Result<PlaceL> {
+        if self.is_dyn(&t) {
+            let p = self.offset(
+                l,
+                at,
+                RTy::Int {
+                    bits: 8,
+                    signed: false,
+                },
+            );
+            Ok(PlaceL::Dyn(p, t))
+        } else {
+            let rt = self.rty(&t)?;
+            let p = self.offset(l, at, rt);
+            Ok(PlaceL::Whole(Place::local(p).deref(), t))
+        }
+    }
+
+    /// The address of the dynamic place an operand moves or copies.
+    fn dyn_source(&mut self, o: &c::Operand) -> Result<LocalId> {
+        match o {
+            c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
+                PlaceL::Dyn(l, _) => Ok(l),
+                _ => Err(unsupported("a value of a generic type that is not a place")),
+            },
+            _ => Err(unsupported("a constant of a generic type")),
+        }
+    }
+
+    /// Write operand `o` of type `t` at `at` bytes past the address in `l`.
+    fn write_part(&mut self, l: LocalId, at: Operand, t: &Ty, o: &c::Operand) -> Result<()> {
+        if self.is_dyn(t) {
+            let src = self.dyn_source(o)?;
+            let dst = self.offset(
+                l,
+                at,
+                RTy::Int {
+                    bits: 8,
+                    signed: false,
+                },
+            );
+            let (size, _) = self.witness(t)?;
+            self.emit(Stmt::CopyBytes(
+                Operand::Read(Place::local(dst)),
+                Operand::Read(Place::local(src)),
+                size,
+            ));
+        } else if let Some(v) = self.operand(o)? {
+            let rt = self.rty(t)?;
+            let dst = self.offset(l, at, rt);
+            self.emit(Stmt::Assign(Place::local(dst).deref(), Value::Use(v)));
+        }
+        Ok(())
+    }
+
+    /// `p := r` where `p` is dynamic, its address in `l`.
+    pub(super) fn assign_dyn(
+        &mut self,
+        l: LocalId,
+        t: &Ty,
+        r: &c::RVal,
+        start: usize,
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        match r {
+            c::RVal::Use { o } => {
+                let src = self.dyn_source(o)?;
+                let (size, _) = self.witness(t)?;
+                self.emit(Stmt::CopyBytes(
+                    Operand::Read(Place::local(l)),
+                    Operand::Read(Place::local(src)),
+                    size,
+                ));
+            }
+            c::RVal::Struct { fields, .. } => {
+                let decl = self.cx.struct_fields(t)?;
+                let layout = self.layout(t)?;
+                for (i, (name, ft)) in decl.iter().enumerate() {
+                    let Some(at) = layout.fields[i].clone() else {
+                        continue;
+                    };
+                    let o = c::kernel::lookup(fields, name.as_str())
+                        .ok_or_else(|| unsupported("a struct value missing a runtime field"))?;
+                    self.write_part(l, at, ft, o)?;
+                }
+            }
+            c::RVal::Variant { v, fields, .. } => {
+                let variants = self.cx.enum_variants(t)?;
+                let vi = variants
+                    .iter()
+                    .position(|(n, _)| n == v)
+                    .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+                let tag = self.offset(
+                    l,
+                    u64_const(0),
+                    RTy::Int {
+                        bits: 32,
+                        signed: false,
+                    },
+                );
+                self.emit(Stmt::Assign(
+                    Place::local(tag).deref(),
+                    Value::Use(Operand::U32(vi as u32)),
+                ));
+                let layout = self.layout(t)?;
+                for (j, (ft, o)) in variants[vi].1.iter().zip(fields).enumerate() {
+                    if let Some(at) = layout.variants[vi][j].clone() {
+                        self.write_part(l, at, ft, o)?;
+                    }
+                }
+            }
+            c::RVal::Call { f, args, .. } => {
+                let dest = Operand::Read(Place::local(l));
+                let Some(v) = self.call_shared(f, args, Some(dest))? else {
+                    return Err(unsupported(
+                        "a call with a generic result at a concrete type",
+                    ));
+                };
+                let unit = self.temp(RTy::unit());
+                self.emit(Stmt::Assign(Place::local(unit), v));
+            }
+            _ => return Err(unsupported("this value of a generic type in a shared body")),
+        }
+        self.flush(start, out);
+        Ok(())
+    }
+
+    /// An argument for a parameter of the shared ABI.
+    fn shared_arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
+        if !mentions_param(t) {
+            return self.arg(mode, t, a, out);
+        }
+        let l = match a {
+            CArg::Val { o } => self.dyn_source(o)?,
+            CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
+                PlaceL::Dyn(l, _) => l,
+                _ => return Err(unsupported("lending a place of a generic type")),
+            },
+            _ => return Err(unsupported("a tuple of places of a generic type")),
+        };
+        out.push(Arg::Value(Operand::Read(Place::local(l))));
+        Ok(())
+    }
+
+    /// A call that the shared ABI carries: at dynamic type arguments, or of
+    /// a member through a bound. Nothing for any other call. `dest` is where
+    /// a dynamic result goes.
+    pub(super) fn call_shared(
+        &mut self,
+        f: &c::Target,
+        args: &[CArg],
+        dest: Option<Operand>,
+    ) -> Result<Option<Value>> {
+        if self.shared.is_none() {
+            return Ok(None);
+        }
+        let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
+        match &f.callee {
+            Callee::Member {
+                r#trait,
+                args: targs,
+                m,
+            } => {
+                let targs: Vec<Ty> = targs.iter().map(|t| self.close(t)).collect();
+                let Some(Ty::Param { name }) = targs.first() else {
+                    return Ok(None);
+                };
+                let table = *self
+                    .sh()
+                    .tables
+                    .get(&(name.clone(), r#trait.clone()))
+                    .ok_or_else(|| unsupported("a member call through a bound not declared"))?;
+                let members = runtime_members(self.cx, r#trait)?;
+                let k = members
+                    .iter()
+                    .position(|(n, _)| n == m)
+                    .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+                let sig = members[k].1.clone();
+                let s: Subst = vec![("Self".to_string(), targs[0].clone())];
+                let sig = close_sig(self.cx, &sig, &s);
+                let mut out = vec![];
+                for ((_, (mode, t)), a) in sig.params.iter().zip(args) {
+                    self.shared_arg(*mode, t, a, &mut out)?;
+                }
+                if let FnResult::Owned { ty } = &sig.ret
+                    && mentions_param(ty)
+                {
+                    out.push(Arg::Value(dest.ok_or_else(|| {
+                        unsupported("a generic result with nowhere to go")
+                    })?));
+                }
+                let entry = Place::local(table).deref().field(k);
+                Ok(Some(Value::CallPtr(Operand::Read(entry), out)))
+            }
+            Callee::Fn { g } => {
+                if !types.iter().any(mentions_param) {
+                    return Ok(None);
+                }
+                let sig = self.cx.fns.get(g.as_str()).copied().ok_or_else(|| {
+                    unsupported("a call of a function the program does not declare")
+                })?;
+                if sig.intrinsic == Some(c::Intrinsic::Drop) {
+                    // `drop<T>`: the drop glue, empty while the core has no
+                    // type that implements `Drop`.
+                    return Ok(Some(Value::Use(Operand::Unit)));
+                }
+                if sig.intrinsic.is_some() {
+                    return Err(unsupported("a primitive operation at a type parameter"));
+                }
+                let s = bind(&sig.type_params, &types)?;
+                let closed = close_sig(self.cx, sig, &s);
+                let mut out = vec![];
+                for t in &types {
+                    let (size, align) = self.witness(t)?;
+                    out.push(Arg::Value(size));
+                    out.push(Arg::Value(align));
+                }
+                for (p, t) in sig.type_params.iter().zip(&types) {
+                    for b in &p.bounds {
+                        let Ty::Param { name } = t else {
+                            return Err(unsupported(
+                                "a bound at a type argument that is not a parameter",
+                            ));
+                        };
+                        let table = *self
+                            .sh()
+                            .tables
+                            .get(&(name.clone(), b.clone()))
+                            .ok_or_else(|| unsupported("a bound the caller does not have"))?;
+                        out.push(Arg::Value(Operand::Read(Place::local(table))));
+                    }
+                }
+                if closed.params.len() != args.len() {
+                    return Err(unsupported("a call with the wrong number of arguments"));
+                }
+                for ((_, (mode, t)), a) in closed.params.iter().zip(args) {
+                    self.shared_arg(*mode, t, a, &mut out)?;
+                }
+                if let FnResult::Owned { ty } = &closed.ret
+                    && mentions_param(ty)
+                {
+                    out.push(Arg::Value(dest.ok_or_else(|| {
+                        unsupported("a generic result with nowhere to go")
+                    })?));
+                }
+                let id = self.shared_callee(g);
+                Ok(Some(Value::Call(id, out)))
+            }
+        }
+    }
+
+    /// The shared body of a generic function, as a callee.
+    fn shared_callee(&mut self, g: &str) -> usize {
+        let key = (format!("{g}<shared>"), vec![]);
+        if let Some(id) = self.callee_ids.get(&key) {
+            return *id;
+        }
+        self.callees.push(Instance {
+            name: g.to_string(),
+            types: vec![],
+            key: key.clone(),
+            kind: Kind::Shared,
+        });
+        self.callee_ids.insert(key, self.callees.len() - 1);
+        self.callees.len() - 1
+    }
+
+    /// `return o` in a shared body: a dynamic result is copied out; the
+    /// slots made on entry are freed.
+    pub(super) fn ret_shared(
+        &mut self,
+        o: &c::Operand,
+        start: usize,
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        let result = match self.sh().out.clone() {
+            Some((dst, t)) => {
+                let src = self.dyn_source(o)?;
+                let (size, _) = self.witness(&t)?;
+                self.emit(Stmt::CopyBytes(
+                    Operand::Read(Place::local(dst)),
+                    Operand::Read(Place::local(src)),
+                    size,
+                ));
+                Operand::Unit
+            }
+            None => match self.operand(o)? {
+                // Kept in a temporary: the slots it may read are freed below.
+                Some(v) if self.sh().result.is_runtime() => {
+                    let rt = self.sh().result.clone();
+                    let tmp = self.temp(rt);
+                    self.emit(Stmt::Assign(Place::local(tmp), Value::Use(v)));
+                    Operand::Read(Place::local(tmp))
+                }
+                _ => Operand::Unit,
+            },
+        };
+        let mark = self.sh().mark;
+        self.emit(Stmt::SlotRelease(Operand::Read(Place::local(mark))));
+        self.flush(start, out);
+        let id = self.emit(Stmt::Return(result));
+        out.push(id);
+        Ok(())
+    }
+
+    /// `case o of ..` where `o` is dynamic, its address in `l`: an `if` on
+    /// its tag per arm, each arm's names bound to its payload's places.
+    pub(super) fn case_dyn(
+        &mut self,
+        l: LocalId,
+        t: &Ty,
+        arms: &[(String, (Vec<String>, c::Stmt))],
+        start: usize,
+        out: &mut Vec<StmtId>,
+    ) -> Result<StmtId> {
+        let variants = self.cx.enum_variants(t)?;
+        let layout = self.layout(t)?;
+        let tag_ptr = self.offset(
+            l,
+            u64_const(0),
+            RTy::Int {
+                bits: 32,
+                signed: false,
+            },
+        );
+        let tag = self.temp(RTy::Int {
+            bits: 32,
+            signed: false,
+        });
+        self.emit(Stmt::Assign(
+            Place::local(tag),
+            Value::Use(Operand::Read(Place::local(tag_ptr).deref())),
+        ));
+        self.flush(start, out);
+        let saved = self.names.clone();
+        let mut lowered = vec![];
+        for (v, (binds, body)) in arms {
+            let vi = variants
+                .iter()
+                .position(|(n, _)| n == v)
+                .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+            let arm_start = self.stmts.len();
+            for (j, (x, ft)) in binds.iter().zip(&variants[vi].1).enumerate() {
+                let bind = match layout.variants[vi][j].clone() {
+                    None => Bind::Erased(ft.clone()),
+                    Some(at) => match self.dyn_part(l, at, ft.clone())? {
+                        PlaceL::Dyn(p, t) => Bind::Dyn(p, t),
+                        PlaceL::Whole(p, t) => Bind::Place(p, t),
+                        _ => unreachable!(),
+                    },
+                };
+                self.names.insert(x.clone(), bind);
+            }
+            let mut pre = vec![];
+            self.flush(arm_start, &mut pre);
+            let body = self.block(body)?;
+            pre.push(body);
+            let arm = self.emit(Stmt::Block(pre));
+            self.names = saved.clone();
+            lowered.push((vi, arm));
+        }
+        let mut chain = self.emit(Stmt::Unreachable);
+        for (vi, arm) in lowered.into_iter().rev() {
+            let is = self.temp(RTy::Bool);
+            let test = self.emit(Stmt::Assign(
+                Place::local(is),
+                Value::Prim(
+                    Op::Eq,
+                    Overflow::Checked,
+                    Operand::Read(Place::local(tag)),
+                    Operand::U32(vi as u32),
+                ),
+            ));
+            let branch = self.emit(Stmt::If(Operand::Read(Place::local(is)), arm, chain));
+            chain = self.emit(Stmt::Block(vec![test, branch]));
+        }
+        Ok(chain)
+    }
+}
+
+/// The shared body of a generic function: its type parameters stay
+/// parameters, each given by witnesses and member tables at run time.
+pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let sig = cx
+        .fns
+        .get(inst.name.as_str())
+        .copied()
+        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    let mut fx = Fx::new(cx, vec![]);
+    let u64t = u64_rty();
+    let mut params = vec![];
+    let mut witnesses = FxMap::default();
+    let mut tables = FxMap::default();
+    for p in &sig.type_params {
+        let size = fx.new_local(&format!("{}.size", p.name), u64t.clone());
+        let align = fx.new_local(&format!("{}.align", p.name), u64t.clone());
+        for l in [size, align] {
+            params.push(Param {
+                local: l,
+                mode: Mode::Value,
+            });
+        }
+        witnesses.insert(
+            p.name.clone(),
+            (
+                Operand::Read(Place::local(size)),
+                Operand::Read(Place::local(align)),
+            ),
+        );
+    }
+    for p in &sig.type_params {
+        for b in &p.bounds {
+            let l = fx.new_local(
+                &format!("{}.{b}", p.name),
+                RTy::Ptr(Box::new(RTy::Table(b.clone()))),
+            );
+            params.push(Param {
+                local: l,
+                mode: Mode::Value,
+            });
+            tables.insert((p.name.clone(), b.clone()), l);
+        }
+    }
+    let mut dyn_params = vec![];
+    for (x, (mode, t)) in &sig.params {
+        if mentions_param(t) {
+            let l = fx.new_local(x, byte_ptr());
+            params.push(Param {
+                local: l,
+                mode: Mode::Value,
+            });
+            dyn_params.push((x.clone(), l, t.clone()));
+        } else {
+            fx.param(x, *mode, t, &mut params)?;
+        }
+    }
+    let FnResult::Owned { ty: ret } = &sig.ret else {
+        return Err(unsupported(
+            "a generic function that returns places, shared",
+        ));
+    };
+    let (out, result) = if mentions_param(ret) {
+        let l = fx.new_local("out", byte_ptr());
+        params.push(Param {
+            local: l,
+            mode: Mode::Value,
+        });
+        (Some((l, ret.clone())), RTy::unit())
+    } else {
+        (None, result_rty(cx, &sig.ret)?)
+    };
+    let mark = fx.new_local("mark", u64t);
+    fx.shared = Some(Shared {
+        params: witnesses,
+        tables,
+        out,
+        mark,
+        prologue: vec![],
+        prologue_ids: HashSet::new(),
+        layouts: vec![],
+        result: result.clone(),
+    });
+    fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
+    for (x, l, t) in dyn_params {
+        fx.names.insert(x, Bind::Dyn(l, t));
+    }
+    let result_id = fx.type_id(result);
+    let body = match cx.bodies.get(inst.name.as_str()) {
+        Some(b) => fx.block(b)?,
+        None => return Err(unsupported("a bodiless generic function, shared")),
+    };
+    let mut all = fx.sh().prologue.clone();
+    all.push(body);
+    let body = fx.emit(Stmt::Block(all));
+    let name = format!("{}<shared>", inst.name);
+    Ok(fx.finish(
+        name,
+        crate::Linkage::Internal,
+        params,
+        result_id,
+        Some(body),
+    ))
+}
+
+impl Fx<'_, '_> {
+    /// The address of the member table of `trait` at concrete type `t`.
+    fn table_address(&mut self, r#trait: &str, t: &Ty) -> Operand {
+        let k = match self.tables.iter().position(|(r, u)| r == r#trait && u == t) {
+            Some(k) => k,
+            None => {
+                self.tables.push((r#trait.to_string(), t.clone()));
+                self.tables.len() - 1
+            }
+        };
+        let tmp = self.temp(RTy::Ptr(Box::new(RTy::Table(r#trait.to_string()))));
+        self.emit(Stmt::Assign(
+            Place::local(tmp),
+            Value::Address(Place::static_(self.cx.statics.len() + k)),
+        ));
+        Operand::Read(Place::local(tmp))
+    }
+
+    /// A valid byte pointer for a value of a logical type, which has no
+    /// bytes: the address of a byte of the frame.
+    fn no_bytes(&mut self) -> Operand {
+        let u8t = RTy::Int {
+            bits: 8,
+            signed: false,
+        };
+        let b = self.temp(u8t.clone());
+        let ptr = self.address_of(Place::local(b), u8t);
+        self.byte_address(ptr)
+    }
+
+    /// The address of a concrete place as a byte pointer.
+    fn byte_address(&mut self, p: Place) -> Operand {
+        let bp = byte_ptr();
+        let bid = self.type_id(bp.clone());
+        let tmp = self.temp(bp);
+        self.emit(Stmt::Assign(
+            Place::local(tmp),
+            Value::PointerCast(Operand::Read(p), bid),
+        ));
+        Operand::Read(Place::local(tmp))
+    }
+
+    /// A pointer of type `*rt` made from the byte pointer in `l`.
+    fn typed_pointer(&mut self, l: LocalId, rt: RTy) -> LocalId {
+        let pt = RTy::Ptr(Box::new(rt));
+        let pid = self.type_id(pt.clone());
+        let tmp = self.temp(pt);
+        self.emit(Stmt::Assign(
+            Place::local(tmp),
+            Value::PointerCast(Operand::Read(Place::local(l)), pid),
+        ));
+        tmp
+    }
+
+    /// `&p` for a concrete local place, as a typed pointer.
+    fn address_of(&mut self, p: Place, rt: RTy) -> Place {
+        let tmp = self.temp(RTy::Ptr(Box::new(rt)));
+        self.emit(Stmt::Assign(Place::local(tmp), Value::Address(p)));
+        Place::local(tmp)
+    }
+}
+
+/// A generic function at concrete type arguments, compiled as a call of its
+/// shared body: the witnesses of its type arguments, the member tables of
+/// its bounds and the addresses of its arguments of generic type.
+pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let sig = cx
+        .fns
+        .get(inst.name.as_str())
+        .copied()
+        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    let s = bind(&sig.type_params, &inst.types)?;
+    let closed = close_sig(cx, sig, &s);
+    let mut fx = Fx::new(cx, s);
+    let mut params = vec![];
+    for (x, (mode, t)) in &closed.params {
+        fx.param(x, *mode, t, &mut params)?;
+    }
+    let mut args = vec![];
+    for t in &inst.types {
+        let rt = fx.rty(t)?;
+        if rt.is_runtime() {
+            let id = fx.type_id(rt);
+            args.push(Arg::Value(Operand::SizeOf(id)));
+            args.push(Arg::Value(Operand::AlignOf(id)));
+        } else {
+            // A logical type has no bytes.
+            args.push(Arg::Value(u64_const(0)));
+            args.push(Arg::Value(u64_const(1)));
+        }
+    }
+    for (p, t) in sig.type_params.iter().zip(&inst.types) {
+        for b in &p.bounds {
+            let a = fx.table_address(b, t);
+            args.push(Arg::Value(a));
+        }
+    }
+    for ((x, (mode, t)), (_, (_, ct))) in sig.params.iter().zip(&closed.params) {
+        if !mentions_param(t) {
+            fx.param_arg(x, *mode, &mut args)?;
+            continue;
+        }
+        let a = match fx.names.get(x) {
+            Some(Bind::Place(p, _)) => {
+                let (p, rt) = (p.clone(), fx.rty(ct)?);
+                let ptr = fx.address_of(p, rt);
+                fx.byte_address(ptr)
+            }
+            Some(Bind::Erased(_)) => fx.no_bytes(),
+            _ => return Err(unsupported("a lent tuple of a generic type, shared")),
+        };
+        args.push(Arg::Value(a));
+    }
+    let FnResult::Owned { ty: ret } = &sig.ret else {
+        return Err(unsupported(
+            "a generic function that returns places, shared",
+        ));
+    };
+    let result_rt = result_rty(cx, &closed.ret)?;
+    let callee = fx.shared_callee(&inst.name);
+    let ret_value = if mentions_param(ret) && !fx.rty(ret_closed(&closed))?.is_runtime() {
+        args.push(Arg::Value(fx.no_bytes()));
+        let unit = fx.temp(RTy::unit());
+        fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
+        Operand::Unit
+    } else if mentions_param(ret) {
+        let r = fx.temp(result_rt.clone());
+        let ptr = fx.address_of(Place::local(r), result_rt.clone());
+        let a = fx.byte_address(ptr);
+        args.push(Arg::Value(a));
+        let unit = fx.temp(RTy::unit());
+        fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
+        Operand::Read(Place::local(r))
+    } else {
+        let r = fx.temp(result_rt.clone());
+        fx.emit(Stmt::Assign(Place::local(r), Value::Call(callee, args)));
+        Operand::Read(Place::local(r))
+    };
+    fx.emit(Stmt::Return(ret_value));
+    let all = (0..fx.stmts.len()).map(StmtId).collect();
+    let body = fx.emit(Stmt::Block(all));
+    let result = fx.type_id(result_rt);
+    Ok(fx.finish(
+        instance_name(inst),
+        crate::Linkage::Internal,
+        params,
+        result,
+        Some(body),
+    ))
+}
+
+impl Fx<'_, '_> {
+    /// The arguments that pass on parameter `x` of a concrete type as it came.
+    fn param_arg(&mut self, x: &str, mode: CMode, out: &mut Vec<Arg>) -> Result<()> {
+        let lend = |p: Place| match mode {
+            CMode::Val => Arg::Value(Operand::Read(p)),
+            CMode::Shr => Arg::Shared(p),
+            CMode::Mut => Arg::Mutable(p),
+        };
+        match self.names.get(x) {
+            Some(Bind::Place(p, _)) => out.push(lend(p.clone())),
+            Some(Bind::Split(parts, _)) => out.extend(parts.iter().flatten().cloned().map(lend)),
+            Some(Bind::Erased(_)) => {}
+            _ => return Err(unsupported("a parameter not bound")),
+        }
+        Ok(())
+    }
+}
+
+/// The entry of a member table: member `member` of `trait` at the concrete
+/// type `inst.types[0]`, taking and giving values of type `Self` by address.
+pub(crate) fn lower_thunk(
+    cx: &Cx<'_>,
+    inst: &Instance,
+    r#trait: &str,
+    member: usize,
+) -> Result<Lowered> {
+    let members = runtime_members(cx, r#trait)?;
+    let (m, sig) = members
+        .get(member)
+        .copied()
+        .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+    let self_ty = inst.types[0].clone();
+    let s: Subst = vec![("Self".to_string(), self_ty.clone())];
+    let mut fx = Fx::new(cx, s.clone());
+    let closed = close_sig(cx, sig, &s);
+    let target = c::Target {
+        callee: Callee::Member {
+            r#trait: r#trait.to_string(),
+            args: vec![self_ty],
+            m: m.clone(),
+        },
+        types: vec![],
+        indices: vec![],
+    };
+    let Some((g, types, impl_sig)) = fx.target(&target)? else {
+        return Err(unsupported(
+            "a runtime member implemented by a logical function",
+        ));
+    };
+    let mut params = vec![];
+    let mut args = vec![];
+    for ((x, (mode, t)), (_, (_, ct))) in sig.params.iter().zip(&closed.params) {
+        if !mentions_param(t) {
+            fx.param(x, *mode, t, &mut params)?;
+            fx.param_arg(x, *mode, &mut args)?;
+            continue;
+        }
+        let l = fx.new_local(x, byte_ptr());
+        params.push(Param {
+            local: l,
+            mode: Mode::Value,
+        });
+        let rt = fx.rty(ct)?;
+        if !rt.is_runtime() {
+            continue;
+        }
+        let p = Place::local(fx.typed_pointer(l, rt)).deref();
+        args.push(match mode {
+            CMode::Val => Arg::Value(Operand::Read(p)),
+            CMode::Shr => Arg::Shared(p),
+            CMode::Mut => Arg::Mutable(p),
+        });
+    }
+    let FnResult::Owned { ty: ret } = &sig.ret else {
+        return Err(unsupported(
+            "a trait member that returns places, through a bound",
+        ));
+    };
+    let value = match impl_sig.intrinsic {
+        Some(i) => fx.intrinsic(i, &impl_sig.ret, args)?,
+        None => Value::Call(fx.callee(&g, types)?, args),
+    };
+    let ret_rt = result_rty(cx, &closed.ret)?;
+    let result = if mentions_param(ret) {
+        let out = fx.new_local("out", byte_ptr());
+        params.push(Param {
+            local: out,
+            mode: Mode::Value,
+        });
+        if ret_rt.is_runtime() {
+            let dst = fx.typed_pointer(out, ret_rt);
+            fx.emit(Stmt::Assign(Place::local(dst).deref(), value));
+        }
+        fx.emit(Stmt::Return(Operand::Unit));
+        RTy::unit()
+    } else {
+        let r = fx.temp(ret_rt.clone());
+        fx.emit(Stmt::Assign(Place::local(r), value));
+        fx.emit(Stmt::Return(Operand::Read(Place::local(r))));
+        ret_rt
+    };
+    let all = (0..fx.stmts.len()).map(StmtId).collect();
+    let body = fx.emit(Stmt::Block(all));
+    let result = fx.type_id(result);
+    let name = format!("{}<thunk>", instance_name(inst));
+    Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)))
+}
+
+fn ret_closed(sig: &c::FnSig) -> &Ty {
+    match &sig.ret {
+        FnResult::Owned { ty } => ty,
+        FnResult::Places { .. } => unreachable!("an owned result"),
+    }
+}
