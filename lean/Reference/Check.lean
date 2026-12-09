@@ -3270,6 +3270,73 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
       | _ => pure ()
   return out
 
+/-- Whether a type holds something not understood here. -/
+partial def unclearTy : Ty → Bool
+  | .unknown | .error | .var _ => true
+  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any unclearTy
+  | .array e _ | .slice e | .ptr e => unclearTy e
+  | .arrow a b => unclearTy a || unclearTy b
+  | _ => false
+
+/-- An implementation's members against their trait's declarations
+(`gen.trait.contract`): own parameters of the same kinds, the same
+receiver, parameters and result, modes and types, with `Self` and the
+trait's parameters in place, the member's own renamed in order, and the
+projections of exactly known implementations taken. The first difference
+of each member, as (file, code, node). -/
+def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
+  let mut out := #[]
+  for i in w.instances do
+    let key := i.application.key
+    let some (tfi, tdecl) := w.locate key | continue
+    let traitGenerics := genericsIn w.files[tfi]!.src tdecl
+    if traitGenerics.any (·.kind != .type) || i.application.arguments.size != traitGenerics.size then continue
+    let declaredFns := ((w.traitMembers[key]?).getD #[]).map (w.fns[·]!)
+    let f := w.files[i.file]!.src
+    let some items := f.child i.node "ItemList" | continue
+    for m in f.nodes items do
+      if f.kind m != "FnItem" then continue
+      let some own := w.fns.find? (fun s => s.file == i.file && s.node == m) | continue
+      let some declared := declaredFns.find? (·.name == own.name) | continue
+      let nameAt := (f.child m "Ident").getD m
+      if own.logic != declared.logic then
+        out := out.push (i.file, "P0200", nameAt); continue
+      let implCount := i.generics.size
+      let ownGenerics := own.generics.extract implCount own.generics.size
+      let declaredGenerics := declared.generics.extract (1 + traitGenerics.size) declared.generics.size
+      if ownGenerics.map (·.kind) != declaredGenerics.map (·.kind) then
+        out := out.push (i.file, "P0201", nameAt); continue
+      let args := #[i.application.receiver] ++ i.application.arguments ++
+        (Array.range ownGenerics.size).map (fun j => Ty.param (implCount + j))
+      let same (a b : Ty) : Bool :=
+        let a := directProjection w own 65 a
+        let b := directProjection w own 65 (b.subst args)
+        a == b || unclearTy a || unclearTy b
+      match own.receiver, declared.receiver with
+      | some (a, _), some (b, _) =>
+        if a != b then out := out.push (i.file, "P0202", nameAt); continue
+      | some _, none | none, some _ => out := out.push (i.file, "P0201", nameAt); continue
+      | none, none => pure ()
+      if let (some a, some b) := (own.writtenReceiver, declared.writtenReceiver) then
+        if !same a b then out := out.push (i.file, "P0200", nameAt); continue
+      if own.params.size != declared.params.size then
+        out := out.push (i.file, "P0201", nameAt); continue
+      -- where each parameter's type is written, as the parameters are read
+      let typeNodes := ((f.child m "Params").map f.nodes).getD #[] |>.filterMap fun p =>
+        if f.kind p == "SelfParam" || (f.child p "Ident").isNone then none
+        else (f.nodes p).find? (fun c => isType (f.kind c))
+      let mut found := false
+      for j in [:own.params.size] do
+        let (a, b) := (own.params[j]!, declared.params[j]!)
+        let pos := (typeNodes[j]?).getD nameAt
+        if a.mode != b.mode then out := out.push (i.file, "P0202", pos); found := true; break
+        if !same a.ty b.ty then out := out.push (i.file, "P0200", pos); found := true; break
+      if found then continue
+      let retAt := ((f.child m "Ret").bind fun r => (f.nodes r)[0]?).getD nameAt
+      if own.retMode != declared.retMode then out := out.push (i.file, "P0202", retAt); continue
+      if !same own.ret declared.ret then out := out.push (i.file, "P0200", retAt)
+  return out
+
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
@@ -3407,6 +3474,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       | .ok (some (.copy _)) | .ok (some (.discard _)) =>
         out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
       | _ => pure ()
+  for (fi, code, pos) in memberErrors w do
+    out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
   for s in w.fns do

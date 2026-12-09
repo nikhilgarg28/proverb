@@ -13,6 +13,8 @@ mod coherence;
 mod defaults;
 mod foreign;
 pub mod items;
+mod members;
+mod projection;
 mod queries;
 pub mod replay;
 pub mod ty;
@@ -192,6 +194,7 @@ fn run(
         .into_iter()
         .chain(own_clashes(&cx.reader, &sigs))
         .chain(coherence::check(&cx.reader, &sigs))
+        .chain(members::check(&cx.reader, &sigs))
         .chain(defaults::check(&cx.reader, &sigs))
         .chain(foreign::types(&cx.reader, &foreign))
     {
@@ -674,23 +677,31 @@ fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
 }
 
 fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> String {
-    let i = &sigs.interner;
+    show_in(reader, &sigs.interner, generics, t)
+}
+
+/// A type as it is written, read from `store`.
+pub(crate) fn show_in(
+    reader: &Reader<'_>,
+    i: &impl ty::Store,
+    generics: &[items::Generic],
+    t: Ty,
+) -> String {
     let list = |l| -> Vec<String> {
-        i.global_list(l)
-            .iter()
-            .map(|t| show(reader, sigs, generics, *t))
+        (0..i.len(l))
+            .map(|j| show_in(reader, i, generics, i.at(l, j)))
             .collect()
     };
-    match i.global_kind(t) {
+    match i.kind(t) {
         Kind::Int(n) => n.name().to_string(),
         Kind::Float(w) => format!("f{w}"),
         Kind::Bool => "bool".to_string(),
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show(reader, sigs, generics, e)),
-        Kind::Array(e, None) => format!("[{}; _]", show(reader, sigs, generics, e)),
-        Kind::Slice(e) => format!("[{}]", show(reader, sigs, generics, e)),
+        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
+        Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
             let name = &reader.resolved.world.item(id).name;
             let args = list(l);
@@ -708,8 +719,8 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) ->
         Kind::Proof => "@(..)".to_string(),
         Kind::Arrow(a, b) => format!(
             "{} -> {}",
-            show(reader, sigs, generics, a),
-            show(reader, sigs, generics, b)
+            show_in(reader, i, generics, a),
+            show_in(reader, i, generics, b)
         ),
         Kind::Param(p) => generics
             .get(p as usize)

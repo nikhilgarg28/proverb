@@ -5,7 +5,7 @@ struct Handle { id: u32 }
 struct Token { id: u32 }
 
 impl Drop for Token {
-    fn drop(self) {}
+    fn drop(&mut self) {}
 }
 
 fn keep<T: Copy + ?Discard>(x: T) -> T { x }

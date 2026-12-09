@@ -133,8 +133,33 @@ impl<'a> Emit<'a> {
         }
     }
 
-    /// A term of logical code.
+    /// A term of logical code; a `bool` where a proposition is expected
+    /// is that proposition, `b === true` (`types.logical.bool`).
     pub(super) fn term(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let e = self.term_as_written(n)?;
+        Ok(self.as_expected(n, e))
+    }
+
+    /// `e` with the coercion the type checker found at `n`, if any.
+    fn as_expected(&mut self, n: Node<'a>, mut e: t::Expr) -> t::Expr {
+        if self.body.props.binary_search(&n.index()).is_err() {
+            return e;
+        }
+        match n.kind() {
+            // the expectation reaches each branch, where each is coerced:
+            // the whole is a proposition
+            K::Block | K::IfExpr | K::MatchExpr | K::ParenExpr => {
+                if self.tys[e.ty.0 as usize] == t::Ty::Bool {
+                    e.ty = self.intern(t::Ty::Prop);
+                    e.role = t::Role::Prop;
+                }
+                e
+            }
+            _ => self.as_prop(n, e),
+        }
+    }
+
+    fn term_as_written(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
             K::ParenExpr => {
                 let Some(inner) = n.children().find(|c| !c.is_token()) else {
@@ -417,10 +442,17 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call with a different number of arguments");
         }
         let mut args = Vec::new();
+        let instance = self.body.calls.get(&n.index()).map(|c| &c.arguments);
         for (a, p) in written.into_iter().zip(params) {
             // a parameter's type in the callee's own terms: logical or not
-            // is all that is asked of it here
-            let logical = self.view.kind(p).logical();
+            // is all that is asked of it here; a type parameter is what
+            // the call instantiates it with
+            let logical = match self.view.kind(p) {
+                Kind::Param(i) => instance
+                    .and_then(|ts| ts.get(i as usize))
+                    .is_some_and(|t| self.view.kind(*t).logical()),
+                k => k.logical(),
+            };
             args.push(if logical {
                 self.term(a)?
             } else {
