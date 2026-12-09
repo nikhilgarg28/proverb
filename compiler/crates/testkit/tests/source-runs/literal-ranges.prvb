@@ -1,0 +1,20 @@
+// Literal and range patterns on integers and characters, tested by comparisons.
+fn bucket(n: u32) -> u32 {
+    match n {
+        0 => 10,
+        1..=9 => 11,
+        10..100 => 12,
+        _ => 13,
+    }
+}
+fn letter(c: char) -> u32 {
+    match c { 'a'..='z' => 1, 'A'..='Z' => 2, _ => 3 }
+}
+fn signed(n: i8) -> u32 {
+    match n { -128 => 1, -5..=5 => 2, _ => 3 }
+}
+fn main() -> u32 {
+    if bucket(0) == 10 && bucket(5) == 11 && bucket(50) == 12 && bucket(500) == 13
+        && letter('q') == 1 && letter('Q') == 2 && letter('!') == 3
+        && signed(-128i8) == 1 && signed(-3i8) == 2 && signed(100i8) == 3 { 42 } else { 0 }
+}
