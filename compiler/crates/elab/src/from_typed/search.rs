@@ -72,7 +72,7 @@ fn reflexivity(
         .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
 }
 
-fn derive(
+pub(super) fn derive(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
@@ -672,6 +672,7 @@ pub(super) fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
             r: Box::new(abstract_var(r, x, depth)?),
             arms: abstract_all(arms, x, depth)?,
         },
+        c::Tm::ShapeTy { .. } | c::Tm::Unrepresented { .. } => t.clone(),
         _ => return None,
     })
 }
