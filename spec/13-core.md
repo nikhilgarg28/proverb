@@ -689,10 +689,16 @@ obligation was explicitly consumed and whose remaining fields are plain
 or moved-out. An outstanding enclosing linear obligation always rejects.
 
 r[core.check.prim]
-Each primitive operation has a signature in `D` like a function. A proved
-operation has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`). A
-checked operation has none and may abort (`add(o1, o2)`); its result's
-content is the mathematical result.
+Each primitive operation has a signature in `D` like a function. No
+primitive tests at run time or aborts (`ops.no-test`). A proved operation
+has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`), and its
+result's content is the mathematical result. A wrapping operation has none
+and gives the result modulo `2^W`; an overflowing one has none and gives
+that result with a `bool` that says whether it differs from the
+mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
+mode; division and remainder are only proved, since a zero divisor has no
+wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
+exact.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
@@ -804,7 +810,7 @@ The remaining forms step as follows.
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
-| A checked primitive | Compute; on overflow, go to the abort state |
+| A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs |
 | `abort` | Go to the abort state |
 
 r[core.dyn.stuck]

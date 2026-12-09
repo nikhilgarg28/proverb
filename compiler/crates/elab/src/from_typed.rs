@@ -359,15 +359,18 @@ const NO_CLEANUP: bool = true;
 /// The primitive operation for `op` on operands of types `ins` with a
 /// result of type `ret` (`ops.split`, `core.check.prim`), named by the
 /// operation and the operand types. Operations that cannot fail (`>>`,
-/// the bitwise operators, comparisons and `!`) take no proof. A bare
+/// the bitwise operators, comparisons and `!`) take no proof; `>>` and the
+/// bitwise operators are wrapping, which for them is exact. A bare
 /// `+ - * <<`, negation, `/` and `%` are proved (RFC 0003: `a + b` means
 /// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
     use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
     use t::PrimOp as P;
-    let checked = c::OpMode::Checked;
-    let arith = |op| I::Arith { op, mode: checked };
+    let arith = |op| I::Arith {
+        op,
+        mode: c::OpMode::Wrapping,
+    };
     let (key, i) = match op {
         P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
         P::Shr => ("shr", arith(A::Shr)),
