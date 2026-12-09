@@ -573,6 +573,7 @@ impl<'a> Emit<'a> {
                 bounds: Vec::new(),
                 default,
                 maybe_linear: g.maybe_linear,
+                copy: g.copy,
             });
         }
         for b in bounds {
@@ -1704,6 +1705,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
             bounds: Vec::new(),
             default,
             maybe_linear: g.maybe_linear,
+            copy: g.copy,
         });
     }
     if !adt.bounds.is_empty() {
@@ -1728,6 +1730,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 fields,
                 tuple: adt.tuple,
                 logical: adt.logical,
+                copy: adt.copy,
             })
         }
         crate::items::AdtKind::Enum => {
@@ -1747,6 +1750,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 type_params,
                 variants,
                 logical: adt.logical,
+                copy: adt.copy,
             })
         }
         crate::items::AdtKind::Union => return unsupported(decl, "a union"),

@@ -29,7 +29,8 @@
         }
       ],
       "tuple": true,
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }
@@ -53,7 +54,8 @@
           "name": "T",
           "bounds": [],
           "default": null,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "indices": [],
@@ -65,7 +67,8 @@
         }
       ],
       "tuple": true,
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }
@@ -104,7 +107,8 @@
         }
       ],
       "tuple": true,
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }

@@ -21,13 +21,15 @@
           "name": "A",
           "bounds": [],
           "default": null,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         },
         {
           "name": "B",
           "bounds": [],
           "default": 0,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "indices": [],
@@ -44,7 +46,8 @@
         }
       ],
       "tuple": false,
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }
@@ -69,7 +72,8 @@
           "name": "R",
           "bounds": [],
           "default": 0,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "supertraits": [],
@@ -152,13 +156,15 @@
             }
           ],
           "default": null,
-          "maybe_linear": true
+          "maybe_linear": true,
+          "copy": false
         },
         {
           "name": "R",
           "bounds": [],
           "default": 0,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "generic": [],
@@ -236,7 +242,8 @@ no tree: node 106: a type this stage does not check yet
           "name": "T",
           "bounds": [],
           "default": 0,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "generic": [],

@@ -28,7 +28,8 @@
         }
       ],
       "tuple": false,
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }
