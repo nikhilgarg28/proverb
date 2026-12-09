@@ -347,6 +347,9 @@ structure TraitDecl where
   params : List String := []
   /-- Its associated types (`core.ty.assoc`). -/
   assocs : List String := []
+  /-- `trait I: I' + ..`: its supertraits, which every implementer also
+  implements and every bound `a: I` brings (`core.check.trait`). -/
+  supers : List String := []
   /-- Its runtime members, with the receiver written as the type parameter
   `Self` and the trait's parameters as type parameters
   (`core.syntax.decls`). -/
@@ -438,12 +441,23 @@ partial def matchTys (vars : List String) (σ : List (String × Ty)) :
   | _, _ => none
 end
 
+/-- The traits a bound on `I` brings: `I` and, transitively, its
+supertraits. A cycle of supertraits stops at the fuel. -/
+def Program.boundClosure (P : Program) (I : String) : List String :=
+  let rec go : Nat → List String → List String → List String
+    | 0, _, seen => seen
+    | _ + 1, [], seen => seen
+    | fuel + 1, J :: rest, seen =>
+      if seen.contains J then go fuel rest seen
+      else go fuel (rest ++ ((P.traits.find? (·.name == J)).map (·.supers)).getD []) (seen ++ [J])
+  go (P.traits.length + 1) [I] []
+
 mutual
 /-- `T` implements `I` (`core.check.trait`): a type parameter by its
 declared bound, any other type by an implementation whose bounds hold. -/
 partial def implementsTy (P : Program) (T : Ty) (I : String) : Bool :=
   match T with
-  | .param a => P.scope.any fun q => q.name == a && q.bounds.contains I
+  | .param a => P.scope.any fun q => q.name == a && q.bounds.any fun J => (P.boundClosure J).contains I
   | _ => P.impls.any fun i => i.trait == I && (implMatch P i [T] true).isSome
 
 /-- The types an implementation's parameters take for the receiver and
@@ -597,7 +611,7 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
-    (a.name, .ty (.sort 1)) :: a.bounds.flatMap fun I =>
+    (a.name, .ty (.sort 1)) :: (a.bounds.flatMap P.boundClosure).eraseDups.flatMap fun I =>
       match P.traits.find? (·.name == I) with
       | some t => (dictName a.name I, .ty (.app t.interface (.var a.name))) ::
           t.assocs.map fun N => (assocName a.name I N, .ty (.sort 1))
@@ -1153,6 +1167,12 @@ a function whose signature is the member's, with `Self` and the trait's
 parameters replaced, erased exactly when the member is
 (`core.check.trait`, `fn.erase`). -/
 def Program.implsOk (P : Program) : Chk Unit := do
+  for t in P.traits do
+    for S in t.supers do
+      unless P.traits.any (·.name == S) do
+        throw (err "core.check.trait" s!"no trait {S}, a supertrait of {t.name}")
+      if (P.boundClosure S).contains t.name then
+        throw (err "core.check.trait" s!"{t.name} is its own supertrait")
   for i in P.impls do
     let some t := P.traits.find? (·.name == i.trait)
       | throw (err "core.check.trait" s!"no trait {i.trait}")
@@ -1164,6 +1184,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
       throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
     if (P.impls.filter fun j => j.overlaps i).length != 1 then
       throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
+    -- Every supertrait is implemented for the type, under the
+    -- implementation's own parameters and bounds.
+    for S in t.supers do
+      unless implementsTy { P with scope := i.typeParams } i.ty S do
+        throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S}")
     if i.args.length != t.params.length then
       throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
     for N in t.assocs do

@@ -419,6 +419,8 @@ structure TraitCase where
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
   statics : List StaticDecl := []
+  /-- Traits after `Flag`. -/
+  traits : List TraitDecl := []
   /-- Declarations that replace the base program's of the same name. -/
   enums : List EnumDecl := []
   structs : List StructDecl := []
@@ -460,6 +462,32 @@ def genericImplCases : List TraitCase :=
     case_ "a generic implementation with a parameter not in its type" pair "core.check.trait"
       (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
 
+/-- `trait Strict: Flag {}`: no members of its own. -/
+def strictTrait (supers : List String := ["Flag"]) : TraitDecl :=
+  { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
+
+def strictImpl (ps : List TyParam := []) (ty : Ty := pair) : Impl :=
+  { typeParams := ps, ty, trait := "Strict", witness := star }
+
+/-- Supertraits (`core.check.trait`): a bound brings its supertraits, and an
+implementation needs one of each supertrait for its type. -/
+def superCases : List TraitCase :=
+  let strictT : List TyParam := [{ name := "T", bounds := ["Strict"] }]
+  let base : TraitCase :=
+    { name := "", traits := [strictTrait], impls := [flagImpl, strictImpl], sig := boundSig ["Strict"],
+      body := getOf (.param "T") "x", expect := "ok" }
+  [ { base with name := "a member of a supertrait called through a bound" },
+    { base with name := "a member of a trait called through a bound on another trait"
+                traits := [strictTrait []], expect := "core.check.trait" },
+    { base with name := "an implementation whose type does not implement its supertrait"
+                impls := [strictImpl], sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" },
+    { base with name := "a generic implementation whose supertrait holds through its bound"
+                structs := [wrapDecl], impls := [flagImpl, wrapImpl, strictImpl, strictImpl strictT (wrapOf (.param "T"))]
+                fns := [("pair_get", pairGetSig), ("wrap_get", wrapGetSig)]
+                bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)] },
+    { base with name := "a trait that is its own supertrait"
+                traits := [strictTrait ["Flag", "Strict"]], expect := "core.check.trait" } ]
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
@@ -498,13 +526,13 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
 def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
-    traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
+    traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums

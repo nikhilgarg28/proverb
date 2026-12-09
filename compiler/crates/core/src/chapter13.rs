@@ -754,6 +754,10 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// `trait I: I' + ..`: its supertraits, which every implementer also
+    /// implements and every bound `a: I` brings (`core.check.trait`).
+    #[serde(default)]
+    pub supers: Vec<String>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]

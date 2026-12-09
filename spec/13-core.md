@@ -768,7 +768,10 @@ taking the type it matches and each of their bounds holding there; every
 `a` occurs in the head. Two implementations of one trait whose heads unify,
 with their parameters renamed apart, are rejected, so at most one applies.
 Each function an implementation names takes `a..` first, as declared, and
-then the member's own parameters. The kernel checks logical calls
+then the member's own parameters. A trait's supertraits are implemented for every type
+that implements it: an implementation of `I` for `T` is accepted only where
+each supertrait of `I` holds for `T` under the implementation's own
+parameters and bounds, and no trait is its own supertrait. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 

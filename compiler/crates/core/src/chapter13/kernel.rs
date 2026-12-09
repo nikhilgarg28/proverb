@@ -835,14 +835,33 @@ impl<'p> Kernel<'p> {
     /// type by an implementation.
     pub fn implements(&self, t: &Ty, i: &str) -> bool {
         match t {
-            Ty::Param { name } => self
-                .scope
-                .iter()
-                .any(|q| &q.name == name && q.bounds.iter().any(|b| b == i)),
+            Ty::Param { name } => self.scope.iter().any(|q| {
+                &q.name == name
+                    && q.bounds
+                        .iter()
+                        .any(|b| self.bound_closure(b).iter().any(|j| j == i))
+            }),
             _ => self.program.impls.iter().any(|m| {
                 m.r#trait == i && self.impl_match(m, std::slice::from_ref(t), true).is_some()
             }),
         }
+    }
+
+    /// The traits a bound on `i` brings: `i` and, transitively, its
+    /// supertraits (`Kernel.Program.boundClosure`).
+    pub fn bound_closure(&self, i: &str) -> Vec<String> {
+        let mut seen: Vec<String> = vec![];
+        let mut todo = vec![i.to_string()];
+        while let Some(j) = todo.pop() {
+            if seen.contains(&j) {
+                continue;
+            }
+            if let Some(t) = self.program.traits.iter().find(|t| t.name == j) {
+                todo.extend(t.supers.iter().rev().cloned());
+            }
+            seen.push(j);
+        }
+        seen
     }
 
     /// The types an implementation's parameters take for the receiver and
@@ -1248,7 +1267,15 @@ impl<'p> Kernel<'p> {
                     r#type: Tm::Sort { u: 1 },
                 },
             ));
-            for i in &a.bounds {
+            let mut brought: Vec<String> = vec![];
+            for b in &a.bounds {
+                for j in self.bound_closure(b) {
+                    if !brought.contains(&j) {
+                        brought.push(j);
+                    }
+                }
+            }
+            for i in &brought {
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
                     out.push((
                         dict_name(&a.name, i),
