@@ -1,0 +1,12 @@
+pub trait Assurance {
+    type Token: ?Discard;
+    type Bound<p: Prop>;
+}
+pub struct Proved {}
+impl Assurance for Proved {
+    type Token = ();
+    type Bound<p: Prop> = @p;
+}
+pub trait Twice {
+    fn twice<A: Assurance>(self) -> u32 needs(&A::Token, bound: A::Bound<{self < 10}>);
+}
