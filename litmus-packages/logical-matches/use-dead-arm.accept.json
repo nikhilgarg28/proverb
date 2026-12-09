@@ -1,0 +1,13 @@
+{
+  "question": "Does a `matches!` fact close the arms its pattern excludes?",
+  "spec": [
+    "logic.matches.use"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {\n    match m {\n        Some(x) => x,\n        None => unreachable(_),\n    }\n}\n"
+  }
+}
