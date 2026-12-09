@@ -1403,3 +1403,22 @@ takes the least committal reading:
 Still open in step 1: the agreement check of `Check.lean` against these
 relations on the litmus corpus, and the proof that an executable checker
 implies `Checks`.
+
+## 2026-12-09: erased functions in place of permission steps (stage C, RFC 0023)
+
+`CoreSpec` no longer has `step` or `StepSig`. `FnSig.erased` marks an
+erased function; a call of one is the core's one call form, assigning a
+local of type `()` that then ends (`Stmt.erasedCall`), and `LArgsOk` keeps
+the pinned permission out of it in every mode. `FnChecks` adds
+`ErasedSig` and `ErasedBody` for an erased function, and `ErasedAcyclic`
+states that a program's erased functions call each other with no cycle,
+in place of "only steps declared before". The deed rules and the
+functions a permission record declares are trusted erased functions.
+`Decls` gains `erasable` (logical, `()`, or a struct of erasable fields)
+and `root`. The Rust port (`compiler/crates/core/src/chapter13/erase.rs`)
+follows message for message on all 161 programs.
+
+What stating it forced: an erased call needs a place for its `()` result,
+since chapter 13 has no call statement without one; and the body rule
+allows locals of type `()` for that reason. Both are noted for RFC 0023's
+core section.

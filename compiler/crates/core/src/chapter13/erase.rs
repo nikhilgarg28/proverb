@@ -1,0 +1,244 @@
+//! `core.check.erase` (RFC 0023): the signature and body of an erased
+//! function, and the absence of a cycle among a program's erased functions.
+//! A port of `ErasedSig`, `ErasedBody` and `erasedAcyclic` of
+//! `lean/Proverb/CoreSpec`, message for message.
+
+use super::check::Chk;
+use super::kernel::Kernel;
+use super::{Arg, Callee, FnResult, FnSig, LArg, Mode, Operand, Place, RVal, Stmt};
+
+macro_rules! need {
+    ($cond:expr, $($msg:tt)*) => {
+        if !$cond {
+            return Err(format!($($msg)*));
+        }
+    };
+}
+
+fn place_ok(p: &Place) -> bool {
+    match p {
+        Place::Loc { .. } => true,
+        Place::Stat { .. } => false,
+        Place::Field { p, .. } | Place::Payload { p, .. } => place_ok(p),
+        Place::Elem { p, index, .. } => place_ok(p) && operand_ok(index),
+        Place::Range { p, lo, hi, .. } => place_ok(p) && operand_ok(lo) && operand_ok(hi),
+    }
+}
+
+fn operand_ok(o: &Operand) -> bool {
+    match o {
+        Operand::Copy { p } | Operand::Move { p } => place_ok(p),
+        Operand::Const { .. } => true,
+        Operand::FnAddr { .. } => false,
+    }
+}
+
+fn arg_ok(a: &Arg) -> bool {
+    match a {
+        Arg::Val { o } => operand_ok(o),
+        Arg::Shr { p } | Arg::Mut { p } => place_ok(p),
+    }
+}
+
+fn larg_ok(a: &LArg) -> bool {
+    match a {
+        LArg::Place { p, .. } => place_ok(p),
+        _ => true,
+    }
+}
+
+fn no_static(b: bool) -> Chk<()> {
+    need!(
+        b,
+        "fn.erase.body: a static or a function address in an erased body"
+    );
+    Ok(())
+}
+
+/// `ErasedSig`.
+pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
+    for q in &fs.params {
+        need!(
+            k.erasable(&q.1.1),
+            "fn.erase.signature: the parameter {} has a runtime type",
+            q.0
+        );
+    }
+    let FnResult::Owned { ty } = &fs.ret else {
+        return Err("fn.erase.signature: an erased function yields no places".into());
+    };
+    need!(
+        k.erasable(ty),
+        "fn.erase.signature: the result has a runtime type"
+    );
+    for q in &fs.needs {
+        need!(
+            !(q.perm && k.root(&q.ty)) || q.mode == Mode::Shr,
+            "fn.erase.signature: the root {} is taken by value or by &mut",
+            q.name
+        );
+    }
+    for g in &fs.gives {
+        need!(
+            !k.root(&g.1),
+            "fn.erase.signature: the root {} is given",
+            g.0
+        );
+    }
+    need!(
+        !fs.c_abi && !fs.scope_enter && !fs.scope_exit && !fs.drop_def,
+        "fn.erase.signature: an erased function has no C ABI and implements no scope or drop"
+    );
+    Ok(())
+}
+
+/// `ErasedRVal`.
+fn erased_rval(k: &Kernel<'_>, r: &RVal) -> Chk<()> {
+    match r {
+        RVal::Use { o } => no_static(operand_ok(o)),
+        RVal::Call { f, args, largs, .. } => {
+            let Some(fs) = k.sig(&f.callee) else {
+                return Err("core.check.call: no such function".into());
+            };
+            need!(
+                fs.erased,
+                "fn.erase.body: a call of a function that is not erased"
+            );
+            no_static(args.iter().all(arg_ok) && largs.iter().all(larg_ok))
+        }
+        RVal::CallPtr { .. } => Err("fn.erase.body: a call through a pointer".into()),
+        RVal::Struct { fields, .. } => no_static(fields.iter().all(|e| operand_ok(&e.1))),
+        RVal::Variant { fields: os, .. }
+        | RVal::Tuple { elems: os }
+        | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
+        RVal::Repeated { o, .. } => no_static(operand_ok(o)),
+        RVal::Len { p } => no_static(place_ok(p)),
+    }
+}
+
+/// `ErasedBody`.
+pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
+    match s {
+        Stmt::Var { x, ty, rest } => {
+            need!(
+                k.erasable(ty),
+                "fn.erase.body: the local {x} has a runtime type"
+            );
+            erased_body(k, rest)
+        }
+        Stmt::Assign { p, r, rest } => {
+            no_static(place_ok(p))?;
+            erased_rval(k, r)?;
+            erased_body(k, rest)
+        }
+        Stmt::LetE { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
+            erased_body(k, rest)
+        }
+        Stmt::Take { p, rest, .. }
+        | Stmt::Put { p, rest, .. }
+        | Stmt::Unpack { p, rest }
+        | Stmt::Destruct { p, rest }
+        | Stmt::Pack { p, rest, .. }
+        | Stmt::Select { p, rest, .. }
+        | Stmt::Hold { p, rest, .. } => {
+            no_static(place_ok(p))?;
+            erased_body(k, rest)
+        }
+        Stmt::Case { o, arms, .. } => {
+            no_static(operand_ok(o))?;
+            arms.iter().try_for_each(|a| erased_body(k, &a.1.1))
+        }
+        Stmt::CasePlace { p, arms, .. } => {
+            no_static(place_ok(p))?;
+            arms.iter().try_for_each(|a| erased_body(k, &a.1))
+        }
+        Stmt::Join { body, rest, .. } => {
+            erased_body(k, body)?;
+            erased_body(k, rest)
+        }
+        Stmt::Jump { args, .. } => no_static(args.iter().all(larg_ok)),
+        Stmt::Ret { o, gives } => no_static(operand_ok(o) && gives.iter().all(larg_ok)),
+        Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => {
+            Err("fn.erase.body: a loop in an erased body".into())
+        }
+        Stmt::Abort => Err("fn.erase.body: abort in an erased body".into()),
+        Stmt::RetPlaces { .. } => {
+            Err("fn.erase.signature: an erased function yields no places".into())
+        }
+        Stmt::HoldCall { .. } => Err("fn.erase.body: an accessor call in an erased body".into()),
+        Stmt::Enter { .. } => Err("fn.erase.body: enter in an erased body".into()),
+    }
+}
+
+/// The functions a body calls by name (`Stmt.callees`).
+fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
+    match s {
+        Stmt::Var { rest, .. }
+        | Stmt::LetE { rest, .. }
+        | Stmt::Take { rest, .. }
+        | Stmt::Put { rest, .. }
+        | Stmt::Unpack { rest, .. }
+        | Stmt::Destruct { rest, .. }
+        | Stmt::Pack { rest, .. }
+        | Stmt::Select { rest, .. }
+        | Stmt::EndE { rest, .. }
+        | Stmt::Hold { rest, .. }
+        | Stmt::Release { rest, .. } => callees(rest, out),
+        Stmt::Assign { r, rest, .. } => {
+            if let RVal::Call { f, .. } = r {
+                out.push(&f.callee);
+            }
+            callees(rest, out)
+        }
+        Stmt::HoldCall { f, rest, .. } | Stmt::Enter { f, rest, .. } => {
+            out.push(&f.callee);
+            callees(rest, out)
+        }
+        Stmt::Case { arms, .. } => arms.iter().for_each(|a| callees(&a.1.1, out)),
+        Stmt::CasePlace { arms, .. } => arms.iter().for_each(|a| callees(&a.1, out)),
+        Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
+            callees(body, out);
+            callees(rest, out)
+        }
+        _ => {}
+    }
+}
+
+/// `erasedAcyclic`: repeatedly remove an erased function that calls no
+/// erased function still left; any left over call each other in a cycle.
+pub fn erased_acyclic(fns: &[(&str, &Stmt)]) -> Chk<()> {
+    let mut left: Vec<(&str, Vec<&str>)> = fns
+        .iter()
+        .map(|(name, body)| {
+            let mut cs = vec![];
+            callees(body, &mut cs);
+            let calls = cs
+                .into_iter()
+                .filter_map(|c| match c {
+                    Callee::Fn { g } if fns.iter().any(|e| e.0 == g) => Some(g.as_str()),
+                    _ => None,
+                })
+                .collect();
+            (*name, calls)
+        })
+        .collect();
+    while !left.is_empty() {
+        let found = left
+            .iter()
+            .position(|e| e.1.iter().all(|g| !left.iter().any(|l| l.0 == *g)));
+        match found {
+            Some(i) => {
+                let name = left[i].0;
+                left.retain(|e| e.0 != name);
+            }
+            None => {
+                let names: Vec<&str> = left.iter().map(|e| e.0).collect();
+                return Err(format!(
+                    "fn.erase.body: the erased functions [{}] call each other in a cycle",
+                    names.join(", ")
+                ));
+            }
+        }
+    }
+    Ok(())
+}

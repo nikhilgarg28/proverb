@@ -13,8 +13,8 @@
 
 use super::context::RProj;
 use super::{
-    Callee, Const, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape, StepSig,
-    StructDecl, Tm, Ty, TyParam,
+    Callee, Const, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape, StructDecl, Tm,
+    Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::runtime_model;
@@ -402,14 +402,12 @@ pub fn dict_name(a: &str, i: &str) -> String {
 
 const FUEL: u32 = 64;
 
-/// A program with its admitted kernel environment, the type parameters of
-/// the function being checked, and how many steps with a body are declared
-/// before it.
+/// A program with its admitted kernel environment and the type parameters
+/// of the function being checked.
 pub struct Kernel<'p> {
     pub program: &'p Program,
     env: RefCell<Result<CheckedLogicEnv, String>>,
     pub scope: Vec<TyParam>,
-    pub steps_before: usize,
 }
 
 impl<'p> Kernel<'p> {
@@ -418,7 +416,6 @@ impl<'p> Kernel<'p> {
             program,
             env: RefCell::new(CheckedLogicEnv::new(program.definitions.clone())),
             scope: vec![],
-            steps_before: program.step_defs.len(),
         }
     }
 
@@ -883,29 +880,53 @@ impl<'p> Kernel<'p> {
 
     // -- `Decls` ----------------------------------------------------------
 
+    /// Every signature of the program: its functions, the trusted erased
+    /// functions, the functions permission records declare, and the erased
+    /// functions with bodies (`Kernel.Program.sigs`).
     pub fn sig(&self, f: &Callee) -> Option<super::FnSig> {
-        match f {
-            Callee::Fn { g } => lookup(&self.program.fns, g.as_str()).cloned(),
-            Callee::Member { .. } => None,
-        }
-    }
-
-    pub fn steps(&self, f: &Callee) -> Option<StepSig> {
         let Callee::Fn { g } = f else { return None };
-        if let Some(s) = lookup(&self.program.steps, g.as_str()) {
+        if let Some(s) = lookup(&self.program.fns, g.as_str()) {
+            return Some(s.clone());
+        }
+        if let Some(s) = lookup(&self.program.trusted, g.as_str()) {
             return Some(s.clone());
         }
         for r in &self.program.records {
-            for (name, s) in record_steps(r) {
+            for (name, s) in record_fns(r) {
                 if &name == g {
                     return Some(s);
                 }
             }
         }
-        self.program.step_defs[..self.steps_before]
+        self.program
+            .erased_fns
             .iter()
             .find(|e| &e.0 == g)
             .map(|e| e.1.0.clone())
+    }
+
+    /// A value of the type exists only in checking (`fn.erase.body`): a
+    /// logical type, `()`, or a struct whose fields all are.
+    pub fn erasable(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Logical { .. } => true,
+            Ty::Tuple { elems } => elems.is_empty(),
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.fields.iter().all(|f| self.erasable(&f.1))),
+            _ => false,
+        }
+    }
+
+    /// A root permission type (`perm.root`).
+    pub fn root(&self, a: &LogicalTy) -> bool {
+        match a {
+            LogicalTy::Perm { name, .. } => self.program.roots.contains(name),
+            _ => false,
+        }
     }
 
     pub fn copy(&self, t: &Ty) -> bool {
@@ -1010,9 +1031,34 @@ fn record_shape(r: &PermRecord, indices: &[Tm]) -> Shape {
     }
 }
 
-/// The two steps a permission record's declaration gives
-/// (`core.syntax.steps`).
-fn record_steps(r: &PermRecord) -> Vec<(String, StepSig)> {
+/// An erased function's signature with no runtime parameters and the
+/// result `()`.
+fn erased_sig(
+    generic: Vec<(String, LogicalTy)>,
+    needs: Vec<NeedsParam>,
+    gives: Vec<(String, LogicalTy)>,
+) -> super::FnSig {
+    super::FnSig {
+        type_params: vec![],
+        generic,
+        params: vec![],
+        needs,
+        ret: super::FnResult::Owned {
+            ty: Ty::Tuple { elems: vec![] },
+        },
+        result: "result".into(),
+        gives,
+        scope_enter: false,
+        scope_exit: false,
+        c_abi: false,
+        drop_def: false,
+        erased: true,
+    }
+}
+
+/// The two erased functions a permission record's declaration gives
+/// (`fn.erase.generated`).
+fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
     let indices: Vec<Tm> = r
         .indices
         .iter()
@@ -1073,11 +1119,9 @@ fn record_steps(r: &PermRecord) -> Vec<(String, StepSig)> {
     vec![
         (
             format!("{}::new", r.name),
-            StepSig {
-                type_params: vec![],
-                generic: generic.clone(),
-                args: r
-                    .values
+            erased_sig(
+                generic.clone(),
+                r.values
                     .iter()
                     .map(|e| {
                         term(
@@ -1089,7 +1133,7 @@ fn record_steps(r: &PermRecord) -> Vec<(String, StepSig)> {
                     })
                     .chain(r.fields.iter().map(|e| perm(&e.0, e.1.clone())))
                     .collect(),
-                gives: vec![
+                vec![
                     ("r".into(), ty.clone()),
                     (
                         "is".into(),
@@ -1105,20 +1149,18 @@ fn record_steps(r: &PermRecord) -> Vec<(String, StepSig)> {
                         },
                     ),
                 ],
-            },
+            ),
         ),
         (
             format!("{}::open", r.name),
-            StepSig {
-                type_params: vec![],
+            erased_sig(
                 generic,
-                args: vec![perm("r", ty)],
-                gives: r
-                    .fields
+                vec![perm("r", ty)],
+                r.fields
                     .iter()
                     .map(|e| (e.0.clone(), e.1.subst(&from_snapshot)))
                     .collect(),
-            },
+            ),
         ),
     ]
 }

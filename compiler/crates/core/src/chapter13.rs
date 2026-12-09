@@ -275,7 +275,7 @@ pub enum LArg {
     Place { p: Place, exclusive: bool },
 }
 
-/// What a call names: a declared function or step, or a trait member for a
+/// What a call names: a declared function, or a trait member for a
 /// full trait application, receiver first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -363,12 +363,6 @@ pub enum Stmt {
         x: String,
         ty: LogicalTy,
         value: Tm,
-        rest: Box<Stmt>,
-    },
-    Step {
-        binds: Vec<String>,
-        g: Target,
-        largs: Vec<LArg>,
         rest: Box<Stmt>,
     },
     Take {
@@ -485,7 +479,7 @@ pub enum Stmt {
     },
 }
 
-/// A parameter of a `needs` block or an argument of a permission step.
+/// A parameter of a `needs` block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeedsParam {
@@ -530,16 +524,9 @@ pub struct FnSig {
     pub scope_exit: bool,
     pub c_abi: bool,
     pub drop_def: bool,
-}
-
-/// A permission step `g` (`core.syntax.steps`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StepSig {
-    pub type_params: Vec<TyParam>,
-    pub generic: Vec<(String, LogicalTy)>,
-    pub args: Vec<NeedsParam>,
-    pub gives: Vec<(String, LogicalTy)>,
+    /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
+    /// and its calls are removed at run time.
+    pub erased: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -594,10 +581,13 @@ pub struct Program {
     pub perms: Vec<(String, bool)>,
     pub records: Vec<PermRecord>,
     pub fns: Vec<(String, FnSig)>,
-    /// Trusted steps.
-    pub steps: Vec<(String, StepSig)>,
-    /// Steps with a body, in declaration order.
-    pub step_defs: Vec<(String, (StepSig, Option<Stmt>))>,
+    /// Trusted erased functions, with no body: the deed rules.
+    pub trusted: Vec<(String, FnSig)>,
+    /// Erased functions that must have a body; they call each other with
+    /// no cycle (`fn.erase.body`).
+    pub erased_fns: Vec<(String, (FnSig, Option<Stmt>))>,
+    /// Root permission types (`perm.root`).
+    pub roots: Vec<String>,
     pub bodies: Vec<(String, Stmt)>,
 }
 
@@ -615,8 +605,9 @@ impl Program {
             perms: join(&prelude.perms, self.perms),
             records: join(&prelude.records, self.records),
             fns: join(&prelude.fns, self.fns),
-            steps: join(&prelude.steps, self.steps),
-            step_defs: join(&prelude.step_defs, self.step_defs),
+            trusted: join(&prelude.trusted, self.trusted),
+            erased_fns: join(&prelude.erased_fns, self.erased_fns),
+            roots: join(&prelude.roots, self.roots),
             bodies: join(&prelude.bodies, self.bodies),
         }
     }
@@ -635,6 +626,7 @@ pub struct Fixture {
 
 pub mod check;
 pub mod context;
+pub mod erase;
 pub mod kernel;
 
 #[cfg(test)]
