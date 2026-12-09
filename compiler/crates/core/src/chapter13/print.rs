@@ -823,6 +823,23 @@ fn intrinsic(i: Intrinsic) -> String {
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
         Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
         Intrinsic::Drop => "drop".into(),
+        Intrinsic::Bits { op } => match op {
+            BitsOp::CountOnes => "count_ones",
+            BitsOp::CountZeros => "count_zeros",
+            BitsOp::LeadingZeros => "leading_zeros",
+            BitsOp::TrailingZeros => "trailing_zeros",
+            BitsOp::RotateLeft => "rotate_left",
+            BitsOp::RotateRight => "rotate_right",
+            BitsOp::SwapBytes => "swap_bytes",
+        }
+        .into(),
+        Intrinsic::Bytes { op } => match op {
+            BytesOp::ToLe => "to_le_bytes",
+            BytesOp::ToBe => "to_be_bytes",
+            BytesOp::FromLe => "from_le_bytes",
+            BytesOp::FromBe => "from_be_bytes",
+        }
+        .into(),
     }
 }
 

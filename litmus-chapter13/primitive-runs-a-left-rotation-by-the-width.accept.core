@@ -1,0 +1,8 @@
+#[intrinsic(rotate_left)]
+fn op(a0: u32, a1: u32) -> (result: val u32);
+
+fn main() -> (result: val u32) {
+    var r: u32;
+    r := op(1u32, 32u32);
+    return (copy r)
+}

@@ -1535,7 +1535,7 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
   -- A `Drop` implementation's `drop` (`core.check.drop-def`): a function
   -- written `fn drop(self: &mut T)` for the type at its own parameters,
-  -- of a type declared with cleanup.
+  -- with the same bounds, of a type declared with cleanup.
   let drops := P.structs.map (fun d => (d.name, d.typeParams, d.drop, d.plain))
     ++ P.enums.map (fun d => (d.name, d.typeParams, d.drop, d.plain))
   for (name, ps, drop, plain) in drops do
@@ -1545,8 +1545,9 @@ def Program.check (P : Program) : Chk Unit := do
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (.param ·.name)) []
+    unless sig.typeParams.map (fun q => (q.name, q.bounds)) == ps.map (fun q => (q.name, q.bounds)) do
+      bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased
-        && sig.typeParams.map (·.name) == ps.map (·.name)
         && sig.params.length == 1 && sig.params.all (·.2 == (.mut, self))
         && sig.needs.isEmpty && sig.gives.isEmpty
         && (match sig.ret with | .owned (.tuple []) => true | _ => false) do

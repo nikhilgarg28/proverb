@@ -895,6 +895,39 @@ def primCases : List TraitCase :=
         (proofOf (natLt (intModel 8 false "a0") (.nat 128)))) (expect := "ok"),
     prim "a proved widening conversion, which owes nothing"
       (primSig (.convert .proved) [u8] (.int 32 false) (proofOf (c "True"))) (expect := "core.check.prim"),
+    prim "a count of one bits" (primSig (.bits .countOnes) [.int 64 true] (.int 32 false)) (expect := "ok"),
+    prim "a count of one bits as the operand's type" (primSig (.bits .countOnes) [.int 64 false] (.int 64 false))
+      (expect := "core.check.prim"),
+    prim "a count of zero bits" (primSig (.bits .countZeros) [u8] (.int 32 false)) (expect := "ok"),
+    prim "a count of zero bits of a bool" (primSig (.bits .countZeros) [.bool] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "a count of leading zeros" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false)) (expect := "ok"),
+    prim "a count of leading zeros owing a proof" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false) (proofOf (c "True")))
+      (expect := "core.check.prim"),
+    prim "a count of trailing zeros" (primSig (.bits .trailingZeros) [.int 128 false] (.int 32 false)) (expect := "ok"),
+    prim "a count of trailing zeros of two operands" (primSig (.bits .trailingZeros) [.int 128 false, .int 128 false] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "a left rotation by a u32" (primSig (.bits .rotateLeft) [.int 32 true, .int 32 false] (.int 32 true)) (expect := "ok"),
+    prim "a left rotation by a u8" (primSig (.bits .rotateLeft) [.int 32 true, u8] (.int 32 true))
+      (expect := "core.check.prim"),
+    prim "a right rotation by a u32" (primSig (.bits .rotateRight) [u8, .int 32 false] u8) (expect := "ok"),
+    prim "a right rotation giving another type" (primSig (.bits .rotateRight) [u8, .int 32 false] (.int 8 true))
+      (expect := "core.check.prim"),
+    prim "a byte swap" (primSig (.bits .swapBytes) [.int 64 false] (.int 64 false)) (expect := "ok"),
+    prim "a byte swap giving a count" (primSig (.bits .swapBytes) [.int 64 false] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "little-endian bytes of a u32" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 4))) (expect := "ok"),
+    prim "little-endian bytes of a u32 as eight bytes" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 8)))
+      (expect := "core.check.prim"),
+    prim "big-endian bytes of an i16" (primSig (.bytes .toBe) [.int 16 true] (.array u8 (.lit 2))) (expect := "ok"),
+    prim "big-endian bytes of an i16 as signed bytes" (primSig (.bytes .toBe) [.int 16 true] (.array (.int 8 true) (.lit 2)))
+      (expect := "core.check.prim"),
+    prim "a u64 from little-endian bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 8)] (.int 64 false)) (expect := "ok"),
+    prim "a u64 from four bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 4)] (.int 64 false))
+      (expect := "core.check.prim"),
+    prim "an i8 from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] (.int 8 true)) (expect := "ok"),
+    prim "a bool from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] .bool)
+      (expect := "core.check.prim"),
     prim "a primitive operation with a body" (primSig (.arith .add .wrapping) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 
@@ -990,6 +1023,29 @@ def copyCases : List TraitCase :=
     case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
     case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
       "core.check.copy" ]
+
+/-- A `Drop` implementation's `drop` (`core.check.drop-def`):
+`struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
+whose `drop` must take the type's own parameters with the bounds the
+type declares. `fn main() -> bool { true }`. -/
+def dropDefCases : List TraitCase :=
+  let flag : TyParam := { name := "T", bounds := ["Flag"] }
+  let hold (ps : List TyParam) (plain := false) : StructDecl :=
+    { name := "Hold", typeParams := ps, fields := [("v", .param "T")], plain, drop := some "hold_drop" }
+  let holdDrop (ps : List TyParam) (dropDef := true) : Sig :=
+    { typeParams := ps, params := [("self", .mut, .named "Hold" [.param "T"] [])], ret := .owned (.tuple [])
+      dropDef }
+  let case_ (name : String) (decl : List TyParam) (drop : List TyParam) (expect : String) (plain := false)
+      (dropDef := true) : TraitCase :=
+    { name, structs := [hold decl plain], fns := [("pair_get", pairGetSig), ("hold_drop", holdDrop drop dropDef)]
+      bodies := [("pair_get", pairGetBody), ("hold_drop", .ret (.const .unit) [])]
+      sig := { params := [], ret := .owned .bool }, body := .ret (.const (.bool true)) [], expect }
+  [ case_ "a drop at the type's bounded parameter" [flag] [flag] "ok",
+    case_ "a drop at an unbounded parameter" [{ name := "T" }] [{ name := "T" }] "ok",
+    case_ "a drop that leaves out the type's bound" [flag] [{ name := "T" }] "core.check.drop-def",
+    case_ "a drop that adds a bound the type does not declare" [{ name := "T" }] [flag] "core.check.drop-def",
+    case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
+    case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
 
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
@@ -1353,7 +1409,8 @@ def programs (base : Program) : List (String × Program) :=
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
-  copyCases.map fun t => (s!"copies, {t.name}", traitProgram P t)
+  copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
+  dropDefCases.map fun t => (s!"drop definitions, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

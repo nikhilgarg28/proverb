@@ -1768,6 +1768,21 @@ impl<'p> Kernel<'p> {
         self.convertible(l, a, b).is_ok()
     }
 
+    /// Two logical terms the kernel converts to each other.
+    pub fn same(&self, l: &[(String, LogicalTy)], t: &Tm, u: &Tm) -> bool {
+        if t == u {
+            return true;
+        }
+        let l = [self.scope_context(), l.to_vec()].concat();
+        let (names, types) = telescope(&self.program.inductives, &l);
+        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
+        let (Ok(t), Ok(u)) = (lowered(t), lowered(u)) else {
+            return false;
+        };
+        self.with_env(|env| env.equal_in_context(&types, &t, &u))
+            .unwrap_or(false)
+    }
+
     pub fn snap(&self, t: &Ty) -> LogicalTy {
         match self.shape_of_ty(t) {
             Some(s) => LogicalTy::Snap { s },
