@@ -202,6 +202,10 @@ pub struct Body {
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub lends: FastMap<u32, Lending>,
+    /// The expressions of logical code whose `bool` value stands where a
+    /// proposition is expected, and is the proposition `b === true`
+    /// (`types.logical.bool`), sorted.
+    pub props: Vec<u32>,
 }
 
 impl CallImpl {
@@ -357,6 +361,8 @@ struct Fcx<'c, 'r> {
     contract_call: bool,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
+    /// where a `bool` stands for a proposition
+    props: Vec<u32>,
     lending_blocks: FastMap<u32, Span>,
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
     lexical_block: Option<Span>,
@@ -503,6 +509,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         contract_call: false,
         call_input_indices: FastMap::default(),
         lends: FastMap::default(),
+        props: Vec::new(),
         lending_blocks: FastMap::default(),
         named_scope_keys: FastMap::default(),
         lexical_block: None,
@@ -783,7 +790,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // model); a projection whose implementation is known exactly,
             // as for `direct_evidence`, still has that implementation's value
             Err(_) => {
-                let result = crate::projection::direct(self.cx.sigs, &mut self.tys, self.f.owner, t);
+                let result =
+                    crate::projection::direct(self.cx.sigs, &mut self.tys, self.f.owner, t);
                 self.normalizations.insert(t, result);
                 result
             }
@@ -1171,6 +1179,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => found,
         };
+        if let Some(exp) = exp
+            && self.logic
+            && self.kind(found) == Kind::Bool
+            && self.kind(exp.ty) == Kind::Prop
+        {
+            self.props.push(n.index());
+        }
         if let Some(exp) = exp
             && self.shallow(found) != self.common.never
             && !self.by_model(found, exp.ty)
@@ -1944,6 +1959,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
+                props: {
+                    let mut props = self.props;
+                    props.sort_unstable();
+                    props.dedup();
+                    props
+                },
             }),
             logical: None,
         }

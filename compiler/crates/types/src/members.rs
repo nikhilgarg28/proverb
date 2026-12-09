@@ -44,7 +44,12 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 trait_name,
                 found: None,
             };
-            cx.compare(imp.self_ty, arguments, imp.generics.len(), 1 + tr.generics.len());
+            cx.compare(
+                imp.self_ty,
+                arguments,
+                imp.generics.len(),
+                1 + tr.generics.len(),
+            );
             if let Some(d) = cx.found {
                 out.push((own.file, d));
             }
@@ -82,7 +87,8 @@ impl Member<'_, '_> {
             );
             self.report(codes::MISMATCH, message, own.name_span, "declared here");
             if let Some(d) = self.found.take() {
-                self.found = Some(d.help("an implementation must preserve whether this method is logical"));
+                self.found =
+                    Some(d.help("an implementation must preserve whether this method is logical"));
             }
             return;
         }
@@ -126,8 +132,16 @@ impl Member<'_, '_> {
                 let message = format!(
                     "`{}` {} `self` here, and {} in `{}`",
                     own.name,
-                    if own.receiver.is_some() { "takes" } else { "does not take" },
-                    if declared.receiver.is_some() { "takes it" } else { "does not" },
+                    if own.receiver.is_some() {
+                        "takes"
+                    } else {
+                        "does not take"
+                    },
+                    if declared.receiver.is_some() {
+                        "takes it"
+                    } else {
+                        "does not"
+                    },
                     self.trait_name
                 );
                 return self.report(codes::WRONG_COUNT, message, own.name_span, "declared here");
@@ -250,4 +264,3 @@ fn unclear(store: &impl Store, t: Ty) -> bool {
         _ => false,
     }
 }
-

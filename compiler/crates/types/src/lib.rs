@@ -681,7 +681,12 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) ->
 }
 
 /// A type as it is written, read from `store`.
-pub(crate) fn show_in(reader: &Reader<'_>, i: &impl ty::Store, generics: &[items::Generic], t: Ty) -> String {
+pub(crate) fn show_in(
+    reader: &Reader<'_>,
+    i: &impl ty::Store,
+    generics: &[items::Generic],
+    t: Ty,
+) -> String {
     let list = |l| -> Vec<String> {
         (0..i.len(l))
             .map(|j| show_in(reader, i, generics, i.at(l, j)))
