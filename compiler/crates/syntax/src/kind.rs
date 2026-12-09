@@ -180,6 +180,7 @@ kinds! {
         DebugExpr,
         AssertExpr,
         AssertEqExpr,
+        MatchesExpr,
         BangExpr,
         FormatLit,
         FormatHole,
