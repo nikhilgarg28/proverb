@@ -307,6 +307,8 @@ pub type SelectedMethod = (FnId, Option<ImplId>);
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
     #[serde(skip)]
+    pub(crate) checked_programs: crate::queries::CheckedPrograms,
+    #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,
