@@ -273,6 +273,11 @@ local-item  = attr* vis? ( use | function | struct | enum | union
                          | trait | impl | const | static )
 ```
 
+Both `using` forms are today's `ops.using`. RFC 0030 proposes to replace
+them with one block form, `using (`<` K `>`)? head (`as` pattern)? block`,
+and to make `using x = e;` an error; if it is accepted, its grammar
+replaces these two productions.
+
 A block declares functions, structs, enumerations, unions, traits, implementations, imports,
 constants and statics, but not `extern` functions; `mod`, `type`, `prop`
 and `perm` are declared only among a module's declarations. A `#` after a
