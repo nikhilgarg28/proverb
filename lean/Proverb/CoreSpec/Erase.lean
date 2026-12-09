@@ -413,7 +413,35 @@ structure Fx where
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : Array RTy := #[]
 
-abbrev FxM := StateT Fx (Except String)
+/-- Why a function cannot be lowered, and the statement of its body it is
+at, located as the checker's `CoreError.path` locates one: `[n]` is the
+`n`th statement of the body's chain, `[n, i, ..]` the rest of the path in
+the `i`th chain statement `n` holds. Empty when not at a statement. -/
+structure EraseError where
+  message : String
+  path : List Nat := []
+  deriving Inhabited
+
+/-- An error at no statement. -/
+def EraseError.of (m : String) : EraseError := { message := m }
+instance : MonadLift (Except String) (Except EraseError) :=
+  ⟨fun e => e.mapError fun m => { message := m }⟩
+
+/-- An error raised by a statement itself. -/
+def EraseError.here (e : EraseError) : EraseError :=
+  if e.path.isEmpty then { e with path := [0] } else e
+
+/-- An error of the rest of a statement's chain, as one of the chain. -/
+def EraseError.next (e : EraseError) : EraseError :=
+  match e.path with
+  | n :: p => { e with path := (n + 1) :: p }
+  | [] => e
+
+/-- An error of the `i`th nested chain of the statement at the front. -/
+def EraseError.child (e : EraseError) (i : Nat) : EraseError :=
+  { e with path := 0 :: i :: e.path }
+
+abbrev FxM := StateT Fx (Except EraseError)
 
 def bindTypes' (params : List TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
@@ -443,7 +471,7 @@ def instanceName (g : String) (keys : List RTy) : String :=
 none: its calls are machine operations (`intrinsic`). -/
 def callee (g : String) (types : List Kernel.Ty) : FxM String := do
   if (P.fns.lookup g).any (·.intrinsic.isSome) then
-    throw (unsupported "a primitive operation used as a function value")
+    throw (EraseError.of (unsupported "a primitive operation used as a function value"))
   let keys ← types.mapM (rtyM P)
   let key := instanceName g keys
   let fx ← get
@@ -645,7 +673,7 @@ end
 def sh : FxM Shared := do
   match (← get).shared with
   | some s => pure s
-  | none => throw "erasure: not a shared body"
+  | none => throw (EraseError.of "erasure: not a shared body")
 
 def modifySh (f : Shared → Shared) : FxM Unit :=
   modify fun fx => { fx with shared := fx.shared.map f }
@@ -684,8 +712,8 @@ def typeOf (rt : RTy) : FxM IType := do
   modify fun fx => { fx with used := fx.used.push rt }
   match (itype P rt).run' {} with
   | .ok (some t) => pure t
-  | .ok none => throw (unsupported "a logical type where a value is needed")
-  | .error e => throw e
+  | .ok none => throw (EraseError.of (unsupported "a logical type where a value is needed"))
+  | .error e => throw (EraseError.of e)
 
 def layoutOf (t : Kernel.Ty) : FxM (Option DynLayout) := do
   pure (((← sh).layouts.lookup (tyKey t)))
@@ -697,16 +725,16 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
   if let .param n := t then
     match (← sh).params.lookup n with
     | some w => return w
-    | none => throw (unsupported "a type parameter of another function")
+    | none => throw (EraseError.of (unsupported "a type parameter of another function"))
   if let .assoc I name (.param p :: _) _ := t then
     if let some l ← layoutOf t then return (l.size, l.align)
     -- From the member table of the bound, read once on entry.
     let some table := (← sh).tables.lookup (p, I)
-      | throw (unsupported "an associated type through a bound not declared")
+      | throw (EraseError.of (unsupported "an associated type through a bound not declared"))
     let members ← liftM (runtimeMembers P I)
     let d ← liftM (traitDecl P I)
     let some i := d.assocs.findIdx? (· == name)
-      | throw (unsupported "an associated type its trait does not declare")
+      | throw (EraseError.of (unsupported "an associated type its trait does not declare"))
     let off := members.length + 2 * i
     let size ← entryU64 (.use (.read ⟨table, [.deref, .field off]⟩))
     let align ← entryU64 (.use (.read ⟨table, [.deref, .field (off + 1)]⟩))
@@ -777,8 +805,8 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
               | none => pure none]
           variants := variants ++ [offs]
         pure { size := .read ⟨size, []⟩, align := .read ⟨al, []⟩, variants }
-      else throw (unsupported "a value of this generic type in a shared body")
-    | _ => throw (unsupported "a value of this generic type in a shared body")
+      else throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
+    | _ => throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
   modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
   pure l
 
@@ -1471,28 +1499,37 @@ partial def block (s : Stmt KTm KTy) : FxM IStmt := do
   let ((), out) ← (chain s).run #[]
   pure (.block out.toList)
 
-partial def nested (s : Stmt KTm KTy) : LM IStmt := liftM (block s)
+/-- The `i`th nested chain of a statement. -/
+partial def nested (i : Nat) (s : Stmt KTm KTy) : LM IStmt :=
+  tryCatch (liftM (block s)) fun e => throw (e.child i)
 
-partial def chain : Stmt KTm KTy → LM Unit
+/-- The rest of a chain, its errors located in the chain. -/
+partial def next (s : Stmt KTm KTy) : LM Unit :=
+  tryCatch (chain s) fun e => throw e.next
+
+partial def chain (s : Stmt KTm KTy) : LM Unit :=
+  tryCatch (step s) fun e => throw e.here
+
+partial def step : Stmt KTm KTy → LM Unit
   | .var x ty rest => do
     let t ← liftM (closeTy P ty)
     let _ ← liftM (bindLocal P x t)
-    chain rest
-  | .assign p r rest => do assign P p r; chain rest
+    next rest
+  | .assign p r rest => do assign P p r; next rest
   | .letE _ _ _ rest | .take _ _ rest | .put _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => chain rest
+  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
-    chain rest
+    next rest
   | .endE x rest => do
     if let some (.place path _) := (← names).lookup x then
       if let (.local l, []) := (path.root, path.proj) then emit (.endE l)
-    chain rest
-  | .hold x _ p _ rest => do hold P x p; chain rest
-  | .holdCall x f as _ _ _ rest => do holdCall P x f as; chain rest
+    next rest
+  | .hold x _ p _ rest => do hold P x p; next rest
+  | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
   | .enter v f x _ _ rest => do
     assign P (.loc v) (.call f [.shr (.loc x)] [] [] [])
-    chain rest
+    next rest
   | .case o _ arms => do
     let scrut ← match o with
       | .copy p | .move p => do
@@ -1509,24 +1546,28 @@ partial def chain : Stmt KTm KTy → LM Unit
     let saved ← names
     match t with
     | .bool => do
-      let arm := fun (n : String) => match arms.find? (·.1 == n) with
-        | some (_, _, s) => pure s
+      let arm := fun (n : String) => match arms.findIdx? (·.1 == n) with
+        | some i => match arms[i]? with
+          | some (_, _, s) => pure (i, s)
+          | none => throwE (unsupported "a case on bool without both arms")
         | none => throwE (unsupported "a case on bool without both arms")
-      let yes ← nested (← arm "true")
+      let (i, yes) ← arm "true"
+      let yes ← nested i yes
       setNames saved
-      let no ← nested (← arm "false")
+      let (i, no) ← arm "false"
+      let no ← nested i no
       setNames saved
       emit (.ite scrutinee yes no)
     | _ => do
       let vs ← liftE (enumVariants P t)
       let mut out := []
-      for (v, xs, body) in arms do
+      for ((v, xs, body), i) in arms.zipIdx do
         let some vi := vs.findIdx? (·.1 == v)
           | throwE (unsupported "a variant its enum does not declare")
         let mut locals := []
         for (x, ft) in (xs.getD []).zip vs[vi]!.2 do
           if let some l ← liftM (bindLocal P x ft) then locals := locals ++ [l]
-        let body ← nested body
+        let body ← nested i body
         setNames saved
         out := out ++ [(vi, locals, body)]
       emit (.case scrutinee out)
@@ -1535,39 +1576,43 @@ partial def chain : Stmt KTm KTy → LM Unit
     let saved ← names
     match t with
     | .bool => do
-      let arm := fun (n : String) => match arms.find? (·.1 == n) with
-        | some (_, s) => pure s
+      let arm := fun (n : String) => match arms.findIdx? (·.1 == n) with
+        | some i => match arms[i]? with
+          | some (_, s) => pure (i, s)
+          | none => throwE (unsupported "a case on bool without both arms")
         | none => throwE (unsupported "a case on bool without both arms")
-      let yes ← nested (← arm "true")
+      let (i, yes) ← arm "true"
+      let yes ← nested i yes
       setNames saved
-      let no ← nested (← arm "false")
+      let (i, no) ← arm "false"
+      let no ← nested i no
       setNames saved
       emit (.ite (.read path.ir) yes no)
     | _ => do
       let vs ← liftE (enumVariants P t)
       let mut out := []
-      for (v, body) in arms do
+      for ((v, body), i) in arms.zipIdx do
         let some vi := vs.findIdx? (·.1 == v)
           | throwE (unsupported "a variant its enum does not declare")
-        let body ← nested body
+        let body ← nested i body
         setNames saved
         out := out ++ [(vi, body)]
       emit (.casePlace path.ir out)
   | .join j _ _ body rest => do
     let l ← label j
     let saved ← names
-    let after ← nested body
+    let after ← nested 0 body
     setNames saved
-    let first ← nested rest
+    let first ← nested 1 rest
     emit (.loop l first)
     emit after
   | .loop l _ _ _ _ _ body rest => do
     let id ← label l
     let saved ← names
-    let inner ← nested body
+    let inner ← nested 0 body
     setNames saved
     emit (.loop id inner)
-    emit (← nested rest)
+    emit (← nested 1 rest)
   | .jump j _ => do emit (.brk (← findLabel j))
   | .break l _ => do emit (.brk (← findLabel l))
   | .continue l _ => do emit (.cont (← findLabel l))
@@ -1591,7 +1636,7 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
   emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
   let saved ← names
   let mut lowered := []
-  for (v, xs, body) in arms do
+  for ((v, xs, body), i) in arms.zipIdx do
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
     let bindArm : LM Unit := do
@@ -1605,7 +1650,7 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
             | _ => throwE "erasure: a payload part is a place"
         setName x b
     let ((), pre) ← liftM (bindArm.run #[])
-    let body ← nested body
+    let body ← nested i body
     lowered := lowered ++ [(vi, IStmt.block (pre.toList ++ [body]))]
     setNames saved
   let some (_, last) := lowered.getLast? | throwE (unsupported "a case with no arms")
@@ -1668,7 +1713,7 @@ def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
   | some (.place p _) => pure [lend p]
   | some (.split parts _) => pure ((parts.filterMap id).map lend)
   | some (.erased _) => pure []
-  | _ => throw (unsupported "a parameter not bound")
+  | _ => throw (EraseError.of (unsupported "a parameter not bound"))
 
 def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)) (result : RTy)
     (body : Option IStmt) : Lowered :=
@@ -1676,9 +1721,9 @@ def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)
     tables := fx.tables.toList, used := fx.used.toList }
 
 /-- Lower one specialized instance. -/
-def lowerSpecialized (inst : Instance) : Except String Lowered := do
+def lowerSpecialized (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
-    | .error (unsupported "a call of a function the program does not declare")
+    | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
   let (params, ret) := closeSig P sig s
   let go : FxM (List (Nat × IMode) × RTy × Option IStmt) := do
@@ -1696,9 +1741,9 @@ def lowerSpecialized (inst : Instance) : Except String Lowered := do
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
-def lowerShared (inst : Instance) : Except String Lowered := do
+def lowerShared (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
-    | .error (unsupported "a call of a function the program does not declare")
+    | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let go : FxM (List (Nat × IMode) × RTy × IStmt) := do
     let mut params := []
     let mut witnesses := []
@@ -1721,7 +1766,7 @@ def lowerShared (inst : Instance) : Except String Lowered := do
         dynParams := dynParams ++ [(x, l, t)]
       else
         params := params ++ (← bindParam P x m t)
-    let .owned ret := sig.ret | throw (unsupported "a generic function that returns places, shared")
+    let .owned ret := sig.ret | throw (EraseError.of (unsupported "a generic function that returns places, shared"))
     let (out, result) ← if mentionsParam ret then do
         let l ← newLocal "out" bytePtr
         params := params ++ [(l, IMode.value)]
@@ -1732,7 +1777,7 @@ def lowerShared (inst : Instance) : Except String Lowered := do
     entry (.assign ⟨mark, []⟩ .slotMark)
     for (x, l, t) in dynParams do
       modify fun fx => { fx with names := (x, .dyn l t) :: fx.names }
-    let some b := P.bodies.lookup inst.name | throw (unsupported "a bodiless generic function, shared")
+    let some b := P.bodies.lookup inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
     let body ← block P b
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
   let ((ps, result, body), fx) ← go.run { types := [] }
@@ -1783,9 +1828,9 @@ end
 /-- A generic function at concrete type arguments, compiled as a call of
 its shared body: the witnesses of its type arguments, the member tables of
 its bounds and the addresses of its arguments of generic type. -/
-def lowerAdapter (inst : Instance) : Except String Lowered := do
+def lowerAdapter (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
-    | .error (unsupported "a call of a function the program does not declare")
+    | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
   let (closed, closedRet) := closeSig P sig s
   let go : LM (List (Nat × IMode) × RTy) := do
@@ -1846,9 +1891,9 @@ def lowerAdapter (inst : Instance) : Except String Lowered := do
 /-- The entry of a member table: member `member` of trait `I` at the
 concrete type `inst.types[0]`, taking and giving values of type `Self` by
 address. -/
-def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except String Lowered := do
+def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
   let members ← runtimeMembers P I
-  let some (m, sig) := members[member]? | throw (unsupported "a member its trait does not declare")
+  let some (m, sig) := members[member]? | throw (EraseError.of (unsupported "a member its trait does not declare"))
   let selfTy := inst.types[0]!
   let s := [("Self", selfTy)]
   let (closed, closedRet) := closeSig P sig s
@@ -1893,7 +1938,7 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except String Low
 
 /-- Lower one instance: the work item. `policy` says whether a generic
 function at its type arguments is an adapter to its shared body. -/
-def lower (inst : Instance) (policy : Specialization) : Except String Lowered :=
+def lower (inst : Instance) (policy : Specialization) : Except EraseError Lowered :=
   match inst.kind with
   | .shared => lowerShared P inst
   | .thunk I m => lowerThunk P inst I m
@@ -1910,11 +1955,11 @@ end
 they ask for, lowered and linked, each generic instance specialized or an
 adapter to its function's shared body as `policy` says. -/
 def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
-    Except String IProgram := do
+    Except EraseError IProgram := do
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
-    if queue.any (·.key == name) then throw (unsupported "two functions of one name")
+    if queue.any (·.key == name) then throw (EraseError.of (unsupported "two functions of one name"))
     queue := queue.push { name, types := [], key := name }
   let mut next := 0
   let mut lowered : Array Lowered := #[]
@@ -1927,7 +1972,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       let inst := queue[next]
       let l ← match lower P inst policy with
         | .ok l => pure l
-        | .error e => throw s!"{inst.name}: {e}"
+        | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (I, t) in l.tables do

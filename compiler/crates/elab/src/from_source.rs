@@ -7,7 +7,7 @@ use proverb_core::chapter13 as c;
 use proverb_resolve::Resolved;
 use proverb_types::typed_out;
 
-use crate::from_typed::{Env, elaborate, elaborate_program};
+use crate::from_typed::{Env, FnOrigins, elaborate, elaborate_program_with_origins};
 
 /// Where a program stops before it is one chapter 13 program, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +18,8 @@ pub struct Stop {
 }
 
 /// The chapter 13 program of a resolved, type-checked package (checked with
-/// local types), for a target whose pointers are `pointer_width` bits.
+/// local types), for a target whose pointers are `pointer_width` bits, with
+/// where each function's statements come from in the source.
 ///
 /// Every declaration of the package must have a typed tree and elaborate.
 /// From the standard library it keeps the declarations that have a tree and
@@ -29,7 +30,7 @@ pub fn chapter13_program(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
-) -> Result<c::Program, Stop> {
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let mut decls = vec![];
     for (_, tree) in typed_out::emit_all(resolved, checked) {
         match tree {
@@ -57,7 +58,7 @@ pub fn chapter13_program(
             .cloned(),
     );
     let env = Env::of(pointer_width, &kept);
-    elaborate_program(&env, &kept).map_err(|e| Stop {
+    elaborate_program_with_origins(&env, &kept).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
     })

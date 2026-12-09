@@ -271,19 +271,27 @@ fn build_chapter13(
     let checked = timings
         .measure("chapter13-check", || Checked13::new(&joined))
         .map_err(|e| {
-            Failure::new(
+            let failure = Failure::new(
                 900,
-                format!("the chapter 13 checker rejected this program: {e}"),
+                format!(
+                    "the chapter 13 checker rejected this program: {}",
+                    e.message
+                ),
                 "Report this compiler bug. Build without --chapter13 meanwhile.",
-            )
+            );
+            loaded.report_chapter13(&e, failure, options.json)
         })?;
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
-        Failure::new(
+        let failure = Failure::new(
             900,
-            format!("the chapter 13 path cannot compile this program yet: {e}"),
+            format!(
+                "the chapter 13 path cannot compile this program yet: {}",
+                e.message
+            ),
             "Build without --chapter13.",
-        )
+        );
+        loaded.report_chapter13(&e, failure, options.json)
     };
     let executable;
     let ordinary;

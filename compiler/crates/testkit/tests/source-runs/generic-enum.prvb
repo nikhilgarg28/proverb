@@ -1,5 +1,4 @@
 // A generic enum and a generic function over it.
-//~ pending: whether a match that moves its scrutinee in one arm must move it in every arm (RFC 0034, K2).
 enum Maybe<T> { Nothing, Just(T) }
 
 fn or_else<T>(m: Maybe<T>, d: T) -> T {

@@ -55,6 +55,8 @@ pub enum Core {
 }
 pub struct Chapter13 {
     pub program: proverb_core::chapter13::Program,
+    /// Where each function's statements come from in the source.
+    pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
 }
@@ -68,6 +70,36 @@ pub struct Loaded {
     pub frontend_key: Option<[u8; 32]>,
 }
 impl Loaded {
+    /// Report a failure of the chapter 13 path at the source statement it
+    /// is at, when the error names a function and a statement path that the
+    /// function's origins map to a node; otherwise give it back.
+    pub fn report_chapter13(
+        &self,
+        error: &proverb_erase::Error,
+        failure: Failure,
+        json: bool,
+    ) -> Failure {
+        let Core::Chapter13(source) = &self.core else {
+            return failure;
+        };
+        let Some(f) = error
+            .function
+            .as_deref()
+            .and_then(|name| source.origins.iter().find(|o| o.name == name))
+        else {
+            return failure;
+        };
+        let file = &self.files[f.file as usize];
+        // The statement's own node where the origins map it, else the
+        // function's declaration.
+        let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
+        let span = file.tree.node(node.0).span();
+        let d =
+            Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
+        diagnostic(file, &d, json);
+        Failure::reported()
+    }
+
     pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
         let name = proverb_elab::index_obligation_function(error)?;
         self.report_obligation(name, json, proverb_elab::index_obligation)
@@ -542,7 +574,7 @@ pub fn load(
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
-        let program = timings
+        let (program, origins) = timings
             .measure("chapter13-frontend", || {
                 proverb_elab::from_source::chapter13_program(
                     &resolved,
@@ -561,7 +593,11 @@ pub fn load(
                 )
             })?;
         return Ok(Loaded {
-            core: Core::Chapter13(Chapter13 { program, main }),
+            core: Core::Chapter13(Chapter13 {
+                program,
+                origins,
+                main,
+            }),
             files: source_files(resolved),
             locations: vec![],
             tests: vec![],

@@ -43,6 +43,7 @@ pub(crate) fn unsupported(what: &str) -> Error {
         kind: ErrorKind::Unsupported,
         function: None,
         message: format!("the compiler does not support {what} yet"),
+        path: vec![],
     }
 }
 
@@ -58,6 +59,7 @@ impl<'p> Checked13<'p> {
             kind: ErrorKind::Rejected,
             function: (!e.decl.is_empty()).then(|| e.decl.clone()),
             message: e.to_string(),
+            path: e.path.clone(),
         })?;
         Ok(Checked13 { program })
     }
@@ -261,3 +263,6 @@ pub fn erase_with(
     let cx = Cx::new(checked.program)?;
     link::link(&cx, policy, threads)
 }
+
+#[cfg(test)]
+mod tests;

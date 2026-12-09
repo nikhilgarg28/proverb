@@ -601,6 +601,7 @@ dependencies = [
  "proverb-syntax",
  "proverb-target",
  "proverb-testkit",
+ "proverb-typed",
  "proverb-types",
  "semver",
  "serde",
