@@ -230,6 +230,7 @@ pub(super) fn derive(
         .or_else(|| bool_branch(k, l, goal))
         .or_else(|| double_negation(k, l, goal))
         .or_else(|| unfolded(k, l, goal))
+        .or_else(|| modus_ponens(k, l, goal))
         .or_else(|| rewrite(k, l, goal))
         .or_else(|| congruence(k, l, goal))
         .or_else(|| refine(k, l, goal))
@@ -272,6 +273,39 @@ pub(super) fn derive(
         }
         _ => None,
     }
+}
+
+/// The goal `q` from a fact `h : p -> q` and a proof of `p`, found without
+/// `h`, so a search never applies one implication through itself: `h(a)`.
+fn modus_ponens(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    l.iter().enumerate().rev().find_map(|(i, (x, b))| {
+        let c::LogicalTy::Ty {
+            r#type: c::Tm::Pi { domain, body },
+        } = b
+        else {
+            return None;
+        };
+        let q = super::holes::unshift(body, 1)?;
+        if !k.same(l, &q, goal) {
+            return None;
+        }
+        let rest: Vec<_> = l[..i].iter().chain(&l[i + 1..]).cloned().collect();
+        let a = derive(
+            k,
+            &rest,
+            &c::LogicalTy::Ty {
+                r#type: (**domain).clone(),
+            },
+        )?;
+        Some(c::Tm::App {
+            f: Box::new(c::Tm::Var { x: x.clone() }),
+            a: Box::new(a),
+        })
+    })
 }
 
 /// How many facts `order` chains through.
