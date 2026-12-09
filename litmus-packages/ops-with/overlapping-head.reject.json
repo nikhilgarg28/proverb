@@ -1,0 +1,19 @@
+{
+  "question": "Is a tuple head whose components overlap rejected?",
+  "spec": [
+    "ops.with.head"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad(xs: &mut Vec<u32>) {\n    with (xs.lend_mut(), xs.lend()) as (a, b) { }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `with` grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the parts of the with head are not apart: xs"
+  }
+}
