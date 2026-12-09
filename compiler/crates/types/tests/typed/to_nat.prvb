@@ -1,0 +1,5 @@
+// An `Int` where a `Nat` is expected converts through std's `to_nat`;
+// its proof of `0 <= i` is a hole that search fills (types.logical).
+logic fn back(a: Nat, b: Nat) -> Nat { a + b - b }
+logic fn literal(a: Nat) -> Nat { 10 - 1 - a }
+logic fn widen(a: Nat) -> Int { a }

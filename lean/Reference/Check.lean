@@ -275,11 +275,20 @@ def number (t : Ty) : B (Option Ty) := do
   | .var i => return if (← get).vkinds[i]! == .int then some (.var i) else none
   | _ => return none
 
-/-- Two numbers of logical code, both of known type. -/
+/-- Whether a number of logical code of type `a` stands where one of type
+`b` is expected, both known: a `Nat` widens to an `Int`, an `Int` is not a
+`Nat` (`types.logical`). -/
 def numbersKnown (a b : Ty) : B Bool := do
   match (← number a), (← number b) with
   | some (.var _), _ | _, some (.var _) => return false
+  | some .logicInt, some .nat => return false
   | some _, some _ => return true
+  | _, _ => return false
+
+/-- An `Int` of logical code where a `Nat` is expected. -/
+def intAtNat (a b : Ty) : B Bool := do
+  match (← number a), (← number b) with
+  | some .logicInt, some .nat => return true
   | _, _ => return false
 
 /-- Two numbers of logical code: the type they meet at, `Int` if either is
@@ -354,6 +363,9 @@ partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   if byModel (← shallow found) (← shallow e) then return
   let logic := (← get).logic
   if logic && (← numbersKnown found e) then return
+  -- an `Int` where a `Nat` is expected converts through std's `to_nat`,
+  -- whose proof is left to search (issues/narrowing-conversions.md)
+  if logic && (← intAtNat found e) && (← read).w.lang.contains "int.to_nat" then return
   if (← unify found e) then return
   if logic && (← standsFor found e) then return
   report "P0200" n

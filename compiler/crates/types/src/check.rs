@@ -209,6 +209,11 @@ pub struct Body {
     /// proposition is expected, and is the proposition `b === true`
     /// (`types.logical.bool`), sorted.
     pub props: Vec<u32>,
+    /// The expressions of logical code whose `Int` value stands where a
+    /// `Nat` is expected: each is converted by std's `to_nat`, its proof
+    /// left to search (`types.logical`; issues/narrowing-conversions.md),
+    /// sorted.
+    pub to_nat: Vec<u32>,
 }
 
 impl CallImpl {
@@ -375,6 +380,7 @@ struct Fcx<'c, 'r> {
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
+    to_nat: Vec<u32>,
     lending_blocks: FastMap<u32, Span>,
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
     lexical_block: Option<Span>,
@@ -579,6 +585,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_input_indices: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
+            to_nat: Vec::new(),
             lending_blocks: FastMap::default(),
             named_scope_keys: FastMap::default(),
             lexical_block: None,
@@ -1414,6 +1421,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.props.push(n.index());
         }
+        // an `Int` where a `Nat` is expected is converted, with a proof
+        // that it is not negative (issues/narrowing-conversions.md)
+        if let Some(exp) = exp
+            && self.logic
+            && self.int_at_nat(found, exp.ty)
+            && self
+                .cx
+                .reader
+                .resolved
+                .world
+                .lang_item("int.to_nat")
+                .is_some()
+        {
+            self.to_nat.push(n.index());
+            return;
+        }
         if let Some(exp) = exp
             && self.shallow(found) != self.common.never
             && !self.by_model(found, exp.ty)
@@ -1683,13 +1706,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Two numbers of logical code, both of known type.
-    fn numbers_known(&mut self, a: Ty, b: Ty) -> bool {
+    /// Whether `a` is an `Int` of logical code, or a signed integer whose
+    /// model is one, and `b` a `Nat`, both known.
+    fn int_at_nat(&mut self, a: Ty, b: Ty) -> bool {
         match (self.number(a), self.number(b)) {
             (Some(a), Some(b)) => {
-                !matches!(self.tys.kind(a), Kind::Var(_))
-                    && !matches!(self.tys.kind(b), Kind::Var(_))
+                self.tys.kind(a) == Kind::LogicInt && self.tys.kind(b) == Kind::Nat
             }
+            _ => false,
+        }
+    }
+
+    /// Whether a number of logical code of type `a` stands where one of
+    /// type `b` is expected, both known: a `Nat` widens to an `Int`, an
+    /// `Int` is not a `Nat` (`types.logical`).
+    fn numbers_known(&mut self, a: Ty, b: Ty) -> bool {
+        match (self.number(a), self.number(b)) {
+            (Some(a), Some(b)) => !matches!(
+                (self.tys.kind(a), self.tys.kind(b)),
+                (Kind::Var(_), _) | (_, Kind::Var(_)) | (Kind::LogicInt, Kind::Nat)
+            ),
             _ => false,
         }
     }
@@ -2213,6 +2249,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     props.sort_unstable();
                     props.dedup();
                     props
+                },
+                to_nat: {
+                    let mut to_nat = self.to_nat;
+                    to_nat.sort_unstable();
+                    to_nat.dedup();
+                    to_nat
                 },
             }),
             logical: None,
