@@ -1,12 +1,12 @@
 {
-  "question": "Does `<` on a struct call `PartialOrd::lt` and owe nothing?",
+  "question": "Does `<` on two `Option<u32>`s call `PartialOrd::lt`, owing nothing?",
   "spec": [
     "ops.trait.compare"
   ],
   "rfc": "0037",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::cmp::{PartialEq, PartialOrd, Ordering};\n\n#[derive(PartialEq, PartialOrd)]\nstruct Version { major: u32, minor: u32 }\n\nfn older(a: &Version, b: &Version) -> bool {\n    a < b\n}\n",
+    "app/main.prvb": "fn earlier(a: Option<u32>, b: Option<u32>) -> bool {\n    a < b\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }
