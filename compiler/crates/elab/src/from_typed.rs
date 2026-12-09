@@ -637,7 +637,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .map(|f| Ok((f.name.clone(), tys.ty(d.node, f.ty)?)))
                 .collect::<R<Vec<_>>>()?;
+            let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Struct(c::StructDecl {
+                model,
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
                 indices: vec![],
@@ -660,7 +662,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     Ok((v.clone(), us))
                 })
                 .collect::<R<Vec<_>>>()?;
+            let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Enum(c::EnumDecl {
+                model,
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,

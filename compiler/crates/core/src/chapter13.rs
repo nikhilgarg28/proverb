@@ -853,6 +853,11 @@ pub struct EnumDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
+    /// The inductive type elaboration declares as its structural model
+    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// its values are in a trait's logical members (`core.check.trait`).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -878,6 +883,11 @@ pub struct StructDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
+    /// The inductive type elaboration declares as its structural model
+    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// its values are in a trait's logical members (`core.check.trait`).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
