@@ -1189,6 +1189,53 @@ pub(crate) fn parameter_requirements(
     verdict
 }
 
+/// Whether `ty`, the default of a declaration's parameter `index`, meets
+/// that parameter's class and `goals`, its bounds with `ty` in its place;
+/// the other parameters are abstract under `assumed`
+/// (`gen.param.default.check`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn default_requirements(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    (file, generics, assumed): (FileId, &[Generic], &[TraitApplication]),
+    trait_scope: bool,
+    index: usize,
+    ty: Ty,
+    goals: &[TraitApplication],
+) -> Result<Option<RequirementFailure>> {
+    let p = &generics[index];
+    let mut b = Builder::new(reader, sigs, store);
+    b.generic_bounds(file, generics)?;
+    let context = Scope {
+        parameters: parameters(generics, trait_scope)?,
+        bounds: b.bounds(assumed, trait_scope)?,
+        ..Scope::default()
+    };
+    let t = b.encode(ty, trait_scope)?;
+    let goals = b.bounds(goals, trait_scope)?;
+    b.finish()?;
+    let mut env = Environment::new(&b.program);
+    if env.well_formed(&context, &t).is_err() {
+        return Ok(Some(RequirementFailure::TypeArgument(index)));
+    }
+    if p.copy || !p.maybe_linear {
+        let c = env.classes(&context, &t)?;
+        if p.copy && !c.copy {
+            return Ok(Some(RequirementFailure::Copy(index)));
+        }
+        if !p.maybe_linear && !c.discard {
+            return Ok(Some(RequirementFailure::Discard(index)));
+        }
+    }
+    for (i, goal) in goals.iter().enumerate() {
+        if env.evidence(&context, goal).is_err() {
+            return Ok(Some(RequirementFailure::Bound(i)));
+        }
+    }
+    Ok(None)
+}
+
 fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &core::ImplDecl) -> ImplId {
     let index = builder
         .program

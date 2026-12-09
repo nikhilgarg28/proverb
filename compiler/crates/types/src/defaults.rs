@@ -1,0 +1,290 @@
+//! The defaults of generic parameters, checked where they are declared
+//! (`gen.param.default.check`): a type default against its parameter's
+//! class and bounds, with the other parameters abstract under theirs; a
+//! const default against its parameter's type. A trait's default that
+//! mentions `Self` is checked where it is taken, where `Self` is known.
+
+use crate::check::int_value;
+use crate::codes;
+use crate::items::{
+    Generic, GenericKind, Lower, Reader, Sigs, TraitApplication, last_segment, self_generic,
+};
+use crate::queries::{RequirementFailure, default_requirements};
+use crate::ty::{IntTy, Kind, Store, Ty, Types};
+use proverb_resolve::{Def, FileId};
+use proverb_syntax::{Diagnostic, Kind as K, Node};
+
+/// One declaration's parameters, as its signature records them.
+struct Declaration<'s> {
+    file: FileId,
+    /// the parameters in scope; for a trait, `Self` first
+    generics: Vec<Generic>,
+    /// the first of them this declaration declares
+    own: usize,
+    bounds: &'s [TraitApplication],
+    trait_scope: bool,
+    self_ty: Option<Ty>,
+}
+
+fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<Declaration<'s>> {
+    let mut declarations = Vec::new();
+    for adt in sigs.adts.values() {
+        declarations.push(Declaration {
+            file: adt.file,
+            generics: adt.generics.clone(),
+            own: 0,
+            bounds: &adt.bounds,
+            trait_scope: false,
+            self_ty: None,
+        });
+    }
+    for tr in sigs.traits.values() {
+        let mut generics = vec![self_generic()];
+        generics.extend(tr.generics.iter().cloned());
+        declarations.push(Declaration {
+            file: tr.file,
+            generics,
+            own: 1,
+            bounds: &tr.bounds,
+            trait_scope: true,
+            self_ty: Some(self_param),
+        });
+    }
+    for f in &sigs.fns {
+        let declared = reader
+            .tree(f.file)
+            .node(f.node)
+            .child(K::Generics)
+            .map_or(0, |g| g.children().filter(|p| p.child(K::Ident).is_some()).count());
+        declarations.push(Declaration {
+            file: f.file,
+            generics: f.generics.clone(),
+            own: f.generics.len().saturating_sub(declared),
+            bounds: &f.bounds,
+            trait_scope: f.trait_owner.is_some(),
+            self_ty: f.self_ty,
+        });
+    }
+    // the same order at any number of threads
+    declarations.sort_by_key(|d| (d.file.0, d.generics.get(d.own).map_or(0, |g| g.decl)));
+    declarations
+}
+
+/// Lower the default of every type parameter in its declaration's scope,
+/// into `sigs.defaults`.
+pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
+    let self_param = sigs.interner.mk(Kind::Param(0));
+    let mut work = Vec::new();
+    for d in declarations(reader, sigs, self_param) {
+        for g in &d.generics[d.own..] {
+            if let (Some(node), GenericKind::Type) = (g.default, g.kind) {
+                work.push((d.file, d.generics.clone(), d.self_ty, g.decl, node));
+            }
+        }
+    }
+    let Sigs {
+        interner,
+        short_heads,
+        aliases,
+        defaults,
+        ..
+    } = sigs;
+    for (file, generics, self_ty, decl, node) in work {
+        let mut scratch = Vec::new();
+        let ty = Lower {
+            heads: short_heads,
+            reader,
+            interner: &mut *interner,
+            file,
+            generics: &generics,
+            scoped_indices: None,
+            self_ty,
+            diags: &mut scratch,
+            aliases,
+            expanding: Vec::new(),
+            trait_context: None,
+            short_queries: vec![],
+            filled: None,
+        }
+        .ty(reader.tree(file).node(node));
+        defaults.insert((file, decl), ty);
+    }
+}
+
+pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    let mut types = Types::new(&sigs.interner);
+    let self_param = types.mk(Kind::Param(0));
+    for d in &declarations(reader, sigs, self_param) {
+        for index in d.own..d.generics.len() {
+            if let Some(diagnostic) = default_error(reader, sigs, &mut types, d, index) {
+                out.push((d.file, diagnostic));
+            }
+        }
+    }
+    out
+}
+
+fn default_error(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    types: &mut Types<'_>,
+    d: &Declaration<'_>,
+    index: usize,
+) -> Option<Diagnostic> {
+    let p = &d.generics[index];
+    let tree = reader.tree(d.file);
+    let default = tree.node(p.default?);
+    let text = reader.text(d.file);
+    let written = default.text(text);
+    match p.kind {
+        GenericKind::Const => {
+            let declared = tree.node(p.decl);
+            const_default_error(reader, sigs, d.file, declared, default, written)
+        }
+        GenericKind::Logical => None,
+        GenericKind::Type => {
+            let ty = *sigs.defaults.get(&(d.file, p.decl))?;
+            // `Self` is known where the default is taken, and the default is
+            // checked there (`gen.param.default.check`)
+            if d.trait_scope && mentions(types, ty, 0) {
+                return None;
+            }
+            // the parameter's bounds, with the default in its place
+            let own = Kind::Param(index as u32);
+            let mut place: Vec<Ty> = (0..d.generics.len())
+                .map(|i| types.mk(Kind::Param(i as u32)))
+                .collect();
+            place[index] = ty;
+            let (required, assumed): (Vec<_>, Vec<_>) = d
+                .bounds
+                .iter()
+                .cloned()
+                .partition(|b| types.kind(b.receiver) == own);
+            let goals: Vec<TraitApplication> = required
+                .iter()
+                .map(|b| TraitApplication {
+                    interface: b.interface,
+                    receiver: ty,
+                    arguments: b.arguments.iter().map(|&t| types.subst(t, &place)).collect(),
+                })
+                .collect();
+            let failure = default_requirements(
+                reader,
+                sigs,
+                &*types,
+                (d.file, &d.generics, &assumed),
+                d.trait_scope,
+                index,
+                ty,
+                &goals,
+            )
+            .ok()??;
+            let requirement = match failure {
+                RequirementFailure::Copy(_) => "Copy".to_string(),
+                RequirementFailure::Discard(_) => "Discard".to_string(),
+                RequirementFailure::Bound(i) => {
+                    let name = &reader.resolved.world.item(goals[i].interface).name;
+                    bound_text(reader, d.file, p, goals[i].interface).unwrap_or(name.clone())
+                }
+                RequirementFailure::TypeArgument(_) => {
+                    return Some(
+                        Diagnostic::new(
+                            codes::GENERIC_REQUIREMENT,
+                            format!("`{written}`, the default of `{}`, is not a valid type here", p.name),
+                            default.span(),
+                            "its own requirements are not met",
+                        )
+                        .help("satisfy the bounds of the type, with the parameters before it abstract"),
+                    );
+                }
+            };
+            Some(
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!(
+                        "`{written}`, the default of `{}`, does not satisfy `{requirement}`",
+                        p.name
+                    ),
+                    default.span(),
+                    format!("not known to satisfy `{requirement}`"),
+                )
+                .also(tree.node(p.decl).span(), format!("`{}` requires `{requirement}`", p.name))
+                .help("a default is checked with the parameters before it abstract under their bounds; choose a default that meets the bound"),
+            )
+        }
+    }
+}
+
+fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
+    match types.kind(t) {
+        Kind::Param(j) => j == i,
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+            types.list(l).iter().any(|&t| mentions(types, t, i))
+        }
+        Kind::Array(e, _) | Kind::Slice(e) => mentions(types, e, i),
+        _ => false,
+    }
+}
+
+/// The bound as written on the parameter, if it names `interface`.
+fn bound_text(
+    reader: &Reader<'_>,
+    file: FileId,
+    p: &Generic,
+    interface: proverb_resolve::ItemId,
+) -> Option<String> {
+    let tree = reader.tree(file);
+    p.bound_nodes.iter().find_map(|&b| {
+        let path = tree.node(b).child(K::PathType)?;
+        let last = last_segment(path)?;
+        (reader.def(file, last.index()) == Some(Def::Item(interface)))
+            .then(|| path.text(reader.text(file)).to_string())
+    })
+}
+
+/// A const default is a value of its parameter's type.
+fn const_default_error(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    name: Node<'_>,
+    default: Node<'_>,
+    written: &str,
+) -> Option<Diagnostic> {
+    // `const N: T = default`: the type follows the name
+    let declared = {
+        let tree = reader.tree(file);
+        // the parameter node is the name's parent; find the type after `:`
+        let param = tree
+            .all()
+            .find(|n| n.kind() == K::ConstParam && n.child(K::Ident).map(|i| i.index()) == Some(name.index()))?;
+        param.child(K::PathType)?
+    };
+    let ty = IntTy::from_name(last_segment(declared)?.text(reader.text(file)))?;
+    let (negative, literal) = match default.kind() {
+        K::Lit => (false, default),
+        K::PrefixExpr if default.child(K::Minus).is_some() => {
+            (true, default.children().find(|c| c.kind() == K::Lit)?)
+        }
+        _ => return None,
+    };
+    let (value, _) = int_value(literal.child(K::Int)?.text(reader.text(file)))?;
+    if ty.fits_literal(value, negative, sigs.target) {
+        return None;
+    }
+    Some(
+        Diagnostic::new(
+            codes::LITERAL_RANGE,
+            format!("`{written}` is not a value of `{}`", ty.name()),
+            default.span(),
+            format!("out of the range of `{}`", ty.name()),
+        )
+        .note(format!(
+            "the values of `{}` are {} to {}",
+            ty.name(),
+            ty.min(sigs.target),
+            ty.max(sigs.target)
+        )),
+    )
+}
