@@ -1,0 +1,20 @@
+{
+  "question": "Is a name on an operand of `||` out of scope in the branch?",
+  "spec": [
+    "logic.facts.flow.named"
+  ],
+  "rfc": "0042",
+  "issue": "issues/operand-facts.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn inverse(x: u32) -> u32 needs(@(!(x == 0))) { 100 / x }\nfn f(x: u32, b: bool) -> u32 {\n    if (h: x == 0) || b { inverse(x)#(h) } else { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing named `h` is in scope"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "a name on a condition, `(h: c)`, is RFC 0042 syntax the parser does not read yet"
+  }
+}

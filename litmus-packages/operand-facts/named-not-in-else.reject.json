@@ -1,5 +1,5 @@
 {
-  "question": "Is a name on an operand of an `if` condition out of scope in the branch?",
+  "question": "Is a name on a link of an `if` condition out of scope in the `else` branch?",
   "spec": [
     "logic.facts.flow.named"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn f(v: &[u32], i: usize) -> u32 {\n    if (h: i < v.len()) && true { pick(v, i)#(h) } else { 0 }\n}\n"
+    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn f(v: &[u32], i: usize) -> u32 {\n    if (h: i < v.len()) && v.len() > 1 { 1 } else { pick(v, i)#(h) }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
