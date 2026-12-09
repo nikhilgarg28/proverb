@@ -216,6 +216,11 @@ pub enum Const {
         scalar: u32,
     },
     Unit,
+    /// A string literal, as UTF-8 text: of the unsized type `str`, so only
+    /// the initializer of a static, never an operand (`core.check.static`).
+    Str {
+        value: String,
+    },
 }
 
 /// `p` of `core.syntax.places`.
@@ -644,6 +649,21 @@ pub struct Program {
     /// Root permission types (`perm.root`).
     pub roots: Vec<String>,
     pub bodies: Vec<(String, Stmt)>,
+    #[serde(default)]
+    pub statics: Vec<StaticDecl>,
+}
+
+/// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
+/// initializer is a constant. A string literal is a static of type `str`
+/// with no name in the source (`Kernel.StaticDecl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaticDecl {
+    pub name: String,
+    pub ty: Ty,
+    pub init: Const,
+    #[serde(default)]
+    pub mutable: bool,
 }
 
 impl Program {
@@ -665,6 +685,7 @@ impl Program {
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
             roots: join(&prelude.roots, self.roots),
             bodies: join(&prelude.bodies, self.bodies),
+            statics: join(&prelude.statics, self.statics),
         }
     }
 }

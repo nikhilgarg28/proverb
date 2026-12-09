@@ -70,6 +70,9 @@ inductive Const where
   /-- `()`, the value of the empty tuple: what a function with no runtime
   result returns. -/
   | unit
+  /-- A string literal, as UTF-8 text: of the unsized type `str`, so only
+  the initializer of a static, never an operand (`core.check.static`). -/
+  | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
 mutual

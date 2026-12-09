@@ -126,6 +126,7 @@ fn const_ty(c: &Const) -> Chk<Ty> {
             Ok(Ty::Char)
         }
         Const::Unit => Ok(unit()),
+        Const::Str { .. } => Ok(Ty::Str),
     }
 }
 
@@ -707,6 +708,11 @@ impl<'k, 'p> Checker<'k, 'p> {
             }
             Operand::Const { c } => {
                 let t = const_ty(c)?;
+                need!(
+                    !t.unsized_(),
+                    Rule::CtxUnsized,
+                    "an unsized constant is not an operand"
+                );
                 Ok((t, k.const_(c), s.clone()))
             }
             Operand::FnAddr { g, types, indices } => {
@@ -2676,6 +2682,11 @@ impl<'k, 'p> Checker<'k, 'p> {
                     fail!(Rule::CheckHold, "the place is not whole")
                 };
                 need!(
+                    !*exclusive || !matches!(rp.root, Root::Stat(_)),
+                    Rule::CheckStatic,
+                    "a static is not held by &mut"
+                );
+                need!(
                     !*exclusive || Self::exclusive(&s, &rp),
                     Rule::CheckHold,
                     "a &mut hold of a place that is not exclusive"
@@ -3069,6 +3080,15 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
 /// (`Kernel.Program.check`).
 pub fn check_program(p: &Program) -> Chk<()> {
     let mut k = Kernel::new(p);
+    for d in &p.statics {
+        let t = const_ty(&d.init)?;
+        if k.norm_ty(&t) != k.norm_ty(&d.ty) {
+            return Err(
+                CoreError::new(Rule::CheckStatic, "the initializer has another type")
+                    .in_decl(&d.name),
+            );
+        }
+    }
     let mut erased_bodies = vec![];
     for (name, (_, body)) in &p.erased_fns {
         let Some(body) = body else {
