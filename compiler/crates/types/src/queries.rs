@@ -108,8 +108,35 @@ impl Dependency {
 /// is the same for every query that builds it: checked once, not at
 /// every call. Only a success is kept, so a failure is reported the same
 /// way whichever query meets it first.
+///
+/// Termination is a property of the package's declarations, checked once
+/// per package by component (`core.check.impl.founded`): a query's program
+/// adds only the caller's bounds, assumptions with no premises, which
+/// close no cycle. Where every component is well formed and terminates, a
+/// query's program does not repeat the analysis.
 #[derive(Default)]
-pub(crate) struct CheckedPrograms(std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>);
+pub(crate) struct CheckedPrograms(
+    std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>,
+    std::sync::OnceLock<Components>,
+);
+
+/// The components whose termination check fails, and the declarations
+/// they hold, terminal leaves excluded.
+#[derive(Default)]
+struct Components {
+    failing: Vec<core::Program>,
+    held: std::collections::HashSet<Dependency>,
+}
+
+impl CheckedPrograms {
+    /// The components of the package's declarations whose termination
+    /// check fails, computed once. A declaration left out of every
+    /// component, as unsupported or incoherent, fails any query's program
+    /// that holds it before termination is asked.
+    fn nonterminating(&self, reader: &Reader<'_>, sigs: &Sigs) -> &Components {
+        self.1.get_or_init(|| components(reader, sigs))
+    }
+}
 
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
@@ -657,7 +684,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             return Ok(());
         }
         matching::check_coherence(&self.program.generics.impls)?;
-        termination::check(&self.program)?;
+        // only a program that holds a declaration of a failing component
+        // can fail to terminate; the package's check reports that one
+        let failing = &self
+            .sigs
+            .checked_programs
+            .nonterminating(self.reader, self.sigs)
+            .held;
+        if key.iter().any(|d| failing.contains(d)) {
+            termination::check(&self.program)?;
+        }
         declarations::check(&self.program)?;
         if let Ok(mut c) = checked.lock() {
             c.insert(key);
@@ -667,7 +703,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
 }
 /// Complete metadata and coherence precede the termination verdict. An
 /// unrepresented component is not mistaken for a failed termination check.
-pub(crate) fn nonterminating_components(reader: &Reader<'_>, sigs: &Sigs) -> Vec<core::Program> {
+pub(crate) fn nonterminating_components<'s>(
+    reader: &Reader<'_>,
+    sigs: &'s Sigs,
+) -> &'s [core::Program] {
+    &sigs.checked_programs.nonterminating(reader, sigs).failing
+}
+
+/// The components whose termination check fails.
+fn components(reader: &Reader<'_>, sigs: &Sigs) -> Components {
     use std::collections::{HashMap, HashSet, VecDeque};
     // Materialize each declaration once. Rebuilding a complete reachable
     // program from every leaf-first trait made a chain quadratic before SCT.
@@ -736,7 +780,7 @@ pub(crate) fn nonterminating_components(reader: &Reader<'_>, sigs: &Sigs) -> Vec
         )
     };
     let mut visited = vec![false; pieces.len()];
-    let mut failures = Vec::new();
+    let mut failures = Components::default();
     for start in 0..pieces.len() {
         if invalid[start] || visited[start] || terminal(start) {
             continue;
@@ -759,6 +803,7 @@ pub(crate) fn nonterminating_components(reader: &Reader<'_>, sigs: &Sigs) -> Vec
             }
             stack.extend(reverse[i].iter().copied().filter(|j| !invalid[*j]));
         }
+        let held: Vec<Dependency> = members.iter().map(|&i| keys[i].clone()).collect();
         members.extend(leaves);
         members.sort_unstable();
         let mut program = Builder::new(reader, sigs, &sigs.interner).program;
@@ -785,7 +830,8 @@ pub(crate) fn nonterminating_components(reader: &Reader<'_>, sigs: &Sigs) -> Vec
         if matching::check_coherence(&program.generics.impls).is_ok()
             && termination::check(&program).is_err()
         {
-            failures.push(program);
+            failures.failing.push(program);
+            failures.held.extend(held);
         }
     }
     failures
