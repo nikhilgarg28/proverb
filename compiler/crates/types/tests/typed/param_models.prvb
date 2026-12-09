@@ -22,3 +22,7 @@ fn use_weaken(x: u32, b: @(x > 1)) -> u32 {
     let w = weaken(b, prove!((x > 1) ==> (x > 0)));
     x
 }
+
+// a field of `final!(x)` is a field of the term
+struct Span2 { start: u32, end: u32 }
+fn bump(s: &mut Span2) gives(@(final!(s).start === s.start)) { }
