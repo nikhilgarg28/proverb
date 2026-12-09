@@ -68,6 +68,19 @@ kernel, `L |- t : A`, where `L` is a logical context. A term never has a
 permission type and never mentions a permission variable, except to read
 its snapshot.
 
+Two terms are the core's own, because they read the snapshot encoding.
+`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into the
+type `R`: each arm `ai`, in variant order, is a function of the variant's
+payload components to `R`. `model t : R` is the structural model
+([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
+struct or enum, as a value of `R`, an inductive type whose constructors
+are the variants in order (one for a struct), each taking the models of
+the variant's fields: an integer's value, any other scalar itself, a
+nested struct or enum's model at the constructor's field type. Elaboration
+declares that inductive type for each struct and enum whose model it
+represents. The shape of `t` is read from `L`, or for a variable the term
+binds, from the binder's snapshot type.
+
 r[core.syntax.steps]
 A permission step `g` is one of: the deed rules; the construction or
 taking apart of a logical struct or enum that contains a permission; `cast`
