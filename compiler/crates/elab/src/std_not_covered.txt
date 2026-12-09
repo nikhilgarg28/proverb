@@ -55,31 +55,9 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not covered
-impl std::logical::impl#0	elaboration: a logical type is not supported yet
-impl std::logical::impl#1	elaboration: a logical type is not supported yet
-impl std::logical::impl#2	elaboration: a logical type is not supported yet
-impl std::logical::impl#3	elaboration: a logical type is not supported yet
-impl std::logical::impl#4	elaboration: a logical type is not supported yet
-impl std::logical::impl#5	elaboration: a logical type is not supported yet
-impl std::logical::impl#6	elaboration: a logical type is not supported yet
-impl std::logical::impl#7	elaboration: a logical type is not supported yet
-impl std::logical::impl#8	elaboration: a logical type is not supported yet
-impl std::logical::impl#9	elaboration: a logical type is not supported yet
-impl std::logical::impl#10	elaboration: a logical type is not supported yet
-impl std::logical::impl#11	elaboration: a logical type is not supported yet
-impl std::logical::impl#12	elaboration: a logical type is not supported yet
-impl std::logical::impl#13	elaboration: a logical type is not supported yet
-impl std::logical::impl#14	elaboration: a logical type is not supported yet
-impl std::logical::impl#15	elaboration: a logical type is not supported yet
-impl std::logical::impl#16	elaboration: a logical type is not supported yet
-impl std::logical::impl#17	elaboration: a logical type is not supported yet
-impl std::logical::impl#18	elaboration: a logical type is not supported yet
-impl std::logical::impl#19	elaboration: a logical type is not supported yet
-impl std::logical::impl#20	elaboration: a logical type is not supported yet
-impl std::logical::impl#21	elaboration: a logical type is not supported yet
-impl std::logical::impl#22	elaboration: a logical type is not supported yet
-impl std::logical::impl#23	elaboration: a logical type is not supported yet
-impl std::logical::impl#24	elaboration: a logical type is not supported yet
+impl std::logical::impl#0	uses: it uses `std::logical::impl#0::widen`, which is not covered
+impl std::logical::impl#1	uses: it uses `std::logical::impl#1::widen`, which is not covered
+impl std::logical::impl#2	uses: it uses `std::logical::impl#2::widen`, which is not covered
 impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
@@ -500,6 +478,7 @@ fn std::logical::impl#1::widen	elaboration: this logical form is not supported y
 fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
 fn std::mem::replace	typed trees: a value whose model is not computed yet
 fn std::mem::swap	typed trees: a value whose model is not computed yet
+fn std::ops::Assurance::bound	elaboration: a logic fn without a body is not supported yet
 fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::Add::add_ok	typed trees: a logic function
@@ -619,27 +598,27 @@ fn std::prim::impl#0::from_ne_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#0::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#4::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#6::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#7::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#8::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#9::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#10::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#11::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#12::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#13::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#14::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#15::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#16::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#17::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#18::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#19::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#20::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#21::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#22::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#23::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#24::bitxor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#25::neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#5::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#6::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#7::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#9::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#10::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#11::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#12::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#13::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#14::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#15::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#16::shl_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#17::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#18::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#19::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#20::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#21::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#22::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#23::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#24::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#25::neg	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#26::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#27::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -679,27 +658,27 @@ fn std::prim::impl#28::from_ne_bytes	typed trees: this logical expression (Index
 fn std::prim::impl#28::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#29::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#32::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#33::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#34::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#35::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#36::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#37::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#38::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#39::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#40::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#41::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#42::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#43::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#44::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#45::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#46::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#47::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#48::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#49::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#50::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#51::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#52::bitxor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#53::neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#33::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#34::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#35::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#36::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#37::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#38::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#39::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#40::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#41::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#42::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#43::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#44::shl_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#45::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#46::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#47::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#48::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#49::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#50::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#51::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#52::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#53::neg	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#54::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#55::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -739,27 +718,27 @@ fn std::prim::impl#56::from_ne_bytes	typed trees: this logical expression (Index
 fn std::prim::impl#56::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#57::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#60::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#61::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#62::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#63::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#64::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#65::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#66::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#67::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#68::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#69::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#70::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#71::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#72::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#73::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#74::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#75::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#76::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#77::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#78::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#79::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#80::bitxor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#81::neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#61::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#62::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#63::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#64::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#65::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#66::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#67::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#68::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#69::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#70::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#71::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#72::shl_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#73::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#74::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#75::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#76::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#77::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#78::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#79::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#80::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#81::neg	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#82::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#83::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -799,27 +778,27 @@ fn std::prim::impl#84::from_ne_bytes	typed trees: this logical expression (Index
 fn std::prim::impl#84::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#85::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#88::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#89::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#90::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#91::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#92::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#93::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#94::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#95::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#96::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#97::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#98::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#99::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#100::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#101::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#102::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#103::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#104::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#105::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#106::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#107::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#108::bitxor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#109::neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#89::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#90::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#91::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#92::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#93::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#94::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#95::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#96::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#97::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#98::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#99::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#100::shl_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#101::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#102::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#103::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#104::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#105::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#106::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#107::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#108::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#109::neg	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#110::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#111::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -859,27 +838,27 @@ fn std::prim::impl#112::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#112::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#113::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#116::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#117::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#118::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#119::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#120::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#121::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#122::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#123::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#124::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#125::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#126::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#127::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#128::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#129::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#130::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#131::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#132::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#133::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#134::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#135::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#136::bitxor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#137::neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#117::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#118::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#119::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#120::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#121::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#122::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#123::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#124::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#125::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#126::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#127::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#128::shl_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#129::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#130::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#131::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#132::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#133::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#134::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#135::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#136::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#137::neg	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#138::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#139::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -919,27 +898,27 @@ fn std::prim::impl#140::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#140::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#141::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#144::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#145::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#146::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#147::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#148::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#149::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#150::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#151::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#152::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#153::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#154::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#155::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#156::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#157::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#158::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#159::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#160::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#161::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#162::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#163::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#164::bitxor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#165::neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#145::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#146::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#147::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#148::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#149::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#150::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#151::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#152::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#153::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#154::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#155::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#156::shl_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#157::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#158::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#159::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#160::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#161::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#162::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#163::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#164::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#165::neg	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#166::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#167::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -979,18 +958,18 @@ fn std::prim::impl#168::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#168::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#169::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#172::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#173::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#174::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#175::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#176::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#177::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#178::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#179::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#180::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#181::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#182::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#183::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#184::shl_assign	typed trees: a call this stage did not resolve to a function
+fn std::prim::impl#173::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#174::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#175::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#176::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#177::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#178::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#179::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#180::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#181::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#182::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#183::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#184::shl_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#185::shr	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#186::shr_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#187::bitand	elaboration: a call of a generic logic fn is not supported yet
@@ -1038,18 +1017,18 @@ fn std::prim::impl#195::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#195::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#196::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#199::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#200::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#201::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#202::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#203::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#204::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#205::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#206::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#207::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#208::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#209::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#210::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#211::shl_assign	typed trees: a call this stage did not resolve to a function
+fn std::prim::impl#200::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#201::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#202::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#203::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#204::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#205::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#206::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#207::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#208::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#209::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#210::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#211::shl_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#212::shr	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#213::shr_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#214::bitand	elaboration: a call of a generic logic fn is not supported yet
@@ -1097,18 +1076,18 @@ fn std::prim::impl#222::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#222::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#223::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#226::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#227::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#228::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#229::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#230::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#231::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#232::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#233::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#234::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#235::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#236::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#237::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#238::shl_assign	typed trees: a call this stage did not resolve to a function
+fn std::prim::impl#227::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#228::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#229::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#230::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#231::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#232::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#233::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#234::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#235::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#236::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#237::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#238::shl_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#239::shr	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#240::shr_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#241::bitand	elaboration: a call of a generic logic fn is not supported yet
@@ -1156,18 +1135,18 @@ fn std::prim::impl#249::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#249::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#250::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#253::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#254::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#255::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#256::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#257::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#258::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#259::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#260::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#261::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#262::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#263::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#264::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#265::shl_assign	typed trees: a call this stage did not resolve to a function
+fn std::prim::impl#254::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#255::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#256::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#257::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#258::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#259::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#260::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#261::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#262::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#263::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#264::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#265::shl_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#266::shr	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#267::shr_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#268::bitand	elaboration: a call of a generic logic fn is not supported yet
@@ -1215,18 +1194,18 @@ fn std::prim::impl#276::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#276::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#277::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#280::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#281::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#282::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#283::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#284::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#285::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#286::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#287::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#288::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#289::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#290::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#291::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#292::shl_assign	typed trees: a call this stage did not resolve to a function
+fn std::prim::impl#281::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#282::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#283::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#284::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#285::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#286::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#287::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#288::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#289::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#290::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#291::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#292::shl_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#293::shr	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#294::shr_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#295::bitand	elaboration: a call of a generic logic fn is not supported yet
@@ -1274,18 +1253,18 @@ fn std::prim::impl#303::from_ne_bytes	typed trees: this logical expression (Inde
 fn std::prim::impl#303::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#304::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#307::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#308::add	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#309::add_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#310::sub	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#311::sub_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#312::mul	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#313::mul_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#314::div	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#315::div_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#316::rem	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#317::rem_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#318::shl	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#319::shl_assign	typed trees: a call this stage did not resolve to a function
+fn std::prim::impl#308::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#309::add_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#310::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#311::sub_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#312::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#313::mul_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#314::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#315::div_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#316::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#317::rem_assign	typed trees: a type this stage does not check yet
+fn std::prim::impl#318::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#319::shl_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#320::shr	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#321::shr_assign	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#322::bitand	elaboration: a call of a generic logic fn is not supported yet
