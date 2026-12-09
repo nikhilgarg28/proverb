@@ -119,7 +119,7 @@ positions as names, so `struct Checked(u32, @(N > 0), u8)` models as fields
 | `types.struct.tuple` | `litmus-packages/types-struct-tuple/declare-build-read.accept.json`, `litmus-packages/types-struct-tuple/proof-and-perm-fields.accept.json`, `litmus-packages/types-struct-tuple/field-mentions-sibling.reject.json`, `litmus-packages/types-struct-tuple/indices-still-perm.reject.json`, `litmus-packages/types-struct-tuple/mixed-entries.reject.json`, `litmus-packages/types-struct-tuple/no-fields.reject.json` |
 | `types.struct.tuple.literal` | `litmus-packages/types-struct-tuple/declare-build-read.accept.json`, `litmus-packages/types-struct-tuple/wrong-arity.reject.json`, `litmus-packages/types-struct-tuple/private-field-literal.reject.json` |
 | `types.struct.tuple.pattern` | `litmus-packages/types-struct-tuple/pattern.accept.json`, `litmus-packages/types-struct-tuple/pattern-wrong-arity.reject.json`, `litmus-packages/types-struct-tuple/pattern-two-rests.reject.json` |
-| `types.struct.tuple.constructor` | `litmus-packages/types-struct-tuple/constructor-as-function.open.json`, `litmus-packages/types-struct-tuple/constructor-with-proof-not-function.open.json` |
+| `types.struct.tuple.constructor` | `litmus-packages/types-struct-tuple/constructor-as-function.open.json`, `litmus-packages/types-struct-tuple/constructor-with-proof-not-function.reject.json` |
 
 The constructor's examples are open on issue T1 until the owner decides
 it.

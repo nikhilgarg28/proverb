@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "Nonzero has 2 fields"
+    "contains": "`Nonzero` has 2 fields, and 1 is given"
   }
 }

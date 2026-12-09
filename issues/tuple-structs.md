@@ -41,3 +41,12 @@ The owner took T2 (b): a tuple struct is not `extern` (2026-12-09).
 
 The owner accepted RFC 0025 (2026-12-09, 03:46 UTC) together with RFCs
 0025, 0026 and 0027, with no further decision.
+
+### 2026-12-09, examples aligned to the compiler
+
+The owner chose to align the RFC's example texts to the type checker's
+messages, as an expectation change: the arity errors quote the struct
+name (P0205), the permission-field example imports its permission
+names, the private-field example puts `Meters` in its own module file
+(P0204), and the proof-field constructor example is now a P0209
+rejection rather than an open question. Rule text is unchanged.
