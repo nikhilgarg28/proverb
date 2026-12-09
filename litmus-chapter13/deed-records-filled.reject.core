@@ -1,0 +1,16 @@
+#[plain]
+struct Holder<; x> { owned: Deed(Bool, Charter.bool, x, Bool.true) }
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (first, original);
+    end unit;
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.false>(; Eq.refl.{1} Bool Bool.false) -> (second, different);
+    end unit;
+    var holder: Holder<; first>;
+    unpack holder;
+    put holder.owned := different;
+    put holder.owned := original;
+    return (42u32)
+}

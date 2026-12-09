@@ -1,0 +1,12 @@
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (asset, deed);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; PUnit.{1}, Charter.unit, asset, PUnit.unit.{1}>(; &deed) -> (valid);
+    end unit;
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; valid) -> (asset, new deed);
+    end unit;
+    return (42u32)
+}

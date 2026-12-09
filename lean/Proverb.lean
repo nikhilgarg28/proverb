@@ -50,3 +50,4 @@ import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Export
+import Proverb.CoreSpec.Print
