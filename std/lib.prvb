@@ -25,6 +25,10 @@ pub mod lifetime;
 pub mod mem;
 #[path = "ops/ops.prvb"]
 pub mod ops;
+// In this layout `ops` is one file, so its ranges are a module of their
+// own; as a package, `std/ops/` is one module and `Range` is `std::ops::Range`.
+#[path = "ops/range.prvb"]
+pub mod range;
 #[path = "option/option.prvb"]
 pub mod option;
 #[path = "perm/perm.prvb"]
