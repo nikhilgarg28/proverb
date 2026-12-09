@@ -149,7 +149,7 @@ fact their body establishes about their result.
 impl Add for u32 {
     type Output = u32;
     logic fn add_ok(a: Nat, b: Nat) -> Prop { a + b < pow2(32) }
-    fn add<A: Assurance = Proved>(self, rhs: u32) -> (r: u32)
+    fn add<A: Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
         gives(@(Self::add_ok(self, rhs)), @(r === self + rhs))
     { .. }                                   // calls `u32::add<A>` (`ops.assurance`)

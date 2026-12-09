@@ -127,8 +127,9 @@ generic code writes only `T: Add<R>` and may use `+` on `T`'s models.
 `Nat`, which has no `Complement`, so `Not` cannot require one of its
 models. `Neg` and `Not` have
 no `Rhs`, and their members take `self` alone. An implementation states
-its members' signatures as the trait does, the default `= Proved`
-included (`gen.trait.contract`). An implementation whose operation
+its members' contracts as the trait does (`gen.trait.contract`), and
+writes the assurance parameter without its default, which it takes from
+the trait (P0116). An implementation whose operation
 cannot fail defines its `_ok` member as `true`, and its operator then
 owes nothing.
 

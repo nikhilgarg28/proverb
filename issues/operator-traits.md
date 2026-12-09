@@ -95,3 +95,12 @@ recommendation given to the owner, since `ModelOf<u16>` is `Nat`; the
 alternative, bounded models for the integer types, reaches much
 further.
 
+
+### 2026-12-09, tentative acceptance
+
+The owner accepted RFC 0037 tentatively at 09:19Z and asked for it to be
+built, with the RFC to be revisited once the implementation shows how it
+came through and how it reads. Its status stays `proposed` until then.
+The first build probe found that an implementation member may not
+restate its trait's generic default (P0116), so the chapter and the
+examples now write `fn add<A: Assurance>` in implementations.
