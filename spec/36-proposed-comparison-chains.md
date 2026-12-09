@@ -1,8 +1,8 @@
 # 36. Proposed: comparison chains (RFC 0035)
 
-**Every rule in this chapter is proposed by
-[RFC 0035](../design/rfcs/0035-comparison-chains.md). None is accepted
-and none is implemented.** If the RFC is accepted, `ops.compare.chain`
+**Every rule in this chapter is from
+[RFC 0035](../design/rfcs/0035-comparison-chains.md), which the owner
+accepted on 2026-12-09. None is implemented yet.** When it is built, `ops.compare.chain`
 and `ops.compare.chain.eval` move to chapter 6 after
 `ops.precedence.chain`, which is revised as given at the end of this
 chapter.
