@@ -162,6 +162,50 @@ def shr : ProofKernel.Definition :=
   defn "shr" (.pi "_" nat (.pi "_" nat nat)) <|
     .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.div") [.v "a", .app (.c "pow2") (.v "n")]
 
+/-! ## Bit operations
+
+`&`, `|` and `^` on `Nat` are the kernel's `Nat.land`, `Nat.lor` and
+`Nat.xor`. On `Int` they act on the infinite two's complement bits, where
+`Int.negSucc n` is `!n`, as Lean's `Int.land` and the rest do;
+`m & !n` is `m - (m & n)`. `!a` is `-a - 1`; `a << n` is `a * 2^n` and
+`a >> n` the floor of `a / 2^n`. -/
+
+def natBit (op : String) (a b : N) : N := ap (.c op) [a, b]
+def ldiff (a b : N) : N := ap (.c "Nat.sub") [a, natBit "Nat.land" a b]
+
+/-- A bit operation on `Int` by the signs of its operands. -/
+def intBit (name : String) (pp pn np nn : N → N → N) : ProofKernel.Definition :=
+  defn name (binary int) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt int (.v "a") "m"
+        (casesInt int (.v "b") "n" (pp (.v "m") (.v "n")) (pn (.v "m") (.v "n")))
+        (casesInt int (.v "b") "n" (np (.v "m") (.v "n")) (nn (.v "m") (.v "n")))
+
+def intLand : ProofKernel.Definition :=
+  intBit "Int.land" (fun m n => ofNat (natBit "Nat.land" m n)) (fun m n => ofNat (ldiff m n))
+    (fun m n => ofNat (ldiff n m)) (fun m n => negSucc (natBit "Nat.lor" m n))
+
+def intLor : ProofKernel.Definition :=
+  intBit "Int.lor" (fun m n => ofNat (natBit "Nat.lor" m n)) (fun m n => negSucc (ldiff n m))
+    (fun m n => negSucc (ldiff m n)) (fun m n => negSucc (natBit "Nat.land" m n))
+
+def intXor : ProofKernel.Definition :=
+  intBit "Int.xor" (fun m n => ofNat (natBit "Nat.xor" m n)) (fun m n => negSucc (natBit "Nat.xor" m n))
+    (fun m n => negSucc (natBit "Nat.xor" m n)) (fun m n => ofNat (natBit "Nat.xor" m n))
+
+def intLnot : ProofKernel.Definition :=
+  defn "Int.lnot" (.pi "_" int int) <|
+    .lam "a" int <| casesInt int (.v "a") "m" (negSucc (.v "m")) (ofNat (.v "m"))
+
+def intShl : ProofKernel.Definition :=
+  defn "Int.shl" (.pi "_" int (.pi "_" nat int)) <|
+    .lam "a" int <| .lam "n" nat <| ap (.c "Int.mul") [.v "a", ofNat (.app (.c "pow2") (.v "n"))]
+
+def intShr : ProofKernel.Definition :=
+  defn "Int.shr" (.pi "_" int (.pi "_" nat int)) <|
+    .lam "a" int <| .lam "n" nat <|
+      casesInt int (.v "a") "m" (ofNat (ap (.c "shr") [.v "m", .v "n"])) (negSucc (ap (.c "shr") [.v "m", .v "n"]))
+
 def bool : N := .c "Bool"
 def no : N := .c "Bool.false"
 def yes : N := .c "Bool.true"
@@ -416,6 +460,7 @@ def refute (d : String) (T : N) (P : N → N → N) : ProofKernel.Definition :=
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
   [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr,
+   intLand, intLor, intXor, intLnot, intShl, intShr,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
