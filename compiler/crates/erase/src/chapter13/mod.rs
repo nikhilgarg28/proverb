@@ -1,0 +1,114 @@
+//! Erasure of chapter 13 Core to the runtime IR (`core.dyn.erasure`).
+//!
+//! What runs is the program with its logic taken out: logical terms and
+//! types, `let`, `take`, `put`, `unpack`, `destruct`, `pack`, `select` and
+//! `release`, the proofs in places, the logical parameters and arguments of
+//! calls, joins and loops, and every call of an erased function (RFC 0023)
+//! have no run-time effect. The rest maps to the IR form by form:
+//!
+//! | Core | IR |
+//! |---|---|
+//! | `var x: T` | a local of `T`'s runtime type |
+//! | `p := r` | `Assign`; a call of an erased function gives its result type's one value |
+//! | `case o of` on `bool` / an enum | `If` / `Case` binding the runtime payload |
+//! | `case M p of` | `If` on the place / `CasePlace`; arms read `p@V` |
+//! | `join J = s1 in s2` | `Block[Loop(J, s2), s1]`; `jump J` is `Break(J)` |
+//! | `loop L { s1 }; s2` | `Block[Loop(L, s1), s2]` |
+//! | `hold x = M p` | `x` names the place `p`, its indices evaluated at the hold |
+//! | `hold x = f(..)` | a call returning one pointer per yielded place |
+//! | `return places (p..)` | return their addresses |
+//! | `enter v := f(&x)` | a call |
+//! | `end x` | `End` |
+//!
+//! A parameter or hold of tuple type taken by `&` or `&mut` is one pointer
+//! per runtime component (`core.place-tuple.runtime`, RFC 0024).
+//!
+//! Generic functions are specialized: every function with no type
+//! parameters is a root, and each call, function address or trait member
+//! call at closed type arguments asks for an instance. Instances are
+//! lowered one per work item, in rounds, and linked in the order they were
+//! first asked for, so the output does not depend on the thread count.
+
+mod body;
+mod link;
+mod ty;
+
+use proverb_core::chapter13 as c;
+use proverb_core::intern::FxMap;
+
+use crate::{Error, ErrorKind, Program, Result};
+
+pub(crate) fn unsupported(what: &str) -> Error {
+    Error {
+        kind: ErrorKind::Unsupported,
+        function: None,
+        message: format!("erasure does not handle {what} yet"),
+    }
+}
+
+/// A chapter 13 program the chapter 13 checker accepted. The constructor is
+/// the checking boundary: erasure reads only checked programs.
+pub struct Checked13<'p> {
+    program: &'p c::Program,
+}
+
+impl<'p> Checked13<'p> {
+    pub fn new(program: &'p c::Program) -> Result<Self> {
+        c::check::check_program(program).map_err(|e| Error {
+            kind: ErrorKind::Rejected,
+            function: None,
+            message: e,
+        })?;
+        Ok(Checked13 { program })
+    }
+
+    pub fn program(&self) -> &'p c::Program {
+        self.program
+    }
+}
+
+/// The declarations of a program, by name: the frozen input every work item
+/// reads.
+pub(crate) struct Cx<'p> {
+    pub(crate) p: &'p c::Program,
+    pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
+    pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
+    /// The runtime functions: those of `fns` not marked erased.
+    pub(crate) fns: FxMap<&'p str, &'p c::FnSig>,
+    pub(crate) bodies: FxMap<&'p str, &'p c::Stmt>,
+}
+
+impl<'p> Cx<'p> {
+    fn new(p: &'p c::Program) -> Cx<'p> {
+        Cx {
+            p,
+            structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
+            enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
+            fns: p
+                .fns
+                .iter()
+                .filter(|(_, s)| !s.erased)
+                .map(|(n, s)| (n.as_str(), s))
+                .collect(),
+            bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
+        }
+    }
+}
+
+/// A runtime function at closed type arguments.
+#[derive(Debug, Clone)]
+pub(crate) struct Instance {
+    pub(crate) name: String,
+    pub(crate) types: Vec<c::Ty>,
+    /// The identity of the instance: its name and the runtime types of its
+    /// arguments.
+    pub(crate) key: (String, Vec<ty::RTy>),
+}
+
+/// Erase a checked chapter 13 program, lowering its functions on `threads`
+/// threads (0: as many as the machine has). The output is the same for
+/// every thread count.
+pub fn erase(checked: &Checked13<'_>, threads: usize) -> Result<Program> {
+    let cx = Cx::new(checked.program);
+    link::link(&cx, threads)
+}
