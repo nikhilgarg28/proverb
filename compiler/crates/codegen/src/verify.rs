@@ -136,27 +136,28 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
     };
     for s in &p.statics {
         valid_ty(s.ty)?;
-        if s.init
-            .iter()
-            .any(|o| matches!(o, Operand::Read(_) | Operand::Function(_)))
-        {
+        // A static holds closed constants: one scalar, the elements of an
+        // array, or the fields of a struct, each a constant or a function
+        // address (a member table of a shared generic body).
+        if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
             return Err(format!(
-                "{}: static initializer is not a closed scalar constant",
+                "{}: static initializer is not a closed constant",
                 s.name
             ));
         }
-        let (element, count) = match p.types[s.ty.0] {
-            Type::Array(t, n) => (t, n),
-            _ => (s.ty, 1),
+        let parts: Vec<TypeId> = match p.types[s.ty.0] {
+            Type::Array(t, n) => vec![t; n as usize],
+            Type::Struct(i) => p.structs[i].fields.iter().map(|f| f.ty).collect(),
+            _ => vec![s.ty],
         };
-        if s.init.len() as u64 != count {
+        if s.init.len() != parts.len() {
             return Err(format!(
                 "{}: static initializer length differs from its type",
                 s.name
             ));
         }
-        for o in &s.init {
-            constants.expect(constants.operand(o)?, element)?;
+        for (o, t) in s.init.iter().zip(parts) {
+            constants.expect(constants.operand(o)?, t)?;
         }
     }
     // Validate every declaration first: calls can refer forward to any function.

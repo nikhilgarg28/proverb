@@ -125,29 +125,73 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     for (id, s) in p.statics.iter().enumerate() {
         let l = &layouts[s.ty.0];
         let mut bytes = vec![0u8; l.size as usize];
-        let element = match p.types[s.ty.0] {
-            Type::Array(t, _) => t,
-            _ => s.ty,
+        // Where each operand goes and its type: the elements of an array,
+        // the fields of a struct, or one constant.
+        let parts: Vec<(usize, TypeId)> = match p.types[s.ty.0] {
+            Type::Array(t, n) => (0..n as usize)
+                .map(|i| (i * layouts[t.0].size as usize, t))
+                .collect(),
+            Type::Struct(sid) => p.structs[sid]
+                .fields
+                .iter()
+                .zip(&l.fields)
+                .map(|(f, off)| (*off as usize, f.ty))
+                .collect(),
+            _ => vec![(0, s.ty)],
         };
-        let stride = layouts[element.0].size as usize;
-        for (i, v) in s.init.iter().enumerate() {
+        // Function addresses (a member table) split the bytes into a
+        // packed struct of byte runs and pointers.
+        let mut addresses = vec![];
+        for (v, &(at, ty)) in s.init.iter().zip(&parts) {
+            let size = layouts[ty.0].size as usize;
             let bits = match v {
                 Operand::U32(n) => u128::from(*n),
                 Operand::Integer { value, .. } => value.bits(),
                 Operand::Bool(b) => u128::from(*b),
                 Operand::Char(n) => u128::from(*n),
                 Operand::Unit => 0,
+                Operand::Function(f) => {
+                    addresses.push((at, *f));
+                    continue;
+                }
                 _ => return Err("unsupported LLVM static initializer".into()),
             };
-            bytes[i * stride..(i + 1) * stride].copy_from_slice(&bits.to_le_bytes()[..stride]);
+            bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);
         }
-        let bytes = bytes
+        let run = |b: &[u8]| {
+            (
+                format!("[{} x i8]", b.len()),
+                format!(
+                    "c\"{}\"",
+                    b.iter().map(|b| format!("\\{b:02X}")).collect::<String>()
+                ),
+            )
+        };
+        let mut fields: Vec<(String, String)> = vec![];
+        let mut at = 0;
+        for (off, f) in addresses {
+            if off > at {
+                fields.push(run(&bytes[at..off]));
+            }
+            fields.push(("ptr".into(), format!("@pv_f{f}")));
+            at = off + 8;
+        }
+        if at < bytes.len() || fields.is_empty() {
+            fields.push(run(&bytes[at..]));
+        }
+        let types = fields
             .iter()
-            .map(|b| format!("\\{b:02X}"))
-            .collect::<String>();
+            .map(|(t, _)| t.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let values = fields
+            .iter()
+            .map(|(t, v)| format!("{t} {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         ir.push_str(&format!(
-            "@pv_s{id} = internal constant [{} x i8] c\"{bytes}\", align {}\n",
-            l.size, l.align
+            "@pv_s{id} = internal constant <{{ {types} }}> <{{ {values} }}>, align {}\n",
+            l.align
         ));
     }
     if p.uses_slot_stack() {
