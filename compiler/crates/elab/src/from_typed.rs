@@ -617,8 +617,11 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
+            // A type's own model replaces its structural one wherever the
+            // type is modeled, which elaboration does not do yet: refused,
+            // never ignored.
             if tys.path(tr.r#trait) == MODEL {
-                return Ok(Elaborated::Nothing);
+                return unsupported(d.node, "a type's own `Model` implementation");
             }
             let r#trait = tys.path(tr.r#trait);
             let witness = match (env.interfaces.get(&r#trait), env.witnesses.get(&name)) {
