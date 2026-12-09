@@ -476,7 +476,8 @@ pub struct Unsupported {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unproved {
     pub file: u32,
-    /// The fn whose `needs` it is.
+    /// The fn whose `needs` it is; empty for a proof written as `_` or
+    /// asked for by `prove!`.
     pub callee: String,
 }
 
@@ -485,6 +486,10 @@ impl Unproved {
 
     /// How the user can give the proof themselves.
     pub fn help(&self) -> String {
+        if self.callee.is_empty() {
+            return "Establish the fact with `needs` or an `if` around it, or write its proof."
+                .to_string();
+        }
         format!(
             "Establish the fact with `needs` or an `if` around the call, or pass its proof: `{}(..) # (h)`.",
             self.callee
@@ -3324,8 +3329,20 @@ impl<'a> Body<'a> {
                 let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
                     return unsupported(e.node, "a proof of this type");
                 };
-                let prop = self.logic_term(self.tys.d.term(*p))?;
-                (prop, self.logic_term(e)?)
+                let value = self.logic_term(e)?;
+                // A lemma's call is typed with its proposition left open:
+                // the callee's result at the arguments.
+                let prop = match (&self.tys.d.term(*p).kind, &e.kind) {
+                    (t::ExprKind::Hole, t::ExprKind::Call { callee, .. }) => {
+                        let path = self.tys.d.path_of(callee.item);
+                        match self.tys.call_result(path, &value) {
+                            Some(prop) => prop,
+                            None => return unsupported(e.node, "a call of this lemma"),
+                        }
+                    }
+                    _ => self.logic_term(self.tys.d.term(*p))?,
+                };
+                (prop, value)
             }
         };
         self.push(Frame::LetE {

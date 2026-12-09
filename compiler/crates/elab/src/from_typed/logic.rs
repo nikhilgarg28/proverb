@@ -777,8 +777,61 @@ impl Types<'_> {
             {
                 self.term(place, s)
             }
+            // A proof left to the search: `prove!(p)`, or `_` where a proof
+            // of the expression's proposition is due (`elab.hole`).
+            K::Prove(p) => {
+                let goal = self.term(p, s)?;
+                self.hole(e.node, goal, "", s)
+            }
+            K::Hole => {
+                let (c::LogicalTy::Ty { r#type: goal }, false) =
+                    self.entry_type(e.node, e.ty, s)?
+                else {
+                    return unsupported(e.node, "a permission left to find in logic");
+                };
+                self.hole(e.node, goal, "", s)
+            }
             _ => unsupported(e.node, "this logical form"),
         }
+    }
+
+    /// The type of `value`, a call of the logic fn `path`: the fn's type
+    /// instantiated at the call's arguments, generic ones and proofs
+    /// included.
+    pub(super) fn call_result(&self, path: &str, value: &c::Tm) -> Option<c::Tm> {
+        let mut ty = self.env.logic_types.get(path)?.clone();
+        let mut spine = vec![];
+        let mut head = value;
+        while let c::Tm::App { f, a } = head {
+            spine.push((**a).clone());
+            head = f;
+        }
+        for a in spine.iter().rev() {
+            let c::Tm::Pi { body, .. } = ty else {
+                return None;
+            };
+            ty = super::holes::instantiate(&body, a);
+        }
+        Some(ty)
+    }
+
+    /// A proof of `goal` for the search to find where it stands, in a
+    /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
+    /// it is, if any.
+    fn hole(&self, node: t::NodeId, goal: c::Tm, callee: &str, s: &mut Scope) -> R<c::Tm> {
+        let Some(holes) = &mut s.holes else {
+            return unsupported(
+                node,
+                "a proof left to find for a logic fn's `needs` outside a logic fn",
+            );
+        };
+        let id = holes.len() as u32;
+        holes.push(super::holes::Hole {
+            id,
+            node,
+            callee: callee.to_string(),
+        });
+        Ok(super::holes::written(goal, id))
     }
 
     fn lit(&self, e: &t::Expr, l: &t::Lit) -> R<c::Tm> {
@@ -1036,19 +1089,8 @@ impl Types<'_> {
             let proof = match n {
                 t::Entry::Given(p) => self.term(p, s)?,
                 t::Entry::Hole => {
-                    let Some(holes) = &mut s.holes else {
-                        return unsupported(
-                            e.node,
-                            "a proof left to find for a logic fn's `needs` outside a logic fn",
-                        );
-                    };
-                    let id = holes.len() as u32;
-                    holes.push(super::holes::Hole {
-                        id,
-                        node: e.node,
-                        callee: path.rsplit("::").next().unwrap_or(path).to_string(),
-                    });
-                    super::holes::written(*domain, id)
+                    let callee = path.rsplit("::").next().unwrap_or(path);
+                    self.hole(e.node, *domain, callee, s)?
                 }
                 t::Entry::Perm { .. } => {
                     return unsupported(e.node, "a permission passed to a logic fn");
@@ -1321,10 +1363,74 @@ impl Types<'_> {
 
     /// A block in logic: its value, with no statements.
     fn logic_block(&self, b: &t::Block, s: &mut Scope) -> R<c::Tm> {
-        match (&b.stmts[..], &b.tail) {
-            ([], Some(tail)) => self.term(tail, s),
-            _ => unsupported(b.node, "a block with statements in logic"),
-        }
+        let Some(tail) = &b.tail else {
+            return unsupported(b.node, "a block with no value in logic");
+        };
+        self.logic_stmts(&b.stmts, tail, None, s)
+    }
+
+    /// `let x = e; rest` in logic: `let x : A := e in rest`, at `e`'s
+    /// logical type, a proof's proposition (`logic.let`). A tail `_`
+    /// where the proof of `expect` is due is a hole for it.
+    fn logic_stmts(
+        &self,
+        stmts: &[t::Stmt],
+        tail: &t::Expr,
+        expect: Option<&c::Tm>,
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let Some((first, rest)) = stmts.split_first() else {
+            return match (&tail.kind, expect) {
+                (t::ExprKind::Hole, Some(goal)) => self.hole(tail.node, goal.clone(), "", s),
+                _ => self.term(tail, s),
+            };
+        };
+        let t::Stmt::Let {
+            pat:
+                t::Pat {
+                    kind:
+                        t::PatKind::Bind {
+                            local, sub: None, ..
+                        },
+                    ..
+                },
+            init: Some(e),
+            els: None,
+        } = first
+        else {
+            return unsupported(tail.node, "this statement in logic");
+        };
+        let (ty, value) = match &e.kind {
+            t::ExprKind::Unfold { call } => self.unfold(call, s)?,
+            _ => {
+                let value = self.term(e, s)?;
+                let ty = match (self.d.ty(e.ty), &e.kind) {
+                    (t::Ty::Proof(p), t::ExprKind::Call { callee, .. })
+                        if matches!(self.d.term(*p).kind, t::ExprKind::Hole) =>
+                    {
+                        let path = self.d.path_of(callee.item);
+                        let Some(ty) = self.call_result(path, &value) else {
+                            return unsupported(e.node, "a call of this lemma");
+                        };
+                        ty
+                    }
+                    _ => match self.entry_type(e.node, e.ty, s)? {
+                        (c::LogicalTy::Ty { r#type }, false) => r#type,
+                        _ => return unsupported(e.node, "a permission in logic"),
+                    },
+                };
+                (ty, value)
+            }
+        };
+        let expect = expect.map(|g| super::holes::shift(g, 1));
+        let body = s.under(Some(*local), |s| {
+            self.logic_stmts(rest, tail, expect.as_ref(), s)
+        })?;
+        Ok(c::Tm::LetE {
+            ty: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(body),
+        })
     }
 
     /// A `logic fn` as a definition of the kernel (`logic.fn`): its type
@@ -1403,9 +1509,14 @@ impl Types<'_> {
             (Some(b), _) => {
                 let mut scope = Scope::new(&[], &[], names);
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
-                scope.this = Some((self.d.path_of(self.d.path).to_string(), params, ret));
+                scope.this = Some((self.d.path_of(self.d.path).to_string(), params, ret.clone()));
                 scope.holes = Some(vec![]);
-                let mut body = self.under_all(&locals, &mut scope, |s| self.logic_block(b, s))?;
+                // A lemma's proof is due at its proposition.
+                let expect = matches!(self.d.ty(f.ret), t::Ty::Proof(_)).then_some(&ret);
+                let mut body = self.under_all(&locals, &mut scope, |s| match &b.tail {
+                    Some(tail) => self.logic_stmts(&b.stmts, tail, expect, s),
+                    None => self.logic_block(b, s),
+                })?;
                 // A `Nat` body of a fn returning `Int` is that `Int`.
                 let body_ty = b.tail.as_ref().map(|t| t.ty).unwrap_or(b.ty);
                 if self.sort(node, f.ret).ok() == Some(Sort::Int)
