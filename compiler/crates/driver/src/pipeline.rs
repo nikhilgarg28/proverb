@@ -207,19 +207,29 @@ fn read_manifest_sources(
             .expect("absolute manifest has a parent");
         let mut crate_input = timings
             .measure("load-modules", || {
-                proverb_resolve::organization::read_crate_with_parser(
-                    dir,
-                    &selected.root,
-                    &selected.name,
-                    &selected.configuration,
-                    |file, text| {
-                        let (parsed, hit) =
-                            crate::cache::parse(&package.resolution.cache_root, file, text);
-                        parse_reused += usize::from(hit);
-                        parse_recomputed += usize::from(!hit);
-                        parsed
-                    },
-                )
+                let parse = |file: &Path, text: &str| {
+                    let (parsed, hit) =
+                        crate::cache::parse(&package.resolution.cache_root, file, text);
+                    parse_reused += usize::from(hit);
+                    parse_recomputed += usize::from(!hit);
+                    parsed
+                };
+                if crate::manifest::is_script(&selected.manifest) {
+                    proverb_resolve::organization::read_script_with_parser(
+                        &selected.manifest,
+                        &selected.name,
+                        &selected.configuration,
+                        parse,
+                    )
+                } else {
+                    proverb_resolve::organization::read_crate_with_parser(
+                        dir,
+                        &selected.root,
+                        &selected.name,
+                        &selected.configuration,
+                        parse,
+                    )
+                }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
@@ -258,23 +268,29 @@ fn read_manifest_sources(
     })
 }
 
+/// Add the standard library: the compiler's own, or the source directory
+/// that `--std` names.
 fn add_manifest_std(
     options: &Options,
     sources: &mut Vec<proverb_resolve::PackageSource>,
     parsed: &mut Vec<proverb_syntax::Parsed>,
     organization: &mut Vec<Option<proverb_resolve::organization::ModuleInput>>,
-) {
-    let standard = proverb_resolve::organized_standard(options.target);
+) -> Result<()> {
+    let standard = match &options.standard {
+        Some(directory) => proverb_resolve::organized_standard_at(directory, options.target)
+            .map_err(|e| Failure::io(directory, e))?,
+        None => proverb_resolve::organized_standard(options.target),
+    };
     organization.extend(standard.modules.into_iter().map(Some));
     parsed.extend(standard.parsed);
     sources.push(standard.source);
+    Ok(())
 }
 
 pub fn resolve_manifest(
     options: &Options,
     package: PackageInput<'_>,
 ) -> Result<proverb_resolve::Resolved> {
-    check_manifest_std(options)?;
     let graph = package.graph.reachable(package.root);
     let ManifestSources {
         mut sources,
@@ -288,7 +304,7 @@ pub fn resolve_manifest(
         &mut Timings::new(),
         &mut Vec::new(),
     )?;
-    add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
+    add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
     Ok(proverb_resolve::resolve_organized(
         sources,
         parsed,
@@ -296,17 +312,6 @@ pub fn resolve_manifest(
         graph.edges,
         options.threads,
     ))
-}
-
-fn check_manifest_std(options: &Options) -> Result<()> {
-    if options.standard.is_some() {
-        return Err(Failure::new(
-            903,
-            "--std is not supported in manifest builds",
-            "Use the compiler's standard library or select loose source inputs.",
-        ));
-    }
-    Ok(())
 }
 
 pub fn load(
@@ -350,11 +355,19 @@ pub fn load(
     let mut cache = None;
     let mut frontend_key = None;
     let (resolved, inputs) = if let Some(package) = package {
-        check_manifest_std(options)?;
         let graph = package.graph.reachable(package.root);
-        cache = timings.measure("cache-context", || {
-            crate::cache::TargetCache::new(package.resolution, &graph.units, &graph.edges, options)
-        });
+        // The cache keys on the compiler, whose standard library `--std`
+        // replaces, so a build with `--std` is not cached.
+        if options.standard.is_none() {
+            cache = timings.measure("cache-context", || {
+                crate::cache::TargetCache::new(
+                    package.resolution,
+                    &graph.units,
+                    &graph.edges,
+                    options,
+                )
+            });
+        }
         let ManifestSources {
             mut sources,
             mut parsed,
@@ -368,7 +381,7 @@ pub fn load(
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
-        add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
+        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)

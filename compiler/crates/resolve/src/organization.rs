@@ -31,6 +31,9 @@ struct Loader<'a> {
     definitions: BTreeSet<Vec<String>>,
     texts: BTreeMap<PathBuf, String>,
     parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
+    /// A single-file package (`pkg.script.modules`): its root is the only
+    /// file, and the only one that may carry an embedded manifest.
+    single_file: bool,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -111,6 +114,18 @@ impl Loader<'_> {
             }
         };
         let parsed = select((self.parse)(&canonical, &text), &text, self.configuration);
+        let embedded_manifest = parsed
+            .tree
+            .root()
+            .children()
+            .any(|n| n.kind() == Kind::Frontmatter);
+        if embedded_manifest && !(self.single_file && logical.is_empty()) {
+            return Err(invalid(format!(
+                "{}: an embedded manifest is read only at the top of a single-file package; \
+                 this file belongs to a package with a Proverb.toml",
+                file.display()
+            )));
+        }
         self.ancestors.push(canonical);
         let result = self.items(
             &text,
@@ -191,7 +206,16 @@ impl Loader<'_> {
                 .transpose()?
                 .unwrap_or(Vis::File);
             let path = path_attribute(declaration, text)?;
-            if let Some(body) = declaration.child(Kind::ItemList) {
+            let body = declaration.child(Kind::ItemList);
+            if self.single_file && (path.is_some() || body.is_none()) {
+                return Err(invalid(format!(
+                    "{}: module `{name}` would load another file, but a single-file package \
+                     is one file; write `mod {name} {{ .. }}` here, or make it a package with \
+                     a Proverb.toml",
+                    file.display()
+                )));
+            }
+            if let Some(body) = body {
                 let dir = match path {
                     Some(path) => {
                         let base = if items.kind() == Kind::File {
@@ -318,14 +342,47 @@ pub fn read_crate_with_parser(
     cfg: &Configuration,
     mut parse: impl FnMut(&Path, &str) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
-    load(package.canonicalize()?, root, name, None, cfg, &mut parse)
+    load(
+        package.canonicalize()?,
+        root,
+        name,
+        None,
+        cfg,
+        &mut parse,
+        false,
+    )
 }
 
+/// Read the one-file crate of a single-file package (`pkg.script`), whose
+/// root is `file`. Out-of-line modules are errors.
+pub fn read_script_with_parser(
+    file: &Path,
+    name: &str,
+    cfg: &Configuration,
+    mut parse: impl FnMut(&Path, &str) -> Parsed,
+) -> io::Result<OrganizedCrate> {
+    let file = file.canonicalize()?;
+    let (Some(package), Some(root)) = (file.parent(), file.file_name()) else {
+        return Err(invalid("a single-file package names a file"));
+    };
+    load(
+        package.to_path_buf(),
+        Path::new(root),
+        name,
+        None,
+        cfg,
+        &mut parse,
+        true,
+    )
+}
+
+/// Read a standard library from its source texts, given by path relative to
+/// `package`, the directory they are shown under.
 pub(crate) fn read_embedded_standard(
+    package: PathBuf,
     sources: Vec<(String, String)>,
     cfg: &Configuration,
 ) -> io::Result<OrganizedCrate> {
-    let package = PathBuf::from("std");
     let embedded = sources
         .into_iter()
         .map(|(path, text)| (package.join(path), text))
@@ -337,6 +394,7 @@ pub(crate) fn read_embedded_standard(
         Some(embedded),
         cfg,
         &mut |_, text| parse_module(text),
+        false,
     )
 }
 
@@ -347,6 +405,7 @@ fn load(
     embedded: Option<BTreeMap<PathBuf, String>>,
     cfg: &Configuration,
     parse: &mut dyn FnMut(&Path, &str) -> Parsed,
+    single_file: bool,
 ) -> io::Result<OrganizedCrate> {
     let root = package.join(root);
     let mut loader = Loader {
@@ -367,6 +426,7 @@ fn load(
         definitions: BTreeSet::new(),
         texts: BTreeMap::new(),
         parse,
+        single_file,
     };
     loader.file(
         &root,

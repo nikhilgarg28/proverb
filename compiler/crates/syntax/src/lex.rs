@@ -38,7 +38,8 @@ fn is_ident_start(c: char) -> bool {
     c == '_' || c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic())
 }
 
-fn is_ident_part(c: char) -> bool {
+/// Whether `c` may continue an identifier.
+pub fn is_ident_part(c: char) -> bool {
     c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && c.is_alphanumeric())
 }
 
