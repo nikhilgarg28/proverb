@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn f(n: u32) {\n    let mut i = 0;\n    while i < n gives(e: @(!(i < n))) {\n        i = i + 1;\n        if i == 3 { continue; }\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
   }
 }

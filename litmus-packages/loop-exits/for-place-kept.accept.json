@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn done(r: Range<usize>, n: usize) needs(@(r.start === n)) {}\nfn f(n: usize) {\n    let mut r = 0..n;\n    let mut inv: @(r.start <= r.end && r.end === n) = _;\n    for i # (st) in &mut r {\n        inv = _;\n    }\n    done(r, n);\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
   }
 }

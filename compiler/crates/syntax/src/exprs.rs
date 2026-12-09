@@ -177,6 +177,11 @@ impl P<'_> {
         let m = self.open();
         self.bump();
         self.pat_top();
+        // `let p # (st) = e` names the proofs its value's call gives
+        // (`ops.for.place`)
+        if self.eat(Hash) {
+            self.entry_names();
+        }
         self.expect(Eq, "`=` and the value to match");
         // above `&&`, so that `&&` and `||` end the value
         self.expr_bp(13);
@@ -503,7 +508,19 @@ impl P<'_> {
             }
             Break => {
                 self.bump();
-                if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
+                if self.at(Hash) && matches!(self.nth(1), LParen | LBrace) {
+                    // `break # (p)`: the loop's `gives` entries alone
+                    // (`ops.loop.gives`); `break v # (p)` reads as the
+                    // value with its entries
+                    let w = self.open();
+                    self.bump();
+                    if self.at(LBrace) {
+                        self.named_permissions(false);
+                    } else {
+                        self.args(Args);
+                    }
+                    self.close(w, WithPerms);
+                } else if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
                     self.expr();
                 }
                 BreakExpr
@@ -748,40 +765,49 @@ impl P<'_> {
             }
             While => {
                 self.bump();
-                // `while h: let p = e` names the fact of its `let`
+                // `while h: c` names the condition (`ops.loop.named`), and
+                // `while h: let p = e` the fact of its `let`
                 // (`ops.match.named.let`)
-                let named = (self.at(Ident) && self.nth(1) == Colon).then(|| self.op_span(2));
-                if named.is_some() {
+                if self.at(Ident) && self.nth(1) == Colon {
                     self.bump_n(2);
                 }
                 self.condition();
-                if let Some(span) = named
-                    && !self.had_let
-                {
-                    self.report(|_| {
-                        Diagnostic::new(
-                            codes::EXPECTED,
-                            "only a `while let` condition can be named",
-                            span,
-                            "a name for a condition with no `let`",
-                        )
-                        .help("remove the name")
-                    });
-                }
+                self.loop_gives();
                 self.body("the body of the loop");
+                self.loop_else();
                 WhileExpr
             }
             Loop => {
                 self.bump();
+                self.loop_gives();
                 self.body("the body of the loop");
+                if self.at(Else) {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a `loop` has no exit where a condition is false, so it takes no `else`",
+                            p.tok(0).span(),
+                            "an `else` after a `loop`",
+                        )
+                        .help("give the value with `break`, or loop with `while` or `for`")
+                    });
+                    self.loop_else();
+                }
                 LoopExpr
             }
             For => {
                 self.bump();
                 self.pat_top();
+                // `for x # (st) in ..` names each step's proof
+                // (`ops.for.place`)
+                if self.eat(Hash) {
+                    self.entry_names();
+                }
                 self.expect(In, "`in` and what to go through");
                 self.head_expr();
+                self.loop_gives();
                 self.body("the body of the loop");
+                self.loop_else();
                 ForExpr
             }
             Using => {
@@ -908,6 +934,40 @@ impl P<'_> {
             self.pat();
         }
         (self.no_struct, self.no_cast) = before;
+    }
+
+    /// After `#`: the names of the permissions and proofs a call (or a
+    /// loop, or each step of one) gives (`fn.contract.explicit`).
+    fn entry_names(&mut self) {
+        let b = self.open();
+        if self.at(LBrace) {
+            self.named_permissions(true);
+        } else if self.at(LParen) {
+            self.list_here(
+                RParen,
+                "the names",
+                |p| p.at_any(&[Ident, Underscore]),
+                P::bump,
+            );
+        } else if !self.eat(Ident) && !self.eat(Underscore) {
+            self.expected("a name, or names in parentheses, after `#`");
+        }
+        self.close(b, PermBinds);
+    }
+
+    /// A loop's `gives(..)` before its body (`ops.loop.gives`).
+    fn loop_gives(&mut self) {
+        if self.at_word(0, "gives") && self.nth(1) == LParen {
+            self.contract();
+        }
+    }
+
+    /// The `else` block of `while` or `for`: the code of the exit where
+    /// the condition is false (`ops.loop.gives`).
+    fn loop_else(&mut self) {
+        if self.eat(Else) {
+            self.body("the code of the loop's exit");
+        }
     }
 
     fn body(&mut self, what: &str) {
@@ -1335,21 +1395,7 @@ impl P<'_> {
                 self.bump();
                 self.pat_top();
                 if self.eat(Hash) {
-                    // the names of the permissions and proofs a call gives
-                    let b = self.open();
-                    if self.at(LBrace) {
-                        self.named_permissions(true);
-                    } else if self.at(LParen) {
-                        self.list_here(
-                            RParen,
-                            "the names",
-                            |p| p.at_any(&[Ident, Underscore]),
-                            P::bump,
-                        );
-                    } else if !self.eat(Ident) && !self.eat(Underscore) {
-                        self.expected("a name, or names in parentheses, after `#`");
-                    }
-                    self.close(b, PermBinds);
+                    self.entry_names();
                 }
                 if self.eat(Colon) {
                     self.ty();
