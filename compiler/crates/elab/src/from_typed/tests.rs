@@ -1664,6 +1664,7 @@ fn a_trait_and_its_implementation_reach_core() {
             supertraits: vec![],
             assocs: vec![],
             members: vec![("size".into(), member)],
+            assoc_decls: vec![],
         }),
     });
     // Its member's declaration, with no body.
@@ -1729,6 +1730,7 @@ fn a_trait_and_its_implementation_reach_core() {
             self_ty: point,
             assoc_tys: vec![],
             members: vec![("size".into(), f)],
+            assoc_values: vec![],
         }),
     });
     let mut b = B::default();
@@ -2267,6 +2269,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             }],
             assocs: vec![],
             members: vec![],
+            assoc_decls: vec![],
         }),
     });
     let mut b = B::default();
@@ -2289,6 +2292,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             self_ty: point,
             assoc_tys: vec![],
             members: vec![],
+            assoc_values: vec![],
         }),
     });
     let p = checks(&decls);

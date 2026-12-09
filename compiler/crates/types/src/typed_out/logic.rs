@@ -16,17 +16,55 @@ impl<'a> Emit<'a> {
     /// `@( P )`: the type of a proof of `P`, its proposition in the term
     /// table.
     pub(super) fn proof_ty(&mut self, pt: Node<'a>) -> R<t::TyId> {
-        // `@true` and `@false` are `@(true)` and `@(false)`
-        let Some(p) = pt.child(K::ParenExpr).or_else(|| pt.child(K::Lit)) else {
-            return unsupported(pt, "a proposition named by its declaration");
+        let term = if let Some(path) = pt.child(K::PathType) {
+            self.named_prop(path)?
+        } else {
+            // `@true` and `@false` are `@(true)` and `@(false)`
+            let Some(p) = pt.child(K::ParenExpr).or_else(|| pt.child(K::Lit)) else {
+                return unsupported(pt, "a proposition named by its declaration");
+            };
+            let was = std::mem::replace(&mut self.logic, true);
+            let term = self.prop(p);
+            self.logic = was;
+            term?
         };
-        let was = std::mem::replace(&mut self.logic, true);
-        let term = self.prop(p);
-        self.logic = was;
-        let term = term?;
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(term);
         Ok(self.intern(t::Ty::Proof(id)))
+    }
+
+    /// `@p`: the proposition a local of this declaration names, a logical
+    /// one as it is, a runtime `bool` as `c === true`.
+    fn named_prop(&mut self, path: Node<'a>) -> R<t::Expr> {
+        let Some(Def::Local(l)) = self.def_of_path(path) else {
+            return unsupported(path, "a proposition named by its declaration");
+        };
+        let Some(&id) = self.local_index.get(&l.decl) else {
+            return unsupported(path, "a name bound outside this declaration");
+        };
+        let Some(&checked) = self.body.exprs.get(&path.index()) else {
+            return unsupported(path, "an expression this stage did not type");
+        };
+        let ty = self.locals[id.0 as usize].ty;
+        let local = t::Expr {
+            node: t::NodeId(path.index()),
+            ty,
+            role: self.role(ty),
+            kind: t::ExprKind::Local(id),
+        };
+        if self.view.kind(checked).logical() {
+            return Ok(self.as_expected(path, local));
+        }
+        let Some(model) = self.model_ty(path, checked)? else {
+            return unsupported(path, "a value whose model is not computed yet");
+        };
+        let read = t::Expr {
+            node: t::NodeId(path.index()),
+            ty: model,
+            role: t::Role::Term,
+            kind: t::ExprKind::Model(Box::new(local)),
+        };
+        Ok(self.as_expected(path, read))
     }
 
     /// The type written at `syntax`, which checking found to be `ty`: a

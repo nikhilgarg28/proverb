@@ -239,6 +239,34 @@ pub struct TraitDecl {
     pub assocs: Vec<String>,
     /// Members, by the path of their declaration.
     pub members: Vec<(String, PathId)>,
+    /// The associated types declared with more than a name: indices,
+    /// classes or bounds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assoc_decls: Vec<AssocDecl>,
+}
+
+/// An associated type's declaration: `type Bound<p: Prop>: Copy;`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssocDecl {
+    pub name: String,
+    /// Its logical parameters, by name, with their types.
+    pub indices: Vec<(String, TyId)>,
+    /// Declared `Copy`.
+    pub copy: bool,
+    /// Declared `?Discard`.
+    pub maybe_linear: bool,
+    /// Its trait bounds; `Self::Name` is the receiver of each.
+    pub bounds: Vec<TraitRef>,
+}
+
+/// An implementation's value of an associated type with indices,
+/// `type Bound<p: Prop> = @p;`: the indices are locals of the value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssocValue {
+    pub name: String,
+    pub indices: Vec<LocalId>,
+    pub locals: Vec<LocalDecl>,
+    pub value: TyId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -248,6 +276,9 @@ pub struct ImplDecl {
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
     pub members: Vec<(String, PathId)>,
+    /// The values of the associated types with indices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assoc_values: Vec<AssocValue>,
 }
 
 /// What an expression is in the logic's eyes.

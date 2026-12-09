@@ -1,0 +1,17 @@
+pub trait Assurance {
+    type Token: ?Discard;
+    type Bound<p: Prop>;
+    type Count: Copy;
+}
+pub struct Proved {}
+impl Assurance for Proved {
+    type Token = ();
+    type Bound<p: Prop> = @p;
+    type Count = u32;
+}
+pub struct Tested {}
+impl Assurance for Tested {
+    type Token = ();
+    type Bound<q: Prop> = @(q || true);
+    type Count = u8;
+}

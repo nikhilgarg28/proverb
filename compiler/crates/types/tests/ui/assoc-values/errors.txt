@@ -1,0 +1,21 @@
+error[P0200]: expected `Prop`, found `{integer}`
+  --> app/main.prvb:20:34
+   |
+20 |     type Bound<q: Prop> = @(q && 5);
+   |                               -- the operands of a connective are propositions
+   |                                  ^ this is `{integer}`
+
+error[P0200]: expected `Prop`, found `Nat`
+  --> app/main.prvb:30:27
+   |
+30 |     type Bound<n: Nat> = @n;
+   |                          -- a proposition is a `Prop`
+   |                           ^ this is `Nat`
+
+error[P0200]: expected `Prop`, found `u32`
+  --> app/main.prvb:34:38
+   |
+34 | fn holds(c: bool, n: u32) needs(@c, @n) {}
+   |                                     -- a proposition is a `Prop`
+   |                                      ^ this is `u32`
+

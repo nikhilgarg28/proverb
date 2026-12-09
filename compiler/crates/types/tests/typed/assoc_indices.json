@@ -21,7 +21,50 @@
     }
   }
 }
-no tree: node 1: an associated type with bounds or indices
+{
+  "path": 0,
+  "paths": [
+    "assoc_indices::Assurance"
+  ],
+  "file": 0,
+  "node": 1,
+  "tys": [
+    "prop"
+  ],
+  "terms": [],
+  "kind": {
+    "trait": {
+      "type_params": [],
+      "supertraits": [],
+      "assocs": [
+        "Token",
+        "Bound"
+      ],
+      "members": [],
+      "assoc_decls": [
+        {
+          "name": "Token",
+          "indices": [],
+          "copy": false,
+          "maybe_linear": true,
+          "bounds": []
+        },
+        {
+          "name": "Bound",
+          "indices": [
+            [
+              "p",
+              0
+            ]
+          ],
+          "copy": false,
+          "maybe_linear": false,
+          "bounds": []
+        }
+      ]
+    }
+  }
+}
 {
   "path": 0,
   "paths": [
@@ -51,7 +94,76 @@ no tree: node 1: an associated type with bounds or indices
     }
   }
 }
-no tree: node 43: an associated type with indices
+{
+  "path": 0,
+  "paths": [
+    "assoc_indices::impl#0",
+    "assoc_indices::Assurance",
+    "assoc_indices::Proved"
+  ],
+  "file": 0,
+  "node": 43,
+  "tys": [
+    {
+      "adt": {
+        "path": 2,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "tuple": []
+    },
+    "prop",
+    {
+      "proof": 0
+    }
+  ],
+  "terms": [
+    {
+      "node": 79,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "local": 0
+      }
+    }
+  ],
+  "kind": {
+    "impl": {
+      "type_params": [],
+      "trait": {
+        "trait": 1,
+        "args": []
+      },
+      "self_ty": 0,
+      "assoc_tys": [
+        [
+          "Token",
+          1
+        ]
+      ],
+      "members": [],
+      "assoc_values": [
+        {
+          "name": "Bound",
+          "indices": [
+            0
+          ],
+          "locals": [
+            {
+              "name": "p",
+              "ty": 2,
+              "mutable": false,
+              "node": 68
+            }
+          ],
+          "value": 3
+        }
+      ]
+    }
+  }
+}
 {
   "path": 0,
   "paths": [
