@@ -268,8 +268,10 @@ fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
     elaborate_program(&env(decls), decls).expect("the declarations elaborate")
 }
 
+/// The program elaborated from `decls`, after the prelude,
+/// filled and checked.
 fn checks(decls: &[t::TypedDecl]) -> c::Program {
-    let mut p = elaborated(decls);
+    let mut p = elaborated(decls).after(c::prelude());
     if let Err(e) = fill_holes(&mut p) {
         panic!("{e}\n{p}");
     }
@@ -1756,9 +1758,11 @@ fn a_trait_and_its_implementation_reach_core() {
     let body = b.block(i32, vec![], Some(call));
     decls.push(b.func("app::use_it", vec![(p, t::Mode::Val)], i32, body));
     let prog = checks(&decls);
-    assert_eq!(prog.traits.len(), 1);
-    assert_eq!(prog.traits[0].members[0].0, "size");
-    assert!(prog.traits[0].members[0].1.type_params.is_empty());
+    let size = prog.traits.iter().filter(|t| t.name.starts_with("app::"));
+    let size: Vec<_> = size.collect();
+    assert_eq!(size.len(), 1);
+    assert_eq!(size[0].members[0].0, "size");
+    assert!(size[0].members[0].1.type_params.is_empty());
     assert_eq!(
         prog.impls[0].members,
         vec![("size".to_string(), "app::impl#1::size".to_string())]
@@ -3426,4 +3430,153 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         ),
     );
     assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `fn k() -> i32 { prove!(<goal>); 0 }`, the goal built over literals.
+fn proving_closed(goal: impl FnOnce(&mut B) -> Expr) -> t::TypedDecl {
+    let mut b = B::default();
+    let i32 = b.i32();
+    let goal = goal(&mut b);
+    let p_ty = b.proof_of(goal.clone());
+    let prove = b.logic(p_ty, Role::Proof, K::Prove(Box::new(goal)));
+    let zero = b.int(0);
+    let body = b.block(i32, vec![t::Stmt::Expr(prove)], Some(zero));
+    b.func("app::k", vec![], i32, body)
+}
+
+/// A closed condition with no fact for it is computed: its decider's
+/// reflection lemma at `Eq.refl true` (`elab.hole`).
+#[test]
+fn a_closed_condition_is_proved_by_computation() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (two, three) = (b.nat_lit(2), b.nat_lit(3));
+        let lt = b.op(prop, t::LogicOp::Lt, vec![two, three]);
+        let (four, four2) = (b.nat_lit(4), b.nat_lit(4));
+        let eq = b.op(prop, t::LogicOp::Eq, vec![four, four2]);
+        b.op(prop, t::LogicOp::And, vec![lt, eq])
+    });
+    let p = checks(&[d]);
+    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+        panic!("a fact")
+    };
+    let c::Tm::App { a, .. } = value else {
+        panic!("And.intro of two lemmas")
+    };
+    let mut f = &**a;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    assert_eq!(f, &c::kernel::c("Nat.beq.sound", &[]));
+}
+
+/// A closed condition that is false is computed too, and the checker
+/// rejects it.
+#[test]
+fn a_false_closed_condition_is_reported() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (three, two) = (b.nat_lit(3), b.nat_lit(2));
+        b.op(prop, t::LogicOp::Lt, vec![three, two])
+    });
+    let mut p = elaborated(&[d]).after(c::prelude());
+    let e = fill_holes(&mut p).expect_err("false");
+    assert_eq!(e.rule, c::error::Rule::ElabHole);
+}
+
+/// `prove!(3 != 4)`: a negated comparison is refuted by its decider.
+#[test]
+fn a_closed_inequality_is_proved_by_computation() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (three, four) = (b.nat_lit(3), b.nat_lit(4));
+        b.op(prop, t::LogicOp::Ne, vec![three, four])
+    });
+    let p = checks(&[d]);
+    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+        panic!("a fact")
+    };
+    let mut f = value;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    assert_eq!(f, &c::kernel::c("Nat.beq.refute", &[]));
+}
+
+/// `prove!(12 & 10 == 8 && (5 ^ 3) | 1 == 7 && 1 << 4 == 16 >> 0)`: bit
+/// operations on `Nat` are the kernel's, and compute.
+#[test]
+fn nat_bit_operations_compute() {
+    use t::LogicOp as O;
+    let d = proving_closed(|b| {
+        let (prop, nat) = (b.prop(), b.nat());
+        let eq = |b: &mut B, l: Expr, r: u64| {
+            let r = b.nat_lit(r);
+            b.op(prop, O::Eq, vec![l, r])
+        };
+        let (x, y) = (b.nat_lit(12), b.nat_lit(10));
+        let and = b.op(nat, O::BitAnd, vec![x, y]);
+        let first = eq(b, and, 8);
+        let (x, y, z) = (b.nat_lit(5), b.nat_lit(3), b.nat_lit(1));
+        let xor = b.op(nat, O::BitXor, vec![x, y]);
+        let or = b.op(nat, O::BitOr, vec![xor, z]);
+        let second = eq(b, or, 7);
+        let (x, n) = (b.nat_lit(1), b.nat_lit(4));
+        let shl = b.op(nat, O::Shl, vec![x, n]);
+        let (y, m) = (b.nat_lit(16), b.nat_lit(0));
+        let shr = b.op(nat, O::Shr, vec![y, m]);
+        let third = b.op(prop, O::Eq, vec![shl, shr]);
+        let rest = b.op(prop, O::And, vec![second, third]);
+        b.op(prop, O::And, vec![first, rest])
+    });
+    checks(&[d]);
+}
+
+/// `fn g(b: i32) -> i32 needs h: @(!b === (b & b) | (b ^ b) >> 1 << 2) { b }`:
+/// on `Int` the bit operations are the prelude's two's complement ones.
+#[test]
+fn int_bit_operations_are_the_preludes() {
+    use c::kernel as k;
+    use t::LogicOp as O;
+    let mut b = B::default();
+    let (i32, prop) = (b.i32(), b.prop());
+    let int = b.ty(t::Ty::IntLogic);
+    let x = b.local("b", i32);
+    let m: Vec<Expr> = (0..5).map(|_| b.model(x, int)).collect();
+    let [m0, m1, m2, m3, m4] = <[Expr; 5]>::try_from(m).unwrap();
+    let not = b.op(int, O::Complement, vec![m0]);
+    let and = b.op(int, O::BitAnd, vec![m1, m2]);
+    let xor = b.op(int, O::BitXor, vec![m3, m4]);
+    let one = b.nat_lit(1);
+    let shr = b.op(int, O::Shr, vec![xor, one]);
+    let two = b.nat_lit(2);
+    let shl = b.op(int, O::Shl, vec![shr, two]);
+    let or = b.op(int, O::BitOr, vec![and, shl]);
+    let goal = b.op(prop, O::StrictEq, vec![not, or]);
+    let h_ty = b.proof_of(goal);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![], Some(tail));
+    let mut d = b.func("app::g", vec![(x, t::Mode::Val)], i32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let mb = k::int_model(32, true, "b");
+    let shr = k::nat_op(
+        "Int.shr",
+        k::nat_op("Int.xor", mb.clone(), mb.clone()),
+        k::nat(1),
+    );
+    let rhs = k::nat_op(
+        "Int.lor",
+        k::nat_op("Int.land", mb.clone(), mb.clone()),
+        k::nat_op("Int.shl", shr, k::nat(2)),
+    );
+    let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
 }

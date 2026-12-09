@@ -1212,7 +1212,30 @@ def arithCases : List Case := [
       (apps (c "Int.beq.sound") [intNum (-7), intNum (-7), refl boolTy (c "Bool.true")]), "ok"⟩,
   ⟨"an Int equality its decider refutes", nowSig,
     factBody (eq (c "Int") (intNum 7) (intNum (-7)))
-      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩]
+      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩,
+  ⟨"Int and of two negatives", nowSig, factBody (intFact "Int.land" (-6) (-11) (-16)).1 (intFact "Int.land" (-6) (-11) (-16)).2, "ok"⟩,
+  ⟨"Int and of mixed signs", nowSig, factBody (intFact "Int.land" 13 (-6) 8).1 (intFact "Int.land" 13 (-6) 8).2, "ok"⟩,
+  ⟨"Int or of mixed signs", nowSig, factBody (intFact "Int.lor" 5 (-8) (-3)).1 (intFact "Int.lor" 5 (-8) (-3)).2, "ok"⟩,
+  ⟨"Int or of two negatives", nowSig, factBody (intFact "Int.lor" (-6) (-11) (-1)).1 (intFact "Int.lor" (-6) (-11) (-1)).2, "ok"⟩,
+  ⟨"Int xor of mixed signs", nowSig, factBody (intFact "Int.xor" 5 (-8) (-3)).1 (intFact "Int.xor" 5 (-8) (-3)).2, "ok"⟩,
+  ⟨"Int xor is not or", nowSig, factBody (intFact "Int.xor" (-6) (-11) (-1)).1 (intFact "Int.xor" (-6) (-11) (-1)).2, "core.syntax.terms"⟩,
+  ⟨"a right shift of a negative Int floors", nowSig,
+    factBody (eq (c "Int") (apps (c "Int.shr") [intNum (-7), .nat 1]) (intNum (-4))) (refl (c "Int") (intNum (-4))), "ok"⟩,
+  ⟨"a left shift of a negative Int", nowSig,
+    factBody (eq (c "Int") (apps (c "Int.shl") [intNum (-3), .nat 2]) (intNum (-12))) (refl (c "Int") (intNum (-12))), "ok"⟩,
+  ⟨"the complement of an Int", nowSig,
+    factBody (eq (c "Int") (.app (c "Int.lnot") (intNum 5)) (intNum (-6))) (refl (c "Int") (intNum (-6))), "ok"⟩,
+  ⟨"Nat xor on numerals", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.xor") [.nat 12, .nat 10]) (.nat 6)) (refl (c "Nat") (.nat 6)), "ok"⟩,
+  ⟨"Int inequality by its decider", nowSig,
+    factBody (.pi (eq (c "Int") (intNum 7) (intNum (-7))) (c "False"))
+      (apps (c "Int.beq.refute") [intNum 7, intNum (-7), refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a Nat order refuted by its decider", nowSig,
+    factBody (.pi (apps (c "Nat.le") [.nat 9, .nat 3]) (c "False"))
+      (apps (c "Nat.ble.refute") [.nat 9, .nat 3, refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a true order is not refuted", nowSig,
+    factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
+      (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
