@@ -24,7 +24,9 @@
       ],
       "tuple": false,
       "logical": false,
-      "copy": false
+      "copy": false,
+      "linear": false,
+      "drops": false
     }
   }
 }
@@ -62,7 +64,9 @@
       ],
       "tuple": false,
       "logical": false,
-      "copy": false
+      "copy": false,
+      "linear": false,
+      "drops": false
     }
   }
 }

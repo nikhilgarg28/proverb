@@ -257,8 +257,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
                 indices: vec![],
-                plain: NO_CLEANUP,
-                linear: false,
+                plain: !s.linear && !s.drops,
+                linear: s.linear,
                 copy: s.copy,
                 fields,
             }))
@@ -279,7 +279,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
-                plain: NO_CLEANUP,
+                plain: !e.linear && !e.drops,
                 copy: e.copy,
             }))
         }
@@ -308,12 +308,6 @@ pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     }
     Ok(p)
 }
-
-/// Whether a struct or enum is declared with no cleanup. The subset has
-/// no `Drop` implementations and no `!Discard` declarations, so every one
-/// is (and none is linear); Core decides plainness from this and the field
-/// types.
-const NO_CLEANUP: bool = true;
 
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.

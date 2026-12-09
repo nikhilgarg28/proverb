@@ -191,6 +191,12 @@ pub struct StructDecl {
     /// its arguments.
     #[serde(default)]
     pub copy: bool,
+    /// Declared `!Discard`: a value is never dropped implicitly.
+    #[serde(default)]
+    pub linear: bool,
+    /// Implements `Drop`.
+    #[serde(default)]
+    pub drops: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -201,6 +207,12 @@ pub struct EnumDecl {
     /// Declared `Copy`, as for a struct.
     #[serde(default)]
     pub copy: bool,
+    /// Declared `!Discard`, as for a struct.
+    #[serde(default)]
+    pub linear: bool,
+    /// Implements `Drop`.
+    #[serde(default)]
+    pub drops: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

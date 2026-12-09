@@ -565,6 +565,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             tuple: false,
             logical: false,
             copy: false,
+            linear: false,
+            drops: false,
         }),
     };
     let mut b = B::default();
@@ -592,6 +594,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             ],
             logical: false,
             copy: false,
+            linear: false,
+            drops: false,
         }),
     };
     vec![p, e]
@@ -1058,6 +1062,8 @@ fn generic_opt() -> t::TypedDecl {
             ],
             logical: false,
             copy: false,
+            linear: false,
+            drops: false,
         }),
     }
 }
@@ -1145,6 +1151,8 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
             tuple: false,
             logical: false,
             copy: false,
+            linear: false,
+            drops: false,
         }),
     };
     let mut b = B::default();
@@ -1336,6 +1344,8 @@ fn moving_a_struct_field_out_drops_the_others() {
             tuple: false,
             logical: false,
             copy: false,
+            linear: false,
+            drops: false,
         }),
     };
     let mut b = B::default();

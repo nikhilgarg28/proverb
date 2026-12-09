@@ -1738,6 +1738,8 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 tuple: adt.tuple,
                 logical: adt.logical,
                 copy: adt.copy,
+                linear: adt.not_discard,
+                drops: implements_drop(sigs, adt.item),
             })
         }
         crate::items::AdtKind::Enum => {
@@ -1758,11 +1760,22 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 variants,
                 logical: adt.logical,
                 copy: adt.copy,
+                linear: adt.not_discard,
+                drops: implements_drop(sigs, adt.item),
             })
         }
         crate::items::AdtKind::Union => return unsupported(decl, "a union"),
     };
     Ok(e.finish(path, adt.file, it.node, kind))
+}
+
+/// Whether a declaration implements `Drop`.
+fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
+    sigs.impls_of
+        .get(&item)
+        .into_iter()
+        .flatten()
+        .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"))
 }
 
 /// The typed trees of every declaration of the packages that are not the

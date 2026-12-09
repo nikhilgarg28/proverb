@@ -24,7 +24,9 @@
       ],
       "tuple": false,
       "logical": false,
-      "copy": false
+      "copy": false,
+      "linear": false,
+      "drops": false
     }
   }
 }
