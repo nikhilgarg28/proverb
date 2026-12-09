@@ -100,8 +100,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(adt) = self.cx.sigs.adts.get(&id) else {
                     return Shape::Opaque;
                 };
-                match adt.kind {
-                    AdtKind::Enum => {
+                match (adt.kind, adt.variants.is_empty()) {
+                    // a union's variants partition its values as an enum's
+                    // do; which one a value is, a proof says (`ops.union`)
+                    (AdtKind::Enum, _) | (AdtKind::Union, false) => {
                         let variants: Vec<Vec<Ty>> =
                             adt.variants.iter().map(|v| v.payload.clone()).collect();
                         Shape::Variants(
@@ -111,7 +113,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .collect(),
                         )
                     }
-                    AdtKind::Struct => {
+                    (AdtKind::Struct, _) => {
                         let fields: Vec<(Ty, bool)> =
                             adt.fields.iter().map(|f| (f.ty, f.logical)).collect();
                         Shape::Single(
@@ -127,7 +129,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .collect(),
                         )
                     }
-                    AdtKind::Union => Shape::Opaque,
+                    (AdtKind::Union, true) => Shape::Opaque,
                 }
             }
             _ => Shape::Opaque,
@@ -545,8 +547,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match (self.kind(ty), c) {
             (Kind::Bool, Ctor::Variant(i)) => (if *i == 0 { "true" } else { "false" }).into(),
             (Kind::Int(t), Ctor::Range(v, _)) => {
-                let (lo, hi) = int_domain(t);
-                let _ = lo;
                 if matches!(t, IntTy::Usize | IntTy::Isize) {
                     let n = if t == IntTy::Isize {
                         u::unsigned_to_signed(*v)
@@ -558,7 +558,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if t == IntTy::Isize && (n > i64::MAX as i128 || n < i64::MIN as i128) {
                         return "_".into();
                     }
-                    let _ = hi;
                     return n.to_string();
                 }
                 if t.signed() {
