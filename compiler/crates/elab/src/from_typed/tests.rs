@@ -671,25 +671,20 @@ fn overwriting_a_plain_local_is_rejected_by_todays_assign_rule() {
 
 /// A form this stage does not cover is reported at its node.
 #[test]
-fn a_match_is_not_supported_yet() {
+fn a_cast_is_not_supported_yet() {
     let mut b = B::default();
     let i32 = b.i32();
+    let i64 = b.ty(t::Ty::Int(t::IntTy::I64));
     let x = b.local("x", i32);
-    let scrutinee = b.copy(x);
-    let m = b.e(
-        i32,
-        K::Match {
-            scrutinee: Box::new(scrutinee),
-            arms: vec![],
-        },
-    );
-    let node = m.node;
-    let body = b.block(i32, vec![], Some(m));
-    let f = b.func("app::m", vec![(x, t::Mode::Val)], i32, body);
+    let v = b.copy(x);
+    let cast = b.e(i64, K::Cast { value: Box::new(v) });
+    let node = cast.node;
+    let body = b.block(i64, vec![], Some(cast));
+    let f = b.func("app::widen", vec![(x, t::Mode::Val)], i64, body);
     let decls = [f];
     let err = elaborate_program(&env(&decls), &decls).expect_err("unsupported");
     assert_eq!(err.node, node);
-    assert_eq!(err.to_string(), "a `match` expression is not supported yet");
+    assert_eq!(err.to_string(), "a cast is not supported yet");
 }
 
 /// The same declarations elaborate to the same Core, one by one or all
@@ -742,4 +737,209 @@ fn a_core_error_maps_back_to_its_source_node() {
         panic!("a function")
     };
     assert_eq!(f.origins.node_at(&e.path), Some(at));
+}
+
+impl B {
+    fn pat(&mut self, ty: TyId, kind: t::PatKind) -> t::Pat {
+        t::Pat {
+            node: self.node(),
+            ty,
+            kind,
+        }
+    }
+
+    fn bind(&mut self, x: LocalId) -> t::Pat {
+        let ty = self.locals[x.0 as usize].ty;
+        self.pat(
+            ty,
+            t::PatKind::Bind {
+                local: x,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        )
+    }
+
+    fn arm(&mut self, pat: t::Pat, guard: Option<Expr>, body: Expr) -> t::Arm {
+        t::Arm { pat, guard, body }
+    }
+
+    fn match_(&mut self, ty: TyId, scrutinee: Expr, arms: Vec<t::Arm>) -> Expr {
+        self.e(
+            ty,
+            K::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            },
+        )
+    }
+}
+
+/// `fn get(s: Shape) -> i32 { match s { Shape::Dot(n) => n, Shape::Empty => 0 } }`,
+/// the scrutinee moved: a `case` by value binds the payload.
+#[test]
+fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, shape) = (b.i32(), b.adt("app::Shape"));
+    let s = b.local("s", shape);
+    let n = b.local("n", i32);
+    let scrut = b.mov(s);
+    let pn = b.bind(n);
+    let dot = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Dot".into(),
+            fields: vec![pn],
+        },
+    );
+    let rn = b.copy(n);
+    let a1 = b.arm(dot, None, rn);
+    let empty = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Empty".into(),
+            fields: vec![],
+        },
+    );
+    let zero = b.int(0);
+    let a2 = b.arm(empty, None, zero);
+    let m = b.match_(i32, scrut, vec![a1, a2]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::get", vec![(s, t::Mode::Val)], i32, body));
+    let p = elaborated(&decls);
+    let mut st = body_of(&p, "app::get");
+    while let c::Stmt::Var { rest, .. } = st {
+        st = rest;
+    }
+    let c::Stmt::Join { rest, .. } = st else {
+        panic!("the end of the match: {st:?}")
+    };
+    let c::Stmt::Case { arms, .. } = &**rest else {
+        panic!("a case by value: {rest:?}")
+    };
+    assert_eq!(arms[0].1.0.len(), 1, "Dot binds its payload");
+    assert!(arms[1].1.0.is_empty(), "Empty binds nothing");
+    // `s` is moved in the `Dot` arm only. Until elaboration writes the drop
+    // of `s` in the `Empty` arm (no drop flags, `values.open.join`), the
+    // join after the match is rejected.
+    let e = check_program(&p).expect_err("the arms disagree on `s`");
+    assert_eq!(e.rule, Rule::CheckJoin);
+}
+
+/// The same match on a place: `case` on the place, the payload copied.
+#[test]
+fn a_match_in_place_copies_from_the_payload() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, shape) = (b.i32(), b.adt("app::Shape"));
+    let s = b.local("s", shape);
+    let n = b.local("n", i32);
+    let scrut = b.place(s);
+    let pn = b.bind(n);
+    let dot = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Dot".into(),
+            fields: vec![pn],
+        },
+    );
+    let rn = b.copy(n);
+    let a1 = b.arm(dot, None, rn);
+    let wild = b.pat(shape, t::PatKind::Wild);
+    let zero = b.int(0);
+    let a2 = b.arm(wild, None, zero);
+    let m = b.match_(i32, scrut, vec![a1, a2]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::peek", vec![(s, t::Mode::Shr)], i32, body));
+    let p = checks(&decls);
+    let text = serde_json::to_string(body_of(&p, "app::peek")).unwrap();
+    assert!(text.contains("casePlace"), "{text}");
+}
+
+/// `match c { true if g => 1, _ => 2 }`: the wildcard arm is reached when
+/// `c` is false and when the guard fails, so it is a join point.
+#[test]
+fn an_arm_reached_twice_is_a_join_point() {
+    let mut b = B::default();
+    let (i32, bool) = (b.i32(), b.bool());
+    let c0 = b.local("c", bool);
+    let g = b.local("g", bool);
+    let scrut = b.place(c0);
+    let t_ = b.pat(bool, t::PatKind::Lit(t::Lit::Bool(true)));
+    let guard = b.copy(g);
+    let one = b.int(1);
+    let a1 = b.arm(t_, Some(guard), one);
+    let wild = b.pat(bool, t::PatKind::Wild);
+    let two = b.int(2);
+    let a2 = b.arm(wild, None, two);
+    let m = b.match_(i32, scrut, vec![a1, a2]);
+    let body = b.block(i32, vec![], Some(m));
+    let f = b.func(
+        "app::pick",
+        vec![(c0, t::Mode::Val), (g, t::Mode::Val)],
+        i32,
+        body,
+    );
+    let p = checks(&[f]);
+    let text = serde_json::to_string(body_of(&p, "app::pick")).unwrap();
+    assert_eq!(text.matches("\"join\"").count(), 2, "{text}");
+}
+
+/// `match s { Shape::Dot(_) | Shape::Empty => 1 }`
+#[test]
+fn an_or_pattern_covers_its_alternatives() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, shape) = (b.i32(), b.adt("app::Shape"));
+    let s = b.local("s", shape);
+    let scrut = b.place(s);
+    let w = b.pat(i32, t::PatKind::Wild);
+    let dot = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Dot".into(),
+            fields: vec![w],
+        },
+    );
+    let empty = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Empty".into(),
+            fields: vec![],
+        },
+    );
+    let or = b.pat(shape, t::PatKind::Or(vec![dot, empty]));
+    let one = b.int(1);
+    let a1 = b.arm(or, None, one);
+    let m = b.match_(i32, scrut, vec![a1]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::any", vec![(s, t::Mode::Shr)], i32, body));
+    checks(&decls);
+}
+
+/// `match p { Point { x, y: _ } => x }` on a place: fields are places.
+#[test]
+fn a_struct_pattern_reads_fields_in_place() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, point) = (b.i32(), b.adt("app::Point"));
+    let p0 = b.local("p", point);
+    let x = b.local("x", i32);
+    let scrut = b.place(p0);
+    let px = b.bind(x);
+    let wy = b.pat(i32, t::PatKind::Wild);
+    let sp = b.pat(
+        point,
+        t::PatKind::Struct {
+            fields: vec![("x".into(), px), ("y".into(), wy)],
+            rest: false,
+        },
+    );
+    let rx = b.copy(x);
+    let a1 = b.arm(sp, None, rx);
+    let m = b.match_(i32, scrut, vec![a1]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::px", vec![(p0, t::Mode::Shr)], i32, body));
+    checks(&decls);
 }

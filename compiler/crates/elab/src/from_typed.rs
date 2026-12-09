@@ -55,6 +55,9 @@ pub struct Env {
     pub structs: BTreeMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
     pub perms: BTreeSet<String>,
+    /// Each enum's variants in declaration order, with the number of
+    /// runtime fields of each.
+    pub enums: BTreeMap<String, Vec<(String, usize)>>,
 }
 
 impl Env {
@@ -65,6 +68,7 @@ impl Env {
             members: BTreeMap::new(),
             structs: BTreeMap::new(),
             perms: BTreeSet::new(),
+            enums: BTreeMap::new(),
         };
         for d in decls {
             if let t::DeclKind::Perm(_) = d.kind {
@@ -93,6 +97,17 @@ impl Env {
                         .map(|f| (f.name.clone(), env.logical(d, f.ty)))
                         .collect();
                     env.structs.insert(path, StructFields { fields });
+                }
+                t::DeclKind::Enum(e) => {
+                    let variants = e
+                        .variants
+                        .iter()
+                        .map(|(v, fs)| {
+                            let runtime = fs.iter().filter(|f| !env.logical(d, f.ty)).count();
+                            (v.clone(), runtime)
+                        })
+                        .collect();
+                    env.enums.insert(path, variants);
                 }
                 _ => {}
             }
@@ -492,6 +507,10 @@ enum Frame {
     End {
         x: String,
     },
+    /// Open a struct or tuple place, so its fields move one by one.
+    Unpack {
+        p: c::Place,
+    },
     /// A join point: the rest of the block is its body.
     Join {
         j: String,
@@ -517,6 +536,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Var { x, ty } => (c::Stmt::Var { x, ty, rest }, vec![], chain),
                 Frame::Assign { p, r } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
+                Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Join {
                     j,
                     listed,
@@ -618,6 +638,7 @@ struct Body<'a> {
     tys: Types<'a>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
+    locals: &'a [t::LocalDecl],
     names: Vec<String>,
     fresh: u32,
     seg: Seg,
@@ -655,6 +676,7 @@ impl<'a> Body<'a> {
         Body {
             tys,
             at,
+            locals: &f.locals,
             names,
             fresh: 0,
             seg: Seg::new(flow),
@@ -950,6 +972,7 @@ impl<'a> Body<'a> {
                 self.end_with(c::Stmt::Abort, vec![]);
                 Ok(())
             }
+            K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
                 self.expr_into(value, Dest::Place(p, e.node))?;
@@ -1437,7 +1460,6 @@ impl<'a> Body<'a> {
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
-            K::Match { .. } => return unsupported(e.node, "a `match` expression"),
             K::Closure(_) => return unsupported(e.node, "a closure"),
             K::Cast { .. } => return unsupported(e.node, "a cast"),
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
@@ -1451,4 +1473,713 @@ impl<'a> Body<'a> {
             _ => return unsupported(e.node, "a logical expression"),
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Matches
+//
+// One match compiler for every `match`: a decision tree over places. Each
+// row is an arm's pattern split into columns, a column a place and the
+// pattern it must match there. The first column of the first row picks the
+// next step: a tuple or struct pattern splits its place into its fields in
+// every row; a variant or `bool` pattern is a `case` on the place, and each
+// arm of the case goes on with the rows that agree with its variant. A row
+// with no column left matches: its bindings are made, its guard tested, and
+// a failing guard goes on with the rows after it. A place is tested at most
+// once on any path.
+//
+// A scrutinee read by move is matched by value: each `case` moves the
+// place and binds its payload to fresh locals, which the rows then test
+// and bind from. Any other scrutinee is matched in place: `case` on the
+// place, payload as places, bindings by copy.
+
+/// A place being matched, and whether it is matched by value.
+#[derive(Debug, Clone, PartialEq)]
+struct Col<'e> {
+    place: c::Place,
+    by_value: bool,
+    ty: t::TyId,
+    pat: &'e t::Pat,
+}
+
+#[derive(Debug, Clone)]
+struct Row<'e> {
+    cols: Vec<Col<'e>>,
+    /// Source locals and the place each is bound from.
+    binds: Vec<(t::LocalId, c::Place, bool)>,
+    arm: usize,
+}
+
+/// How a matched path reaches its arm's body.
+enum ArmExit {
+    /// The body is elaborated where the path matches.
+    Inline,
+    /// The body is a join point the path jumps to, its bindings declared
+    /// before the match.
+    Join(String),
+}
+
+impl<'a> Body<'a> {
+    fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        use t::ExprKind as K;
+        let (place, by_value) = match &scrutinee.kind {
+            K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
+                (self.place(scrutinee)?, false)
+            }
+            K::Use {
+                mode: t::UseMode::Copy,
+                place,
+            } => (self.place(place)?, false),
+            K::Use {
+                mode: t::UseMode::Move,
+                place,
+            } if matches!(place.kind, K::Local(_)) => (self.place(place)?, true),
+            _ => {
+                let x = self.temp(self.ty(scrutinee)?);
+                let p = c::Place::Loc { x };
+                self.expr_into(scrutinee, Dest::Place(p.clone(), scrutinee.node))?;
+                (p, true)
+            }
+        };
+        if self.ended() {
+            return Ok(());
+        }
+        let rows: Vec<Row> = arms
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Row {
+                cols: vec![Col {
+                    place: place.clone(),
+                    by_value,
+                    ty: scrutinee.ty,
+                    pat: &a.pat,
+                }],
+                binds: vec![],
+                arm: i,
+            })
+            .collect();
+        let rows = self.normalize(rows)?;
+        let leaves = self.count_leaves(rows.clone(), arms)?;
+
+        // The code after the match, and a join point for each arm reached
+        // on more than one path.
+        let end = self.fresh("j");
+        let base = self.seg.flow.clone();
+        let depth = base.scope.len();
+        let mut exits = vec![];
+        for (i, a) in arms.iter().enumerate() {
+            if leaves[i] > 1 {
+                for x in pat_locals(&a.pat) {
+                    let ty = self.tys.ty(a.pat.node, self.f_local_ty(x))?;
+                    self.declare(self.local(x), ty);
+                }
+                exits.push(ArmExit::Join(self.fresh("j")));
+            } else {
+                exits.push(ArmExit::Inline);
+            }
+        }
+        let inner = self.seg.flow.clone();
+        let inner_depth = inner.scope.len();
+        let mut arrivals = vec![];
+        let mut written = BTreeSet::new();
+
+        // The tree, on a path of its own that ends in jumps.
+        let (tree, tree_arrives, tree_written) = {
+            let child = Seg::new(inner.clone());
+            let parent = mem::replace(&mut self.seg, child);
+            let r = self.tree(rows, arms, &exits, &end, inner_depth, &dest, &mut arrivals);
+            let mut child = mem::replace(&mut self.seg, parent);
+            r?;
+            let tail = child.tail.take().expect("a match tree ends");
+            (close(child.frames, tail), (), child.written)
+        };
+        let () = tree_arrives;
+        written.extend(tree_written);
+
+        // Each arm's join point: its body, then the end.
+        let mut rest = tree;
+        for (i, exit) in exits.iter().enumerate().rev() {
+            let ArmExit::Join(j) = exit else { continue };
+            let entries: Vec<Flow> = arrivals
+                .iter()
+                .filter(|(a, _)| a == j)
+                .map(|(_, f)| f.clone())
+                .collect();
+            let (whole, listed) = self.merge(&inner.scope, &entries, &written);
+            let flow = Flow {
+                scope: inner.scope.clone(),
+                whole,
+            };
+            let at = self.at;
+            let child = Seg::new(flow);
+            let parent = mem::replace(&mut self.seg, child);
+            let r = (|| {
+                self.at = arms[i].body.node;
+                self.expr_into(&arms[i].body, dest.clone())?;
+                self.leave_to(inner_depth, depth, &end, &mut arrivals);
+                Ok(())
+            })();
+            let mut child = mem::replace(&mut self.seg, parent);
+            self.at = at;
+            r?;
+            written.extend(child.written.iter().cloned());
+            let tail = child.tail.take().expect("an arm ends");
+            let body = close(child.frames, tail);
+            let node = self.at;
+            rest = (
+                c::Stmt::Join {
+                    j: j.clone(),
+                    listed,
+                    params: vec![],
+                    body: Box::new(body.0),
+                    rest: Box::new(rest.0),
+                },
+                vec![Origin {
+                    node,
+                    children: vec![body.1, rest.1],
+                }],
+            );
+        }
+        self.seg.written.extend(written.iter().cloned());
+        let ends: Vec<Flow> = arrivals
+            .iter()
+            .filter(|(a, _)| *a == end)
+            .map(|(_, f)| f.clone())
+            .collect();
+        self.seg.flow = inner;
+        if ends.is_empty() {
+            self.seg.tail = Some(rest);
+            return Ok(());
+        }
+        let (whole, listed) = self.merge(&base.scope, &ends, &written);
+        self.push(Frame::Join {
+            j: end,
+            listed,
+            rest,
+        });
+        self.seg.flow = Flow {
+            scope: base.scope,
+            whole,
+        };
+        Ok(())
+    }
+
+    fn f_local_ty(&self, x: t::LocalId) -> t::TyId {
+        self.locals[x.0 as usize].ty
+    }
+
+    /// End what the path declared since the match's arms' join points
+    /// and jump to the end, declared since the match began.
+    fn leave_to(
+        &mut self,
+        inner: usize,
+        outer: usize,
+        end: &str,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) {
+        if self.ended() {
+            return;
+        }
+        self.end_to(inner);
+        self.end_to(outer);
+        arrivals.push((end.to_string(), self.seg.flow.clone()));
+        self.end_with(
+            c::Stmt::Jump {
+                j: end.to_string(),
+                args: vec![],
+            },
+            vec![],
+        );
+    }
+
+    /// Split or-patterns, drop wildcards, pass through dereferences, and
+    /// record bindings, until each column is a test or a product.
+    fn normalize<'e>(&self, rows: Vec<Row<'e>>) -> R<Vec<Row<'e>>> {
+        let mut out = vec![];
+        let mut work: Vec<Row<'e>> = rows.into_iter().rev().collect();
+        while let Some(mut row) = work.pop() {
+            let mut i = 0;
+            let mut split = None;
+            while i < row.cols.len() {
+                let col = row.cols[i].clone();
+                match &col.pat.kind {
+                    t::PatKind::Wild => {
+                        row.cols.remove(i);
+                    }
+                    t::PatKind::Deref(inner) => {
+                        row.cols[i].pat = inner;
+                    }
+                    t::PatKind::Bind { local, mode, sub } => {
+                        if *mode != t::BindMode::ByValue {
+                            return unsupported(col.pat.node, "a binding by reference");
+                        }
+                        row.binds.push((*local, col.place.clone(), col.by_value));
+                        match sub {
+                            Some(p) => row.cols[i].pat = p,
+                            None => {
+                                row.cols.remove(i);
+                            }
+                        }
+                    }
+                    t::PatKind::Or(alts) => {
+                        split = Some((i, alts));
+                        break;
+                    }
+                    t::PatKind::Lit(t::Lit::Bool(_))
+                    | t::PatKind::Variant { .. }
+                    | t::PatKind::Tuple(_)
+                    | t::PatKind::Struct { .. } => i += 1,
+                    t::PatKind::Lit(_) | t::PatKind::Range { .. } => {
+                        return unsupported(col.pat.node, "a literal or range pattern");
+                    }
+                    t::PatKind::Slice { .. } => {
+                        return unsupported(col.pat.node, "a slice pattern");
+                    }
+                }
+            }
+            match split {
+                None => out.push(row),
+                Some((i, alts)) => {
+                    for alt in alts.iter().rev() {
+                        let mut r = row.clone();
+                        r.cols[i].pat = alt;
+                        work.push(r);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// How many paths of the tree reach each arm, found by building the
+    /// tree's shape without writing it.
+    fn count_leaves(&self, rows: Vec<Row>, arms: &[t::Arm]) -> R<Vec<usize>> {
+        let mut counts = vec![0; arms.len()];
+        let mut work = vec![rows];
+        while let Some(rows) = work.pop() {
+            let Some(first) = rows.first() else { continue };
+            if first.cols.is_empty() {
+                counts[first.arm] += 1;
+                if arms[first.arm].guard.is_some() {
+                    work.push(rows[1..].to_vec());
+                }
+                continue;
+            }
+            let col = first.cols[0].clone();
+            match self.step(&col)? {
+                Step::Product(fields) => work.push(self.expand(rows, &col, &fields)?),
+                Step::Test(ctors) => {
+                    for (v, n) in &ctors {
+                        work.push(
+                            self.specialize(&rows, &col, v, *n, |i| {
+                                payload_place(&col.place, v, i)
+                            })?,
+                        );
+                    }
+                }
+            }
+        }
+        Ok(counts)
+    }
+
+    /// Write the tree for `rows` on the current path.
+    #[allow(clippy::too_many_arguments)]
+    fn tree<'e>(
+        &mut self,
+        rows: Vec<Row<'e>>,
+        arms: &'e [t::Arm],
+        exits: &[ArmExit],
+        end: &str,
+        depth: usize,
+        dest: &Dest,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) -> R<()> {
+        let Some(first) = rows.first() else {
+            // No row matches here: the match is exhaustive, so no value
+            // reaches this path.
+            self.end_with(c::Stmt::Abort, vec![]);
+            return Ok(());
+        };
+        if first.cols.is_empty() {
+            return self.leaf(rows, arms, exits, end, depth, dest, arrivals);
+        }
+        let col = first.cols[0].clone();
+        match self.step(&col)? {
+            Step::Product(fields) => {
+                if col.by_value {
+                    let at = mem::replace(&mut self.at, col.pat.node);
+                    self.push(Frame::Unpack {
+                        p: col.place.clone(),
+                    });
+                    self.at = at;
+                }
+                let rows = self.expand(rows, &col, &fields)?;
+                self.tree(rows, arms, exits, end, depth, dest, arrivals)
+            }
+            Step::Test(ctors) => {
+                let ty = self.tys.ty(col.pat.node, col.ty)?;
+                let h = self.fresh("h");
+                let is_bool = ty == c::Ty::Bool;
+                let mut outs = vec![];
+                let mut origins = vec![];
+                let operand = if col.by_value && !is_bool {
+                    Some(c::Operand::Move {
+                        p: col.place.clone(),
+                    })
+                } else if is_bool {
+                    Some(c::Operand::Copy {
+                        p: col.place.clone(),
+                    })
+                } else {
+                    // Core writes the tested place's content in each arm
+                    // (`core.check.case`), so a join after the match lists it.
+                    if let Some(x) = root(&col.place) {
+                        self.seg.written.insert(x.to_string());
+                    }
+                    None
+                };
+                for (v, n) in &ctors {
+                    let mut binds: Vec<String> = if operand.is_some() && !is_bool {
+                        (0..*n).map(|_| self.fresh("p")).collect()
+                    } else {
+                        vec![]
+                    };
+                    let mut sub = if binds.is_empty() {
+                        self.specialize(&rows, &col, v, *n, |i| payload_place(&col.place, v, i))?
+                    } else {
+                        self.specialize(&rows, &col, v, *n, |i| c::Place::Loc {
+                            x: binds[i].clone(),
+                        })?
+                    };
+                    let mut flow = self.seg.flow.clone();
+                    // By value, the place is moved only in an arm that binds
+                    // its payload, and it binds only where a row reads it.
+                    if !binds.is_empty() {
+                        let read = sub.iter().any(|r| {
+                            r.cols
+                                .iter()
+                                .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
+                                || r.binds
+                                    .iter()
+                                    .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
+                        });
+                        if read {
+                            if let c::Place::Loc { x } = &col.place {
+                                flow.whole.remove(x);
+                            }
+                        } else {
+                            binds.clear();
+                            sub = self.specialize(&rows, &col, v, *n, |i| {
+                                payload_place(&col.place, v, i)
+                            })?;
+                        }
+                    }
+                    for x in &binds {
+                        flow.scope.push(x.clone());
+                        flow.whole.insert(x.clone());
+                    }
+                    let child = Seg::new(flow);
+                    let parent = mem::replace(&mut self.seg, child);
+                    let r = self.tree(sub, arms, exits, end, depth, dest, arrivals);
+                    let mut child = mem::replace(&mut self.seg, parent);
+                    r?;
+                    self.seg.written.extend(child.written.iter().cloned());
+                    let tail = child.tail.take().expect("a case arm ends");
+                    let (stmt, chain) = close(child.frames, tail);
+                    origins.push(chain);
+                    outs.push((v.clone(), binds, stmt));
+                }
+                let stmt = match operand {
+                    Some(o) => c::Stmt::Case {
+                        o,
+                        h,
+                        arms: outs.into_iter().map(|(v, b, s)| (v, (b, s))).collect(),
+                    },
+                    None => c::Stmt::CasePlace {
+                        exclusive: false,
+                        p: col.place.clone(),
+                        h,
+                        arms: outs.into_iter().map(|(v, _, s)| (v, s)).collect(),
+                    },
+                };
+                let at = mem::replace(&mut self.at, col.pat.node);
+                self.end_with(stmt, origins);
+                self.at = at;
+                Ok(())
+            }
+        }
+    }
+
+    /// The first row matches: bind, test its guard, and go to its body.
+    #[allow(clippy::too_many_arguments)]
+    fn leaf<'e>(
+        &mut self,
+        rows: Vec<Row<'e>>,
+        arms: &'e [t::Arm],
+        exits: &[ArmExit],
+        end: &str,
+        depth: usize,
+        dest: &Dest,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) -> R<()> {
+        let row = &rows[0];
+        let arm = &arms[row.arm];
+        let at = mem::replace(&mut self.at, arm.pat.node);
+        let bound_from = self.seg.flow.scope.len();
+        for (x, place, by_value) in &row.binds {
+            let name = self.local(*x);
+            let ty = self.tys.ty(arm.pat.node, self.f_local_ty(*x))?;
+            let o = if ty.is_copy() {
+                c::Operand::Copy { p: place.clone() }
+            } else if *by_value {
+                if let c::Place::Loc { x } = place {
+                    self.seg.flow.whole.remove(x);
+                }
+                c::Operand::Move { p: place.clone() }
+            } else {
+                return unsupported(arm.pat.node, "moving a value out of a matched place");
+            };
+            if let ArmExit::Inline = exits[row.arm] {
+                self.declare(name.clone(), ty);
+            }
+            self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
+        }
+        self.at = at;
+        let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
+            match &exits[row.arm] {
+                ArmExit::Inline => {
+                    fx.expr_into(&arm.body, dest.clone())?;
+                    fx.leave_to(depth, depth, end, arrivals);
+                }
+                ArmExit::Join(j) => {
+                    if !fx.ended() {
+                        fx.end_to(depth);
+                        arrivals.push((j.clone(), fx.seg.flow.clone()));
+                        fx.end_with(
+                            c::Stmt::Jump {
+                                j: j.clone(),
+                                args: vec![],
+                            },
+                            vec![],
+                        );
+                    }
+                }
+            }
+            Ok(())
+        };
+        let Some(guard) = &arm.guard else {
+            return go(self, arrivals);
+        };
+        let o = self.operand(guard)?;
+        if self.ended() {
+            return Ok(());
+        }
+        let h = self.fresh("h");
+        let pass = {
+            let child = Seg::new(self.seg.flow.clone());
+            let parent = mem::replace(&mut self.seg, child);
+            let r = go(self, arrivals);
+            let mut child = mem::replace(&mut self.seg, parent);
+            r?;
+            self.seg.written.extend(child.written.iter().cloned());
+            let tail = child.tail.take().expect("a guarded arm ends");
+            close(child.frames, tail)
+        };
+        let fail = {
+            let child = Seg::new(self.seg.flow.clone());
+            let parent = mem::replace(&mut self.seg, child);
+            self.end_to(bound_from);
+            let r = self.tree(rows[1..].to_vec(), arms, exits, end, depth, dest, arrivals);
+            let mut child = mem::replace(&mut self.seg, parent);
+            r?;
+            self.seg.written.extend(child.written.iter().cloned());
+            let tail = child.tail.take().expect("a failed guard goes on");
+            close(child.frames, tail)
+        };
+        let at = mem::replace(&mut self.at, guard.node);
+        self.end_with(
+            c::Stmt::Case {
+                o,
+                h,
+                arms: vec![
+                    ("true".into(), (vec![], pass.0)),
+                    ("false".into(), (vec![], fail.0)),
+                ],
+            },
+            vec![pass.1, fail.1],
+        );
+        self.at = at;
+        Ok(())
+    }
+
+    /// What the column's pattern asks of its place.
+    fn step(&self, col: &Col) -> R<Step> {
+        Ok(match &col.pat.kind {
+            t::PatKind::Tuple(ps) => Step::Product((0..ps.len()).map(|i| i.to_string()).collect()),
+            t::PatKind::Struct { .. } => {
+                let c::Ty::Named { name, .. } = self.tys.ty(col.pat.node, col.ty)? else {
+                    return unsupported(col.pat.node, "a struct pattern of this type");
+                };
+                let Some(d) = self.tys.env.structs.get(&name) else {
+                    return unsupported(col.pat.node, "a struct pattern of this type");
+                };
+                Step::Product(d.fields.iter().map(|f| f.0.clone()).collect())
+            }
+            t::PatKind::Lit(t::Lit::Bool(_)) => {
+                Step::Test(vec![("true".into(), 0), ("false".into(), 0)])
+            }
+            t::PatKind::Variant { .. } => {
+                let c::Ty::Named { name, .. } = self.tys.ty(col.pat.node, col.ty)? else {
+                    return unsupported(col.pat.node, "a variant pattern of this type");
+                };
+                let Some(vs) = self.tys.env.enums.get(&name) else {
+                    return unsupported(col.pat.node, "a variant pattern of this type");
+                };
+                Step::Test(vs.clone())
+            }
+            _ => return unsupported(col.pat.node, "this pattern"),
+        })
+    }
+
+    /// Split the place of `col` into its fields in every row.
+    fn expand<'e>(&self, rows: Vec<Row<'e>>, col: &Col<'e>, fields: &[String]) -> R<Vec<Row<'e>>> {
+        let mut out = vec![];
+        for mut row in rows {
+            if let Some(i) = row.cols.iter().position(|c| c.place == col.place) {
+                let c0 = row.cols.remove(i);
+                let subs: Vec<(String, &'e t::Pat)> = match &c0.pat.kind {
+                    t::PatKind::Tuple(ps) => ps
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (i.to_string(), p))
+                        .collect(),
+                    t::PatKind::Struct { fields: fs, .. } => {
+                        fs.iter().map(|(f, p)| (f.clone(), p)).collect()
+                    }
+                    _ => return unsupported(c0.pat.node, "this pattern"),
+                };
+                let mut new = vec![];
+                for f in fields {
+                    if let Some((_, p)) = subs.iter().find(|s| &s.0 == f) {
+                        new.push(Col {
+                            place: c::Place::Field {
+                                p: Box::new(c0.place.clone()),
+                                f: f.clone(),
+                            },
+                            by_value: col.by_value,
+                            ty: p.ty,
+                            pat: p,
+                        });
+                    }
+                }
+                row.cols.splice(i..i, new);
+            }
+            out.push(row);
+        }
+        self.normalize(out)
+    }
+
+    /// The rows that agree with variant `v` at the place of `col`, its
+    /// payload's fields at the places `field` names.
+    fn specialize<'e>(
+        &self,
+        rows: &[Row<'e>],
+        col: &Col<'e>,
+        v: &str,
+        n: usize,
+        field: impl Fn(usize) -> c::Place,
+    ) -> R<Vec<Row<'e>>> {
+        let by_value = col.by_value && !matches!(col.pat.kind, t::PatKind::Lit(_));
+        let mut out = vec![];
+        for row in rows {
+            let mut row = row.clone();
+            if let Some(i) = row.cols.iter().position(|c| c.place == col.place) {
+                let c0 = row.cols.remove(i);
+                match &c0.pat.kind {
+                    t::PatKind::Lit(t::Lit::Bool(b)) => {
+                        if (*b && v != "true") || (!*b && v != "false") {
+                            continue;
+                        }
+                    }
+                    t::PatKind::Variant { variant, fields } => {
+                        if variant != v {
+                            continue;
+                        }
+                        if fields.len() != n {
+                            return unsupported(c0.pat.node, "a variant with logical fields");
+                        }
+                        let new: Vec<Col> = fields
+                            .iter()
+                            .enumerate()
+                            .map(|(k, p)| Col {
+                                place: field(k),
+                                by_value,
+                                ty: p.ty,
+                                pat: p,
+                            })
+                            .collect();
+                        row.cols.splice(i..i, new);
+                    }
+                    _ => return unsupported(c0.pat.node, "this pattern"),
+                }
+            }
+            out.push(row);
+        }
+        self.normalize(out)
+    }
+}
+
+enum Step {
+    Product(Vec<String>),
+    Test(Vec<(String, usize)>),
+}
+
+/// The place is the local `x` or a part of it.
+fn mentions(p: &c::Place, x: &str) -> bool {
+    root(p) == Some(x)
+}
+
+fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
+    c::Place::Field {
+        p: Box::new(c::Place::Payload {
+            p: Box::new(p.clone()),
+            variant: v.to_string(),
+        }),
+        f: i.to_string(),
+    }
+}
+
+/// The locals a pattern binds, in order.
+fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
+    let mut out = vec![];
+    fn go(p: &t::Pat, out: &mut Vec<t::LocalId>) {
+        match &p.kind {
+            t::PatKind::Bind { local, sub, .. } => {
+                if !out.contains(local) {
+                    out.push(*local);
+                }
+                if let Some(s) = sub {
+                    go(s, out);
+                }
+            }
+            t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } | t::PatKind::Or(ps) => {
+                ps.iter().for_each(|p| go(p, out))
+            }
+            t::PatKind::Struct { fields, .. } => fields.iter().for_each(|(_, p)| go(p, out)),
+            t::PatKind::Slice {
+                prefix,
+                rest,
+                suffix,
+            } => {
+                prefix.iter().chain(suffix).for_each(|p| go(p, out));
+                if let Some(r) = rest {
+                    go(r, out);
+                }
+            }
+            t::PatKind::Deref(p) => go(p, out),
+            t::PatKind::Wild | t::PatKind::Lit(_) | t::PatKind::Range { .. } => {}
+        }
+    }
+    go(p, &mut out);
+    out
 }
