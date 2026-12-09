@@ -329,6 +329,11 @@ pub struct Sigs {
     #[serde(skip)]
     pub foreign_aliases: FastMap<ItemId, Ty>,
     pub interner: Interner,
+    /// std's `Model` trait (language item `model`), whose `M` is a type's
+    /// structural model where no implementation replaces it
+    /// (`types.logical.model.replace`)
+    #[serde(skip)]
+    pub model_trait: Option<ItemId>,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
@@ -2129,6 +2134,7 @@ pub(crate) fn collect_with_cache(
             || !f.record_gives.is_empty()
             || f.params.iter().any(|p| has_deed_record(p.ty));
     }
+    sigs.model_trait = resolved.world.lang_item("model");
     (sigs, reuse)
 }
 

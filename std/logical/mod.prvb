@@ -5,6 +5,7 @@
 // `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and
 // `final` are declared by `mod.std.builtin` and have no source.
 
+#[attr(Lang { item: "model" })]
 pub trait Model {
     type M;
     logic fn model(s: Snap<Self>) -> M;
