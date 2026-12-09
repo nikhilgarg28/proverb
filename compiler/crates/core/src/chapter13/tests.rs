@@ -5,6 +5,12 @@ fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
+/// A fixture's JSON, not the prelude and not a fixture's text.
+fn is_fixture(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+        && path.file_name().is_some_and(|n| n != "prelude.json")
+}
+
 fn read(path: &std::path::Path) -> serde_json::Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -27,7 +33,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().is_some_and(|n| n != "prelude.json"))
+        .filter(|p| is_fixture(p))
         .collect();
     paths.sort();
     for path in paths {
@@ -67,7 +73,7 @@ fn the_checker_agrees_with_the_model_on_every_program() {
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().is_some_and(|n| n != "prelude.json"))
+        .filter(|p| is_fixture(p))
         .collect();
     paths.sort();
     let mut disagreements = vec![];
@@ -117,4 +123,47 @@ fn an_integer_covers_u128_and_i128() {
     assert_eq!(Integer::from(0i128), "-0".parse().unwrap());
     let json = serde_json::to_string(&max).unwrap();
     assert_eq!(serde_json::from_str::<Integer>(&json).unwrap(), max);
+}
+
+/// The compiler's printer writes every program of the corpus as the model's
+/// printer does (`CoreSpec.Print`), which `export chapter13` writes beside
+/// each fixture.
+#[test]
+fn the_printer_agrees_with_the_model_on_every_program() {
+    let mut paths: Vec<_> = std::fs::read_dir(corpus())
+        .expect("the corpus directory")
+        .map(|e| e.unwrap().path())
+        .filter(|p| is_fixture(p))
+        .collect();
+    paths.sort();
+    let mut differ = Vec::new();
+    for path in &paths {
+        let fixture: Fixture = serde_json::from_value(read(path)).unwrap();
+        let text = path.with_extension("core");
+        let expected =
+            std::fs::read_to_string(&text).unwrap_or_else(|e| panic!("{}: {e}", text.display()));
+        let printed = super::print::program(&fixture.program);
+        if printed != expected {
+            let at = printed
+                .lines()
+                .zip(expected.lines())
+                .position(|(a, b)| a != b)
+                .unwrap_or(printed.lines().count().min(expected.lines().count()));
+            differ.push(format!(
+                "{}: line {}\n  compiler: {}\n  model:    {}",
+                path.display(),
+                at + 1,
+                printed.lines().nth(at).unwrap_or(""),
+                expected.lines().nth(at).unwrap_or("")
+            ));
+        }
+    }
+    assert_eq!(paths.len(), 228);
+    assert!(
+        differ.is_empty(),
+        "{} of {} differ:\n{}",
+        differ.len(),
+        paths.len(),
+        differ.join("\n")
+    );
 }
