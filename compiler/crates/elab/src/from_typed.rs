@@ -62,9 +62,6 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
-    /// The functions whose `needs` a call must meet: until proofs are
-    /// filled in, a call to one is not elaborated.
-    pub owes: BTreeSet<String>,
 }
 
 /// The name of the drop primitive in an elaborated program
@@ -111,7 +108,6 @@ impl Env {
             perms: BTreeSet::new(),
             enums: BTreeMap::new(),
             adts: (vec![], vec![]),
-            owes: BTreeSet::new(),
         };
         for d in decls {
             if let t::DeclKind::Perm(_) = d.kind {
@@ -151,9 +147,6 @@ impl Env {
                         })
                         .collect();
                     env.enums.insert(path, variants);
-                }
-                t::DeclKind::Fn(f) if !f.needs.is_empty() => {
-                    env.owes.insert(path);
                 }
                 _ => {}
             }
@@ -1006,6 +999,8 @@ struct Body<'a> {
     prims: BTreeMap<String, c::FnSig>,
     /// The locals of the function's logic (`contract_locals`).
     contract: Vec<t::LocalId>,
+    /// The permissions of the function's `needs`, with their types.
+    perms: Vec<(t::LocalId, t::TyId)>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -1090,6 +1085,12 @@ impl<'a> Body<'a> {
             doomed: BTreeMap::new(),
             prims: BTreeMap::new(),
             contract: contract_locals(f),
+            perms: f
+                .needs
+                .iter()
+                .filter(|q| !matches!(tys.d.ty(q.ty), t::Ty::Proof(_)))
+                .map(|q| (q.local, q.ty))
+                .collect(),
         })
     }
 
@@ -2107,9 +2108,6 @@ impl<'a> Body<'a> {
 
     fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
         let path = self.tys.path(callee.item);
-        if self.tys.env.owes.contains(&path) {
-            return unsupported(node, "a call whose `needs` holds a proposition");
-        }
         let indices = callee
             .logical
             .iter()
@@ -2145,6 +2143,30 @@ impl<'a> Body<'a> {
                 indices,
             },
         })
+    }
+
+    /// The logical arguments of a call, one per entry of the callee's
+    /// `needs`: a written proof is its term; a permission is the caller's
+    /// own entry of that exact type (`fn.contract.find`).
+    fn entries(&self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
+        needs
+            .iter()
+            .map(|q| match q {
+                t::Entry::Given(p) => Ok(c::LArg::Term {
+                    t: self
+                        .tys
+                        .term(p, &mut logic::Scope::new(&self.contract, &[], &self.names))?,
+                }),
+                t::Entry::Hole => unsupported(node, "a proof left for the checker to find"),
+                t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
+                    Some((x, _)) => Ok(c::LArg::Perm {
+                        k: self.names[x.0 as usize].clone(),
+                        mode: mode(*m),
+                    }),
+                    None => unsupported(node, "a permission the caller does not hold"),
+                },
+            })
+            .collect()
     }
 
     fn args(&mut self, es: &[t::Expr]) -> R<Vec<c::Arg>> {
@@ -2250,12 +2272,17 @@ impl<'a> Body<'a> {
                 fields: self.operands(fields)?,
                 logical: vec![],
             },
-            K::Call { callee, args } => {
+            K::Call {
+                callee,
+                args,
+                needs,
+            } => {
                 let f = self.target(e.node, callee)?;
+                let largs = self.entries(e.node, needs)?;
                 c::RVal::Call {
                     f,
                     args: self.args(args)?,
-                    largs: vec![],
+                    largs,
                     binds: vec![],
                     apart: vec![],
                 }
