@@ -60,6 +60,8 @@ fn derive(
         .or_else(|| bool_branch(k, l, goal))
         .or_else(|| double_negation(k, l, goal))
         .or_else(|| rewrite(k, l, goal))
+        .or_else(|| complete(k, l, goal))
+        .or_else(|| intro(k, l, goal))
     {
         return Some(t);
     }
@@ -203,6 +205,70 @@ fn reflect(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
     let h = direct.or_else(through)?;
     let lemma = format!("{d}.{}", if negated { "refute" } else { "sound" });
     Some(apps(konst(&lemma), [x.clone(), y.clone(), h]))
+}
+
+/// `D x y = true` from a proof of the comparison `D` decides, by the
+/// decider's `complete` lemma.
+fn complete(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let (head, levels, args) = spine(goal)?;
+    let ("Eq", [ty, t, v]) = (head, args.as_slice()) else {
+        return None;
+    };
+    if levels != [1]
+        || !matches!(spine(ty), Some(("Bool", _, a)) if a.is_empty())
+        || **v != bool_const(true)
+    {
+        return None;
+    }
+    let (d, _, ds) = spine(t)?;
+    let [x, y] = ds.as_slice() else {
+        return None;
+    };
+    let (x, y) = ((*x).clone(), (*y).clone());
+    let comparison = match d {
+        "Nat.ble" => apps(konst("Nat.le"), [x.clone(), y.clone()]),
+        "Int.ble" => apps(konst("Int.le"), [x.clone(), y.clone()]),
+        "Int.blt" => apps(konst("Int.lt"), [x.clone(), y.clone()]),
+        "Nat.beq" => c::kernel::eq(konst("Nat"), x.clone(), y.clone()),
+        "Int.beq" => c::kernel::eq(konst("Int"), x.clone(), y.clone()),
+        _ => return None,
+    };
+    let p = derive(k, l, &c::LogicalTy::Ty { r#type: comparison })?;
+    Some(apps(konst(&format!("{d}.complete")), [x, y, p]))
+}
+
+/// An implication `P -> Q` whose `Q` does not mention its premise: `Q`
+/// with a proof of `P` in scope, abstracted over it.
+fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    let c::Tm::Pi { domain, body } = goal else {
+        return None;
+    };
+    if **body == konst("False") || loose_bound(body, 0) {
+        return None;
+    }
+    let h = format!("$intro{}", l.len());
+    let mut inner = l.to_vec();
+    inner.push((
+        h.clone(),
+        c::LogicalTy::Ty {
+            r#type: (**domain).clone(),
+        },
+    ));
+    let proof = derive(
+        k,
+        &inner,
+        &c::LogicalTy::Ty {
+            r#type: (**body).clone(),
+        },
+    )?;
+    Some(c::Tm::Lam {
+        domain: domain.clone(),
+        body: Box::new(abstract_var(&proof, &h, 0)?),
+    })
 }
 
 /// `!(b === v)` on a `bool` from the fact `b === !v`, which a branch on a
