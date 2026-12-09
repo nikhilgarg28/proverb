@@ -103,6 +103,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         let Some(body) = body else { continue };
         let mut exprs: Vec<_> = body.exprs.iter().collect();
         exprs.sort();
+        let mut pats: Vec<_> = body.pats.iter().collect();
+        pats.sort();
         let mut locals: Vec<_> = body
             .locals
             .iter()
@@ -124,7 +126,7 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
             .collect();
         lends.sort();
         out += &format!(
-            "body {i}: {exprs:?} {locals:?} {calls:?} {:?} {inputs:?} {lends:?}\n",
+            "body {i}: {exprs:?} {pats:?} {locals:?} {calls:?} {:?} {inputs:?} {lends:?}\n",
             body.implementations
         );
     }
