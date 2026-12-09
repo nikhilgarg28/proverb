@@ -100,34 +100,34 @@ fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or co
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::empty_right	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::conflict_left	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::conflict_right	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::live_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::live_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::ended_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::ended_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::comm_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::comm_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_through	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_live_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_live_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_ended_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_ended_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::assoc_ended	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::end_with_frame	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::end_frame	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::State::valid_live	typed trees: a call whose implementations this stage did not find
+fn std::lifetime::State::empty_left	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::empty_right	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::conflict_left	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::conflict_right	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::live_live	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::live_ended	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::ended_live	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::ended_ended	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::assoc_through	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::assoc_live_live	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_live_ended	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_live	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_ended_live	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_ended_ended	typed trees: a call of a logic function
+fn std::lifetime::State::assoc_ended	typed trees: a call of a logic function
+fn std::lifetime::State::end_with_frame	typed trees: a call of a logic function
+fn std::lifetime::State::end_frame	typed trees: a call of a logic function
+fn std::lifetime::State::valid_live	typed trees: this statement
 fn std::lifetime::impl#4::join	typed trees: a value whose model is not computed yet
 fn std::lifetime::impl#4::valid	typed trees: a type this stage does not check yet
 fn std::lifetime::impl#4::empty	typed trees: a value whose model is not computed yet
-fn std::lifetime::impl#4::comm	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::assoc	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::unit	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::valid_part	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::valid_empty	typed trees: a call whose implementations this stage did not find
+fn std::lifetime::impl#4::comm	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::impl#4::assoc	typed trees: a call of a logic function
+fn std::lifetime::impl#4::unit	typed trees: a call of a logic function
+fn std::lifetime::impl#4::valid_part	typed trees: a call of a logic function
+fn std::lifetime::impl#4::valid_empty	typed trees: a call of a logic function
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
@@ -204,11 +204,11 @@ fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::Charter::join	elaboration: this kind of declaration is not supported yet
 fn std::perm::Charter::valid	elaboration: this kind of declaration is not supported yet
 fn std::perm::Charter::empty	elaboration: this kind of declaration is not supported yet
-fn std::perm::Charter::comm	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::assoc	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::unit	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::valid_part	typed trees: a call whose implementations this stage did not find
-fn std::perm::Charter::valid_empty	typed trees: a call whose implementations this stage did not find
+fn std::perm::Charter::comm	elaboration: this kind of declaration is not supported yet
+fn std::perm::Charter::assoc	typed trees: a call of a logic function
+fn std::perm::Charter::unit	typed trees: a call of a logic function
+fn std::perm::Charter::valid_part	typed trees: a call of a logic function
+fn std::perm::Charter::valid_empty	typed trees: a call of a logic function
 fn std::perm::impl#0::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::impl#1::create	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::validate	typed trees: a declaration with a logical or const parameter
