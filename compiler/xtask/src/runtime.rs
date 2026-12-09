@@ -183,10 +183,29 @@ pub fn compare_core(root: &Path) -> bool {
             .and_then(|c| proverb_erase::chapter13::erase(&c, 1))
             .map_err(|e| e.to_string());
         ran += 1;
-        for (label, optimized) in [("C (sanitized)", false), ("C (sanitized, optimized)", true)] {
-            let got = got
-                .clone()
-                .and_then(|ir| proverb_testkit::run_ir_c(&ir, optimized, true));
+        type Run = fn(&proverb_erase::Program) -> Result<String, String>;
+        let backends: [(&str, Run); 6] = [
+            ("C (sanitized)", |ir| {
+                proverb_testkit::run_ir_c(ir, false, true)
+            }),
+            ("C (sanitized, optimized)", |ir| {
+                proverb_testkit::run_ir_c(ir, true, true)
+            }),
+            ("Cranelift", |ir| {
+                proverb_testkit::run_ir_native(ir, false, false)
+            }),
+            ("Cranelift (optimized)", |ir| {
+                proverb_testkit::run_ir_native(ir, true, false)
+            }),
+            ("LLVM O0", |ir| {
+                proverb_testkit::run_ir_native(ir, false, true)
+            }),
+            ("LLVM O3", |ir| {
+                proverb_testkit::run_ir_native(ir, true, true)
+            }),
+        ];
+        for (label, run) in backends {
+            let got = got.as_ref().map_err(Clone::clone).and_then(run);
             if got.as_deref() != Ok(want) {
                 eprintln!("{name}: Lean {want}, {label} {got:?}");
                 bad += 1;
