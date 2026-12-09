@@ -106,6 +106,9 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("model", "logical", Standing::Function),
     ("snap", "logical", Standing::Function),
     ("final", "logical", Standing::Function),
+    ("Abort", "perm", Standing::Family),
+    ("Heap", "perm", Standing::Family),
+    ("Globals", "perm", Standing::Family),
 ];
 
 /// Provisional: a name the design places in a module of `std`, the module,
