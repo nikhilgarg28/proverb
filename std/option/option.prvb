@@ -33,9 +33,9 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other))
     {
-        match &self {
-            None => match &other { None => true, Some(_) => false },
-            Some(a) => match &other { None => false, Some(b) => a == b },
+        match self {
+            None => match other { None => true, Some(_) => false },
+            Some(a) => match other { None => false, Some(b) => a == b },
         }
     }
 }
@@ -46,9 +46,9 @@ impl<T: ?Discard + Eq> Eq for Option<T> {
 impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
     {
-        match &self {
-            None => match &other { None => Some(Ordering::Equal), Some(_) => Some(Ordering::Less) },
-            Some(a) => match &other { None => Some(Ordering::Greater), Some(b) => a.partial_cmp(&b) },
+        match self {
+            None => match other { None => Some(Ordering::Equal), Some(_) => Some(Ordering::Less) },
+            Some(a) => match other { None => Some(Ordering::Greater), Some(b) => a.partial_cmp(&b) },
         }
     }
 }
@@ -56,9 +56,9 @@ impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
 impl<T: ?Discard + Ord> Ord for Option<T> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
     {
-        match &self {
-            None => match &other { None => Ordering::Equal, Some(_) => Ordering::Less },
-            Some(a) => match &other { None => Ordering::Greater, Some(b) => a.cmp(&b) },
+        match self {
+            None => match other { None => Ordering::Equal, Some(_) => Ordering::Less },
+            Some(a) => match other { None => Ordering::Greater, Some(b) => a.cmp(&b) },
         }
     }
 }
