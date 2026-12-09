@@ -281,6 +281,11 @@ inductive Intrinsic where
   | drop
   deriving Repr, DecidableEq, Inhabited
 
+/-- The operation takes a proof that its result is exact. -/
+def Intrinsic.proved : Intrinsic → Bool
+  | .arith _ .proved | .neg .proved | .convert .proved => true
+  | _ => false
+
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
 (`core.syntax.functions`). A function that implements `Scope::enter` or
 `Scope::exit` says so (`core.check.enter`), and so does a function with the

@@ -561,8 +561,16 @@ def primSig (i : Intrinsic) (ins : List Ty) (r : Ty) (proofs : List (String × K
   { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T)), generic := proofs
     ret := .owned r, intrinsic := some i }
 
+/-- One proof parameter of the proposition `p`. -/
+def proofOf (p : KTm) : List (String × KTy) := [("pf", .ty p)]
+
 def nonZero : List (String × KTy) :=
-  [("pf", .ty (.app (c "Not") (eq (intTy 8 false) (v "a1") (intConst 0 8 false))))]
+  proofOf (notProp (eq (c "Nat") (intModel 8 false "a1") (.nat 0)))
+
+/-- `a0 + a1 < 256` on `u8`. -/
+def sumFits : KTm := natLt (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"]) (.nat 256)
+
+def i8Min : KTm := intLit (-128)
 
 /-- Primitive operations (`core.check.prim`): a bodyless function marked
 with the operation, whose signature has the operation's shape. -/
@@ -593,6 +601,40 @@ def primCases : List TraitCase :=
       (expect := "core.check.prim"),
     prim "an overflowing conversion" (primSig (.convert .overflowing) [.int 32 false] (.tuple [u8, .bool]))
       (expect := "ok"),
+    prim "a proved addition owing a + b < 2^8" (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits))
+      (expect := "ok"),
+    prim "a proved addition owing a + b <= 255, which is not the obligation's form"
+      (primSig (.arith .add .proved) [u8, u8] u8
+        (proofOf (apps (c "Nat.le") [apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"], .nat 255])))
+      (expect := "core.check.prim"),
+    prim "a proved addition whose proof parameter is True"
+      (primSig (.arith .add .proved) [u8, u8] u8 (proofOf (c "True"))) (expect := "core.check.prim"),
+    prim "a proved subtraction owing b <= a"
+      (primSig (.arith .sub .proved) [u8, u8] u8
+        (proofOf (apps (c "Nat.le") [intModel 8 false "a1", intModel 8 false "a0"]))) (expect := "ok"),
+    prim "a proved division whose proof parameter owes another divisor"
+      (primSig (.arith .div .proved) [u8, u8] u8
+        (proofOf (notProp (eq (c "Nat") (intModel 8 false "a0") (.nat 0))))) (expect := "core.check.prim"),
+    prim "a proved signed addition, whose obligation needs Int order"
+      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (c "True")))
+      (expect := "core.check.prim"),
+    prim "a proved signed division owing b != 0 and not MIN / -1"
+      (primSig (.arith .div .proved) [.int 8 true, .int 8 true] (.int 8 true)
+        (proofOf (andProp (notProp (eq (c "Int") (intModel 8 true "a1") (intLit 0)))
+          (notProp (andProp (eq (c "Int") (intModel 8 true "a0") i8Min)
+            (eq (c "Int") (intModel 8 true "a1") (intLit (-1))))))))
+      (expect := "ok"),
+    prim "a proved negation owing a != MIN"
+      (primSig (.neg .proved) [.int 8 true] (.int 8 true)
+        (proofOf (notProp (eq (c "Int") (intModel 8 true "a0") i8Min)))) (expect := "ok"),
+    prim "a proved narrowing conversion owing x < 2^8"
+      (primSig (.convert .proved) [.int 32 false] u8 (proofOf (natLt (intModel 32 false "a0") (.nat 256))))
+      (expect := "ok"),
+    prim "a proved conversion to a signed type owing x < 2^7"
+      (primSig (.convert .proved) [.int 8 false] (.int 8 true)
+        (proofOf (natLt (intModel 8 false "a0") (.nat 128)))) (expect := "ok"),
+    prim "a proved widening conversion, which owes nothing"
+      (primSig (.convert .proved) [u8] (.int 32 false) (proofOf (c "True"))) (expect := "core.check.prim"),
     prim "a primitive operation with a body" (primSig (.arith .add .wrapping) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 

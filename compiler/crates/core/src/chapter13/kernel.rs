@@ -211,6 +211,80 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
 }
 
 // ---------------------------------------------------------------------------
+// The obligation of a proved primitive (`Kernel.primBound`)
+
+/// The model of an integer operand `x` (`ops.by.prop`): the value of its
+/// snapshot, a `Nat` when unsigned and an `Int` when signed.
+pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
+    match runtime_model::integer_snapshot(width, signed) {
+        Ok((domain, range)) => apps(
+            c("PSigma.fst", &[1, 0]),
+            [embed(&domain), embed(&range), Tm::Var { x: x.to_string() }],
+        ),
+        Err(e) => Tm::Unrepresented { what: e },
+    }
+}
+
+/// The numeral `2^n`, for `n <= 128`.
+pub fn pow2(n: u32) -> Tm {
+    let n = match 1u128.checked_shl(n) {
+        Some(v) => v.to_string(),
+        None => "340282366920938463463374607431768211456".to_string(),
+    };
+    Tm::Nat { n }
+}
+
+pub fn nat(n: u128) -> Tm {
+    Tm::Nat { n: n.to_string() }
+}
+
+/// `a = b` at `A`, a type in `Type`.
+pub fn eq(a_ty: Tm, a: Tm, b: Tm) -> Tm {
+    apps(c("Eq", &[1]), [a_ty, a, b])
+}
+
+/// `a < b` on `Nat`, which is `a + 1 <= b`.
+pub fn nat_lt(a: Tm, b: Tm) -> Tm {
+    apps(c("Nat.le", &[]), [app(c("Nat.succ", &[]), a), b])
+}
+
+pub fn nat_le(a: Tm, b: Tm) -> Tm {
+    apps(c("Nat.le", &[]), [a, b])
+}
+
+pub fn nat_op(op: &str, a: Tm, b: Tm) -> Tm {
+    apps(c(op, &[]), [a, b])
+}
+
+/// `!p`, which is `p -> False`.
+pub fn not_prop(p: Tm) -> Tm {
+    Tm::Pi {
+        domain: Box::new(p),
+        body: Box::new(c("False", &[])),
+    }
+}
+
+pub fn and_prop(p: Tm, q: Tm) -> Tm {
+    apps(c("And", &[]), [p, q])
+}
+
+/// The `Int` numeral `n`.
+pub fn int_lit(n: i128) -> Tm {
+    if n >= 0 {
+        app(c("Int.ofNat", &[]), nat(n as u128))
+    } else {
+        app(c("Int.negSucc", &[]), nat(n.unsigned_abs() - 1))
+    }
+}
+
+/// `-2^(w - 1)` as an `Int` numeral, for `w <= 128`.
+pub fn int_min(width: u32) -> Tm {
+    // `Int.negSucc (2^(w-1) - 1)`
+    let m = (1u128 << (width - 1)) - 1;
+    app(c("Int.negSucc", &[]), nat(m))
+}
+
+// ---------------------------------------------------------------------------
 // Substitution
 
 impl Tm {
