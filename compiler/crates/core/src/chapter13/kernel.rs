@@ -1038,7 +1038,10 @@ impl<'p> Kernel<'p> {
                 }
             }
             _ => {
-                lookup(&self.impl_of(recv, i, args)?.members, m)?;
+                let imp = self.impl_of(recv, i, args)?;
+                if lookup(&imp.members, m).is_none() && lookup(&t.defaults, m).is_none() {
+                    return None;
+                }
             }
         }
         let mut types = vec![("Self".to_string(), recv.clone())];

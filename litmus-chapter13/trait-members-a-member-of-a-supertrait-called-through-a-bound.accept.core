@@ -13,7 +13,7 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
-trait Strict {
+trait Strict: Flag {
     interface := fun _: Sort 1 => Bool;
 }
 

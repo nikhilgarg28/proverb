@@ -316,6 +316,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
                 assocs: tr.assocs.clone(),
                 members: vec![],
+                defaults: vec![],
             }))
         }
         t::DeclKind::Impl(i) => {
@@ -387,23 +388,28 @@ pub fn elaborate_program_with_origins(
     // A trait member's declaration gives its trait the member's signature,
     // with the receiver `Self` and the trait's parameters left free.
     let mut member_sigs: BTreeMap<String, c::FnSig> = BTreeMap::new();
+    // A member with a body: that body is the trait's default, a function
+    // over `Self` and the trait's parameters (`core.check.trait`).
+    let mut defaults: BTreeSet<String> = BTreeSet::new();
     for d in decls {
         let path = d.path_of(d.path).to_string();
+        let elaborated = elaborate(env, d)?;
         if let Some(m) = env.members.get(&path) {
-            match elaborate(env, d)? {
-                Elaborated::Fn(f) if f.body.is_none() => {
-                    let mut sig = f.sig;
-                    if sig.type_params.len() < m.trait_arity {
-                        return unsupported(d.node, "a trait member without its trait's types");
-                    }
-                    sig.type_params.drain(..m.trait_arity);
-                    member_sigs.insert(path, sig);
-                }
-                _ => return unsupported(d.node, "a trait member with a default body"),
+            let Elaborated::Fn(f) = &elaborated else {
+                return unsupported(d.node, "this kind of trait member");
+            };
+            let mut sig = f.sig.clone();
+            if sig.type_params.len() < m.trait_arity {
+                return unsupported(d.node, "a trait member without its trait's types");
             }
-            continue;
+            sig.type_params.drain(..m.trait_arity);
+            member_sigs.insert(path.clone(), sig);
+            if f.body.is_none() {
+                continue;
+            }
+            defaults.insert(path);
         }
-        match elaborate(env, d)? {
+        match elaborated {
             Elaborated::Fn(f) => {
                 let ElabFn {
                     name,
@@ -441,8 +447,12 @@ pub fn elaborate_program_with_origins(
             continue;
         };
         for (m, path) in &tr.members {
-            if let Some(sig) = member_sigs.remove(d.path_of(*path)) {
+            let path = d.path_of(*path);
+            if let Some(sig) = member_sigs.remove(path) {
                 t.members.push((m.clone(), sig));
+            }
+            if defaults.contains(path) {
+                t.defaults.push((m.clone(), path.to_string()));
             }
         }
     }

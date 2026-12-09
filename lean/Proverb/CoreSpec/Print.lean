@@ -358,15 +358,17 @@ def enumDecl (e : Kernel.EnumDecl) : String :=
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"
 
 def traitDecl (t : Kernel.TraitDecl) : String :=
-  "trait " ++ t.name ++ generics t.params [] ++ " {\n"
+  "trait " ++ t.name ++ generics t.params []
+    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate t.supers) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n => indent 1 ++ "type " ++ n ++ ";\n")
     ++ String.join (t.members.map fun (m, s) =>
       String.join (((signature "fn" m s ++ ";").splitOn "\n").map fun l => indent 1 ++ l ++ "\n"))
+    ++ String.join (t.defaults.map fun (m, f) => indent 1 ++ "default " ++ m ++ " = " ++ f ++ ";\n")
     ++ "}\n"
 
 def implDecl (i : Kernel.Impl) : String :=
-  "impl " ++ i.trait ++ generics (i.args.map ty) [] ++ " for " ++ ty i.ty ++ " {\n"
+  "impl" ++ generics (i.typeParams.map tyParam) [] ++ " " ++ i.trait ++ generics (i.args.map ty) [] ++ " for " ++ ty i.ty ++ " {\n"
     ++ indent 1 ++ "witness := " ++ term i.witness ++ ";\n"
     ++ String.join (i.assocTys.map fun (n, t) => indent 1 ++ "type " ++ n ++ " = " ++ ty t ++ ";\n")
     ++ String.join (i.members.map fun (m, f) => indent 1 ++ m ++ " = " ++ f ++ ";\n")

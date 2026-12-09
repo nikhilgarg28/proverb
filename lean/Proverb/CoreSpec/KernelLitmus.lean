@@ -488,6 +488,35 @@ def superCases : List TraitCase :=
     { base with name := "a trait that is its own supertrait"
                 traits := [strictTrait ["Flag", "Strict"]], expect := "core.check.trait" } ]
 
+/-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
+default body, the function `dflt_get<Self: Dflt>`. -/
+def dfltTrait (defaults : List (String × String) := [("get", "dflt_get")]) : TraitDecl :=
+  { name := "Dflt", interface := .lam (.sort 1) boolTy, defaults
+    members := [("get", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+def dfltGetSig (ps : List TyParam := [{ name := "Self", bounds := ["Dflt"] }]) : Sig :=
+  { typeParams := ps, params := [("x", .shr, .param "Self")], ret := .owned .bool }
+
+/-- Default member bodies (`core.check.trait`): an implementation that
+names no function for a member uses the trait's default. -/
+def defaultCases : List TraitCase :=
+  let call : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .member "Dflt" [pair] "get" } [.shr (loc "p")] [] [] [])
+        (.ret (.copy (loc "r")) []))
+  let base : TraitCase :=
+    { name := "", traits := [dfltTrait], impls := [flagImpl, { ty := pair, trait := "Dflt", witness := star }]
+      fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig)]
+      bodies := [("pair_get", pairGetBody), ("dflt_get", retBool true)]
+      sig := concreteSig, body := call, expect := "ok" }
+  [ { base with name := "a member called where the implementation uses the default" },
+    { base with name := "a default body that does not take Self first"
+                fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig [])], expect := "core.check.trait" },
+    { base with name := "a default body for something that is not a member"
+                traits := [{ dfltTrait [("get", "dflt_get"), ("other", "dflt_get")] with }], expect := "core.check.trait" },
+    { base with name := "an implementation that names no function for a member with no default"
+                traits := [dfltTrait []], expect := "core.check.trait" } ]
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
@@ -526,7 +555,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ defaultCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

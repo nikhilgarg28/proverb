@@ -354,6 +354,11 @@ structure TraitDecl where
   `Self` and the trait's parameters as type parameters
   (`core.syntax.decls`). -/
   members : List (String × FnSig KTm KTy) := []
+  /-- For a member with a default body, the function that is its body: it
+  takes `Self: I` and the trait's parameters first, then the member's own,
+  and an implementation that names no function for the member uses it at
+  its receiver and arguments (`core.check.trait`). -/
+  defaults : List (String × String) := []
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's snapshot type. -/
@@ -1041,7 +1046,7 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) : Option (F
   | .param _ => guard (implementsTy P recv I)
   | _ =>
     let i ← implOf P recv I args
-    guard (i.members.lookup m).isSome
+    guard ((i.members.lookup m).isSome || (t.defaults.lookup m).isSome)
   some (substSig P (("Self", recv) :: t.params.zip args) sig)
 
 def decls (P : Program) : Decls KTm KTy where
@@ -1099,8 +1104,10 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
     (e.1, e.2.callees.flatMap fun
       | .fn g => if fns.any (·.1 == g) then [g] else []
       /- a member call stands for every implementation's function -/
-      | .member I _ m => P.impls.filterMap fun i =>
-          if i.trait == I then (i.members.lookup m).filter (fun g => fns.any (·.1 == g)) else none)
+      | .member I _ m =>
+        let dflt := ((P.traits.find? (·.name == I)).bind (·.defaults.lookup m)).toList
+        (P.impls.filterMap fun i => if i.trait == I then i.members.lookup m else none) ++ dflt
+          |>.filter (fun g => fns.any (·.1 == g)))
   let rec go (fuel : Nat) (left : List (String × List String)) : Chk Unit :=
     match fuel with
     | 0 => .ok ()
@@ -1167,6 +1174,24 @@ a function whose signature is the member's, with `Self` and the trait's
 parameters replaced, erased exactly when the member is
 (`core.check.trait`, `fn.erase`). -/
 def Program.implsOk (P : Program) : Chk Unit := do
+  -- A default body is a function over `Self: I` and the trait's
+  -- parameters, then the member's own, with the member's signature.
+  for t in P.traits do
+    for (m, f) in t.defaults do
+      let some msig := t.members.lookup m
+        | throw (err "core.check.trait" s!"{t.name} has a default for {m}, which is not a member")
+      let some fs := P.sigs.lookup f
+        | throw (err "core.check.trait" s!"no function {f}")
+      let lead := ({ name := "Self", bounds := [t.name] } : TyParam) :: t.params.map ({ name := · })
+      let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+      unless (fs.typeParams.take lead.length).map key == lead.map key
+          && fs.typeParams.length == lead.length + msig.typeParams.length
+          && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
+          && (match fs.ret, msig.ret with
+              | .owned a, .owned b => normTy P a == normTy P b
+              | _, _ => false)
+          && fs.erased == msig.erased do
+        throw (err "core.check.trait" s!"{f} does not have the signature of {t.name}::{m} over Self")
   for t in P.traits do
     for S in t.supers do
       unless P.traits.any (·.name == S) do
@@ -1196,7 +1221,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
     for (m, msig) in t.members do
       let some f := i.members.lookup m
-        | throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
+        | if (t.defaults.lookup m).isSome then continue
+          else throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
       let some fs := P.sigs.lookup f
         | throw (err "core.check.trait" s!"no function {f}")
       -- The function takes the implementation's parameters first, as it

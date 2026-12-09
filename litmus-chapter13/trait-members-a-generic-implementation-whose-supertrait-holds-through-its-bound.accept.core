@@ -16,7 +16,7 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
-trait Strict {
+trait Strict: Flag {
     interface := fun _: Sort 1 => Bool;
 }
 
@@ -26,7 +26,7 @@ impl Flag for Pair {
     get = pair_get;
 }
 
-impl Flag for Wrap<T> {
+impl<T: Flag> Flag for Wrap<T> {
     witness := Bool.true;
     type Out = bool;
     get = wrap_get;
@@ -36,7 +36,7 @@ impl Strict for Pair {
     witness := Bool.true;
 }
 
-impl Strict for Wrap<T> {
+impl<T: Strict> Strict for Wrap<T> {
     witness := Bool.true;
 }
 

@@ -16,7 +16,7 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
-impl Flag for Pair {
+impl<U> Flag for Pair {
     witness := Bool.true;
     type Out = bool;
     get = pair_get;

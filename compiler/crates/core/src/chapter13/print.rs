@@ -912,8 +912,13 @@ fn enum_decl(e: &EnumDecl) -> String {
 }
 
 fn trait_decl(t: &TraitDecl) -> String {
+    let supers = if t.supers.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", t.supers.join(" + "))
+    };
     let mut out = format!(
-        "trait {}{} {{\n",
+        "trait {}{}{supers} {{\n",
         t.name,
         generics(t.params.clone(), vec![])
     );
@@ -930,13 +935,17 @@ fn trait_decl(t: &TraitDecl) -> String {
             line(&mut out, 1, l);
         }
     }
+    for (m, f) in &t.defaults {
+        line(&mut out, 1, &format!("default {m} = {f};"));
+    }
     out.push_str("}\n");
     out
 }
 
 fn impl_decl(i: &Impl) -> String {
     let mut out = format!(
-        "impl {}{} for {} {{\n",
+        "impl{} {}{} for {} {{\n",
+        generics(i.type_params.iter().map(ty_param).collect(), vec![]),
         i.r#trait,
         generics(i.args.iter().map(ty).collect(), vec![]),
         ty(&i.ty)

@@ -3103,6 +3103,58 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// whose signature is the member's (`Kernel.Program.implsOk`).
 fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     let p = k.program;
+    // A default body is a function over `Self: I` and the trait's
+    // parameters, then the member's own, with the member's signature.
+    for t in &p.traits {
+        for (m, f) in &t.defaults {
+            let Some(msig) = lookup(&t.members, m.as_str()) else {
+                fail!(
+                    Rule::CheckTrait,
+                    "{} has a default for {m}, which is not a member",
+                    t.name
+                )
+            };
+            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+                fail!(Rule::CheckTrait, "no function {f}")
+            };
+            let lead: Vec<TyParam> = std::iter::once(TyParam {
+                name: "Self".into(),
+                bounds: vec![t.name.clone()],
+                maybe_linear: false,
+                copy: false,
+            })
+            .chain(t.params.iter().map(|a| TyParam {
+                name: a.clone(),
+                bounds: vec![],
+                maybe_linear: false,
+                copy: false,
+            }))
+            .collect();
+            let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
+                s.params
+                    .iter()
+                    .map(|(_, (m, t))| (*m, k.norm_ty(t)))
+                    .collect()
+            };
+            let ret = |s: &FnSig| match &s.ret {
+                FnResult::Owned { ty } => Some(k.norm_ty(ty)),
+                _ => None,
+            };
+            let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
+                && fs.type_params[..lead.len()] == lead[..]
+                && params(&fs) == params(msig)
+                && ret(&fs).is_some()
+                && ret(&fs) == ret(msig)
+                && fs.erased == msig.erased;
+            if !ok {
+                fail!(
+                    Rule::CheckTrait,
+                    "{f} does not have the signature of {}::{m} over Self",
+                    t.name
+                )
+            }
+        }
+    }
     for t in &p.traits {
         for s in &t.supers {
             if !p.traits.iter().any(|u| &u.name == s) {
@@ -3181,6 +3233,9 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
+                if lookup(&t.defaults, m.as_str()).is_some() {
+                    continue;
+                }
                 fail!(
                     Rule::CheckTrait,
                     "the implementation of {} names no function for {m}",
@@ -3582,7 +3637,7 @@ pub fn check_program(p: &Program) -> Chk<()> {
         };
         erased_bodies.push((name.as_str(), body));
     }
-    erase::erased_acyclic(&p.impls, &erased_bodies)?;
+    erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k)?;
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {
