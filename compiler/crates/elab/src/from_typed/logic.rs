@@ -172,8 +172,15 @@ impl Types<'_> {
 
     fn lit(&self, e: &t::Expr, l: &t::Lit) -> R<c::Tm> {
         Ok(match (l, self.sort(e.node, e.ty)?) {
-            (t::Lit::Int(n), Sort::Nat) => c::Tm::Nat { n: n.clone() },
-            (t::Lit::Int(n), Sort::Int) => k::int_of_nat(c::Tm::Nat { n: n.clone() }),
+            (t::Lit::Int(n), Sort::Nat) if !n.starts_with('-') => c::Tm::Nat { n: n.clone() },
+            // A negative numeral is `Int.negSucc (|n| - 1)`.
+            (t::Lit::Int(n), Sort::Int) => match n.strip_prefix('-') {
+                None => k::int_of_nat(c::Tm::Nat { n: n.clone() }),
+                Some(m) => match m.parse::<u128>() {
+                    Ok(m) if m > 0 => k::app(k::c("Int.negSucc", &[]), k::nat(m - 1)),
+                    _ => return unsupported(e.node, "this literal in logic"),
+                },
+            },
             (t::Lit::Bool(b), Sort::Bool) => k::c(if *b { "Bool.true" } else { "Bool.false" }, &[]),
             (t::Lit::Bool(b), Sort::Prop) => k::c(if *b { "True" } else { "False" }, &[]),
             _ => return unsupported(e.node, "this literal in logic"),
