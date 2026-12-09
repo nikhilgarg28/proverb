@@ -90,6 +90,8 @@ partial def raw : KTm → String
   | .isBool t b => "@(" ++ term t ++ " === " ++ toString b ++ ")"
   | .shapeTy s => "Snap(" ++ shape s ++ ")"
   | .unrepresented w => "unrepresented(" ++ w ++ ")"
+  | .hole i => s!"?{i}"
+  | .now i x => s!"now{i}({x})"
 /-- An application, its head and its arguments in order. -/
 partial def spine : KTm → List KTm → String
   | .app f a, args => spine f (a :: args)

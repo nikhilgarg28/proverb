@@ -401,6 +401,15 @@ pub struct FnOrigins {
 }
 
 /// Elaborate a set of declarations into one program, in their order.
+/// Write in what the checker's fill pass finds for each body's holes and
+/// current values (`elab.hole`): run after a program is elaborated with
+/// the declarations it calls, and before it is checked.
+pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
+    let fs = c::check::fill_program(p)?;
+    *p = mem::take(p).filled(&fs);
+    Ok(())
+}
+
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     elaborate_program_with_origins(env, decls).map(|(p, _)| p)
 }
@@ -858,6 +867,12 @@ enum Frame {
     Unpack {
         p: c::Place,
     },
+    /// A fact: `let x: @P := t`.
+    LetE {
+        x: String,
+        ty: c::LogicalTy,
+        value: c::Tm,
+    },
     /// A join point: the rest of the block is its body.
     Join {
         j: String,
@@ -888,6 +903,9 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::LetE { x, ty, value } => {
+                    (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
+                }
                 Frame::Join {
                     j,
                     listed,
@@ -1025,6 +1043,11 @@ struct Body<'a> {
     /// In the `drop` of a `Drop` implementation, `self`, whose remaining
     /// fields are dropped at each return (`core.check.drop-def`).
     drop_self: Option<String>,
+    /// The next id of a hole or a current value (`elab.hole`).
+    next_id: u32,
+    /// The number of propositions the function gives: each return proves
+    /// them, by holes the checker fills.
+    gives: usize,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -1078,8 +1101,11 @@ impl<'a> Body<'a> {
         at: t::NodeId,
         drop_def: bool,
     ) -> R<Body<'a>> {
-        if !f.gives.is_empty() {
-            return unsupported(at, "a body whose function gives a proposition");
+        if f.gives
+            .iter()
+            .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)))
+        {
+            return unsupported(at, "a function that gives a permission");
         }
         let params: Vec<String> = f
             .params
@@ -1123,6 +1149,8 @@ impl<'a> Body<'a> {
                 .map(|q| (q.local, q.ty))
                 .collect(),
             drop_self,
+            next_id: 0,
+            gives: f.gives.len(),
         })
     }
 
@@ -1182,7 +1210,8 @@ impl<'a> Body<'a> {
             (o, _) => o,
         };
         self.drop_all()?;
-        self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
+        let gives = self.give_holes();
+        self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
     }
 
@@ -1722,6 +1751,25 @@ impl<'a> Body<'a> {
             t::Stmt::Expr(e) => e.node,
         };
         match s {
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local, sub: None, ..
+                            },
+                        ..
+                    },
+                init: Some(e),
+                els: None,
+            } if e.role == t::Role::Proof => {
+                let x = self.local(*local);
+                self.fact(x, e)?;
+            }
+            t::Stmt::Expr(e) if e.role == t::Role::Proof => {
+                let x = self.fresh("fact");
+                self.fact(x, e)?;
+            }
             t::Stmt::Let { pat, init, els } => {
                 if els.is_some() {
                     return unsupported(pat.node, "`let .. else`");
@@ -2256,25 +2304,79 @@ impl<'a> Body<'a> {
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
-    fn entries(&self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
-        needs
-            .iter()
-            .map(|q| match q {
-                t::Entry::Given(p) => Ok(c::LArg::Term {
-                    t: self
-                        .tys
-                        .term(p, &mut logic::Scope::new(&self.contract, &[], &self.names))?,
-                }),
-                t::Entry::Hole => unsupported(node, "a proof left for the checker to find"),
+    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
+        let mut out = vec![];
+        for q in needs {
+            out.push(match q {
+                t::Entry::Given(p) => c::LArg::Term {
+                    t: self.logic_term(p)?,
+                },
+                t::Entry::Hole => {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    c::LArg::Term {
+                        t: c::Tm::Hole { id },
+                    }
+                }
                 t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
-                    Some((x, _)) => Ok(c::LArg::Perm {
+                    Some((x, _)) => c::LArg::Perm {
                         k: self.names[x.0 as usize].clone(),
                         mode: mode(*m),
-                    }),
-                    None => unsupported(node, "a permission the caller does not hold"),
+                    },
+                    None => return unsupported(node, "a permission the caller does not hold"),
                 },
+            });
+        }
+        Ok(out)
+    }
+
+    /// A proof as a fact of the rest of the block: `prove!(P)` alone is a
+    /// hole for `P` (`logic.prove`); any other proof is its term, at its
+    /// proposition.
+    fn fact(&mut self, x: String, e: &t::Expr) -> R<()> {
+        let (prop, value) = match &e.kind {
+            t::ExprKind::Prove(p) => {
+                let prop = self.logic_term(p)?;
+                let id = self.next_id;
+                self.next_id += 1;
+                (prop, c::Tm::Hole { id })
+            }
+            _ => {
+                let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
+                    return unsupported(e.node, "a proof of this type");
+                };
+                let prop = self.logic_term(self.tys.d.term(*p))?;
+                (prop, self.logic_term(e)?)
+            }
+        };
+        self.push(Frame::LetE {
+            x,
+            ty: c::LogicalTy::Ty { r#type: prop },
+            value,
+        });
+        Ok(())
+    }
+
+    /// The proofs of a return: a hole for each proposition the function
+    /// gives (`fn.contract.discharge`).
+    fn give_holes(&mut self) -> Vec<c::LArg> {
+        (0..self.gives)
+            .map(|_| {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::LArg::Term {
+                    t: c::Tm::Hole { id },
+                }
             })
             .collect()
+    }
+
+    /// A logical term of the body, its current values numbered on.
+    fn logic_term(&mut self, e: &t::Expr) -> R<c::Tm> {
+        let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        let t = self.tys.term(e, &mut s)?;
+        self.next_id = s.next_id.unwrap_or(self.next_id);
+        Ok(t)
     }
 
     fn args(&mut self, es: &[t::Expr]) -> R<Vec<c::Arg>> {

@@ -96,6 +96,18 @@ pub enum Tm {
     Unrepresented {
         what: String,
     },
+    /// A proof left for the checker to find (`elab.hole`): elaboration
+    /// writes the term found in its place, so a checked program has none.
+    Hole {
+        id: u32,
+    },
+    /// The content of local `x` where the term stands (`logic.capture`):
+    /// elaboration writes that content in its place, so a checked program
+    /// has none.
+    Now {
+        id: u32,
+        x: String,
+    },
 }
 
 /// The snapshot type of a runtime type (`Kernel.Shape`).
@@ -852,6 +864,17 @@ pub struct StaticDecl {
 }
 
 impl Program {
+    /// The program with the holes and current values of each body written
+    /// in as `fills` resolves them (`elab.hole`).
+    pub fn filled(mut self, fills: &Fills) -> Program {
+        for (name, fs) in fills {
+            if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
+                b.1.fill(fs);
+            }
+        }
+        self
+    }
+
     /// The program's own declarations after those of a prelude.
     pub fn after(self, prelude: &Program) -> Program {
         fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
@@ -883,6 +906,27 @@ pub struct Fixture {
     pub accept: bool,
     pub error: Option<error::CoreError>,
     pub program: Program,
+    /// For a program elaboration fills in (`elab.hole`): what each hole
+    /// and current value resolves to, by function and id. The verdict is
+    /// then the fill's.
+    #[serde(default)]
+    pub fills: Option<Fills>,
+}
+
+/// What each hole and current value resolves to (`elab.hole`): by
+/// function, each id with its term.
+pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
+
+impl Fixture {
+    /// The fixture's program after `prelude`, with what its fill resolves
+    /// written in: the program a later stage receives.
+    pub fn whole(self, prelude: &Program) -> Program {
+        let p = self.program.after(prelude);
+        match &self.fills {
+            Some(fs) => p.filled(fs),
+            None => p,
+        }
+    }
 }
 
 /// An `i128` as a decimal string in JSON.
@@ -1018,6 +1062,7 @@ pub mod check;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod fill;
 pub mod kernel;
 pub mod print;
 

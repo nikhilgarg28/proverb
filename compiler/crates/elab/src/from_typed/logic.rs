@@ -7,7 +7,8 @@
 //! (the value of its snapshot, as `ops.by.prop` states it), a `bool`'s the
 //! `Bool` it is. In a signature `e` is a parameter or the result, or a
 //! field of one, named by its snapshot. In a body the model of a local is
-//! the value it holds at that point, which waits for snapshots in bodies.
+//! the content it has where the term stands: a current value `now i x`,
+//! which the checker's fill pass resolves (`logic.capture`).
 //!
 //! The operators of the logic map to the prelude's: `Nat.add`, `Nat.mul`,
 //! `Nat.le`, `Int.add` .. `Int.lt`; `a < b` on `Nat` is `Nat.le (a + 1) b`;
@@ -41,6 +42,10 @@ pub(super) struct Scope<'s> {
     pub modeled: &'s [t::LocalId],
     pub names: &'s [String],
     binders: Vec<Option<t::LocalId>>,
+    /// In a body, the next id for a current value (`now i x`): the model
+    /// of a local is its content where the term stands, which the
+    /// checker's fill pass writes in.
+    pub next_id: Option<u32>,
 }
 
 impl<'s> Scope<'s> {
@@ -54,6 +59,15 @@ impl<'s> Scope<'s> {
             modeled,
             names,
             binders: vec![],
+            next_id: None,
+        }
+    }
+
+    /// A scope in a body, its current values numbered from `next_id`.
+    pub fn in_body(logical: &'s [t::LocalId], names: &'s [String], next_id: u32) -> Scope<'s> {
+        Scope {
+            next_id: Some(next_id),
+            ..Scope::new(logical, &[], names)
         }
     }
 
@@ -187,7 +201,16 @@ impl Types<'_> {
             K::Local(x) if s.modeled.contains(x) => Ok(c::Tm::Var {
                 x: s.names[x.0 as usize].clone(),
             }),
-            K::Local(_) => unsupported(e.node, "the model of a local in a body"),
+            K::Local(x) => match s.next_id {
+                Some(id) => {
+                    s.next_id = Some(id + 1);
+                    Ok(c::Tm::Now {
+                        id,
+                        x: s.names[x.0 as usize].clone(),
+                    })
+                }
+                None => unsupported(e.node, "a run-time value in this position"),
+            },
             K::Field { base, field } => Ok(c::Tm::Field {
                 t: Box::new(self.snapshot(base, s)?),
                 f: field.clone(),
