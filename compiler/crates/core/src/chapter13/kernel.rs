@@ -1099,7 +1099,10 @@ impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: RefCell::new(CheckedLogicEnv::new(program.definitions.clone())),
+            env: RefCell::new(CheckedLogicEnv::with_inductives(
+                &program.inductives,
+                program.definitions.clone(),
+            )),
             scope: vec![],
         }
     }
@@ -2346,6 +2349,12 @@ fn origin(name: &str) -> ModelOrigin {
 /// value of a definition.
 pub fn lower_closed(t: &Tm) -> Result<Term, String> {
     lower(&[], &[], 0, t)
+}
+
+/// A term under binders named `names`, outermost first: a variable named
+/// by one of them is that binder's index.
+pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
+    lower(&[], names, 0, t)
 }
 
 fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Result<Term, String> {

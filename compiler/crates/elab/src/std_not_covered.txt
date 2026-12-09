@@ -55,31 +55,31 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not covered
-impl std::logical::impl#0	elaboration: a logical type is not supported yet
-impl std::logical::impl#1	elaboration: a logical type is not supported yet
-impl std::logical::impl#2	elaboration: a logical type is not supported yet
-impl std::logical::impl#3	elaboration: a logical type is not supported yet
-impl std::logical::impl#4	elaboration: a logical type is not supported yet
-impl std::logical::impl#5	elaboration: a logical type is not supported yet
-impl std::logical::impl#6	elaboration: a logical type is not supported yet
-impl std::logical::impl#7	elaboration: a logical type is not supported yet
-impl std::logical::impl#8	elaboration: a logical type is not supported yet
-impl std::logical::impl#9	elaboration: a logical type is not supported yet
-impl std::logical::impl#10	elaboration: a logical type is not supported yet
-impl std::logical::impl#11	elaboration: a logical type is not supported yet
-impl std::logical::impl#12	elaboration: a logical type is not supported yet
-impl std::logical::impl#13	elaboration: a logical type is not supported yet
-impl std::logical::impl#14	elaboration: a logical type is not supported yet
-impl std::logical::impl#15	elaboration: a logical type is not supported yet
-impl std::logical::impl#16	elaboration: a logical type is not supported yet
-impl std::logical::impl#17	elaboration: a logical type is not supported yet
-impl std::logical::impl#18	elaboration: a logical type is not supported yet
-impl std::logical::impl#19	elaboration: a logical type is not supported yet
-impl std::logical::impl#20	elaboration: a logical type is not supported yet
-impl std::logical::impl#21	elaboration: a logical type is not supported yet
-impl std::logical::impl#22	elaboration: a logical type is not supported yet
-impl std::logical::impl#23	elaboration: a logical type is not supported yet
-impl std::logical::impl#24	elaboration: a logical type is not supported yet
+impl std::logical::impl#0	uses: it uses `std::logical::Widen`, which is not covered
+impl std::logical::impl#1	uses: it uses `std::logical::Widen`, which is not covered
+impl std::logical::impl#2	uses: it uses `std::logical::Widen`, which is not covered
+impl std::logical::impl#3	uses: it uses `std::logical::Sum`, which is not covered
+impl std::logical::impl#4	uses: it uses `std::logical::Difference`, which is not covered
+impl std::logical::impl#5	uses: it uses `std::logical::Product`, which is not covered
+impl std::logical::impl#6	uses: it uses `std::logical::Quotient`, which is not covered
+impl std::logical::impl#7	uses: it uses `std::logical::Remainder`, which is not covered
+impl std::logical::impl#8	uses: it uses `std::logical::Intersection`, which is not covered
+impl std::logical::impl#9	uses: it uses `std::logical::Union`, which is not covered
+impl std::logical::impl#10	uses: it uses `std::logical::SymmetricDifference`, which is not covered
+impl std::logical::impl#11	uses: it uses `std::logical::ShiftLeft`, which is not covered
+impl std::logical::impl#12	uses: it uses `std::logical::ShiftRight`, which is not covered
+impl std::logical::impl#13	uses: it uses `std::logical::Sum`, which is not covered
+impl std::logical::impl#14	uses: it uses `std::logical::Difference`, which is not covered
+impl std::logical::impl#15	uses: it uses `std::logical::Product`, which is not covered
+impl std::logical::impl#16	uses: it uses `std::logical::Quotient`, which is not covered
+impl std::logical::impl#17	uses: it uses `std::logical::Remainder`, which is not covered
+impl std::logical::impl#18	uses: it uses `std::logical::Negation`, which is not covered
+impl std::logical::impl#19	uses: it uses `std::logical::Intersection`, which is not covered
+impl std::logical::impl#20	uses: it uses `std::logical::Union`, which is not covered
+impl std::logical::impl#21	uses: it uses `std::logical::SymmetricDifference`, which is not covered
+impl std::logical::impl#22	uses: it uses `std::logical::ShiftLeft`, which is not covered
+impl std::logical::impl#23	uses: it uses `std::logical::ShiftRight`, which is not covered
+impl std::logical::impl#24	uses: it uses `std::logical::Complement`, which is not covered
 impl std::ops::impl#0	typed trees: an associated type with indices
 impl std::ops::impl#1	typed trees: an associated type with indices
 impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
@@ -448,7 +448,7 @@ fn std::logical::bit_or	elaboration: a logic fn without a body is not supported 
 fn std::logical::bit_xor	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
-fn std::logical::count_finite	elaboration: an `if` on a proposition in logic is not supported yet
+fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
 fn std::logical::widen	elaboration: a generic logic fn is not supported yet
 fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
@@ -556,17 +556,11 @@ fn std::perm::impl#1::join	typed trees: a declaration with a logical or const pa
 fn std::perm::impl#1::update	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::validate_two	typed trees: a declaration with a logical or const parameter
 fn std::prim::impl#0::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#0::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#0::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#0::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#0::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -621,17 +615,11 @@ fn std::prim::impl#23::bitxor_assign_ok_eq	typed trees: a proof type, whose prop
 fn std::prim::impl#23::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#23::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#24::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#24::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#24::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#24::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#24::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#24::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#24::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#24::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#24::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#24::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#24::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#24::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#24::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#24::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#24::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -686,17 +674,11 @@ fn std::prim::impl#47::bitxor_assign_ok_eq	typed trees: a proof type, whose prop
 fn std::prim::impl#47::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#47::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#48::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#48::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#48::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#48::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#48::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#48::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#48::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#48::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#48::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#48::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#48::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#48::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#48::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#48::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#48::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -751,17 +733,11 @@ fn std::prim::impl#71::bitxor_assign_ok_eq	typed trees: a proof type, whose prop
 fn std::prim::impl#71::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#71::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#72::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#72::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#72::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#72::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#72::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#72::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#72::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#72::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#72::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#72::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#72::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#72::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#72::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#72::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#72::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -816,17 +792,11 @@ fn std::prim::impl#95::bitxor_assign_ok_eq	typed trees: a proof type, whose prop
 fn std::prim::impl#95::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#95::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#96::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#96::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#96::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#96::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#96::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#96::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#96::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#96::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#96::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#96::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#96::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#96::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#96::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#96::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#96::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -881,17 +851,11 @@ fn std::prim::impl#119::bitxor_assign_ok_eq	typed trees: a proof type, whose pro
 fn std::prim::impl#119::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#119::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#120::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#120::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#120::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#120::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#120::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#120::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#120::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#120::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#120::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#120::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#120::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#120::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#120::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#120::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#120::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -946,17 +910,11 @@ fn std::prim::impl#143::bitxor_assign_ok_eq	typed trees: a proof type, whose pro
 fn std::prim::impl#143::neg_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#143::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#144::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#144::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#144::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#144::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#144::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#144::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#144::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#144::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#144::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#144::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#144::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#144::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#144::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#144::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#144::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1008,17 +966,11 @@ fn std::prim::impl#166::bitxor_ok_eq	typed trees: a proof type, whose propositio
 fn std::prim::impl#166::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#166::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#167::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#167::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#167::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#167::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#167::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#167::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#167::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#167::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#167::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#167::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#167::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#167::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#167::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#167::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#167::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1070,17 +1022,11 @@ fn std::prim::impl#189::bitxor_ok_eq	typed trees: a proof type, whose propositio
 fn std::prim::impl#189::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#189::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#190::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#190::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#190::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#190::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#190::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#190::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#190::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#190::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#190::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#190::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#190::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#190::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#190::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#190::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#190::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1132,17 +1078,11 @@ fn std::prim::impl#212::bitxor_ok_eq	typed trees: a proof type, whose propositio
 fn std::prim::impl#212::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#212::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#213::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#213::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#213::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#213::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#213::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#213::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#213::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#213::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#213::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#213::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#213::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#213::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#213::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#213::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#213::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1194,17 +1134,11 @@ fn std::prim::impl#235::bitxor_ok_eq	typed trees: a proof type, whose propositio
 fn std::prim::impl#235::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#235::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#236::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#236::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#236::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#236::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#236::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#236::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#236::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#236::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#236::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#236::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#236::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#236::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#236::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#236::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#236::from_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1256,17 +1190,11 @@ fn std::prim::impl#258::bitxor_ok_eq	typed trees: a proof type, whose propositio
 fn std::prim::impl#258::bitxor_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#258::not_value_eq	typed trees: a type this stage does not check yet
 fn std::prim::impl#259::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#259::overflowing_add	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#259::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#259::overflowing_sub	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#259::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#259::overflowing_mul	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#259::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#259::overflowing_neg	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#259::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#259::overflowing_shl	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#259::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#259::overflowing_shr	elaboration: a result with names for its parts is not supported yet
 fn std::prim::impl#259::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#259::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#259::from_le_bytes	typed trees: this logical expression (IndexExpr)

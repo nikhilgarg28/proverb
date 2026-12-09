@@ -268,11 +268,12 @@ fn build_chapter13(
         .program
         .clone()
         .after(proverb_core::chapter13::prelude());
-    // The proofs of the holes elaboration left, found by the checker's fill
-    // pass, are written in before the program is checked (`elab.hole`).
-    timings
-        .measure("chapter13-fill", || {
-            proverb_elab::from_typed::fill_holes(&mut joined)
+    // One pass checks the program and fills the holes elaboration left,
+    // by elaboration's search, each proof checked where it stands
+    // (`elab.hole`).
+    let checked = timings
+        .measure("chapter13-check", || {
+            Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
         })
         .map_err(|e| {
             let error = proverb_erase::Error {
@@ -298,19 +299,6 @@ fn build_chapter13(
                 )
             };
             loaded.report_chapter13(&error, failure, options.json)
-        })?;
-    let checked = timings
-        .measure("chapter13-check", || Checked13::new(&joined))
-        .map_err(|e| {
-            let failure = Failure::new(
-                900,
-                format!(
-                    "the chapter 13 checker rejected this program: {}",
-                    e.message
-                ),
-                "Report this compiler bug. Build without --chapter13 meanwhile.",
-            );
-            loaded.report_chapter13(&e, failure, options.json)
         })?;
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {

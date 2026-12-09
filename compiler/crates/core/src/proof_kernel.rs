@@ -7,6 +7,8 @@
 //! can enter this environment.
 
 pub mod corpus;
+mod inductive;
+pub use inductive::{Ctor, Inductive};
 mod prelude;
 pub(crate) use prelude::{charter_interface, charter_join, charter_validity};
 pub mod seal;
@@ -62,6 +64,9 @@ pub struct Definition {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Request {
+    /// Admitted in order, before the definitions (RFC 0031).
+    #[serde(default)]
+    pub inductives: Vec<Inductive>,
     #[serde(default)]
     pub definitions: Vec<Definition>,
     pub term: Term,
@@ -115,6 +120,11 @@ struct Kernel {
     required_binders: Vec<u64>,
     interned: HashMap<Node, Id>,
     definitions: HashMap<String, Admitted>,
+    /// Admitted inductive types (RFC 0031): each type's declaration and
+    /// type, and each constructor's type and index.
+    inductives: HashMap<String, inductive::Admitted>,
+    inductive_types: HashMap<String, Id>,
+    ctor_of: HashMap<String, (String, usize)>,
     primitive_types: HashMap<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
@@ -192,6 +202,12 @@ impl Kernel {
                         return Err(format!(
                             "ordinary definition {name} has no universe parameters"
                         ));
+                    }
+                } else if self.inductive_of(name).is_some() {
+                    let arity =
+                        usize::from(name.ends_with(".rec") && !self.inductives.contains_key(name));
+                    if levels.len() != arity {
+                        return Err(format!("wrong universe arity for {name}"));
                     }
                 } else {
                     return Err(format!("unknown logical constant {name}"));
@@ -414,6 +430,9 @@ impl Kernel {
         let Node::Constant(name, levels) = self.node(head).clone() else {
             return Ok(None);
         };
+        if let Some(reduced) = self.reduce_recursor(context, head, &name, &args)? {
+            return Ok(Some(reduced));
+        }
         // Constructor numerals share one canonical representation.
         if name == "Nat.succ" && args.len() == 1 {
             let a = self.whnf(context, args[0])?;
@@ -482,6 +501,39 @@ impl Kernel {
                     _ => a % b,
                 };
                 return Ok(Some(self.intern(Node::Nat(v))));
+            }
+        }
+        // The deciders of equality and order: on numerals they compute, as
+        // in Lean's kernel; on constructors they take Lean's defining
+        // equations (`beq 0 0 = true`, `beq 0 (n+1) = beq (n+1) 0 = false`,
+        // `beq (n+1) (m+1) = beq n m`; `ble 0 m = true`, `ble (n+1) 0 =
+        // false`, `ble (n+1) (m+1) = ble n m`).
+        if matches!(name.as_str(), "Nat.beq" | "Nat.ble") && args.len() == 2 {
+            let a = self.whnf(context, args[0])?;
+            let b = self.whnf(context, args[1])?;
+            let bool_ = |k: &mut Self, yes: bool| {
+                Ok(Some(k.constant(if yes {
+                    "Bool.true"
+                } else {
+                    "Bool.false"
+                })))
+            };
+            if let (Node::Nat(x), Node::Nat(y)) = (self.node(a), self.node(b)) {
+                let yes = if name == "Nat.beq" { x == y } else { x <= y };
+                return bool_(self, yes);
+            }
+            let beq = name == "Nat.beq";
+            let ca = self.natural_constructor(context, a)?;
+            if !beq && ca == Some(None) {
+                return bool_(self, true);
+            }
+            let cb = self.natural_constructor(context, b)?;
+            match (ca, cb) {
+                (Some(None), Some(None)) => return bool_(self, true),
+                (Some(None), Some(Some(_))) => return bool_(self, false),
+                (Some(Some(_)), Some(None)) => return bool_(self, false),
+                (Some(Some(x)), Some(Some(y))) => return Ok(Some(self.apps(head, &[x, y]))),
+                _ => {}
             }
         }
         if matches!(name.as_str(), "PSigma.fst" | "PSigma.snd") && args.len() >= 3 {
@@ -616,6 +668,8 @@ impl Kernel {
             Node::Constant(n, us) => {
                 if let Some(d) = self.definitions.get(&n) {
                     d.ty
+                } else if let Some(ty) = self.inductive_constant_type(&n, &us)? {
+                    ty
                 } else {
                     self.primitive_type(&n, &us)?
                 }
@@ -777,7 +831,10 @@ impl Kernel {
         Ok(())
     }
     fn admit(&mut self, d: &Definition) -> Result<()> {
-        if self.definitions.contains_key(&d.name) || prelude::arity(&d.name).is_some() {
+        if self.definitions.contains_key(&d.name)
+            || prelude::arity(&d.name).is_some()
+            || self.inductive_of(&d.name).is_some()
+        {
             return Err(format!("duplicate logical definition {}", d.name));
         }
         let ty = self.input(&d.r#type)?;
@@ -798,6 +855,7 @@ impl Kernel {
 /// An immutable admitted logical environment. Normalization caches may grow,
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
+    inductives: Arc<Vec<Inductive>>,
     definitions: Arc<Vec<Definition>>,
     kernel: Kernel,
 }
@@ -806,6 +864,7 @@ pub struct CheckedLogicEnv {
 /// term/type. Returning a successful boolean does not certify later mutations
 /// of the caller's original request.
 pub struct CheckedTerm {
+    inductives: Arc<Vec<Inductive>>,
     definitions: Arc<Vec<Definition>>,
     term: Term,
     ty: Term,
@@ -821,6 +880,7 @@ impl CheckedTerm {
     /// request produces an unchecked request, never a new checked judgement.
     pub fn request(&self) -> Request {
         Request {
+            inductives: self.inductives.to_vec(),
             definitions: self.definitions.to_vec(),
             term: self.term.clone(),
             r#type: self.ty.clone(),
@@ -840,11 +900,20 @@ impl CheckedProof {
 }
 impl CheckedLogicEnv {
     pub fn new(definitions: Vec<Definition>) -> Result<Self> {
+        Self::with_inductives(&[], definitions)
+    }
+    /// An environment of inductive types, admitted in order, then
+    /// definitions (RFC 0031).
+    pub fn with_inductives(inductives: &[Inductive], definitions: Vec<Definition>) -> Result<Self> {
         let mut kernel = Kernel::default();
+        for i in inductives {
+            kernel.admit_inductive(i)?;
+        }
         for d in &definitions {
             kernel.admit(d)?;
         }
         Ok(Self {
+            inductives: Arc::new(inductives.to_vec()),
             definitions: Arc::new(definitions),
             kernel,
         })
@@ -864,6 +933,7 @@ impl CheckedLogicEnv {
         let input = self.kernel.input(&term)?;
         let ty = self.kernel.infer(&mut Context::default(), input)?;
         Ok(CheckedTerm {
+            inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
             term,
             ty: self.kernel.output(ty),
@@ -1024,6 +1094,7 @@ impl CheckedLogicEnv {
         let input_term = self.kernel.input(&term)?;
         self.kernel.check(input_term, input_type)?;
         Ok(CheckedTerm {
+            inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
             term,
             ty,
@@ -1034,7 +1105,8 @@ impl CheckedLogicEnv {
 /// Check the entire environment and final judgement. Used for comparison;
 /// compiler integration retains the environment and checked judgement instead.
 pub fn check(request: &Request) -> Result<()> {
-    let mut env = CheckedLogicEnv::new(request.definitions.clone())?;
+    let mut env =
+        CheckedLogicEnv::with_inductives(&request.inductives, request.definitions.clone())?;
     env.check(request.term.clone(), request.r#type.clone())
         .map(|_| ())
 }

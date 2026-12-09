@@ -162,9 +162,174 @@ def shr : ProofKernel.Definition :=
   defn "shr" (.pi "_" nat (.pi "_" nat nat)) <|
     .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.div") [.v "a", .app (.c "pow2") (.v "n")]
 
+def bool : N := .c "Bool"
+def no : N := .c "Bool.false"
+def yes : N := .c "Bool.true"
+
+/-- By cases on a `Bool` `x`, to a value of the type `R`. -/
+def casesBool (R : N) (x : N) (falseCase trueCase : N) : N :=
+  ap (.c "Bool.rec" [1]) [.lam "_" bool R, falseCase, trueCase, x]
+
+/-- The deciders of the logic's conditions (`logic.if`): a proposition
+`if` tests is lowered to its decider, a `Bool`. -/
+def boolNot : ProofKernel.Definition :=
+  defn "Bool.not" (.pi "_" bool bool) <| .lam "a" bool (casesBool bool (.v "a") yes no)
+
+def boolAnd : ProofKernel.Definition :=
+  defn "Bool.and" (.pi "_" bool (.pi "_" bool bool)) <|
+    .lam "a" bool <| .lam "b" bool (casesBool bool (.v "a") no (.v "b"))
+
+def boolOr : ProofKernel.Definition :=
+  defn "Bool.or" (.pi "_" bool (.pi "_" bool bool)) <|
+    .lam "a" bool <| .lam "b" bool (casesBool bool (.v "a") (.v "b") yes)
+
+/-- `Int` equality decided: the same constructor and equal naturals. -/
+def intBeq : ProofKernel.Definition :=
+  let beq (a b : N) := ap (.c "Nat.beq") [a, b]
+  defn "Int.beq" (binary bool) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt bool (.v "a") "m"
+        (casesInt bool (.v "b") "n" (beq (.v "m") (.v "n")) no)
+        (casesInt bool (.v "b") "n" no (beq (.v "m") (.v "n")))
+
+/-- The order on `Int` decided, `Int.ble` or `Int.blt` as `strict` says;
+it agrees with `Int.le` and `Int.lt`. -/
+def intOrder (strict : Bool) : ProofKernel.Definition :=
+  let ble (a b : N) := ap (.c "Nat.ble") [if strict then succ a else a, b]
+  defn (if strict then "Int.blt" else "Int.ble") (binary bool) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt bool (.v "a") "m"
+        (casesInt bool (.v "b") "n" (ble (.v "m") (.v "n")) no)
+        (casesInt bool (.v "b") "n" yes (ble (.v "n") (.v "m")))
+
+/-! ## Reflection lemmas
+
+A decider returning `true` proves its proposition. The search that fills
+holes (`elab.hole`) proves a closed condition by computing its decider and
+applying one of these to `Eq.refl Bool true`. Each is by recursion on the
+naturals, with the kernel reducing the deciders by their defining equations
+on constructors. -/
+
+def eqT (T a b : N) : N := ap (.c "Eq" [1]) [T, a, b]
+def reflT (T a : N) : N := ap (.c "Eq.refl" [1]) [T, a]
+def isTrue (b : N) : N := eqT bool b yes
+
+/-- `False` from `h : false = true`. -/
+def falseNeTrue (h : N) : N :=
+  ap (.c "Eq.rec" [0, 1])
+    [bool, no, .lam "x" bool (.lam "_" (eqT bool no (.v "x")) (casesBool prop (.v "x") (.c "True") (.c "False"))),
+     .c "True.intro", yes, h]
+
+/-- Any proposition `C` from `h : false = true`. -/
+def absurdT (C h : N) : N := ap (.c "False.elim" [0]) [C, falseNeTrue h]
+
+/-- `f a = f b` from `h : a = b`, for `f : T -> U`. -/
+def congrT (T U f a b h : N) : N :=
+  ap (.c "Eq.rec" [0, 1])
+    [T, a, .lam "x" T (.lam "_" (eqT T a (.v "x")) (eqT U (.app f a) (.app f (.v "x")))),
+     reflT U (.app f a), b, h]
+
+/-- By recursion on a `Nat` `x` into a proposition `motive x`. -/
+def recNat (motive x zero : N) (k ih : String) (succCase : N) : N :=
+  ap (.c "Nat.rec" [0]) [motive, zero, .lam k nat (.lam ih (.app motive (.v k)) succCase), x]
+
+/-- By cases on an `Int` `x` into a proposition `motive x`. -/
+def recInt (motive x : N) (m : String) (ofNatCase negSuccCase : N) : N :=
+  ap (.c "Int.rec" [0]) [motive, .lam m nat ofNatCase, .lam m nat negSuccCase, x]
+
+def zero : N := .c "Nat.zero"
+def natLe (a b : N) : N := ap (.c "Nat.le") [a, b]
+
+/-- `Nat.beq a b = true -> a = b`. -/
+def beqSound : ProofKernel.Definition :=
+  let beq (a b : N) := ap (.c "Nat.beq") [a, b]
+  let goal (a b : N) := .pi "_" (isTrue (beq a b)) (eqT nat a b)
+  let inner (a : N) := .lam "b" nat (goal a (.v "b"))
+  defn "Nat.beq.sound" (.pi "a" nat (.pi "b" nat (goal (.v "a") (.v "b")))) <|
+    .lam "a" nat <|
+      recNat (.lam "a" nat (.pi "b" nat (goal (.v "a") (.v "b")))) (.v "a")
+        (.lam "b" nat <| recNat (inner zero) (.v "b")
+          (.lam "h" (isTrue (beq zero zero)) (reflT nat zero))
+          "m" "_" (.lam "h" (isTrue (beq zero (succ (.v "m")))) (absurdT (eqT nat zero (succ (.v "m"))) (.v "h"))))
+        "n" "ih"
+        (.lam "b" nat <| recNat (inner (succ (.v "n"))) (.v "b")
+          (.lam "h" (isTrue (beq (succ (.v "n")) zero)) (absurdT (eqT nat (succ (.v "n")) zero) (.v "h")))
+          "m" "_" (.lam "h" (isTrue (beq (succ (.v "n")) (succ (.v "m"))))
+            (congrT nat nat (.c "Nat.succ") (.v "n") (.v "m") (ap (.v "ih") [.v "m", .v "h"]))))
+
+/-- `0 <= b`. -/
+def zeroLe : ProofKernel.Definition :=
+  defn "Nat.zero_le" (.pi "b" nat (natLe zero (.v "b"))) <|
+    .lam "b" nat <| recNat (.lam "b" nat (natLe zero (.v "b"))) (.v "b")
+      (.app (.c "Nat.le.refl") zero) "m" "ih" (ap (.c "Nat.le.step") [zero, .v "m", .v "ih"])
+
+/-- `n <= m -> n + 1 <= m + 1`. -/
+def succLeSucc : ProofKernel.Definition :=
+  defn "Nat.succ_le_succ" (.pi "n" nat (.pi "m" nat (.pi "_" (natLe (.v "n") (.v "m")) (natLe (succ (.v "n")) (succ (.v "m")))))) <|
+    .lam "n" nat <| .lam "m" nat <| .lam "h" (natLe (.v "n") (.v "m")) <|
+      ap (.c "Nat.le.rec")
+        [.v "n",
+         .lam "a" nat (.lam "_" (natLe (.v "n") (.v "a")) (natLe (succ (.v "n")) (succ (.v "a")))),
+         .app (.c "Nat.le.refl") (succ (.v "n")),
+         .lam "k" nat (.lam "_" (natLe (.v "n") (.v "k")) (.lam "ih" (natLe (succ (.v "n")) (succ (.v "k")))
+           (ap (.c "Nat.le.step") [succ (.v "n"), succ (.v "k"), .v "ih"]))),
+         .v "m", .v "h"]
+
+/-- `Nat.ble a b = true -> a <= b`. -/
+def bleSound : ProofKernel.Definition :=
+  let ble (a b : N) := ap (.c "Nat.ble") [a, b]
+  let goal (a b : N) := .pi "_" (isTrue (ble a b)) (natLe a b)
+  defn "Nat.ble.sound" (.pi "a" nat (.pi "b" nat (goal (.v "a") (.v "b")))) <|
+    .lam "a" nat <|
+      recNat (.lam "a" nat (.pi "b" nat (goal (.v "a") (.v "b")))) (.v "a")
+        (.lam "b" nat (.lam "h" (isTrue (ble zero (.v "b"))) (.app (.c "Nat.zero_le") (.v "b"))))
+        "n" "ih"
+        (.lam "b" nat <| recNat (.lam "b" nat (goal (succ (.v "n")) (.v "b"))) (.v "b")
+          (.lam "h" (isTrue (ble (succ (.v "n")) zero)) (absurdT (natLe (succ (.v "n")) zero) (.v "h")))
+          "m" "_" (.lam "h" (isTrue (ble (succ (.v "n")) (succ (.v "m"))))
+            (ap (.c "Nat.succ_le_succ") [.v "n", .v "m", ap (.v "ih") [.v "m", .v "h"]])))
+
+/-- `Int.beq a b = true -> a = b`. -/
+def intBeqSound : ProofKernel.Definition :=
+  let beq (a b : N) := ap (.c "Int.beq") [a, b]
+  let goal (a b : N) := .pi "_" (isTrue (beq a b)) (eqT int a b)
+  let same (f : N) := .lam "h" (isTrue (beq (.app f (.v "m")) (.app f (.v "n"))))
+    (congrT nat int f (.v "m") (.v "n") (ap (.c "Nat.beq.sound") [.v "m", .v "n", .v "h"]))
+  let apart (a b : N) := .lam "h" (isTrue (beq a b)) (absurdT (eqT int a b) (.v "h"))
+  defn "Int.beq.sound" (.pi "a" int (.pi "b" int (goal (.v "a") (.v "b")))) <|
+    .lam "a" int <|
+      recInt (.lam "a" int (.pi "b" int (goal (.v "a") (.v "b")))) (.v "a") "m"
+        (.lam "b" int <| recInt (.lam "b" int (goal (ofNat (.v "m")) (.v "b"))) (.v "b") "n"
+          (same (.c "Int.ofNat")) (apart (ofNat (.v "m")) (negSucc (.v "n"))))
+        (.lam "b" int <| recInt (.lam "b" int (goal (negSucc (.v "m")) (.v "b"))) (.v "b") "n"
+          (apart (negSucc (.v "m")) (ofNat (.v "n"))) (same (.c "Int.negSucc")))
+
+/-- `Int.ble a b = true -> Int.le a b`, or `Int.blt` and `Int.lt` as
+`strict` says. -/
+def intOrderSound (strict : Bool) : ProofKernel.Definition :=
+  let (d, r) := if strict then ("Int.blt", "Int.lt") else ("Int.ble", "Int.le")
+  let dec (a b : N) := ap (.c d) [a, b]
+  let goal (a b : N) := .pi "_" (isTrue (dec a b)) (ap (.c r) [a, b])
+  let lo (a : N) := if strict then succ a else a
+  let both (a b : N) := .lam "h" (isTrue (dec (.app (.c "Int.ofNat") (.v "m")) (.app (.c "Int.ofNat") (.v "n"))))
+    (ap (.c "Nat.ble.sound") [lo a, b, .v "h"])
+  defn (d ++ ".sound") (.pi "a" int (.pi "b" int (goal (.v "a") (.v "b")))) <|
+    .lam "a" int <|
+      recInt (.lam "a" int (.pi "b" int (goal (.v "a") (.v "b")))) (.v "a") "m"
+        (.lam "b" int <| recInt (.lam "b" int (goal (ofNat (.v "m")) (.v "b"))) (.v "b") "n"
+          (both (.v "m") (.v "n"))
+          (.lam "h" (isTrue (dec (ofNat (.v "m")) (negSucc (.v "n"))))
+            (absurdT (ap (.c r) [ofNat (.v "m"), negSucc (.v "n")]) (.v "h"))))
+        (.lam "b" int <| recInt (.lam "b" int (goal (negSucc (.v "m")) (.v "b"))) (.v "b") "n"
+          (.lam "h" (isTrue (dec (negSucc (.v "m")) (ofNat (.v "n")))) (.c "True.intro"))
+          (.lam "h" (isTrue (dec (negSucc (.v "m")) (negSucc (.v "n"))))
+            (ap (.c "Nat.ble.sound") [lo (.v "n"), .v "m", .v "h"])))
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr]
+  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr,
+   boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
+   beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

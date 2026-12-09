@@ -29,6 +29,8 @@ enum Sort {
     Int,
     Bool,
     Prop,
+    /// A logical struct or enum, or a type parameter (`core.decl.inductive`).
+    Other(t::TyId),
 }
 
 /// Where a term is lowered: which locals it may name, and the binders of
@@ -41,7 +43,17 @@ pub(super) struct Scope<'s> {
     /// the result of a signature; none in a body yet.
     pub modeled: &'s [t::LocalId],
     pub names: &'s [String],
+    /// The named parts of a tuple result (`-> (r: T, o: bool)`), each the
+    /// component of the result's snapshot.
+    pub parts: Vec<(t::LocalId, c::Tm)>,
     binders: Vec<Option<t::LocalId>>,
+    /// In a logic fn's body: its path, its parameters and its result type,
+    /// for structural recursion (`logic.fn.total.nested`).
+    this: Option<(String, Vec<t::LocalId>, c::Tm)>,
+    /// The induction hypotheses in scope: for a field bound by a `match` on
+    /// parameter `p`, the binder (its position in `binders`) whose type is
+    /// the fn at that field and the other parameters.
+    ih: Vec<(t::LocalId, usize, usize)>,
     /// In a body, the next id for a current value (`now i x`): the model
     /// of a local is its content where the term stands, which the
     /// checker's fill pass writes in.
@@ -58,7 +70,10 @@ impl<'s> Scope<'s> {
             logical,
             modeled,
             names,
+            parts: vec![],
             binders: vec![],
+            this: None,
+            ih: vec![],
             next_id: None,
         }
     }
@@ -79,6 +94,32 @@ impl<'s> Scope<'s> {
     }
 }
 
+/// The type `t` names the constant `name`: a field type in which a logical
+/// type mentions itself other than as the whole field.
+fn names_const(t: &c::Tm, name: &str) -> bool {
+    match t {
+        c::Tm::Const { name: n, .. } => n == name,
+        c::Tm::App { f, a } => names_const(f, name) || names_const(a, name),
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            names_const(domain, name) || names_const(body, name)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            names_const(ty, name) || names_const(value, name) || names_const(body, name)
+        }
+        _ => false,
+    }
+}
+
+/// `a === b` on `Bool`, decided: `b` when `a`, else `!b`.
+fn bool_eq(a: c::Tm, b: c::Tm) -> c::Tm {
+    let motive = c::Tm::Lam {
+        domain: Box::new(k::c("Bool", &[])),
+        body: Box::new(k::c("Bool", &[])),
+    };
+    let not_b = k::app(k::c("Bool.not", &[]), b.clone());
+    k::apps(k::c("Bool.rec", &[1]), [motive, not_b, b, a])
+}
+
 fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
     c::Tm::Pi {
         domain: Box::new(domain),
@@ -93,13 +134,260 @@ impl Types<'_> {
             t::Ty::IntLogic => Sort::Int,
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
+            t::Ty::Param(_) => Sort::Other(ty),
+            t::Ty::Adt { path, .. }
+                if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
+            {
+                Sort::Other(ty)
+            }
             _ => return unsupported(node, "a logical value of this type"),
         })
     }
 
     /// The Core type of a logical type: `Nat`, `Int`, `Bool` or `Prop`.
     pub(super) fn logical_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
-        Ok(sort_type(self.sort(node, ty)?))
+        match self.sort(node, ty)? {
+            Sort::Other(_) => self.type_term(node, ty),
+            s => Ok(sort_type(s)),
+        }
+    }
+
+    /// The Core type of a logical struct or enum at its arguments, or of a
+    /// type parameter, named by its name.
+    fn type_term(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
+        match self.d.ty(ty) {
+            t::Ty::Param(n) => Ok(c::Tm::Var { x: n.clone() }),
+            t::Ty::Adt { indices, .. } if !indices.is_empty() => {
+                unsupported(node, "a logical type with indices")
+            }
+            t::Ty::Adt { path, args, .. } => {
+                let args = args
+                    .iter()
+                    .map(|a| self.logical_type(node, *a))
+                    .collect::<R<Vec<_>>>()?;
+                Ok(k::apps(k::c(self.d.path_of(*path), &[]), args))
+            }
+            _ => self.logical_type(node, ty),
+        }
+    }
+
+    /// A logical struct or enum type's declaration and arguments.
+    fn adt_at(&self, node: t::NodeId, ty: t::TyId) -> R<(&str, &super::LogicalAdt, Vec<c::Tm>)> {
+        let t::Ty::Adt { path, args, .. } = self.d.ty(ty) else {
+            return unsupported(node, "a logical value of this type");
+        };
+        let path = self.d.path_of(*path);
+        let Some(adt) = self.env.logical_adts.get(path) else {
+            return unsupported(node, "a logical value of this type");
+        };
+        let args = args
+            .iter()
+            .map(|a| self.logical_type(node, *a))
+            .collect::<R<Vec<_>>>()?;
+        Ok((path, adt, args))
+    }
+
+    /// A constructor of a logical struct or enum applied to its fields
+    /// (`core.decl.inductive`): the type's arguments first.
+    fn construct(&self, e: &t::Expr, ctor: &str, fields: Vec<c::Tm>) -> R<c::Tm> {
+        let (path, adt, args) = self.adt_at(e.node, e.ty)?;
+        if !adt.ctors.iter().any(|(c, _)| c == ctor) {
+            return unsupported(e.node, "this constructor in logic");
+        }
+        Ok(k::apps(
+            k::c(&format!("{path}.{ctor}"), &[]),
+            args.into_iter().chain(fields),
+        ))
+    }
+
+    /// A `match` in logic on a logical struct or enum (`core.decl.inductive`):
+    /// its recursor, with one minor premise per constructor, in declaration
+    /// order, from the first arm that covers it. The motive does not depend
+    /// on the value. A minor premise takes the constructor's fields, then an
+    /// induction hypothesis per recursive field, which a non-recursive body
+    /// does not use. An arm's pattern is the constructor with a binding or
+    /// `_` per field, or `_` or a binding for the whole value; a binding of
+    /// the whole value is the constructor applied to the fields.
+    fn logic_match(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        arms: &[t::Arm],
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let (path, adt, args) = self.adt_at(scrutinee.node, scrutinee.ty)?;
+        let inst: Vec<(String, c::Tm)> = adt.params.iter().cloned().zip(args.clone()).collect();
+        let whole_decl = k::apps(
+            k::c(path, &[]),
+            adt.params.iter().map(|p| c::Tm::Var { x: p.clone() }),
+        );
+        let whole = k::apps(k::c(path, &[]), args.clone());
+        let result = self.logical_type(e.node, e.ty)?;
+        let mut minors = vec![];
+        for (ctor, fields) in &adt.ctors {
+            // The first arm that covers the constructor.
+            let mut chosen = None;
+            for a in arms {
+                if a.guard.is_some() {
+                    return unsupported(a.pat.node, "a guard in logic");
+                }
+                let covers = match &a.pat.kind {
+                    t::PatKind::Wild | t::PatKind::Bind { sub: None, .. } => true,
+                    t::PatKind::Variant { variant, .. } => variant == ctor,
+                    t::PatKind::Struct { .. } => true,
+                    _ => return unsupported(a.pat.node, "this pattern in logic"),
+                };
+                if covers {
+                    chosen = Some(a);
+                    break;
+                }
+            }
+            let Some(arm) = chosen else {
+                return unsupported(e.node, "a `match` in logic that misses a case");
+            };
+            // The binder of each field, outermost first.
+            let binders: Vec<Option<t::LocalId>> = match &arm.pat.kind {
+                t::PatKind::Variant { fields: ps, .. } => {
+                    ps.iter().map(|p| self.field_binder(p)).collect::<R<_>>()?
+                }
+                t::PatKind::Struct { fields: ps, .. } => fields
+                    .iter()
+                    .map(|(f, _)| match ps.iter().find(|(g, _)| g == f) {
+                        Some((_, p)) => self.field_binder(p),
+                        None => Ok(None),
+                    })
+                    .collect::<R<_>>()?,
+                _ => vec![None; fields.len()],
+            };
+            if binders.len() != fields.len() {
+                return unsupported(arm.pat.node, "this pattern in logic");
+            }
+            let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+            if fields
+                .iter()
+                .any(|(_, ty)| *ty != whole_decl && names_const(ty, path))
+            {
+                return unsupported(e.node, "a recursive field under another type in logic");
+            }
+            // The body, under the fields and the induction hypotheses. A
+            // match on a parameter of the fn being defined, at its result
+            // type, gives each recursive field bound by name its
+            // hypothesis.
+            let mut all = binders.clone();
+            all.extend(std::iter::repeat_n(None, recursive));
+            let base = s.binders.len();
+            s.binders.extend(all.iter().copied());
+            let ihs = s.ih.len();
+            let on_param = match (&scrutinee.kind, &s.this) {
+                (t::ExprKind::Local(x), Some((_, params, ret))) if *ret == result => {
+                    params.iter().position(|q| q == x)
+                }
+                _ => None,
+            };
+            if let Some(p) = on_param {
+                let mut k = 0;
+                for (j, (_, ty)) in fields.iter().enumerate() {
+                    if *ty != whole_decl {
+                        continue;
+                    }
+                    if let Some(field) = binders[j] {
+                        s.ih.push((field, base + fields.len() + k, p));
+                    }
+                    k += 1;
+                }
+            }
+            let body = match &arm.pat.kind {
+                t::PatKind::Bind {
+                    local, sub: None, ..
+                } => {
+                    // `x => body`: `x` is the constructor at the fields.
+                    let n = all.len() as u32;
+                    let value = k::apps(
+                        k::c(&format!("{path}.{ctor}"), &[]),
+                        args.iter()
+                            .cloned()
+                            .chain((0..fields.len() as u32).map(|j| c::Tm::Bound { i: n - 1 - j })),
+                    );
+                    let ty = whole.clone();
+                    s.under(Some(*local), |s| self.term(&arm.body, s))
+                        .map(|body| c::Tm::LetE {
+                            ty: Box::new(ty),
+                            value: Box::new(value),
+                            body: Box::new(body),
+                        })
+                }
+                _ => self.term(&arm.body, s),
+            };
+            s.binders.truncate(s.binders.len() - all.len());
+            s.ih.truncate(ihs);
+            let mut minor = body?;
+            for _ in 0..recursive {
+                minor = c::Tm::Lam {
+                    domain: Box::new(result.clone()),
+                    body: Box::new(minor),
+                };
+            }
+            for (_, ty) in fields.iter().rev() {
+                minor = c::Tm::Lam {
+                    domain: Box::new(ty.subst(&inst)),
+                    body: Box::new(minor),
+                };
+            }
+            minors.push(minor);
+        }
+        let motive = c::Tm::Lam {
+            domain: Box::new(whole),
+            body: Box::new(result),
+        };
+        let x = self.term(scrutinee, s)?;
+        Ok(k::apps(
+            k::c(&format!("{path}.rec"), &[1]),
+            args.into_iter().chain([motive]).chain(minors).chain([x]),
+        ))
+    }
+
+    /// The binder a field's pattern gives: a binding, or none for `_`.
+    fn field_binder(&self, p: &t::Pat) -> R<Option<t::LocalId>> {
+        match &p.kind {
+            t::PatKind::Wild => Ok(None),
+            t::PatKind::Bind {
+                local, sub: None, ..
+            } => Ok(Some(*local)),
+            _ => unsupported(p.node, "a nested pattern in logic"),
+        }
+    }
+
+    /// A field of a logical struct: its recursor, whose one minor premise
+    /// returns that field.
+    fn project(&self, e: &t::Expr, base: &t::Expr, field: &str, s: &mut Scope) -> R<c::Tm> {
+        let (path, adt, args) = self.adt_at(base.node, base.ty)?;
+        let [(_, fields)] = &adt.ctors[..] else {
+            return unsupported(e.node, "a field of a logical enum");
+        };
+        let Some(at) = fields.iter().position(|(f, _)| f == field) else {
+            return unsupported(e.node, "this field in logic");
+        };
+        let inst: Vec<(String, c::Tm)> = adt.params.iter().cloned().zip(args.clone()).collect();
+        let field_ty = self.logical_type(e.node, e.ty)?;
+        let mut minor = c::Tm::Bound {
+            i: (fields.len() - 1 - at) as u32,
+        };
+        for (_, ty) in fields.iter().rev() {
+            minor = c::Tm::Lam {
+                domain: Box::new(ty.subst(&inst)),
+                body: Box::new(minor),
+            };
+        }
+        let whole = k::apps(k::c(path, &[]), args.clone());
+        let motive = c::Tm::Lam {
+            domain: Box::new(whole),
+            body: Box::new(field_ty),
+        };
+        let b = self.term(base, s)?;
+        Ok(k::apps(
+            k::c(&format!("{path}.rec"), &[1]),
+            args.into_iter().chain([motive, minor, b]),
+        ))
     }
 
     /// The Core type of a logical local, a `needs` or `gives` entry or a
@@ -142,6 +430,18 @@ impl Types<'_> {
         }
     }
 
+    /// The root permission type `ty` is, if it is one (`perm.root`).
+    pub(super) fn root_of(&self, ty: t::TyId) -> Option<c::RootPerm> {
+        match self.d.ty(ty) {
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } if args.is_empty() && indices.is_empty() => root_perm(self.d.path_of(*path)),
+            _ => None,
+        }
+    }
+
     /// The Core term of a typed term or proposition.
     pub(super) fn term(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         use t::ExprKind as K;
@@ -173,6 +473,33 @@ impl Types<'_> {
             } => self.logic_call(e, callee, args, needs, s),
             K::If { cond, then, els } => self.logic_if(e, cond, then, els.as_deref(), s),
             K::Block(b) => self.logic_block(b, s),
+            K::Struct { fields, base: None } => {
+                let (_, adt, _) = self.adt_at(e.node, e.ty)?;
+                let [(ctor, decl)] = &adt.ctors[..] else {
+                    return unsupported(e.node, "this logical form");
+                };
+                let mut values = vec![];
+                for (f, _) in decl {
+                    let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                        return unsupported(e.node, "a logical struct missing a field");
+                    };
+                    values.push(self.term(v, s)?);
+                }
+                self.construct(e, ctor, values)
+            }
+            K::Variant { variant, fields } => {
+                let values = fields
+                    .iter()
+                    .map(|v| self.term(v, s))
+                    .collect::<R<Vec<_>>>()?;
+                self.construct(e, variant, values)
+            }
+            K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, s),
+            K::Field { base, field }
+                if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
+            {
+                self.project(e, base, field, s)
+            }
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -212,6 +539,12 @@ impl Types<'_> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
+            K::Local(x) if s.parts.iter().any(|(p, _)| p == x) => Ok(s
+                .parts
+                .iter()
+                .find(|(p, _)| p == x)
+                .map(|(_, t)| t.clone())
+                .expect("a part")),
             K::Local(x) if s.modeled.contains(x) => Ok(c::Tm::Var {
                 x: s.names[x.0 as usize].clone(),
             }),
@@ -259,12 +592,52 @@ impl Types<'_> {
         if !needs.is_empty() {
             return unsupported(e.node, "a call of a logic fn with `needs`");
         }
-        let f = k::c(self.d.path_of(callee.item), &[]);
+        let path = self.d.path_of(callee.item);
+        if let Some((this, params, _)) = &s.this
+            && this == path
+        {
+            return self.recursive_call(e, params.clone(), args, s);
+        }
+        let f = k::c(path, &[]);
         let args = args
             .iter()
             .map(|a| self.term(a, s))
             .collect::<R<Vec<_>>>()?;
         Ok(k::apps(f, args))
+    }
+
+    /// A call of the logic fn being defined (`logic.fn.total.nested`): at a
+    /// field bound by a `match` on parameter `p`, of the parameter's own
+    /// type, with every other argument the same parameter, it is the
+    /// induction hypothesis the recursor gives for that field.
+    fn recursive_call(
+        &self,
+        e: &t::Expr,
+        params: Vec<t::LocalId>,
+        args: &[t::Expr],
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let local = |a: &t::Expr| match &a.kind {
+            t::ExprKind::Local(x) => Some(*x),
+            t::ExprKind::Use { place, .. } => match &place.kind {
+                t::ExprKind::Local(x) => Some(*x),
+                _ => None,
+            },
+            _ => None,
+        };
+        let found = s.ih.iter().rev().find(|(field, _, p)| {
+            args.len() == params.len()
+                && args
+                    .iter()
+                    .enumerate()
+                    .all(|(j, a)| local(a) == Some(if j == *p { *field } else { params[j] }))
+        });
+        match found {
+            Some((_, at, _)) => Ok(c::Tm::Bound {
+                i: (s.binders.len() - 1 - at) as u32,
+            }),
+            None => unsupported(e.node, "a recursive call that is not structural"),
+        }
     }
 
     /// `if c { a } else { b }` in logic, on a `bool` condition: `Bool.rec`
@@ -278,22 +651,90 @@ impl Types<'_> {
         els: Option<&t::Expr>,
         s: &mut Scope,
     ) -> R<c::Tm> {
-        if self.sort(cond.node, cond.ty)? != Sort::Bool {
-            return unsupported(cond.node, "an `if` on a proposition in logic");
-        }
         let Some(els) = els else {
             return unsupported(e.node, "an `if` without `else` in logic");
         };
-        let result = self.sort(e.node, e.ty)?;
-        let level = if result == Sort::Prop { 0 } else { 1 };
+        // The branches are values of a type, never proofs, so the motive
+        // is into `Type` (`Prop` itself is a type in `Sort 1`).
         let motive = c::Tm::Lam {
             domain: Box::new(k::c("Bool", &[])),
-            body: Box::new(sort_type(result)),
+            body: Box::new(self.logical_type(e.node, e.ty)?),
         };
-        let c = self.term(cond, s)?;
+        let c = match self.sort(cond.node, cond.ty)? {
+            Sort::Bool => self.term(cond, s)?,
+            _ => self.decide(cond, s)?,
+        };
         let a = self.logic_block(then, s)?;
         let b = self.term(els, s)?;
-        Ok(k::apps(k::c("Bool.rec", &[level]), [motive, b, a, c]))
+        Ok(k::apps(k::c("Bool.rec", &[1]), [motive, b, a, c]))
+    }
+
+    /// The decider of a condition `if` tests (`logic.if`): comparisons are
+    /// propositions, so a condition is lowered to the `Bool` that decides
+    /// it, from the prelude's deciders (`Nat.beq`, `Nat.ble`, `Int.beq`,
+    /// `Int.ble`, `Int.blt`, `Bool.and`, `Bool.or`, `Bool.not`). A
+    /// proposition with no decider, such as a quantifier, is refused.
+    fn decide(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        use t::LogicOp as O;
+        let node = e.node;
+        if self.sort(node, e.ty)? == Sort::Bool {
+            return self.term(e, s);
+        }
+        let t::ExprKind::LogicOp { op, args } = &e.kind else {
+            return unsupported(node, "a condition in logic with no decider");
+        };
+        let op = *op;
+        let not = |b: c::Tm| k::app(k::c("Bool.not", &[]), b);
+        if matches!(op, O::And | O::Or | O::Implies | O::Iff | O::Not) {
+            let bs = args
+                .iter()
+                .map(|a| self.decide(a, s))
+                .collect::<R<Vec<_>>>()?;
+            return Ok(match (op, &bs[..]) {
+                (O::Not, [a]) => not(a.clone()),
+                (O::And, [a, b]) => k::nat_op("Bool.and", a.clone(), b.clone()),
+                (O::Or, [a, b]) => k::nat_op("Bool.or", a.clone(), b.clone()),
+                (O::Implies, [a, b]) => k::nat_op("Bool.or", not(a.clone()), b.clone()),
+                (O::Iff, [a, b]) => bool_eq(a.clone(), b.clone()),
+                _ => return unsupported(node, "an operator with this many operands"),
+            });
+        }
+        let [x, y] = &args[..] else {
+            return unsupported(node, "an operator with this many operands");
+        };
+        let (sx, sy) = (self.sort(x.node, x.ty)?, self.sort(y.node, y.ty)?);
+        let common = if sx == Sort::Int || sy == Sort::Int {
+            Sort::Int
+        } else {
+            sx
+        };
+        let at = |s: &mut Scope, a: &t::Expr, from: Sort| -> R<c::Tm> {
+            let t = self.term(a, s)?;
+            match (from, common) {
+                (a, b) if a == b => Ok(t),
+                (Sort::Nat, Sort::Int) => Ok(k::int_of_nat(t)),
+                _ => unsupported(a.node, "an operand of this type"),
+            }
+        };
+        let (a, b) = (at(s, x, sx)?, at(s, y, sy)?);
+        let (a, b) = if matches!(op, O::Gt | O::Ge) {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        Ok(match (op, common) {
+            (O::Eq | O::StrictEq, Sort::Nat) => k::nat_op("Nat.beq", a, b),
+            (O::Eq | O::StrictEq, Sort::Int) => k::nat_op("Int.beq", a, b),
+            (O::Eq | O::StrictEq, Sort::Bool) => bool_eq(a, b),
+            (O::Ne | O::StrictNe, Sort::Nat) => not(k::nat_op("Nat.beq", a, b)),
+            (O::Ne | O::StrictNe, Sort::Int) => not(k::nat_op("Int.beq", a, b)),
+            (O::Ne | O::StrictNe, Sort::Bool) => not(bool_eq(a, b)),
+            (O::Le | O::Ge, Sort::Nat) => k::nat_op("Nat.ble", a, b),
+            (O::Lt | O::Gt, Sort::Nat) => k::nat_op("Nat.ble", k::app(k::c("Nat.succ", &[]), a), b),
+            (O::Le | O::Ge, Sort::Int) => k::nat_op("Int.ble", a, b),
+            (O::Lt | O::Gt, Sort::Int) => k::nat_op("Int.blt", a, b),
+            _ => return unsupported(node, "a condition in logic with no decider"),
+        })
     }
 
     /// A block in logic: its value, with no statements.
@@ -335,6 +776,11 @@ impl Types<'_> {
             (Some(b), _) => {
                 let mut scope = Scope::new(&[], &[], names);
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
+                scope.this = Some((
+                    self.d.path_of(self.d.path).to_string(),
+                    params.clone(),
+                    self.logical_type(node, f.ret)?,
+                ));
                 let body = self.under_all(&params, &mut scope, |s| self.logic_block(b, s))?;
                 domains.iter().rev().fold(body, |b, d| c::Tm::Lam {
                     domain: Box::new(d.clone()),
@@ -457,7 +903,11 @@ impl Types<'_> {
             }
             O::Eq | O::StrictEq | O::Ne | O::StrictNe => {
                 let (a, b) = two(s, common)?;
-                let p = k::eq(sort_type(common), a, b);
+                let ty = match common {
+                    Sort::Other(ty) => self.logical_type(node, ty)?,
+                    s => sort_type(s),
+                };
+                let p = k::eq(ty, a, b);
                 if matches!(op, O::Ne | O::StrictNe) {
                     k::not_prop(p)
                 } else {
@@ -528,5 +978,94 @@ fn sort_type(s: Sort) -> c::Tm {
         Sort::Int => k::c("Int", &[]),
         Sort::Bool => k::c("Bool", &[]),
         Sort::Prop => c::Tm::Sort { u: 0 },
+        Sort::Other(_) => unreachable!("a logical struct or enum is named by its path"),
+    }
+}
+
+impl super::LogicalAdt {
+    pub(super) fn of(params: &[t::TyParam]) -> super::LogicalAdt {
+        super::LogicalAdt {
+            params: params.iter().map(|p| p.name.clone()).collect(),
+            ctors: vec![],
+        }
+    }
+}
+
+impl Types<'_> {
+    /// The constructors of the declaration if it is a logical struct or
+    /// enum: `mk` for a struct, else each variant, with its fields' types.
+    pub(super) fn logical_ctors(&self) -> Option<R<Vec<super::LogicalCtor>>> {
+        let ctors: Vec<(&str, &[t::FieldDecl])> = match &self.d.kind {
+            t::DeclKind::Struct(s) if s.logical => vec![("mk", &s.fields[..])],
+            t::DeclKind::Enum(e) if e.logical => e
+                .variants
+                .iter()
+                .map(|(v, fs)| (v.as_str(), &fs[..]))
+                .collect(),
+            _ => return None,
+        };
+        let node = self.d.node;
+        Some(
+            ctors
+                .into_iter()
+                .map(|(c, fs)| {
+                    let fields = fs
+                        .iter()
+                        .map(|f| Ok((f.name.clone(), self.logical_type(node, f.ty)?)))
+                        .collect::<R<Vec<_>>>()?;
+                    Ok((c.to_string(), fields))
+                })
+                .collect(),
+        )
+    }
+
+    /// A logical struct or enum as an inductive type of the kernel
+    /// (`core.decl.inductive`): one parameter in `Type` per type parameter,
+    /// one constructor `T.c` per variant (`T.mk` for a struct) taking the
+    /// parameters, then one argument per field, in order.
+    pub(super) fn inductive(&self, name: &str) -> R<proverb_core::proof_kernel::Inductive> {
+        use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+        let node = self.d.node;
+        let ctors = self.logical_ctors().expect("a logical struct or enum")?;
+        let params = &self.env.logical_adts[name].params;
+        let sort1 = || Term::Sort { level: 1 };
+        let over_params = |mut t: Term| {
+            for _ in params {
+                t = Term::Pi {
+                    domain: Box::new(sort1()),
+                    body: Box::new(t),
+                };
+            }
+            t
+        };
+        let whole = k::apps(
+            k::c(name, &[]),
+            params.iter().map(|p| c::Tm::Var { x: p.clone() }),
+        );
+        let ctors = ctors
+            .into_iter()
+            .map(|(c, fields)| {
+                let ty = fields
+                    .iter()
+                    .rev()
+                    .fold(whole.clone(), |body, (_, f)| c::Tm::Pi {
+                        domain: Box::new(f.clone()),
+                        body: Box::new(body),
+                    });
+                let ty = k::lower_under(params, &ty).or_else(|_| {
+                    unsupported(node, "a logical type the kernel does not represent")
+                })?;
+                Ok(Ctor {
+                    name: format!("{name}.{c}"),
+                    r#type: over_params(ty),
+                })
+            })
+            .collect::<R<Vec<_>>>()?;
+        Ok(Inductive {
+            name: name.to_string(),
+            params: params.len() as u32,
+            r#type: over_params(sort1()),
+            ctors,
+        })
     }
 }
