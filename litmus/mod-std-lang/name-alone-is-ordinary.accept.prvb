@@ -1,0 +1,15 @@
+//~ question: Do a type and a function named like declarations of std::lifetime keep their ordinary meaning outside std?
+//~ spec: mod.std.lang
+//~ rfc: 0018
+
+// Not std::lifetime::Alive or begin_shared: an ordinary struct and function.
+struct Alive { n: u32 }
+
+fn begin_shared(a: &Alive) -> u32 { a.n }
+
+fn main() -> u32 {
+    let a = Alive { n: 3u32 };
+    begin_shared(&a)
+}
+
+//~ run: main() => 3

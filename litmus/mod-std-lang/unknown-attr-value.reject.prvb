@@ -1,0 +1,10 @@
+//~ question: Is a data attribute whose value is not a language item rejected?
+//~ spec: mod.attr.value
+//~ rfc: 0018
+
+struct Tag { n: u32 }
+
+#[attr(Tag { n: 1u32 })]                    //~ error[P0118]: this attribute value has no meaning
+fn one() -> u32 { 1u32 }
+
+fn main() -> u32 { one() }
