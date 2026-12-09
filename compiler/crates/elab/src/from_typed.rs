@@ -290,8 +290,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
-                plain: !e.linear && !e.drops,
-                copy: e.copy,
+                plain: NO_CLEANUP,
+                copy: NOT_COPY,
                 drop: None,
             }))
         }
