@@ -123,8 +123,8 @@ private def admittedInductives (initial : Environment) (inductives : List Induct
     known := known ++ names ++ [i.name ++ ".rec"]
   return (env, known)
 
-private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition) :
-    Except String (Environment × List String) := do
+private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
+    (named : Bool := false) : Except String (Environment × List String) := do
   let (env0, known0) ← admittedInductives initial inductives
   let mut env := env0
   let mut known := known0
@@ -140,7 +140,9 @@ private def admitted (initial : Environment) (inductives : List Inductive) (defi
         hints := .regular 0, safety := .safe }
     env ← match env.addDeclCore 0 0 decl none with
       | .ok e => pure e
-      | .error _ => throw s!"`{d.name}` is not admitted"
+      | .error _ =>
+        throw (if named then s!"`{d.name}` is not admitted"
+          else "Lean kernel rejected the declaration, term, or type")
     known := known ++ [d.name]
   return (env,known)
 
@@ -148,7 +150,7 @@ private def admitted (initial : Environment) (inductives : List Inductive) (defi
 error names the first definition that is not (`core.syntax.decls`). -/
 def admits (initial : Environment) (inductives : List Inductive) (definitions : List Definition) :
     Except String Unit := do
-  let _ ← admitted initial inductives definitions
+  let _ ← admitted initial inductives definitions (named := true)
   return ()
 
 private def numeral (u : Level) : Except String Nat := do
