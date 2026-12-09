@@ -18,6 +18,10 @@ error[P0100]: nothing named `get` is in scope
    |
 11 |     let d: get = 1u32;
    |            ^^^ not found
+help: the module `std::logical` declares a function `get`: import it
+   |
+ 1 | use std::logical::{get};
+   | struct Point { x: i32 }
 
 error[P0209]: the variant `Circle` holds a payload, and is written with it: `Shape::Circle(..)`
  --> app/main.prvb:9:20
