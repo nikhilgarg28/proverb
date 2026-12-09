@@ -1564,7 +1564,8 @@ pub(crate) fn collect_with_cache(
         items_of[item.file.0 as usize].push(ItemId(n as u32));
     }
     // runs of files, a few for each thread, so that each run is worth an
-    // interner of its own
+    // interner of its own. How the files are cut into runs does not change
+    // the merged signatures: `merge` imports them file by file.
     let threads = match threads {
         0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
         t => t,
@@ -1614,6 +1615,7 @@ pub(crate) fn collect_with_cache(
             sigs
         }),
         aliases,
+        |id| world.item(id).file,
     );
     sigs.short_heads = heads;
     let reader = Reader { resolved };
@@ -2016,7 +2018,19 @@ fn collect_file(
 /// The signatures of the files, in their order, as one: each file's types
 /// moved into one interner, and its functions and `impl` blocks numbered
 /// after those of the files before it.
-fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId, u32)>) -> Sigs {
+/// Merge the signatures collected in runs of files, given in file order.
+///
+/// Each run's types are imported into the merged interner one file at a
+/// time, in file order, and within a file in one fixed order (structs and
+/// enums, functions, implementations, traits, then constants and statics),
+/// and every map is filled in that order. The merged signatures, the number
+/// of every type included, are therefore the same however the files were
+/// cut into runs, and so however many threads collected them.
+fn merge(
+    parts: impl IntoIterator<Item = Sigs>,
+    aliases: FastMap<ItemId, (FileId, u32)>,
+    file_of: impl Fn(ItemId) -> FileId,
+) -> Sigs {
     let mut out = Sigs::default();
     for part in parts {
         let fn_base = out.fns.len() as u32;
@@ -2026,102 +2040,155 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
         let into = &mut out.interner;
         let mut mv = |t: Ty| into.import(from, t, &mut memo);
         let mut adts: Vec<(ItemId, AdtSig)> = part.adts.into_iter().collect();
-        adts.sort_by_key(|(id, _)| id.0);
-        for (id, mut adt) in adts {
-            for b in &mut adt.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
+        adts.sort_by_key(|(id, adt)| (adt.file.0, id.0));
+        let mut traits: Vec<(ItemId, TraitSig)> = part.traits.into_iter().collect();
+        traits.sort_by_key(|(id, t)| (t.file.0, id.0));
+        let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
+        values.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
+        let mut fns = part.fns;
+        let mut impls = part.impls;
+        let mut files: Vec<FileId> = adts
+            .iter()
+            .map(|(_, a)| a.file)
+            .chain(fns.iter().map(|f| f.file))
+            .chain(impls.iter().map(|i| i.file))
+            .chain(traits.iter().map(|(_, t)| t.file))
+            .chain(values.iter().map(|(id, _)| file_of(*id)))
+            .collect();
+        files.sort_by_key(|f| f.0);
+        files.dedup();
+        // Runs collect their files in order, so each list is in file order
+        // and is walked once.
+        let (mut a, mut n, mut i, mut t, mut v) = (0, 0, 0, 0, 0);
+        for file in files {
+            while let Some((_, adt)) = adts.get_mut(a).filter(|(_, adt)| adt.file == file) {
+                for b in &mut adt.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
                 }
-            }
-            for f in &mut adt.fields {
-                f.ty = mv(f.ty);
-            }
-            for v in &mut adt.variants {
-                for t in &mut v.payload {
-                    *t = mv(*t);
+                for f in &mut adt.fields {
+                    f.ty = mv(f.ty);
                 }
+                for v in &mut adt.variants {
+                    for t in &mut v.payload {
+                        *t = mv(*t);
+                    }
+                }
+                a += 1;
             }
+            while let Some(f) = fns.get_mut(n).filter(|f| f.file == file) {
+                for p in &mut f.params {
+                    p.ty = mv(p.ty);
+                }
+                for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
+                    entry.ty = mv(entry.ty);
+                }
+                f.ret = mv(f.ret);
+                f.self_ty = f.self_ty.map(&mut mv);
+                f.written_receiver = f.written_receiver.map(&mut mv);
+                for b in &mut f.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
+                n += 1;
+            }
+            while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
+                imp.self_ty = mv(imp.self_ty);
+                if let Some(args) = &mut imp.interface_args {
+                    for arg in args {
+                        *arg = mv(*arg);
+                    }
+                }
+                for b in &mut imp.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                for a in &mut imp.associated {
+                    a.value = a.value.map(&mut mv);
+                    for b in &mut a.bounds {
+                        b.receiver = mv(b.receiver);
+                        for argument in &mut b.arguments {
+                            *argument = mv(*argument);
+                        }
+                    }
+                }
+                for m in &mut imp.methods {
+                    m.0 += fn_base;
+                }
+                i += 1;
+            }
+            while let Some((_, tr)) = traits.get_mut(t).filter(|(_, tr)| tr.file == file) {
+                for b in &mut tr.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                for a in &mut tr.associated {
+                    a.value = a.value.map(&mut mv);
+                    for b in &mut a.bounds {
+                        b.receiver = mv(b.receiver);
+                        for argument in &mut b.arguments {
+                            *argument = mv(*argument);
+                        }
+                    }
+                }
+                for m in &mut tr.methods {
+                    m.0 += fn_base;
+                }
+                t += 1;
+            }
+            while let Some((_, ty)) = values.get_mut(v).filter(|(id, _)| file_of(*id) == file) {
+                *ty = mv(*ty);
+                v += 1;
+            }
+        }
+        assert!(
+            (a, n, i, t, v)
+                == (
+                    adts.len(),
+                    fns.len(),
+                    impls.len(),
+                    traits.len(),
+                    values.len()
+                ),
+            "a run's signatures are in file order"
+        );
+        // One insertion at a time, never `extend`: a map's layout, and so
+        // the order it is walked in, depends on how much it reserved.
+        for (id, adt) in adts {
             out.adts.insert(id, adt);
         }
-        for mut f in part.fns {
-            for p in &mut f.params {
-                p.ty = mv(p.ty);
-            }
-            for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
-                entry.ty = mv(entry.ty);
-            }
-            f.ret = mv(f.ret);
-            f.self_ty = f.self_ty.map(&mut mv);
-            f.written_receiver = f.written_receiver.map(&mut mv);
-            for b in &mut f.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
-            out.fns.push(f);
+        out.fns.extend(fns);
+        out.impls.extend(impls);
+        for (id, tr) in traits {
+            out.traits.insert(id, tr);
         }
-        for mut imp in part.impls {
-            imp.self_ty = mv(imp.self_ty);
-            if let Some(args) = &mut imp.interface_args {
-                for arg in args {
-                    *arg = mv(*arg);
-                }
-            }
-            for b in &mut imp.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            for a in &mut imp.associated {
-                a.value = a.value.map(&mut mv);
-                for b in &mut a.bounds {
-                    b.receiver = mv(b.receiver);
-                    for argument in &mut b.arguments {
-                        *argument = mv(*argument);
-                    }
-                }
-            }
-            for m in &mut imp.methods {
-                m.0 += fn_base;
-            }
-            out.impls.push(imp);
+        for (id, ty) in values {
+            out.values.insert(id, ty);
         }
-        for (id, mut t) in part.traits {
-            for b in &mut t.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            for a in &mut t.associated {
-                a.value = a.value.map(&mut mv);
-                for b in &mut a.bounds {
-                    b.receiver = mv(b.receiver);
-                    for argument in &mut b.arguments {
-                        *argument = mv(*argument);
-                    }
-                }
-            }
-            for m in &mut t.methods {
-                m.0 += fn_base;
-            }
-            out.traits.insert(id, t);
-        }
-        for (local, f) in part.local_fns {
+        let mut local_fns: Vec<_> = part.local_fns.into_iter().collect();
+        local_fns.sort_by_key(|((file, node), _)| (file.0, *node));
+        for (local, f) in local_fns {
             out.local_fns.insert(local, FnId(f.0 + fn_base));
         }
-        for (item, f) in part.fn_of_item {
+        let mut fn_of_item: Vec<_> = part.fn_of_item.into_iter().collect();
+        fn_of_item.sort_by_key(|(item, f)| (f.0, item.0));
+        for (item, f) in fn_of_item {
             out.fn_of_item.insert(item, FnId(f.0 + fn_base));
         }
-        for (item, t) in part.values {
-            let t = mv(t);
-            out.values.insert(item, t);
+        let mut interface_fns: Vec<_> = part.interface_fns.into_iter().collect();
+        interface_fns.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
+        for (id, names) in interface_fns {
+            out.interface_fns.insert(id, names);
         }
-        out.interface_fns.extend(part.interface_fns);
         out.diags.extend(part.diags);
     }
     for (i, imp) in out.impls.iter().enumerate() {
