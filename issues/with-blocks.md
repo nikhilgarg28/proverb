@@ -37,3 +37,9 @@ that generic bodies cannot be expanded; W3 raised. Also fixed: `as` in the
 head versus the cast operator, the tuple token versus `perm.tuple`, the
 `lend()` result being a reference, nested heads, hold-then-enter order,
 and the migration list.
+
+### 2026-12-09, W1 and W3 decided
+
+The owner took W1 (a), the key binder `with<k>` before the head, and W3
+(a), a built-in tuple `Scope` checked by `core.check.enter.tuple`. W2 is
+open: the owner asked for its reasons.
