@@ -1,6 +1,6 @@
 trees: 1500
 109: a value whose model is not computed yet
-72: a permission passed with `#`
+72: a call this stage did not resolve to a function
 72: this logical expression (IndexExpr)
 51: a type this stage does not check yet
 25: a declaration with a logical or const parameter

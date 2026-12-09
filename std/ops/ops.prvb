@@ -2,6 +2,7 @@
 
 use std::logical::{False, ModelOf, Widen, widen, Sum, Difference, Product, Quotient, Remainder,
     Negation, Intersection, Union, SymmetricDifference, ShiftLeft, ShiftRight};
+use std::class::Proof;
 use std::perm::{Abort, Fungible};
 
 // Eliminating the supplied proof leaves no returning path (logic.unreachable).
@@ -21,7 +22,7 @@ pub fn assert(c: bool) needs(&Abort) gives(@c) { .. }
 pub trait Assurance {
     // what handling a failure needs
     type Token: ?Discard + Fungible;
-    type Bound<p: Prop>;
+    type Bound<p: Prop>: Proof;
     // a bound owed for `p` serves for anything `p` implies
     logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q>;
     // what a body does where its bound is false
