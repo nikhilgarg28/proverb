@@ -274,6 +274,9 @@ struct R<'w> {
     record_signatures: bool,
     /// whether `Self` means something here
     in_container: bool,
+    /// the trait or `impl` block being resolved, whose members `Self::Name`
+    /// names
+    container: Option<Node<'w>>,
     /// Declaration and marker nodes of the current explicitly trusted body.
     trusted_body: Option<(u32, u32)>,
     owned_assumptions: Vec<crate::AssumptionSite>,
@@ -544,6 +547,7 @@ impl<'w> R<'w> {
             signature_uses: Vec::new(),
             record_signatures,
             in_container: false,
+            container: None,
             trusted_body: None,
             owned_assumptions: Vec::new(),
             member_visibility: None,
@@ -738,6 +742,23 @@ impl<'w> R<'w> {
         self.qualified_argument_spaces
             .insert(key, Rc::clone(&spaces));
         spaces
+    }
+
+    /// The namespaces of the arguments of `Self::Name<..>` inside a trait
+    /// or `impl` block that declares the associated type `Name`: those of
+    /// its own parameters, which may be logical (`Self::Bound<p>`).
+    fn own_member_namespaces(&self, path: Node<'w>, seg: Node<'w>, target: Def) -> Option<Vec<bool>> {
+        let container = self.container?;
+        let segs: Vec<_> = path.children().filter(|c| c.kind() == Kind::PathSeg).collect();
+        let first = segs.first()?.children().find(|c| is_name(c.kind()))?;
+        if target != Def::Member || segs.len() != 2 || segs[1].index() != seg.index() || first.kind() != Kind::SelfUpper {
+            return None;
+        }
+        let name = self.text(seg.children().find(|c| is_name(c.kind()))?);
+        let member = container.child(Kind::ItemList)?.children().find(|m| {
+            m.kind() == Kind::TypeItem && m.child(Kind::Ident).is_some_and(|i| self.text(i) == name)
+        })?;
+        Some(self.declared_argument_namespaces(self.id, container.child(Kind::Generics), member))
     }
 
     fn arguments(&mut self, n: Node<'w>, def: Def) {
@@ -2070,6 +2091,7 @@ impl<'w> R<'w> {
             self.signature.take(),
             self.in_container,
             self.trusted_body.take(),
+            self.container,
         );
         let inherited = self.member_visibility.take();
         let vis = inherited.unwrap_or_else(|| self.w.visibility_of(self.id, n));
@@ -2141,7 +2163,7 @@ impl<'w> R<'w> {
             }
         }
         self.leave(scope);
-        (self.signature, self.in_container, self.trusted_body) = outer;
+        (self.signature, self.in_container, self.trusted_body, self.container) = outer;
         self.member_visibility = inherited;
     }
 
@@ -2336,7 +2358,10 @@ impl<'w> R<'w> {
                                         .map(|u| u.def)
                                 })
                                 .unwrap_or(def);
-                            self.arguments(part, target);
+                            match self.own_member_namespaces(n, c, target) {
+                                Some(spaces) => self.arguments_in(part, &spaces),
+                                None => self.arguments(part, target),
+                            }
                         } else {
                             self.walk(part);
                         }
@@ -2539,6 +2564,7 @@ impl<'w> R<'w> {
     /// A trait or an `impl` block.
     fn container(&mut self, n: Node<'w>) {
         self.in_container = true;
+        self.container = Some(n);
         let enclosing_signature_owner = self.signature_owner;
         let inherited = (n.kind() == Kind::TraitItem).then(|| self.w.visibility_of(self.id, n));
         let implements = n.kind() == Kind::ImplItem && n.child(Kind::For).is_some();
