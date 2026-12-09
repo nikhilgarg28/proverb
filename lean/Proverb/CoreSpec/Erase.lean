@@ -331,6 +331,10 @@ inductive Kind where
   `fn(record: *u8, value: *u8)`: its drop glue on the value; with no types,
   the entry of every type with no cleanup, which does nothing. -/
   | recordDrop
+  /-- The shared glue of the constructor of the struct, enum or tuple type
+  `types[0]`, its arguments type parameters: the drop entry of the records a
+  shared body makes for its dynamic types (`lowerSharedGlue`). -/
+  | sharedGlue
   deriving BEq, Inhabited
 
 /-- A static a lowered function refers to by the key the linker makes it
@@ -347,6 +351,9 @@ def Table.staticName : Table → RTy → String
 
 /-- The name of the drop entry of the records of types with no cleanup. -/
 def recordDropNone : String := "$drop.none"
+
+/-- The prefix of the name of a constructor's shared glue. -/
+def sharedGlueName : String := "$drop.shared"
 
 /-- The name of the drop entry of a concrete type's record. -/
 def recordDropName : String := "$drop.record"
@@ -789,8 +796,9 @@ partial def itype : RTy → RM (Option IType)
       let mut fields := []
       for ((_, sig), i) in (← liftM (runtimeMembers P I)).zipIdx do
         fields := fields ++ [(toString i, ← needed (← itype (← liftM (thunkAbi P sig))))]
+      let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       for a in (← liftM (traitDecl P I)).assocs do
-        fields := fields ++ [(s!"{a}.size", .int 64 false), (s!"{a}.align", .int 64 false)]
+        fields := fields ++ [(s!"{a}.size", .int 64 false), (s!"{a}.align", .int 64 false), (s!"{a}.drop", drop)]
       setStruct name fields
     pure (some (.struct name))
   | t@(.record n) => do
@@ -855,6 +863,18 @@ def typeOf (rt : RTy) : FxM IType := do
 def layoutOf (t : Kernel.Ty) : FxM (Option DynLayout) := do
   pure (((← sh).layouts.lookup (tyKey t)))
 
+/-- The member table of the bound `I` of the type parameter `p`, and the
+position in it of the entries of its associated type `name`: its size, its
+alignment and the drop entry of its record. -/
+def assocEntry (p I name : String) : FxM (Nat × Nat) := do
+  let some table := (← sh).tables.lookup (p, I)
+    | throw (EraseError.of (unsupported "an associated type through a bound not declared"))
+  let members ← liftM (runtimeMembers P I)
+  let d ← liftM (traitDecl P I)
+  let some i := d.assocs.findIdx? (· == name)
+    | throw (EraseError.of (unsupported "an associated type its trait does not declare"))
+  pure (table, members.length + 3 * i)
+
 mutual
 
 /-- The size and alignment of a type: constants for a concrete one. -/
@@ -866,13 +886,7 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
   if let .assoc I name (.param p :: _) _ := t then
     if let some l ← layoutOf t then return (l.size, l.align)
     -- From the member table of the bound, read once on entry.
-    let some table := (← sh).tables.lookup (p, I)
-      | throw (EraseError.of (unsupported "an associated type through a bound not declared"))
-    let members ← liftM (runtimeMembers P I)
-    let d ← liftM (traitDecl P I)
-    let some i := d.assocs.findIdx? (· == name)
-      | throw (EraseError.of (unsupported "an associated type its trait does not declare"))
-    let off := members.length + 2 * i
+    let (table, off) ← assocEntry P p I name
     let size ← entryU64 (.use (.read ⟨table, [.deref, .field off]⟩))
     let align ← entryU64 (.use (.read ⟨table, [.deref, .field (off + 1)]⟩))
     modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, { size, align })] }
@@ -989,6 +1003,62 @@ def entryByteCast (v : IValue) (pointee : RTy) : FxM IOperand := do
   entry (.assign ⟨b, []⟩ (.pointerCast (.read ⟨p, []⟩) it))
   pure (.read ⟨b, []⟩)
 
+/-- The type of a record's drop entry: `fn(record: *u8, value: *u8)`. -/
+def recordDropAbi : RTy := .fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])
+
+/-- The name of the shared glue of the constructor of the struct, enum or
+tuple type `t`, and the type with each argument a type parameter: the
+constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple. -/
+def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
+  match t with
+  | .named n _ _ =>
+    let ps := match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
+      | some d, _ => some (d.typeParams.map TyParam.name)
+      | none, some d => some (d.typeParams.map TyParam.name)
+      | none, none => none
+    match ps with
+    | some ps => pure (s!"{sharedGlueName}<{n}>", .named n (ps.map .param) [])
+    | none => throw (unsupported "a named type that is not a struct or an enum")
+  | .tuple es =>
+    pure (s!"{sharedGlueName}<tuple {es.length}>", .tuple ((List.range es.length).map fun i => .param s!"T{i}"))
+  | _ => throw (unsupported "the drop of a value of this generic type")
+
+/-- The value at `p`, of runtime type `rt`, read into a temporary on entry. -/
+def entryRead (p : IPlace) (rt : RTy) : FxM IOperand := do
+  let t ← temp rt
+  entry (.assign ⟨t, []⟩ (.use (.read p)))
+  pure (.read ⟨t, []⟩)
+
+/-- The drop entry of the record of the dynamic type `t`, not a type
+parameter: none for a plain type; an associated type's from its bound's
+member table; for a struct, enum or tuple, the shared glue of its
+constructor, which reads its arguments' records from the record. -/
+def recordDropDyn (t : Kernel.Ty) : FxM IOperand := do
+  if isPlain P t then return .function (← recordDropNoneCallee)
+  match t with
+  | .assoc I name (.param p :: _) _ => do
+    let (table, off) ← assocEntry P p I name
+    entryRead ⟨table, [.deref, .field (off + 2)]⟩ recordDropAbi
+  | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
+  | .named .. | .tuple _ => do
+    let (name, opened) ← liftM (openCtor P t)
+    let fx ← get
+    if !(fx.callees.any (·.key == name)) then
+      let inst : Instance := { name, types := [opened], key := name, kind := .sharedGlue }
+      set { fx with callees := fx.callees.push inst }
+    pure (.function name)
+  | _ => throw (EraseError.of (unsupported "the drop of a value of this generic type"))
+
+/-- The size and alignment of type parameter `p`, loaded on entry from its
+record, the byte pointer in `r`. -/
+def loadWitness (p : String) (r : Nat) : FxM Unit := do
+  let rp ← temp (.ptr (.record 0))
+  let it ← typeOf P (.ptr (.record 0))
+  entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨r, []⟩) it))
+  let size ← entryU64 (.use (.read ⟨rp, [.deref, .field 0]⟩))
+  let align ← entryU64 (.use (.read ⟨rp, [.deref, .field 1]⟩))
+  modifySh fun s => { s with params := s.params ++ [(p, size, align)] }
+
 /-- The record of `t` in a shared body, as a byte pointer, made on entry
 once: a type parameter's own; a concrete type's static; else one made in
 the frame from the layout of `t` and the records of its type arguments,
@@ -1012,12 +1082,12 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
       let mut recs := []
       for u in args do
         recs := recs ++ [← record u]
+      let drop ← recordDropDyn P t
       let n := recs.length
       let rec ← temp (.record n)
-      let none ← recordDropNoneCallee
       entry (.assign ⟨rec, [.field 0]⟩ (.use size))
       entry (.assign ⟨rec, [.field 1]⟩ (.use align))
-      entry (.assign ⟨rec, [.field 2]⟩ (.use (.function none)))
+      entry (.assign ⟨rec, [.field 2]⟩ (.use drop))
       if n > 0 then entry (.assign ⟨rec, [.field 3]⟩ (.array recs))
       entryByteCast P (.address ⟨rec, []⟩) (.record n)
   modifySh fun s => { s with built := s.built ++ [(tyKey t, o)] }
@@ -1383,6 +1453,79 @@ def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) :
     | _ => throwE (unsupported "a tuple of places of a generic type")
   pure [.value (.read ⟨l, []⟩)]
 
+/-- The end of the dynamic value at the address in `l`, of type `t`
+(`core.ctx.drop`): a call of the drop entry of `t`'s record. -/
+def dropDyn (l : Nat) (t : Kernel.Ty) : LM IValue := do
+  let r ← liftM (record P t)
+  let rp ← liftM (temp (.ptr (.record 0)))
+  let it ← liftM (typeOf P (.ptr (.record 0)))
+  emit (.assign ⟨rp, []⟩ (.pointerCast r it))
+  pure (.callPtr (.read ⟨rp, [.deref, .field 2]⟩) [.value r, .value (.read ⟨l, []⟩)])
+
+/-- The end of each part `ts`, at offsets `offs` in the dynamic value at the
+address in `x`, that may have cleanup, in order. -/
+def dropParts (x : Nat) (ts : List Kernel.Ty) (offs : List (Option IOperand)) : LM (List IStmt) := do
+  let mut out := []
+  for (u, off) in ts.zip offs do
+    let some off := off | continue
+    let skip ← if ← liftM (isDyn u) then pure (isPlain P u) else do pure !(← liftM (cleanup P u))
+    if skip then continue
+    let step : LM IStmt := do
+      let value ← match ← dynPart P x off u with
+        | .dyn p u => dropDyn P p u
+        | .whole q u => do pure (IValue.call (← liftM (glue P u)) [.mutable q.ir])
+        | _ => throwE "erasure: a part is dynamic or whole"
+      let tmp ← liftM (temp (.tuple []))
+      pure (.assign ⟨tmp, []⟩ value)
+    let (s, pre) ← liftM (step.run #[])
+    out := out ++ pre.toList ++ [s]
+  pure out
+
+/-- The shared glue's work on the dynamic value at the address in `x`, of
+type `t`: its `Drop` implementation's function, through its shared body;
+else the end of each part that may have cleanup, in order; for an enum,
+those of the variant it holds. -/
+def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
+  if let some (f, args) := dropFn P t then
+    let some sig := runtimeSig P f
+      | throwE (unsupported "a call of a function the program does not declare")
+    if sig.typeParams.any fun p => !(boundTables P p).isEmpty then
+      throwE (unsupported "a Drop implementation with bounds, through a shared body")
+    let mut out := []
+    for u in args do
+      out := out ++ [IArg.value (← liftM (record P u))]
+    out := out ++ [.value (.read ⟨x, []⟩)]
+    let g ← liftM (sharedCallee f)
+    let u ← liftM (temp (.tuple []))
+    return .assign ⟨u, []⟩ (.call g out)
+  let ly ← liftM (layout P t)
+  match t with
+  | .tuple ts => return .block (← dropParts P x ts ly.fields)
+  | .named n _ _ =>
+    if P.structs.any (·.name == n) then
+      let fs ← liftE (structFields P t)
+      return .block (← dropParts P x (fs.map (·.2)) ly.fields)
+    let vs ← liftE (enumVariants P t)
+    let head : LM Nat := do
+      let tagPtr ← offsetL x (u64C 0) (.int 32 false)
+      let tag ← liftM (temp (.int 32 false))
+      emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
+      pure tag
+    let (tag, pre) ← liftM (head.run #[])
+    let mut arms := []
+    for ((_, ts), vi) in vs.zipIdx do
+      arms := arms ++ [(vi, IStmt.block (← dropParts P x ts ly.variants[vi]!))]
+    -- The last arm is the `else` of a test of each other's tag.
+    let mut chain := match arms.getLast? with
+      | some (_, a) => a
+      | none => .block []
+    for (vi, arm) in arms.dropLast.reverse do
+      let is ← liftM (temp .bool)
+      chain := .block [.assign ⟨is, []⟩ (.prim .eq .checked (.read ⟨tag, []⟩) (.u32 vi)),
+        .ite (.read ⟨is, []⟩) arm chain]
+    return .block (pre.toList ++ [chain])
+  | _ => throwE (unsupported "the drop of a value of this generic type")
+
 /-- A call that the shared ABI carries: at dynamic type arguments, or of a
 member through a bound. Nothing for any other call. `dest` is where a
 dynamic result goes. -/
@@ -1413,9 +1556,12 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     if !types.any mentionsParam then return none
     let some sig := runtimeSig P g
       | throwE (unsupported "a call of a function the program does not declare")
-    -- `drop<T>`: the drop glue, empty while the core has no type that
-    -- implements `Drop`.
-    if sig.intrinsic matches some .drop then return some (.use .unit)
+    -- `drop<T>(move p)` (`core.ctx.drop`): the drop entry of `T`'s record
+    -- on `p`.
+    if sig.intrinsic matches some .drop then
+      let ([t], [.val o]) := (types, as) | throwE (unsupported "a drop of other than one value")
+      let l ← dynSource P o
+      return some (← dropDyn P l t)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
     let s ← liftE (bindTypes sig.typeParams types)
     let (params, ret) := closeSig P sig s
@@ -1558,6 +1704,11 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     let ly ← liftM (layout P t)
     for ((ft, o), j) in (vs[vi]!.2.zip fields).zipIdx do
       if let some off := ly.variants[vi]![j]! then writePart P l off ft o
+  | .tuple elems => do
+    let .tuple ts := t | throwE (unsupported "a tuple value of another type")
+    let ly ← liftM (layout P t)
+    for ((et, o), i) in (ts.zip elems).zipIdx do
+      if let some off := ly.fields[i]! then writePart P l off et o
   | .call f as _ _ _ => do
     let some v ← callShared P f as (some (.read ⟨l, []⟩))
       | throwE (unsupported "a call with a generic result at a concrete type")
@@ -2000,14 +2151,8 @@ def lowerShared (inst : Instance) : Except EraseError Lowered := do
     let mark ← newLocal "mark" u64R
     modify fun fx => { fx with shared := some { params := [], records, tables, out, mark, result } }
     entry (.assign ⟨mark, []⟩ .slotMark)
-    -- Each parameter's size and alignment, loaded from its record.
     for (name, r) in records do
-      let rp ← temp (.ptr (.record 0))
-      let it ← typeOf P (.ptr (.record 0))
-      entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨r, []⟩) it))
-      let size ← entryU64 (.use (.read ⟨rp, [.deref, .field 0]⟩))
-      let align ← entryU64 (.use (.read ⟨rp, [.deref, .field 1]⟩))
-      modifySh fun s => { s with params := s.params ++ [(name, size, align)] }
+      loadWitness P name r
     for (x, l, t) in dynParams do
       modify fun fx => { fx with names := (x, .dyn l t) :: fx.names }
     let some b := P.bodies.lookup inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
@@ -2015,6 +2160,37 @@ def lowerShared (inst : Instance) : Except EraseError Lowered := do
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
   let ((ps, result, body), fx) ← go.run { types := [] }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
+
+/-- The shared glue of a constructor, `fn(record: *u8, value: *u8)`: the
+drop entry of the records made in a shared body for its dynamic types
+(issues/witness-table-dictionaries.md, R1). Its type parameters' records
+are the record's arguments. -/
+def lowerSharedGlue (inst : Instance) : Except EraseError Lowered := do
+  let [t] := inst.types | throw (EraseError.of (unsupported "shared glue of other than one type"))
+  let names ← match t with
+    | .named _ as _ | .tuple as => pure (as.filterMap fun | .param n => some n | _ => none)
+    | _ => throw (EraseError.of (unsupported "shared glue of this type"))
+  let go : FxM (List (Nat × IMode) × IStmt) := do
+    let record ← newLocal "record" bytePtr
+    let x ← newLocal "x" bytePtr
+    let mark ← newLocal "mark" u64R
+    let state : Shared := { params := [], records := [], tables := [], out := none, mark, result := .tuple [] }
+    modify fun fx => { fx with shared := some state }
+    entry (.assign ⟨mark, []⟩ .slotMark)
+    let n := names.length
+    let rp ← temp (.ptr (.record n))
+    let it ← typeOf P (.ptr (.record n))
+    entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
+    for (p, i) in names.zipIdx do
+      let r ← newLocal s!"{p}.record" bytePtr
+      entry (.assign ⟨r, []⟩ (.use (.read ⟨rp, [.deref, .field 3, .element (.literal i)]⟩)))
+      modifySh fun s => { s with records := s.records ++ [(p, r)] }
+      loadWitness P p r
+    let (work, pre) ← (glueDyn P x t).run #[]
+    let body := pre.toList ++ [work, .slotRelease (.read ⟨mark, []⟩), .ret .unit]
+    pure ([(record, .value), (x, .value)], .block ((← sh).prologue.toList ++ body))
+  let ((ps, body), fx) ← go.run { types := [] }
+  pure (finish fx inst.key false ps (.tuple []) (some body))
 
 section
 variable (inst : Instance)
@@ -2209,6 +2385,7 @@ def lower (inst : Instance) (policy : Specialization) : Except EraseError Lowere
   | .thunk I m => lowerThunk P inst I m
   | .glue => lowerGlue P inst
   | .recordDrop => lowerRecordDrop P inst
+  | .sharedGlue => lowerSharedGlue P inst
   | .inst =>
     if !inst.types.isEmpty && policy.shares P inst.name then lowerAdapter P inst
     else lowerSpecialized P inst
@@ -2216,6 +2393,14 @@ def lower (inst : Instance) (policy : Specialization) : Except EraseError Lowere
 end
 
 /-! ## Linking -/
+
+/-- The drop entry of the record of the concrete type `t`, of runtime type
+`rt`: its drop glue, or the entry that does nothing when `t` has no
+cleanup. -/
+def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
+  if rt.isRuntime && !isPlain P t then
+    { name := recordDropName, types := [t], key := instanceName recordDropName [rt], kind := .recordDrop }
+  else { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
 
 
 /-- Every runtime function with no type parameters, and every instance
@@ -2249,11 +2434,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         let I ← match k with
           | .members I => pure I
           | .record =>
-            -- The drop entry: the type's glue, or the entry that does nothing.
-            let inst : Instance := if rt.isRuntime && !isPlain P t then
-                { name := recordDropName, types := [t], key := instanceName recordDropName [rt]
-                  kind := .recordDrop }
-              else { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
+            let inst := recordDropInst P t rt
             if !(queue.any (·.key == inst.key)) then queue := queue.push inst
             tables := tables.push (name, k, t, [inst.key])
             continue
@@ -2263,6 +2444,12 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
           if !(queue.any (·.key == key)) then
             queue := queue.push { name := s!"{I}.{m}", types := [t], key, kind := .thunk I k }
           entries := entries ++ [key]
+        -- The drop entry of each associated type's record.
+        for a in (← traitDecl P I).assocs do
+          let aty := normTy P (.assoc I a [t] [])
+          let inst := recordDropInst P aty (← rty P aty)
+          if !(queue.any (·.key == inst.key)) then queue := queue.push inst
+          entries := entries ++ [inst.key]
         tables := tables.push (name, k, t, entries)
       lowered := lowered.push l
       next := next + 1
@@ -2299,12 +2486,14 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
           | none => (u64C 0, u64C 1)
         pure (ty, [size, align, .function entries[0]!])
       let ty ← needed (← itype P (.table I))
-      let mut init := entries.map IOperand.function
-      for a in (← liftM (traitDecl P I)).assocs do
+      let assocs := (← liftM (traitDecl P I)).assocs
+      let members := entries.length - assocs.length
+      let mut init := (entries.take members).map IOperand.function
+      for (a, drop) in assocs.zip (entries.drop members) do
         let aty := normTy P (.assoc I a [t] [])
         match ← itype P (← liftM (rty P aty)) with
-        | some it => init := init ++ [.sizeOf it, .alignOf it]
-        | none => init := init ++ [u64C 0, u64C 1]
+        | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop]
+        | none => init := init ++ [u64C 0, u64C 1, .function drop]
       pure (ty, init)
     let ((ty, init), r) ← conv.run reg
     reg := r

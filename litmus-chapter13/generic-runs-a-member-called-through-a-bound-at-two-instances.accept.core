@@ -7,6 +7,9 @@ struct Guard { n: u32 }
 #[plain]
 struct Outer { g: Guard, x: u32 }
 
+#[drop(holder_drop)]
+struct Holder<T> { v: T }
+
 #[plain]
 enum GOpt<T> { None, Some(T) }
 
@@ -134,6 +137,49 @@ fn both<T: Big>(x: &T) -> (result: val u32) {
     var r: u32;
     r := add(copy a, copy b);
     return (copy r)
+}
+
+fn consume<T>(x: T) -> (result: val u32) {
+    var u: ();
+    u := drop<T>(move x);
+    return (1u32)
+}
+
+fn pair_drop<T>(x: T, y: T) -> (result: val u32) {
+    var v: GPair<T>;
+    v := GPair<T> { a = move x, b = move y };
+    var u: ();
+    u := drop<GPair<T>>(move v);
+    return (2u32)
+}
+
+fn opt_drop<T>(x: T) -> (result: val u32) {
+    var v: GOpt<T>;
+    v := GOpt<T>::Some(move x);
+    var u: ();
+    u := drop<GOpt<T>>(move v);
+    return (3u32)
+}
+
+fn tup_drop<T>(x: T) -> (result: val u32) {
+    var v: (T, u32);
+    v := (move x, 5u32);
+    var u: ();
+    u := drop<(T, u32)>(move v);
+    return (4u32)
+}
+
+fn hold_drop<T>(x: T) -> (result: val u32) {
+    var v: Holder<T>;
+    v := Holder<T> { v = move x };
+    var u: ();
+    u := drop<Holder<T>>(move v);
+    return (5u32)
+}
+
+#[drop_def]
+fn holder_drop<T>(self: &mut Holder<T>) -> (result: val ()) {
+    return (())
 }
 
 fn main() -> (result: val u32) {

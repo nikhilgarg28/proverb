@@ -158,6 +158,11 @@ pub(crate) enum Kind {
     /// `fn(record: *u8, value: *u8)`: its drop glue on the value; with no
     /// types, the entry of every type with no cleanup, which does nothing.
     RecordDrop,
+    /// The shared glue of the constructor of the struct, enum or tuple type
+    /// `types[0]`, its arguments type parameters: the drop entry of the
+    /// records a shared body makes for its dynamic types
+    /// (`body::shared::lower_shared_glue`).
+    SharedGlue,
 }
 
 /// A static the lowered function refers to by the key the linker makes it
@@ -170,6 +175,9 @@ pub(crate) enum Table {
 
 /// The name of the drop entry of the records of types with no cleanup.
 pub(crate) const RECORD_DROP_NONE: &str = "$drop.none";
+
+/// The prefix of the name of a constructor's shared glue.
+pub(crate) const SHARED_GLUE: &str = "$drop.shared";
 
 /// The name of the drop entry of a concrete type's record.
 pub(crate) const RECORD_DROP: &str = "$drop.record";
