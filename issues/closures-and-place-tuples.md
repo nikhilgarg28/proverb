@@ -33,3 +33,12 @@ context, free logical and const variables, the runtime form of a borrowed
 tuple, capture granularity, when `holds` is proved, facts through other
 logical values, closures bound by `let`, and passing a `move` closure were
 not covered. The rules now cover each; C5 was added.
+
+The owner took every recommendation (2026-12-09): C1 the generic and trait
+representation; C2 a body knows the facts about the places it reads only;
+C3 tuples of places only under `&` or `&mut`, one mode for every part; C4
+the rejection by `gen.recursion` is accepted; C5 a `move` closure passed
+unmarked is moved, and `&g` or `&mut g` lends it. The owner also agreed to
+no built-in `Fn`/`FnMut`/`FnOnce` traits: the receiver of a one-method
+trait gives those behaviours. The RFC stays `proposed` until the owner
+records its acceptance.
