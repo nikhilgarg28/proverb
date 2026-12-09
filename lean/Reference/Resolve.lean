@@ -1160,19 +1160,25 @@ partial def letStmt (n : Nat) : M Unit := do
   let mut pat := none
   for c in f.nodes n do
     if isPattern (f.kind c) && pat.isNone then pat := some c
-    else if f.kind c == "PermBinds" then
-      for t in f.children c do
-        if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
-      if let some named := f.child c "NamedPerms" then
-        for entry in f.nodes named do
-          let names := (f.children entry).filter (fun t => f.kind t == "Ident")
-          if let some binding := names[1]? then
-            held := held.push (f.text binding, binding, "held")
+    else if f.kind c == "PermBinds" then held := held ++ permBindNames f c
     else visit c
   -- `h: let p = e else { .. };` (`ops.match.named.let`)
   if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
+
+/-- The names `# (..)` or `# {..}` binds after a `let`, a `let` link or a
+`for` pattern (`fn.contract.explicit`). -/
+partial def permBindNames (f : SFile) (c : Nat) : Array (String × Nat × String) := Id.run do
+  let mut held := #[]
+  for t in f.children c do
+    if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
+  if let some named := f.child c "NamedPerms" then
+    for entry in f.nodes named do
+      let names := (f.children entry).filter (fun t => f.kind t == "Ident")
+      if let some binding := names[1]? then
+        held := held.push (f.text binding, binding, "held")
+  return held
 
 /-- Whether a condition has a `let` link (`ops.match.let-chain`). -/
 partial def hasLetLink (f : SFile) (c : Nat) : Bool :=
@@ -1186,8 +1192,11 @@ bind in the links after them and in `a`, not in `b` (`ops.match.if-let`);
 `if h: c` binds `h` in `a` and `b`, not in `c` (`ops.match.named`). -/
 partial def conditional (n : Nat) : M Unit := do
   let f := (← read).f
-  let parts := f.nodes n
+  -- a loop's `gives` stands between the condition and the body, and sees
+  -- only what is in scope before the loop (`ops.loop.gives`)
+  let parts := (f.nodes n).filter (fun c => f.kind c != "Gives")
   let (some cond, some first) := (parts[0]?, parts[1]?) | for c in parts do visit c
+  if let some g := f.child n "Gives" then visit g
   let name := f.child n "Ident"
   push
   visit cond
@@ -1210,13 +1219,22 @@ partial def bindAfterHead (n : Nat) (inBlock : Bool) : M Unit := do
   let pat := parts.find? (fun c => isPattern (f.kind c))
   -- a `using` block's key: `using<k> ..`, bound with the pattern
   let key := parts.find? (fun c => f.kind c == "UsingKey")
-  let expressions := parts.filter (fun c => some c != pat && some c != key)
+  -- `for x # (st) in ..` binds the step's proof in the body and the
+  -- `else` block (`ops.for.place`); a loop's `gives` sees only what is in
+  -- scope before the loop (`ops.loop.gives`)
+  let binds := parts.find? (fun c => f.kind c == "PermBinds")
+  let gives := parts.find? (fun c => f.kind c == "Gives")
+  let expressions := parts.filter (fun c =>
+    some c != pat && some c != key && some c != binds && some c != gives)
   if let some head := expressions[0]? then visit head
+  if let some g := gives then visit g
   if inBlock then push
   if let some k := key then
     for p in (f.nodes k).filter (fun c => isPattern (f.kind c)) do
       declareAll (← pattern p "let")
   if let some p := pat then declareAll (← pattern p "let")
+  if let some b := binds then
+    for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   for body in expressions.extract 1 expressions.size do visit body
   if inBlock then pop
 
@@ -1284,9 +1302,12 @@ partial def visit (n : Nat) : M Unit := do
     -- a `let` link: its value sees what the links before it bind; its
     -- pattern binds for those after it
     for c in f.nodes n do
-      if !isPattern (f.kind c) then visit c
+      if !isPattern (f.kind c) && f.kind c != "PermBinds" then visit c
     for c in f.nodes n do
       if isPattern (f.kind c) then declareAll (← pattern c "let")
+    -- `let p # (st) = e`: its call's proofs (`ops.for.place`)
+    if let some b := f.child n "PermBinds" then
+      for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
