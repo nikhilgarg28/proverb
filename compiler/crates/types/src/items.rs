@@ -1213,14 +1213,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 });
             let Some(member) = member else { continue };
             let logical_parameters = logical_parameters_only(self.reader, item.file, member);
-            if indexed && member.child(K::Generics).is_none() && member.child(K::Params).is_none()
-            {
+            if indexed && member.child(K::Generics).is_none() && member.child(K::Params).is_none() {
                 // a member with no parameters takes no index terms
                 self.short_queries.pop();
-                let given = segs[1].child(K::GenericArgs).map_or(0, |a| {
-                    a.children().filter(|c| !c.is_token()).count()
-                });
-                let at = segs[1].child(K::GenericArgs).map_or(last.span(), |a| a.span());
+                let given = segs[1]
+                    .child(K::GenericArgs)
+                    .map_or(0, |a| a.children().filter(|c| !c.is_token()).count());
+                let at = segs[1]
+                    .child(K::GenericArgs)
+                    .map_or(last.span(), |a| a.span());
                 self.wrong_count(name, &[], given, at);
                 return self.mk(Kind::Error);
             }
@@ -1610,7 +1611,9 @@ pub(crate) fn index_parameters<S: Store>(
         .child(K::ItemList)
         .into_iter()
         .flat_map(|l| l.children())
-        .find(|m| m.kind() == K::TypeItem && m.child(K::Ident).is_some_and(|t| t.index() == member_token))
+        .find(|m| {
+            m.kind() == K::TypeItem && m.child(K::Ident).is_some_and(|t| t.index() == member_token)
+        })
     else {
         return Vec::new();
     };
@@ -1636,7 +1639,9 @@ pub(crate) fn index_parameters<S: Store>(
         filled: None,
     };
     for p in generics.children().filter(|c| !c.is_token()) {
-        let Some(name) = p.child(K::Ident) else { continue };
+        let Some(name) = p.child(K::Ident) else {
+            continue;
+        };
         let ty = match p
             .child(K::Bounds)
             .into_iter()
