@@ -1228,18 +1228,18 @@ impl<'p> Kernel<'p> {
 
     /// Admit one more definition after the program's own: elaboration
     /// admits a logic fn's definition once its proofs are found, for the
-    /// search of those after it. The checker's admission of the program
-    /// stays independent of this one.
+    /// search of those after it. One not admitted leaves the environment
+    /// as it was. The checker's admission of the program stays independent
+    /// of this one.
     pub fn admit_definition(&self, d: Definition) -> Result<(), String> {
-        let mut env = self.env.borrow_mut();
-        let taken = std::mem::replace(&mut *env, Err(String::new()));
-        *env = match taken {
-            Ok(e) => e
-                .with_definition(d.clone())
-                .map_err(|e| format!("`{}` is not admitted: {e}", d.name)),
-            Err(e) => Err(e),
-        };
-        env.as_ref().map(|_| ()).map_err(|e| e.clone())
+        match &mut *self.env.borrow_mut() {
+            Ok(e) => {
+                let name = d.name.clone();
+                e.admit(d)
+                    .map_err(|e| format!("`{name}` is not admitted: {e}"))
+            }
+            Err(e) => Err(e.clone()),
+        }
     }
 
     /// Why the program's logical declarations are not admitted, and the

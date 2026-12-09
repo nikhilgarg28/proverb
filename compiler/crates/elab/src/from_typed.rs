@@ -559,6 +559,18 @@ pub struct ElabFn {
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
     pub prims: BTreeMap<String, c::FnSig>,
+    /// The proofs its contract leaves to the search (`elab.hole`), found
+    /// once the logic fns it may unfold are admitted.
+    pub sig_holes: Vec<holes::Hole>,
+}
+
+/// A function whose contract leaves proofs to the search, of the file
+/// `file`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingSig {
+    pub name: String,
+    pub file: u32,
+    pub holes: Vec<holes::Hole>,
 }
 
 /// Elaborate one declaration.
@@ -568,7 +580,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     match &d.kind {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
-            let mut sig = tys.sig(f, &names)?;
+            let (mut sig, sig_holes) = tys.sig(f, &names)?;
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
@@ -587,6 +599,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 body,
                 origins,
                 prims,
+                sig_holes,
             })))
         }
         // A trait's logical member is a field of its interface.
@@ -818,6 +831,7 @@ pub fn elaborate_program_with_origins(
     // over `Self` and the trait's parameters (`core.check.trait`).
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
+    let mut sigs: Vec<PendingSig> = vec![];
     for d in decls {
         let path = d.path_of(d.path).to_string();
         let elaborated = elaborate(env, d)?;
@@ -827,6 +841,12 @@ pub fn elaborate_program_with_origins(
             let Elaborated::Fn(f) = &elaborated else {
                 return unsupported(d.node, "this kind of trait member");
             };
+            if !f.sig_holes.is_empty() {
+                return unsupported(
+                    d.node,
+                    "a trait member whose contract leaves proofs to find",
+                );
+            }
             let mut sig = f.sig.clone();
             if sig.type_params.len() < m.trait_arity {
                 return unsupported(d.node, "a trait member without its trait's types");
@@ -846,7 +866,15 @@ pub fn elaborate_program_with_origins(
                     body,
                     origins: o,
                     prims: ps,
+                    sig_holes,
                 } = *f;
+                if !sig_holes.is_empty() {
+                    sigs.push(PendingSig {
+                        name: name.clone(),
+                        file: d.file,
+                        holes: sig_holes,
+                    });
+                }
                 prims.extend(ps);
                 origins.push(FnOrigins {
                     name: name.clone(),
@@ -874,8 +902,8 @@ pub fn elaborate_program_with_origins(
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
-    if !pending.is_empty() {
-        fill_definitions(&mut p, pending, true)?;
+    if !pending.is_empty() || !sigs.is_empty() {
+        fill_definitions(&mut p, pending, sigs, true)?;
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
@@ -972,6 +1000,7 @@ fn inductives_in_order(
 pub(crate) fn fill_definitions(
     p: &mut c::Program,
     pending: Vec<Pending>,
+    sigs: Vec<PendingSig>,
     strict: bool,
 ) -> R<Vec<(String, Unsupported)>> {
     let mut failed: Vec<(String, Unsupported)> = vec![];
@@ -982,7 +1011,7 @@ pub(crate) fn fill_definitions(
     .after(c::prelude());
     search.fns.clear();
     search.bodies.clear();
-    let k = c::kernel::Kernel::new(&search);
+    let mut k = c::kernel::Kernel::new(&search);
     let names: BTreeSet<String> = p
         .definitions
         .iter()
@@ -991,7 +1020,6 @@ pub(crate) fn fill_definitions(
         .collect();
     let mut ready: Vec<proverb_core::proof_kernel::Definition> = mem::take(&mut p.definitions);
     let mut pending = pending;
-    let mut admitted = true;
     while !ready.is_empty() || !pending.is_empty() {
         let failed_names: BTreeSet<String> = failed.iter().map(|(n, _)| n.clone()).collect();
         let blocks = |used: &BTreeSet<&str>, me: &str| {
@@ -1019,7 +1047,9 @@ pub(crate) fn fill_definitions(
                 ));
                 continue;
             }
-            admitted = admitted && k.admit_definition(d.clone()).is_ok();
+            if k.admit_definition(d.clone()).is_err() {
+                failed.push((d.name.clone(), not_admitted()));
+            }
             p.definitions.push(d);
             continue;
         }
@@ -1035,10 +1065,11 @@ pub(crate) fn fill_definitions(
         let node = def.holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
         let mut used = holes::constants(&def.ty);
         used.extend(holes::constants(&def.value));
-        let outcome = if !admitted {
-            unsupported(node, "a logic fn after one the kernel does not admit")
-        } else if uses_failed(&used) {
-            unsupported(node, "a logic fn using one whose proofs are not found")
+        let outcome = if uses_failed(&used) {
+            unsupported(
+                node,
+                "a logic fn using one whose proofs are not found or the kernel does not admit",
+            )
         } else {
             match holes::fill(&k, &def.value) {
                 Ok(v) => Ok(v),
@@ -1076,10 +1107,110 @@ pub(crate) fn fill_definitions(
             name,
             opaque_body: false,
         };
-        admitted = admitted && k.admit_definition(d.clone()).is_ok();
+        if k.admit_definition(d.clone()).is_err() {
+            failed.push((d.name.clone(), not_admitted()));
+        }
         p.definitions.push(d);
     }
+    // Then the contracts, with every definition admitted.
+    for PendingSig { name, file, holes } in sigs {
+        let Some(at) = p.fns.iter().position(|(n, _)| *n == name) else {
+            continue;
+        };
+        let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
+        k.scope = p.fns[at].1.type_params.clone();
+        let failed_names: BTreeSet<&str> = failed.iter().map(|(n, _)| n.as_str()).collect();
+        let sig = &p.fns[at].1;
+        let mut used = BTreeSet::new();
+        for a in sig
+            .needs
+            .iter()
+            .map(|q| &q.ty)
+            .chain(sig.gives.iter().map(|g| &g.1))
+        {
+            if let c::LogicalTy::Ty { r#type } = a {
+                used.extend(holes::constants(r#type).into_iter().map(str::to_string));
+            }
+        }
+        let uses_failed = used.iter().any(|n| failed_names.contains(n.as_str()));
+        drop(failed_names);
+        let outcome = if !uses_failed {
+            fill_sig(&k, &mut p.fns[at].1).map_err(|e| match e {
+                holes::Unfilled::Unproved(id) => {
+                    let h = holes.iter().find(|h| h.id == id);
+                    Unsupported {
+                        node: h.map(|h| h.node).unwrap_or(node),
+                        construct: "a proof",
+                        unproved: Some(Unproved {
+                            file,
+                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                        }),
+                    }
+                }
+                holes::Unfilled::Form => Unsupported {
+                    node,
+                    construct: "a contract whose proofs stand under this form",
+                    unproved: None,
+                },
+            })
+        } else {
+            unsupported(
+                node,
+                "a contract after a logic fn the kernel does not admit",
+            )
+        };
+        match outcome {
+            Ok(()) => {}
+            Err(e) if strict => return Err(e),
+            Err(e) => failed.push((name, e)),
+        }
+    }
     Ok(failed)
+}
+
+/// Why a logic fn is left out when the kernel does not admit it.
+fn not_admitted() -> Unsupported {
+    Unsupported {
+        node: t::NodeId(0),
+        construct: "a logic fn the kernel does not admit",
+        unproved: None,
+    }
+}
+
+/// Fill the holes of a function's contract (`elab.hole`), with its type
+/// parameters in the kernel's scope: each `needs` entry's proposition is
+/// read with the
+/// logical parameters and the parameters' snapshots as locals, and the
+/// entries before it as facts; each `gives` entry's also with every
+/// `needs` entry, the result and each `&mut` parameter's final value.
+fn fill_sig(k: &c::kernel::Kernel<'_>, sig: &mut c::FnSig) -> Result<(), holes::Unfilled> {
+    let mut l: Vec<(String, c::LogicalTy)> = sig.generic.clone();
+    for (x, (_, ty)) in &sig.params {
+        l.push((x.clone(), k.snap(ty)));
+    }
+    for q in &mut sig.needs {
+        if let c::LogicalTy::Ty { r#type } = &q.ty {
+            let filled = holes::fill_in(k, &l, r#type)?;
+            q.ty = c::LogicalTy::Ty { r#type: filled };
+        }
+        l.push((q.name.clone(), q.ty.clone()));
+    }
+    if let c::FnResult::Owned { ty } = &sig.ret {
+        l.push((sig.result.clone(), k.snap(ty)));
+    }
+    for (x, (m, ty)) in &sig.params {
+        if *m == c::Mode::Mut {
+            l.push((c::kernel::final_name(x), k.snap(ty)));
+        }
+    }
+    for (x, a) in &mut sig.gives {
+        if let c::LogicalTy::Ty { r#type } = a {
+            let filled = holes::fill_in(k, &l, r#type)?;
+            *a = c::LogicalTy::Ty { r#type: filled };
+        }
+        l.push((x.clone(), a.clone()));
+    }
+    Ok(())
 }
 
 /// The logic fns among `items` whose proofs the search does not find,
@@ -1088,6 +1219,7 @@ pub(crate) fn fill_definitions(
 pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     let mut p = c::Program::default();
     let mut pending = vec![];
+    let mut sigs = vec![];
     for e in items {
         match e {
             Elaborated::Struct(s) => p.structs.push(s),
@@ -1096,15 +1228,23 @@ pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
             Elaborated::Definition(d) => p.definitions.push(d),
             Elaborated::Pending(d) => pending.push(*d),
             Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
+                sigs.push(PendingSig {
+                    name: f.name.clone(),
+                    file: 0,
+                    holes: f.sig_holes.clone(),
+                });
+                p.fns.push((f.name.clone(), f.sig.clone()));
+            }
             Elaborated::Fn(_) | Elaborated::Impl(_) | Elaborated::Nothing => {}
         }
     }
-    if pending.is_empty() {
+    if pending.is_empty() && sigs.is_empty() {
         return vec![];
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
-    match fill_definitions(&mut p, pending, false) {
+    match fill_definitions(&mut p, pending, sigs, false) {
         Ok(failed) => failed
             .into_iter()
             .map(|(n, e)| (n, e.to_string()))
@@ -1414,7 +1554,7 @@ impl Types<'_> {
             .collect()
     }
 
-    fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
+    fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.trusted || f.attrs.lang.is_some() {
             return unsupported(node, "a trusted or language item");
@@ -1454,12 +1594,15 @@ impl Types<'_> {
         // Each entry may mention the parameters; `gives` also the result.
         let params_only = &modeled[..f.params.len()];
         let mut needs = vec![];
+        let mut sig_holes = vec![];
         for q in &f.needs {
             if q.after.is_some() {
                 return unsupported(node, "a permission given back at another type");
             }
             let mut s = logic::Scope::new(&logical, params_only, names);
+            s.holes = Some(mem::take(&mut sig_holes));
             let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            sig_holes = s.holes.take().unwrap_or_default();
             needs.push(c::NeedsParam {
                 name: names[q.local.0 as usize].clone(),
                 mode: mode(q.mode),
@@ -1485,12 +1628,12 @@ impl Types<'_> {
                     )
                 })
                 .collect();
-            gives.push((
-                names[g.local.0 as usize].clone(),
-                self.entry_type(node, g.ty, &mut s)?.0,
-            ));
+            s.holes = Some(mem::take(&mut sig_holes));
+            let ty = self.entry_type(node, g.ty, &mut s)?.0;
+            sig_holes = s.holes.take().unwrap_or_default();
+            gives.push((names[g.local.0 as usize].clone(), ty));
         }
-        Ok(c::FnSig {
+        let sig = c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
             generic,
             params,
@@ -1506,7 +1649,8 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased,
             intrinsic: None,
-        })
+        };
+        Ok((sig, sig_holes))
     }
 }
 
