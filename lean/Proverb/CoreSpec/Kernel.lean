@@ -1414,8 +1414,8 @@ def Program.check (P : Program) : Chk Unit := do
           | throw { decl := name, rule := "core.check.prim",
                     detail := "the operation owes nothing to prove, so it is not written proved" }
         let L := sig.params.map fun (x, _, T) => (x, (logic P).snap T)
-        for (_, A) in sig.generic do
-          unless accepted (convertible P L A (.ty B)) do
+        for q in sig.needs do
+          unless accepted (convertible P L q.ty (.ty B)) do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
   for d in P.statics do
