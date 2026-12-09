@@ -1,0 +1,17 @@
+{
+  "question": "Is a statement among a trait's members rejected?",
+  "spec": [
+    "syntax.trait-impl"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait T { let x = 1; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected a declaration or `}`, found `let`",
+    "stage": "syntax"
+  }
+}

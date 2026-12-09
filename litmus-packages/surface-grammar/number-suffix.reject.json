@@ -1,0 +1,17 @@
+{
+  "question": "Is a suffix that names no number type rejected?",
+  "spec": [
+    "syntax.lex.numbers"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 { 7u33 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`u33` after the number `7` is not a type a number can have",
+    "stage": "syntax"
+  }
+}

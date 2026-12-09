@@ -1,0 +1,12 @@
+{
+  "question": "Do `if`, `else if` and `else` read with braces and an unparenthesized condition?",
+  "spec": [
+    "syntax.expr.if"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) -> u32 {\n    if n == 0 { 0 } else if n < 10 { 1 } else { 2 }\n}\n"
+  }
+}
