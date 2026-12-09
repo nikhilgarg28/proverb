@@ -1,6 +1,6 @@
 # RFC 0041: Range loops through `Range<T>`, and what an iterator keeps
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/range-loops.md
 - **Supersedes:** none
 - **Depends on:** RFC 0018 (language items, accepted), RFC 0028 (the
