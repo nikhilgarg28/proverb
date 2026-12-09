@@ -131,6 +131,8 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         maybe_linear: true,
         copy: false,
         bound_nodes: Vec::new(),
+        default: None,
+        in_contract: false,
     }];
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
@@ -566,6 +568,7 @@ impl<'a> Emit<'a> {
                 name: g.name.clone(),
                 bounds: Vec::new(),
                 default: None,
+                maybe_linear: g.maybe_linear,
             });
         }
         for b in bounds {
@@ -1692,6 +1695,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
             name: g.name.clone(),
             bounds: Vec::new(),
             default: None,
+            maybe_linear: g.maybe_linear,
         });
     }
     if !adt.bounds.is_empty() {
