@@ -1,0 +1,11 @@
+//~ question: Is a struct field of a generic enum type dropped with the struct?
+//~ spec: elab.table
+//~ rfc: 0034
+
+enum Maybe<T> { Nothing, Just(T) }
+
+struct Slot<T> { id: u32, item: Maybe<T> }
+
+fn clear_slot<T>(s: Slot<T>) -> u32 {
+    s.id
+}
