@@ -1324,6 +1324,15 @@ partial def visit (n : Nat) : M Unit := do
       else visit p
     for c in parts.extract 1 parts.size do visit c
     pop
+  | "MatchesExpr" =>
+    -- `matches!(e, p if g)`: `p`'s names are in scope in the guard only
+    let parts := f.nodes n
+    if let some e := parts[0]? then visit e
+    push
+    if let some p := parts[1]? then
+      if isPattern (f.kind p) then declareAll (← pattern p "let") else visit p
+    for c in parts.extract 2 parts.size do visit c
+    pop
   | k =>
     if itemKinds.contains k || k == "ImplItem" || k == "UseItem" || k == "ForeignBlock" then item n
     else for c in f.nodes n do visit c
