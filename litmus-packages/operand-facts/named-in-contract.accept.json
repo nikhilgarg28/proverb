@@ -1,5 +1,5 @@
 {
-  "question": "May a contract name the left operand of `&&`?",
+  "question": "May a contract name an operand of `&&`?",
   "spec": [
     "logic.facts.flow.named"
   ],

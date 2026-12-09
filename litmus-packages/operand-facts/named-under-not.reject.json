@@ -1,5 +1,5 @@
 {
-  "question": "May a name go on the right operand of `&&`?",
+  "question": "May a name go on the operand of `!`?",
   "spec": [
     "logic.facts.flow.named"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u32) -> bool {\n    x > 0 && (h: x < 9)\n}\n"
+    "app/src/lib.prvb": "fn f(x: u32) -> bool {\n    !(h: x > 0) && true\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
