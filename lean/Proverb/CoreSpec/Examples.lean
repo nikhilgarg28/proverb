@@ -66,7 +66,7 @@ def toy : Logic String LTy where
   variantEq _ t v _ := .prop (t ++ " is " ++ v)
   falseProp := .prop "false"
   indexModel _ i := i
-  primValue _ _ := none
+  primValue _ _ _ := none
   inBounds i n := .prop (i ++ " < " ++ n)
   rangeIn lo hi n := .prop (lo ++ " <= " ++ hi ++ " <= " ++ n)
   ne i j := .prop (i ++ " != " ++ j)

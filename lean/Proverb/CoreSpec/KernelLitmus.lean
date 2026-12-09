@@ -735,7 +735,31 @@ def primCases : List TraitCase :=
   let divSig := primSig (.arith .div .proved) [u8, u8] u8 nonZero
   let neProof := apps (c "Nat.beq.refute") [mx, my, apps (c "Bool.not.true") [apps (c "Nat.beq") [mx, my], v "h"]]
   let ltSound := apps (c "Nat.ble.sound") [.app (c "Nat.succ") mx, my, v "h"]
-  [ branch "a branch on less-than knows the order" (.cmp .lt) ltSig ltSound "ok",
+  -- `fn main(x: u8, y: u8; h: @(x + y < 256)) -> u8 { r := op(copy x, copy y; h);
+  -- s := sum(copy x, copy y, copy r; Eq.refl (x + y)); return copy s }`: a
+  -- proved addition's result is the exact sum (`core.check.prim`).
+  let exact (name : String) (opSig : Sig) (expect : String) : TraitCase :=
+    let sumSig : Sig :=
+      { params := [("a0", .val, u8), ("a1", .val, u8), ("a2", .val, u8)], ret := .owned u8,
+        needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 8 false "a2")
+          (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"])) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", opSig), ("sum", sumSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8,
+               needs := if opSig.needs.isEmpty then [] else [{ name := "h", ty := .ty sumXY }] },
+      body := .var "r" u8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))]
+          (if opSig.needs.isEmpty then [] else [.term (v "h")]) [] [])
+        (.var "s" u8 (.assign (loc "s")
+          (.call { callee := .fn "sum" } [.val (.copy (loc "x")), .val (.copy (loc "y")), .val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Nat", apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
+  [ exact "a proved addition's result is the exact sum"
+      (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits)) "ok",
+    exact "a wrapping addition's result is not known to be the exact sum"
+      (primSig (.arith .add .wrapping) [u8, u8] u8) "core.check.call",
+    branch "a branch on less-than knows the order" (.cmp .lt) ltSig ltSound "ok",
     branch "a branch on at-most does not know the strict order" (.cmp .le) ltSig ltSound "core.check.call",
     branch "a branch on less-than through an ordinary function knows nothing" (.cmp .lt) ltSig ltSound
       "core.check.call" (cmpSig := some { params := [("a0", .val, u8), ("a1", .val, u8)], ret := .owned .bool }),

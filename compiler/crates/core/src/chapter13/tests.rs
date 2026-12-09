@@ -62,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 463);
+    assert_eq!(count, 465);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -193,7 +193,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 463);
+    assert_eq!(paths.len(), 465);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -201,4 +201,47 @@ fn the_printer_agrees_with_the_model_on_every_program() {
         paths.len(),
         differ.join("\n")
     );
+}
+
+/// The snapshot a proved unsigned operation gives for its result is well
+/// typed: its fit follows from the proof parameter, at every width.
+#[test]
+fn an_exact_result_snapshot_checks() {
+    use super::check::prim_value;
+    use super::kernel::{Kernel, apps, c, int_model, nat_lt, pow2};
+    use super::{ArithOp, Intrinsic, LogicalTy, OpMode, Ty};
+    let k = Kernel::new(super::prelude());
+    for w in [8, 16, 32, 64, 128] {
+        let t = Ty::Int {
+            width: w,
+            signed: false,
+        };
+        for op in [ArithOp::Add, ArithOp::Mul] {
+            let name = if op == ArithOp::Add {
+                "Nat.add"
+            } else {
+                "Nat.mul"
+            };
+            let exact = apps(
+                c(name, &[]),
+                [int_model(w, false, "x"), int_model(w, false, "y")],
+            );
+            let l = vec![
+                ("x".to_string(), k.snap(&t)),
+                ("y".to_string(), k.snap(&t)),
+                (
+                    "pf".to_string(),
+                    LogicalTy::Ty {
+                        r#type: nat_lt(exact, pow2(w)),
+                    },
+                ),
+            ];
+            let i = Intrinsic::Arith {
+                op,
+                mode: OpMode::Proved,
+            };
+            let v = prim_value(i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
+            assert_eq!(k.check(&l, &v, &k.snap(&t)), Ok(()), "width {w}");
+        }
+    }
 }
