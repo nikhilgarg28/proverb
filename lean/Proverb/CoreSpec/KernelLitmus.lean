@@ -371,7 +371,7 @@ def addrBody : S :=
 /-- `trait Flag { type Out; fn get(x: &Self) -> bool; }`; its logical
 family is trivial. -/
 def flagTrait : TraitDecl :=
-  { name := "Flag", interface := .lam (.sort 1) boolTy, assocs := ["Out"]
+  { name := "Flag", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"]
     members := [("get", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
 
 def pairGetSig : Sig := { params := [("x", .shr, pair)], ret := .owned .bool }
@@ -521,7 +521,7 @@ def defaultCases : List TraitCase :=
 /-- `trait Pick<R> { fn pick(x: &Self) -> bool; }`, implemented for
 `Pair` at `u8` and at `u16`: a trait with an argument, bounded at one. -/
 def pickTrait : TraitDecl :=
-  { name := "Pick", interface := .lam (.sort 1) boolTy, params := ["R"]
+  { name := "Pick", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["R"]
     members := [("pick", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
 
 def pickImpl (R : Ty) : Impl :=
@@ -537,8 +537,23 @@ def pickCase (name : String) (bound : List Bound) (T R : Ty) (x : String) (expec
   { name, traits := [pickTrait], impls := [flagImpl, pickImpl u8, pickImpl (.int 16 false)], sig,
     body := pickOf T R x, expect }
 
+/-- `Pick` whose interface is the argument's snapshot type, so a witness
+is a value of it: the witness is checked at the implementation's argument
+(`core.check.trait`). -/
+def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
+  { pickCase name [] pair u8 "p" expect (sig := concreteSig) with
+    traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
+    impls := [flagImpl, { pickImpl u8 with witness := w8 }, { pickImpl (.int 16 false) with witness := w16 }] }
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
+  pickValued (intConst 0 8 false) (intConst 0 16 false) "ok"
+    "an implementation's witness has the interface at its argument",
+  pickValued (intConst 0 8 false) (intConst 0 8 false) "core.check.trait"
+    "an implementation's witness has the interface at another argument",
+  { pickCase "an implementation's witness of another type" [] pair u8 "p" "core.check.trait"
+      (sig := concreteSig) with
+    impls := [flagImpl, { pickImpl u8 with witness := c "Nat.zero" }, pickImpl (.int 16 false)] },
   pickCase "a member called through a bound with an argument" [{ trait := "Pick", args := [u8] }]
     (.param "T") u8 "x" "ok",
   pickCase "a member called through a bound at another argument" [{ trait := "Pick", args := [u8] }]

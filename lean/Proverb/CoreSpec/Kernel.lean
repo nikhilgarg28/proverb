@@ -535,6 +535,13 @@ structure Impl where
   /-- The function it names for each runtime member. -/
   members : List (String × String) := []
 
+/-- The type of a witness of the trait `t` (`core.check.trait`): its
+interface applied to the receiver's snapshot type `self`, then the
+snapshot types of the trait's arguments `args` and of its associated types
+`assocs`, in declaration order. -/
+def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm) : KTm :=
+  apps t.interface (self :: args ++ assocs)
+
 /-- The logical variable for the bound `a: I`. -/
 def dictName (a I : String) : String := a ++ "::" ++ I
 
@@ -803,8 +810,11 @@ def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
     (a.name, .ty (.sort 1)) :: (broughtAt P a [] (.param a.name)).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
-      | some t => (dictName a.name b.trait, .ty (.app t.interface (.var a.name))) ::
-          t.assocs.map fun N => (assocName a.name b.trait N, .ty (.sort 1))
+      | some t =>
+        let assocs := t.assocs.map (assocName a.name b.trait)
+        assocs.map (·, .ty (.sort 1)) ++
+          [(dictName a.name b.trait,
+            .ty (t.dictTy (.var a.name) (b.args.map (image P)) (assocs.map .var)))]
       | none => []
 
 /-- The type of a permission record at the given indices. -/
@@ -1417,6 +1427,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
     for N in t.assocs do
       if (i.assocTys.lookup N).isNone then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+    -- The witness has the trait's interface type at the implementation's
+    -- receiver, arguments and associated types, under its parameters.
+    let A := t.dictTy (image P i.ty) (i.args.map (image P))
+      (t.assocs.map fun N => image P ((i.assocTys.lookup N).getD .never))
+    unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
+      throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
     for (m, msig) in t.members do
       let some f := i.members.lookup m
         | if (t.defaults.lookup m).isSome then continue
