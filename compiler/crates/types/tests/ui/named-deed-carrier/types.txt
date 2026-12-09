@@ -6,6 +6,55 @@ app/main.prvb:
 std/lifetime/lifetime.prvb:
   26:16 self: Ref<k, T>
   26:26 value: T
+  83:20 a: State
+  83:30 predicate: State -> Prop
+  84:9 empty: @(..)
+  84:44 live: @(..)
+  85:9 ended: @(..)
+  85:44 conflict: @(..)
+  108:25 b: State
+  111:26 a: State
+  119:28 b: State
+  122:29 a: State
+  144:24 b: State
+  170:25 b: State
+  198:28 a: State
+  198:38 b: State
+  198:48 c: State
+  198:58 ab: State
+  198:69 bc: State
+  198:80 result: State
+  199:9 left_inner: @(..)
+  199:50 right_inner: @(..)
+  200:9 left: @(..)
+  200:49 right: @(..)
+  208:30 c: State
+  243:31 c: State
+  278:25 b: State
+  278:35 c: State
+  303:31 c: State
+  338:32 c: State
+  373:26 b: State
+  373:36 c: State
+  400:29 f: State
+  400:39 live: @(..)
+  417:21 impossible: @(..)
+  426:21 impossible: @(..)
+  435:21 impossible: @(..)
+  440:39 f: State
+  452:19 a: State
+  452:28 b: State
+  464:20 a: State
+  470:19 a: State
+  470:28 b: State
+  490:20 a: State
+  490:29 b: State
+  490:38 c: State
+  513:19 a: State
+  518:25 a: State
+  518:34 b: State
+  518:43 v: @(..)
+  544:21 impossible: @(..)
   560:10 asset: _
   560:17 deed: Deed<State>
   561:9 key: Lifetime
@@ -16,10 +65,21 @@ std/lifetime/lifetime.prvb:
   578:25 key: Lifetime
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
+std/logical/mod.prvb:
+  32:27 a: Int
+  32:35 w: Nat
+  116:36 a: A
+  118:42 a: Nat
+  119:42 a: Int
+  120:42 a: Nat
 std/ops/ops.prvb:
   7:20 p: @(..)
+  37:39 b: @(..)
+  37:46 h: @(..)
   38:22 b: @(..)
   38:29 h: @(..)
+  47:39 b: @(..)
+  47:51 h: @(..)
   48:22 b: @(..)
   48:34 h: @(..)
 std/option/option.prvb:
@@ -36,6 +96,9 @@ std/option/option.prvb:
   57:19 other: Option<T>, held by `&`
   61:18 a: T, held by `&`
   61:71 b: T, held by `&`
+std/perm/perm.prvb:
+  11:19 a: (), held by `&`
+  11:29 b: (), held by `&`
 std/result/result.prvb:
   33:12 self: Result<T, E>, held by `&`
   33:18 other: Result<T, E>, held by `&`
