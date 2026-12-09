@@ -14,6 +14,7 @@ not be total.
 -/
 import Reference.Resolve
 import Reference.Parse.Lex
+import Reference.Parse.Grammar
 import Reference.Check
 import Reference.ContractLookup
 import Reference.DependentRewrite
@@ -152,9 +153,23 @@ def main (args : List String) : IO UInt32 := do
           ("covered", toJson covered),
           ("tokens", Json.arr (toks.map fun k => Json.arr #[jstr k.kind, toJson k.start, toJson k.stop])),
           ("errors", Json.arr (errs.map fun e => Json.arr #[toJson e.code, toJson e.at_]))])) inp out
+  | ["parse", inp, out] => run (fun input => do
+      let texts ← input.getArr?
+      return Json.arr (← texts.mapM fun t => do
+        let text ← t.getStr?
+        let src := text.toUTF8
+        let (toks, errs, covered) := Parse.lex src
+        if !covered || !errs.isEmpty then
+          return Json.mkObj [("covered", toJson false)]
+        match Parse.Grammar.parse src toks with
+        | .ok elems => return Json.mkObj [("covered", toJson true),
+            ("tree", Json.arr (elems.map fun e =>
+              Json.arr #[jstr e.kind, toJson e.start, toJson e.stop, toJson e.next]))]
+        | .error e => return Json.mkObj [("covered", toJson true),
+            ("error", Json.arr #[toJson e.code, toJson e.at_])])) inp out
   | ["unfolding", inp, out] => run (fun input => do
       let requests ← fromJson? input (α := Array Unfolding.Request)
       return toJson (requests.map Unfolding.permits)) inp out
   | _ =>
-    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization|lex <in> <out>"
+    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization|lex|parse <in> <out>"
     return 2

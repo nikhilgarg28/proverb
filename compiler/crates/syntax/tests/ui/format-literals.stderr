@@ -35,3 +35,9 @@ error[P0002]: this hole of a formatting literal is never closed
   |                         ^ the hole starts here
   |                           - and has no `}` before here
 
+error[P0010]: expected `}` after the place in the hole, found `y`
+ --> format-literals.prvb:6:28
+  |
+6 | fn g(x: u32) { debug!(f"{x y}"); }
+  |                            ^ expected `}` after the place in the hole
+

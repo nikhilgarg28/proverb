@@ -1,0 +1,1653 @@
+import Reference.Parse.Lex
+
+/-!
+# The grammar, as a reference for the compiler's parser
+
+Tokens to a syntax tree, for a source file of a package (explicit modules:
+`mod`, `use` trees, `pub(..)` paths, attributes on expressions, types and
+patterns). Written from the grammar chapter (`spec/30`, `syntax.*`); the
+tree it builds has the compiler's shape, so that the two can be compared
+node for node: a node kind is named as the compiler names it in a printed
+tree (`FnItem`, `BinExpr`, ...).
+
+A text is read up to its first error. `cargo xtask lean-compare parse`
+then checks:
+
+* a text the compiler parses with no error gives the same tree here, every
+  node and token with the same kind and bytes;
+* a text the compiler reports an error in gets an error here too, and the
+  code and place of this one are among the compiler's.
+
+Error recovery, and everything said after the first error, is the
+compiler's own and not modelled.
+
+This is tooling. It is not part of what is proved, and its functions need
+not be total.
+-/
+
+namespace Reference.Parse.Grammar
+
+open Reference.Parse
+
+/-- What reading records, in order. `op` starts a node; if `parent` is not
+zero, the node that starts that many events later is its parent, opened
+after this one was finished, to wrap it. -/
+inductive Ev where
+  | op (kind : String) (parent : Nat)
+  | cl
+  | tk
+  | skip
+  deriving Inhabited
+
+/-- The first error: its code (`P0010` is 10) and the byte its first label
+starts at. -/
+structure PErr where
+  code : Nat
+  at_ : Nat
+  deriving Inhabited, Repr
+
+structure PS where
+  src : ByteArray
+  toks : Array Tok
+  pos : Nat := 0
+  evs : Array Ev := #[]
+  /-- in the head of `if`, `while`, `for`, `match` and `using`, a `{` after
+  a path opens the body, not a struct literal -/
+  noStruct : Bool := false
+  /-- elements read in the innermost list that counts them -/
+  count : Nat := 0
+  /-- whether the innermost list of positional patterns has had its `..` -/
+  restSeen : Bool := false
+
+abbrev P := ExceptT PErr (StateM PS)
+
+/-- One element of the tree: a node or a token. -/
+structure Elem where
+  kind : String
+  token : Bool
+  start : Nat
+  stop : Nat
+  next : Nat
+  deriving Inhabited, Repr
+
+-- Codes (`diagnostics/`).
+def EXPECTED := 10
+def UNCLOSED := 11
+def STRAY := 12
+def MISSING_SEMI := 13
+def CHAINED := 14
+def TURBOFISH := 15
+def RUST_WORD := 16
+def OLD_SPELLING := 17
+def BAD_CONFIGURATION := 18
+def BAD_FORMAT := 7
+
+-- Reading.
+
+def tok (k : Nat) : P Tok := do
+  let s ← get
+  return s.toks[min (s.pos + k) (s.toks.size - 1)]!
+
+def nth (k : Nat) : P String := return (← tok k).kind
+def at_ (kind : String) : P Bool := return (← nth 0) == kind
+def atAny (ks : List String) : P Bool := return ks.contains (← nth 0)
+
+def textOf (k : Nat) : P String := do
+  let t ← tok k
+  let s ← get
+  return (String.fromUTF8? (s.src.extract t.start t.stop)).getD ""
+
+def atWord (k : Nat) (w : String) : P Bool := do
+  return (← nth k) == "Ident" && (← textOf k) == w
+
+/-- Whether the token `k` ahead touches the one after it. -/
+def joint (k : Nat) : P Bool := do
+  return (← tok k).stop == (← tok (k + 1)).start && (← nth (k + 1)) != "Eof"
+
+def tokBefore : P Tok := do
+  let s ← get
+  return s.toks[s.pos - 1]!
+
+def prevEnd : P Nat := do
+  let s ← get
+  return if s.pos == 0 then 0 else s.toks[s.pos - 1]!.stop
+
+def setNoStruct (b : Bool) : P Unit := modify fun s => { s with noStruct := b }
+def noStruct : P Bool := return (← get).noStruct
+
+-- Building.
+
+def openN : P Nat :=
+  modifyGet fun s => (s.evs.size, { s with evs := s.evs.push (.op "Error" 0) })
+
+def close (m : Nat) (kind : String) : P Nat := do
+  modify fun s =>
+    let e := match s.evs[m]! with
+      | .op _ p => Ev.op kind p
+      | e => e
+    { s with evs := (s.evs.set! m e).push .cl }
+  return m
+
+def abandon : P Unit := modify fun s => { s with evs := s.evs.pop }
+
+/-- Start a node that will contain the finished node `c`. -/
+def openBefore (c : Nat) : P Nat := do
+  let m ← openN
+  modify fun s =>
+    let e := match s.evs[c]! with
+      | .op k _ => Ev.op k (m - c)
+      | e => e
+    { s with evs := s.evs.set! c e }
+  return m
+
+def bump : P Unit := do
+  if !(← at_ "Eof") then
+    modify fun s => { s with evs := s.evs.push .tk, pos := s.pos + 1 }
+
+def bumpN : Nat → P Unit
+  | 0 => pure ()
+  | n + 1 => do bump; bumpN n
+
+def eat (kind : String) : P Bool := do
+  if ← at_ kind then bump; return true
+  return false
+
+-- Errors.
+
+def fail (code at_ : Nat) : P α := throw { code, at_ }
+
+/-- Something is missing where the current token is. -/
+def expected : P α := do fail EXPECTED (← tok 0).start
+
+def expect (kind : String) : P Unit := do
+  if !(← eat kind) then expected
+
+/-- A mark that ends or separates something, missing just after the last
+token. -/
+def expectAfter (kind : String) : P Unit := do
+  if !(← eat kind) then fail EXPECTED (← prevEnd)
+
+/-- A bracket opened at `o` is never closed. -/
+def unclosed (o : Tok) : P α := fail UNCLOSED o.start
+
+/-- The current token in an `Error` node: a step that the parser takes
+without reporting anything (a list element that read nothing). -/
+def skip : P Unit := do
+  let m ← openN
+  bump
+  discard <| close m "Error"
+
+-- Which tokens start what.
+
+def itemStart : List String :=
+  ["Fn", "Struct", "Enum", "Union", "Trait", "Impl", "Use", "Static", "Pub", "Logic",
+   "Trusted", "Prop"]
+
+def atAttribute : P Bool := return (← at_ "Hash") && (← nth 1) == "LBracket"
+
+/-- `mod` or `unsafe`: words that start a declaration in Rust. -/
+def wordFromRust : P (Option String) := do
+  if !(← at_ "Ident") || !["Ident", "LBrace", "Fn", "Impl"].contains (← nth 1) then
+    return none
+  let w ← textOf 0
+  return if w == "mod" || w == "unsafe" then some w else none
+
+def atItemStart : P Bool := do
+  return (← atAny itemStart)
+    || (← atAny ["Type", "Const", "Extern", "OldInterface", "OldImport"])
+    || (← atAttribute)
+    || ((← atWord 0 "derive") && (← nth 1) == "Impl")
+    || ((← atWord 0 "perm") && (← nth 1) == "Ident")
+    || (← wordFromRust).isSome
+
+def atItemInBlock : P Bool := do
+  return (← atAny ["Fn", "Trusted", "Struct", "Enum", "Union", "Trait", "Impl", "Use",
+      "Static", "Const", "Pub", "OldInterface", "OldImport"])
+    || ((← at_ "Logic") && (← nth 1) == "Fn")
+
+/-- Whether attributes stand here, and a declaration after them. -/
+partial def attributePrecedesItem : P Bool := do
+  let rec scan (off : Nat) : P (Option Nat) := do
+    if (← nth off) == "Hash" && (← nth (off + 1)) == "LBracket" then
+      let rec inner (off depth : Nat) : P (Option Nat) := do
+        if depth == 0 then return some off
+        match ← nth off with
+        | "LBracket" => inner (off + 1) (depth + 1)
+        | "RBracket" => inner (off + 1) (depth - 1)
+        | "Eof" => return none
+        | _ => inner (off + 1) depth
+      match ← inner (off + 2) 1 with
+      | none => return none
+      | some o => scan o
+    else return some off
+  match ← scan 0 with
+  | none => return true
+  | some off =>
+    let k ← nth off
+    return off != 0 && (itemStart.contains k
+      || ["Type", "Const", "Extern", "OldInterface", "OldImport"].contains k)
+
+def anchored : P Bool := do
+  return ((← at_ "ColonColon") && (← nth 1) == "Ident")
+    || ((← at_ "SelfLower") && (← nth 1) == "ColonColon")
+
+def atTypeStart : P Bool := do
+  return (← atAny ["Ident", "SelfUpper", "Bang", "Amp", "At", "LBracket", "LParen", "Fn",
+      "Extern", "Pipe", "Lt"]) || (← anchored)
+
+def atTypeElement : P Bool := return (← atTypeStart) || (← atAttribute)
+
+def atPatStart : P Bool := do
+  return (← atAny ["Ident", "Underscore", "Int", "Float", "Str", "Char", "True", "False",
+      "Minus", "Mut", "Amp", "LParen", "SelfUpper"]) || (← anchored)
+
+def atPatternElement : P Bool := return (← atPatStart) || (← atAttribute)
+
+def atExprStart : P Bool := do
+  return (← atAny ["Ident", "Int", "Float", "Str", "FormatStart", "Char", "Underscore",
+      "LParen", "LBrace", "LBracket", "Minus", "Bang", "Star", "Amp", "Pipe", "DotDot", "True",
+      "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
+      "Forall", "Exists", "Prove", "Unfold", "Using", "SelfLower", "SelfUpper", "Lt"])
+    || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
+
+def atGenericArg : P Bool := do
+  return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
+
+def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using"]
+
+def atStmtStart : P Bool := do
+  return (← atAny ["Let", "Rewrite"]) || (← atItemInBlock) || (← atExprStart)
+
+/-- Whether the current token cannot be inside a list closed by `c`. -/
+def givesUpList (c : String) : P Bool := do
+  let k ← nth 0
+  return k == "Eof"
+    || (k != c && ["RParen", "RBracket", "RBrace"].contains k)
+    || (k == "Semi" && c != "RBrace")
+    || itemStart.contains k
+    || ["Let", "Return", "While", "For", "Loop"].contains k
+
+/-- Whether the `(` here opens a list with an entry `name: T`: the indices of
+a permission, not the fields of a tuple struct. -/
+partial def atIndexedList : P Bool := do
+  let rec go (k depth : Nat) (prev : String) : P Bool := do
+    let here ← nth k
+    if ["LParen", "LBracket", "LBrace", "Lt"].contains here then go (k + 1) (depth + 1) here
+    else if ["RParen", "RBracket", "RBrace", "Gt"].contains here then
+      let d := depth - 1
+      if d == 0 then return false
+      go (k + 1) d here
+    else if here == "Eof" || here == "Semi" then return false
+    else if here == "Ident" && depth == 1 && (prev == "LParen" || prev == "Comma")
+        && (← nth (k + 1)) == "Colon" then return true
+    else go (k + 1) depth here
+  go 0 0 "Eof"
+
+-- Operators.
+
+structure Infix where
+  left : Nat
+  right : Nat
+  tokens : Nat
+  /-- `Assign`, `Range`, `Compare`, `Cast` or `Other` -/
+  cls : String
+
+def infixOp : P (Option Infix) := do
+  -- two of `<`, `>`, `&`, `|` that touch are one operator
+  let joined (n : Nat) (k : String) : P Bool := do
+    for i in [0:n] do
+      if !(← joint i) then return false
+    return (← nth n) == k
+  let op (l r t : Nat) (c : String) : Option Infix := some ⟨l, r, t, c⟩
+  match ← nth 0 with
+  | "Eq" | "PlusEq" | "MinusEq" | "StarEq" | "SlashEq" | "PercentEq" | "CaretEq" =>
+    return op 2 1 1 "Assign"
+  | "DotDot" | "DotDotEq" => return op 4 5 1 "Range"
+  | "Implies" => return op 9 8 1 "Other"
+  | "EqEq" | "Ne" | "EqEqEq" | "NeEq" => return op 14 15 1 "Compare"
+  | "Lt" =>
+    if (← joined 1 "Lt") && (← joined 2 "Eq") then return op 2 1 3 "Assign"
+    if ← joined 1 "Lt" then return op 22 23 2 "Other"
+    if ← joined 1 "Implies" then return op 6 7 2 "Other"
+    if ← joined 1 "Eq" then return op 14 15 2 "Compare"
+    return op 14 15 1 "Compare"
+  | "Gt" =>
+    if (← joined 1 "Gt") && (← joined 2 "Eq") then return op 2 1 3 "Assign"
+    if ← joined 1 "Gt" then return op 22 23 2 "Other"
+    if ← joined 1 "Eq" then return op 14 15 2 "Compare"
+    return op 14 15 1 "Compare"
+  | "Pipe" =>
+    if ← joined 1 "Pipe" then return op 10 11 2 "Other"
+    if ← joined 1 "Eq" then return op 2 1 2 "Assign"
+    return op 16 17 1 "Other"
+  | "Amp" =>
+    if ← joined 1 "Amp" then return op 12 13 2 "Other"
+    if ← joined 1 "Eq" then return op 2 1 2 "Assign"
+    return op 20 21 1 "Other"
+  | "Caret" => return op 18 19 1 "Other"
+  | "Plus" | "Minus" => return op 24 25 1 "Other"
+  | "Star" | "Slash" | "Percent" => return op 26 27 1 "Other"
+  | "As" => return op 28 28 1 "Cast"
+  | _ => return none
+
+def PREFIX := 29
+
+-- Built-in forms (`builtin.syntax`).
+
+/-- What a form takes in its parentheses: `none`, `exprs min max`, `format`
+or `predicate`. -/
+inductive Args where
+  | none
+  | exprs (min max : Nat)
+  | format
+  | predicate
+
+def forms : List (String × String × Args) :=
+  [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
+   ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
+   ("assume", "AssumeExpr", .exprs 1 1), ("cfg", "CfgExpr", .predicate),
+   ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
+   ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3)]
+
+def isBuiltin (name : String) : Bool :=
+  forms.any (·.1 == name) || name == "prove" || name == "unfold"
+
+/-- `text.fmt.holes`: `[[fill] align] [+] [#] [0] [width] [.precision] [type]`. -/
+def validFormat (spec : String) : Bool := Id.run do
+  let align (c : Char) := c == '<' || c == '^' || c == '>'
+  let mut rest := spec.toList
+  match rest with
+  | fill :: a :: tl =>
+    if align a && fill != '{' && fill != '}' then rest := tl
+    else if align fill then rest := a :: tl
+  | [a] => if align a then rest := []
+  | [] => pure ()
+  for mark in ['+', '#', '0'] do
+    match rest with
+    | c :: tl => if c == mark then rest := tl
+    | [] => pure ()
+  rest := rest.dropWhile Char.isDigit
+  match rest with
+  | '.' :: tl =>
+    let n := (tl.takeWhile Char.isDigit).length
+    if n == 0 then return false
+    rest := tl.drop n
+  | _ => pure ()
+  return rest == [] || rest == ['?'] || rest == ['x'] || rest == ['X'] || rest == ['b']
+    || rest == ['e']
+
+/-- A configuration predicate (`cfg.helpers`) in tokens from `i`: the index
+after it, or `none` if it is not one. -/
+partial def cfgPredicate (src : ByteArray) (ts : Array Tok) (i depth : Nat) : Option Nat := do
+  let kind (j : Nat) := if h : j < ts.size then ts[j].kind else "Eof"
+  if depth ≥ 128 then none
+  if kind i == "True" || kind i == "False" then return i + 1
+  if kind i != "Ident" then none
+  let name := (String.fromUTF8? (src.extract ts[i]!.start ts[i]!.stop)).getD ""
+  let i := i + 1
+  if kind i == "Eq" then
+    if kind (i + 1) != "Str" then none
+    return i + 2
+  if kind i != "LParen" then return i
+  let mut j := i + 1
+  let mut count := 0
+  while kind j != "RParen" do
+    j ← cfgPredicate src ts j (depth + 1)
+    count := count + 1
+    if kind j == "Comma" then j := j + 1 else break
+  if kind j != "RParen" then none
+  if name == "all" || name == "any" || (name == "not" && count == 1) then return j + 1
+  none
+
+/-- The arguments of `cfg!(..)`: one predicate, perhaps a `,` after it. -/
+def cfgArguments (text : ByteArray) : Bool :=
+  let (ts, _, _) := lex text
+  let kind (j : Nat) := if h : j < ts.size then ts[j].kind else "Eof"
+  match cfgPredicate text ts 0 0 with
+  | none => false
+  | some j =>
+    let j := if kind j == "Comma" then j + 1 else j
+    kind j == "Eof"
+
+mutual
+
+-- Declarations.
+
+partial def file : P Unit := do
+  let m ← openN
+  discard <| eat "Shebang"
+  discard <| eat "Frontmatter"
+  while !(← at_ "Eof") do
+    if ← atItemStart then item
+    else if ← atAny ["RBrace", "RParen", "RBracket"] then fail STRAY (← tok 0).start
+    else expected
+  discard <| close m "File"
+
+partial def moduleVisibility : P Unit := do
+  let v ← openN
+  bump
+  if ← eat "LParen" then
+    if ← eat "In" then
+      if (← atWord 0 "crate") || (← atWord 0 "super") || (← at_ "SelfLower") then
+        bump
+        while ← eat "ColonColon" do expect "Ident"
+      else expected
+    else if (← atWord 0 "crate") || (← atWord 0 "super") || (← at_ "SelfLower") then bump
+    else expected
+    expect "RParen"
+  discard <| close v "Vis"
+
+partial def item : P Unit := do
+  let m ← openN
+  let mut derives := 0
+  while ← atAttribute do
+    if (← atWord 2 "derive") && (← nth 3) == "LParen" then
+      derives := derives + 1
+      if derives == 2 then expected
+      derive
+    else attr
+  let vis ← at_ "Pub"
+  if vis then moduleVisibility
+  if (← at_ "Extern")
+      && (["Struct", "Enum", "Union", "Type", "Prop"].contains (← nth 1) || (← atWord 1 "perm")) then
+    bump
+  let kind ← match ← nth 0 with
+    | "Use" =>
+      if vis && (← nth 1) == "Str" then expected
+      useItem
+    | "OldImport" | "OldInterface" => fail OLD_SPELLING (← tok 0).start
+    | "Trusted" | "Logic" | "Extern" | "Fn" => function
+    | "Struct" => structure_
+    | "Enum" | "Union" => enumeration
+    | "Trait" => interface
+    | "Impl" => implementation
+    | "Type" => typeItem
+    | "Const" | "Static" => constant
+    | "Prop" => proposition
+    | "Ident" =>
+      if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
+      else if (← atWord 0 "perm") && (← nth 1) == "Ident" then proposition
+      else if ← atWord 0 "mod" then
+        bump
+        expect "Ident"
+        if ← at_ "LBrace" then discard itemList else expect "Semi"
+        pure "ModItem"
+      else if (← wordFromRust).isSome then fail RUST_WORD (← tok 0).start
+      else expected
+    | _ => expected
+  discard <| close m kind
+
+/-- `#[...]`: its contents are kept as tokens. -/
+partial def attr : P Unit := do
+  let m ← openN
+  bump
+  let o ← tok 0
+  bump
+  let mut depth := 1
+  while depth > 0 do
+    match ← nth 0 with
+    | "LBracket" => depth := depth + 1
+    | "RBracket" => depth := depth - 1
+    | "Eof" => unclosed o
+    | _ => pure ()
+    bump
+  discard <| close m "Attr"
+
+partial def attributes : P Unit := do
+  while ← atAttribute do attr
+
+/-- `#[derive(A, !B)]`, the declaration's `Bounds`. -/
+partial def derive : P Unit := do
+  let m ← openN
+  bump
+  let o ← tok 0
+  bumpN 3
+  repeat
+    if ← atAny ["RParen", "RBracket", "Eof"] then break
+    let b ← openN
+    discard <| eat "Bang"
+    discard tyNoArrow
+    discard <| close b "Bound"
+    if !(← eat "Comma") then break
+  expect "RParen"
+  if !(← eat "RBracket") then unclosed o
+  discard <| close m "Bounds"
+
+partial def useItem : P String := do
+  bump
+  if ← at_ "Str" then
+    bump
+    if ← at_ "LBrace" then discard itemList else expected
+    return "ForeignBlock"
+  useTree 0 false
+  expectAfter "Semi"
+  return "UseItem"
+
+partial def useTree (depth : Nat) (hasParent : Bool) : P Unit := do
+  let m ← openN
+  if depth ≥ 128 then expected
+  if (← at_ "ColonColon") && hasParent then expected
+  let mut hasPrefix := hasParent || (← at_ "ColonColon")
+  discard <| eat "ColonColon"
+  while ← atAny ["Ident", "SelfLower"] do
+    hasPrefix := true
+    bump
+    if !(← eat "ColonColon") then
+      if ← eat "As" then
+        if !(← eat "Underscore") then expect "Ident"
+      discard <| close m "UseTree"
+      return
+  if ← at_ "LBrace" then
+    let hp := hasPrefix
+    list "RBrace" "ImportList" (atAny ["Ident", "SelfLower", "ColonColon", "LBrace", "Star"])
+      (useTree (depth + 1) hp)
+    if ← at_ "As" then expected
+  else if !(← eat "Star") then expected
+  discard <| close m "UseTree"
+
+/-- `{ declarations }`. -/
+partial def itemList : P String := do
+  let m ← openN
+  let o ← tok 0
+  bump
+  repeat
+    if ← eat "RBrace" then break
+    if ← at_ "Eof" then unclosed o
+    if ← atItemStart then item
+    else if ← at_ "DotDot" then
+      let e ← openN
+      bump
+      discard <| close e "Elided"
+    else if ← atAny ["RParen", "RBracket"] then fail STRAY (← tok 0).start
+    else expected
+  discard <| close m "ItemList"
+  return "ItemList"
+
+partial def function : P String := do
+  if ← at_ "Trusted" then
+    let m ← openN
+    bump
+    expect "Str"
+    discard <| close m "TrustedNote"
+  if !(← eat "Logic") then discard <| eat "Extern"
+  expect "Fn"
+  expect "Ident"
+  if ← at_ "Lt" then generics
+  if ← at_ "LParen" then params "RParen" else expected
+  if ← eat "Arrow" then ret
+  repeat
+    if ← at_ "Where" then whereClause
+    else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "cfg_attr")) then
+      let saved ← get
+      let start := (← tok 0).start
+      attributes
+      if !(← atWord 0 "needs") && !(← atWord 0 "gives") then
+        set saved
+        break
+      fail BAD_CONFIGURATION start
+    else if (← nth 1) == "LParen" && ((← atWord 0 "needs") || (← atWord 0 "gives")) then
+      contract
+    else break
+  if ← at_ "LBrace" then discard block
+  else if !(← eat "Semi") then fail EXPECTED (← prevEnd)
+  return "FnItem"
+
+partial def ret : P Unit := do
+  let m ← openN
+  if (← at_ "LParen") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then
+    list "RParen" "NamedRet" (at_ "Ident") do
+      let m ← openN
+      bump
+      expect "Colon"
+      ty
+      discard <| close m "Param"
+  else ty
+  discard <| close m "Ret"
+
+/-- `needs(..)` or `gives(..)`. -/
+partial def contract : P Unit := do
+  let m ← openN
+  let kind := if ← atWord 0 "needs" then "Needs" else "Gives"
+  bump
+  listHere "RParen" (return (← at_ "DotDot") || (← atTypeStart)) do
+    if ← at_ "DotDot" then
+      let m ← openN
+      bump
+      discard <| close m "Elided"
+      return
+    let m ← openN
+    if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
+    ty
+    if ← eat "If" then expr
+    discard <| close m "ContractItem"
+  discard <| close m kind
+
+/-- `(` parameters `)`, or between bars for a closure's type. -/
+partial def params (c : String) : P Unit := do
+  list c "Params" (return (← atAny ["Ident", "SelfLower", "Amp", "Mut"]) || (← atAttribute)) do
+    let m ← openN
+    attributes
+    if ← at_ "Amp" then
+      bump
+      discard <| eat "Mut"
+      expect "SelfLower"
+      discard <| close m "SelfParam"
+      return
+    if ← at_ "SelfLower" then
+      bump
+      if ← eat "Colon" then ty
+      discard <| close m "SelfParam"
+      return
+    discard <| eat "Mut"
+    expect "Ident"
+    expect "Colon"
+    ty
+    -- `gen.param.default`: only a generic parameter has a default
+    if ← at_ "Eq" then expected
+    discard <| close m "Param"
+
+partial def generics : P Unit := do
+  list "Gt" "Generics" (return (← atAny ["Ident", "Const"]) || (← atAttribute)) do
+    let m ← openN
+    attributes
+    if ← eat "Const" then
+      expect "Ident"
+      expect "Colon"
+      ty
+      genericDefault
+      discard <| close m "ConstParam"
+      return
+    bump
+    if ← eat "Colon" then bounds
+    genericDefault
+    discard <| close m "GenericParam"
+
+partial def genericDefault : P Unit := do
+  if ← eat "Eq" then
+    if ← atGenericArg then genericArg else expected
+
+/-- `A + ?B + !C` -/
+partial def bounds : P Unit := do
+  let m ← openN
+  repeat
+    let b ← openN
+    if !(← eat "Question") then discard <| eat "Bang"
+    discard tyNoArrow
+    discard <| close b "Bound"
+    if !(← eat "Plus") then break
+  discard <| close m "Bounds"
+
+partial def whereClause : P Unit := do
+  let m ← openN
+  bump
+  repeat
+    let w ← openN
+    discard tyNoArrow
+    expect "Colon"
+    bounds
+    discard <| close w "WherePred"
+    if !(← eat "Comma") then break
+    if !(← atTypeStart) then break
+  discard <| close m "WhereClause"
+
+/-- What follows the name of a struct, enum, union or trait, up to its body.
+Whether it read the fields of a tuple struct. -/
+partial def header (indices : Bool) : P Bool := do
+  let mut tuple := false
+  let cls := !(← at_ "Trait") && !(← at_ "OldInterface")
+  let keyword ← tok 0
+  bump
+  expect "Ident"
+  if ← at_ "Lt" then generics
+  if indices && (← at_ "LParen") && keyword.kind == "Struct" && !(← atIndexedList) then
+    tupleFields
+    tuple := true
+  else if indices && (← at_ "LParen") then
+    -- `struct Name(index: T) { .. }`: a permission, now declared with `perm`
+    if keyword.kind == "Struct" then fail OLD_SPELLING keyword.start
+    params "RParen"
+  if ← at_ "Colon" then
+    if cls then fail OLD_SPELLING (← tok 0).start
+    bump
+    bounds
+  if ← at_ "Where" then whereClause
+  return tuple
+
+partial def structure_ : P String := do
+  let tuple ← header true
+  if tuple && (← at_ "LBrace") then expected
+  else if ← at_ "LBrace" then fields
+  else if tuple then expectAfter "Semi"
+  else if !(← eat "Semi") then expected
+  return "StructItem"
+
+/-- `(V T, ..)`: the fields of a tuple struct. -/
+partial def tupleFields : P Unit := do
+  let o ← tok 0
+  let m ← openN
+  let before := (← get).evs.size
+  listHere "RParen" (return (← at_ "Pub") || (← atTypeStart) || (← atAttribute)) do
+    let f ← openN
+    attributes
+    fieldVisibility
+    ty
+    discard <| close f "TupleField"
+  -- no field: the list is `(` then `)`
+  if (← get).evs.size == before + 2 && (← tokBefore).kind == "RParen" then
+    fail EXPECTED o.start
+  discard <| close m "TupleFieldList"
+
+partial def fieldVisibility : P Unit := do
+  if ← at_ "Pub" then moduleVisibility
+
+/-- `{ name: Type, .. }` -/
+partial def fields : P Unit := do
+  list "RBrace" "FieldList"
+      (return (← atAny ["Ident", "Pub", "DotDot"]) || (← atAttribute)) do
+    if ← at_ "DotDot" then
+      let m ← openN
+      bump
+      discard <| close m "Elided"
+      return
+    let m ← openN
+    while ← at_ "Hash" do attr
+    fieldVisibility
+    expect "Ident"
+    expect "Colon"
+    ty
+    discard <| close m "Field"
+
+partial def enumeration : P String := do
+  let kind := if ← at_ "Enum" then "EnumItem" else "UnionItem"
+  discard <| header false
+  if ← at_ "LBrace" then
+    list "RBrace" "VariantList" (return (← at_ "Ident") || (← atAttribute)) do
+      let m ← openN
+      attributes
+      expect "Ident"
+      if ← at_ "LParen" then list "RParen" "TupleType" atTypeElement typeElement
+      discard <| close m "Variant"
+  else expected
+  return kind
+
+partial def interface : P String := do
+  discard <| header false
+  if ← at_ "LBrace" then discard itemList else expected
+  return "TraitItem"
+
+partial def implementation : P String := do
+  bump
+  if ← at_ "Lt" then generics
+  discard tyNoArrow
+  if ← eat "For" then discard tyNoArrow
+  if ← at_ "Where" then whereClause
+  if ← at_ "LBrace" then discard itemList else expected
+  return "ImplItem"
+
+partial def typeItem : P String := do
+  bump
+  expect "Ident"
+  if ← at_ "Lt" then generics
+  if ← eat "Colon" then bounds
+  if ← eat "Eq" then ty
+  expectAfter "Semi"
+  return "TypeItem"
+
+partial def constant : P String := do
+  let kind := if ← at_ "Const" then "ConstItem" else "StaticItem"
+  bump
+  if kind == "StaticItem" then discard <| eat "Mut"
+  expect "Ident"
+  expect "Colon"
+  ty
+  expect "Eq"
+  expr
+  expectAfter "Semi"
+  return kind
+
+/-- `prop P(..) { Ctor(..) => { .. } .. }`, `perm K(..);` or the permission
+record `perm K(..) { fields }`, which is a `StructItem`. -/
+partial def proposition : P String := do
+  let kind := if ← at_ "Prop" then "PropItem" else "PermItem"
+  if kind == "PermItem" then
+    if ← atPermRecord then
+      let w ← openN
+      bump
+      discard <| close w "PermWord"
+      expect "Ident"
+      if ← at_ "Lt" then generics
+      params "RParen"
+      fields
+      return "StructItem"
+  bump
+  expect "Ident"
+  if ← at_ "Lt" then generics
+  if ← at_ "LParen" then params "RParen"
+  if kind == "PropItem" && (← at_ "LBrace") then
+    let o ← tok 0
+    bump
+    repeat
+      if ← eat "RBrace" then break
+      if !(← at_ "Ident") then
+        if (← at_ "Eof") || (← atAny itemStart) then unclosed o
+        expected
+      let m ← openN
+      bump
+      if ← at_ "LParen" then params "RParen"
+      expect "FatArrow"
+      if ← at_ "LBrace" then discard block else expected
+      discard <| eat "Comma"
+      discard <| close m "PropCtor"
+  else expectAfter "Semi"
+  return kind
+
+/-- Whether the `perm` here declares a record: indices, then `{`. A broken
+head says no; it is reported when read for real. -/
+partial def atPermRecord : P Bool := do
+  let saved ← get
+  let record ← tryCatch (do
+      bump
+      discard <| eat "Ident"
+      if ← at_ "Lt" then generics
+      if ← at_ "LParen" then
+        params "RParen"
+        at_ "LBrace"
+      else return false)
+    (fun _ => return false)
+  set saved
+  return record
+
+-- Lists.
+
+/-- A bracketed list with commas between its elements, as a node. -/
+partial def list (c kind : String) (atElem : P Bool) (elem : P Unit) : P Unit := do
+  let m ← openN
+  listHere c atElem elem
+  discard <| close m kind
+
+/-- The same without a node of its own. The current token is the opening
+bracket. -/
+partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit := do
+  let o ← tok 0
+  bump
+  -- inside brackets, `{` after a path is a struct literal again
+  let ns ← noStruct
+  setNoStruct false
+  repeat
+    if ← eat c then break
+    if ← atElem then
+      let before := (← get).pos
+      elem
+      if (← get).pos == before then skip
+      if ← at_ c then continue
+      if ← eat "Comma" then continue
+      if ← atElem then fail EXPECTED (← prevEnd)
+    if (← givesUpList c) || (← at_ "LBrace") then unclosed o
+    expected
+  setNoStruct ns
+
+-- Types.
+
+partial def qualifiedPath : P Unit := do
+  let o ← tok 0
+  bump
+  ty
+  expect "As"
+  ty
+  if !(← eat "Gt") then unclosed o
+  expect "ColonColon"
+  expect "Ident"
+  if ← at_ "Lt" then genericArgs
+
+partial def typeElement : P Unit := do
+  if ← atAttribute then
+    let a ← openN
+    attributes
+    ty
+    discard <| close a "AttributedForm"
+  else ty
+
+/-- A type. `A -> B` binds loosest. -/
+partial def ty : P Unit := do
+  let start := (← get).pos
+  let inner ← tyNoArrow
+  if (← get).pos > start && (← at_ "Arrow") then
+    let m ← openBefore inner
+    bump
+    ty
+    discard <| close m "ArrowType"
+
+partial def tyNoArrow : P Nat := do
+  let m ← openN
+  let kind ← match ← nth 0 with
+    | "Bang" => bump; pure "NeverType"
+    | "Amp" =>
+      bump
+      discard <| eat "Mut"
+      discard tyNoArrow
+      pure "RefType"
+    | "At" =>
+      bump
+      if ← at_ "LParen" then parenExpr
+      else if (← at_ "Ident") || (← anchored) then
+        let p ← openN
+        pathTypeHere
+        discard <| close p "PathType"
+      else expected
+      pure "ProofType"
+    | "LBracket" =>
+      let o ← tok 0
+      bump
+      ty
+      let kind ← if ← eat "Semi" then exprInBrackets; pure "ArrayType" else pure "SliceType"
+      if !(← eat "RBracket") then unclosed o
+      pure kind
+    | "LParen" =>
+      listHere "RParen" atTypeElement typeElement
+      pure "TupleType"
+    | "Fn" | "Extern" =>
+      discard <| eat "Extern"
+      expect "Fn"
+      if ← at_ "LParen" then listHere "RParen" atTypeElement typeElement else expected
+      if ← eat "Arrow" then ty
+      pure "FnType"
+    | "Pipe" =>
+      listHere "Pipe" atTypeElement do
+        let p ← openN
+        attributes
+        if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
+        ty
+        discard <| close p "Param"
+      if ← eat "Arrow" then ty
+      pure "ClosureType"
+    | "Lt" => qualifiedPath; pure "QualifiedType"
+    | "ColonColon" | "SelfLower" =>
+      if ← anchored then pathTypeHere; pure "PathType" else expected
+    | "Ident" | "SelfUpper" => pathTypeHere; pure "PathType"
+    | _ => expected
+  close m kind
+
+/-- `a::B<T>::C(t, u)`: a path, each part with its type arguments, then the
+logical indices of a permission or dependent type. -/
+partial def pathTypeHere : P Unit := do
+  discard <| eat "ColonColon"
+  repeat
+    let seg ← openN
+    bump
+    if ← at_ "Lt" then genericArgs
+    discard <| close seg "PathSeg"
+    if !((← at_ "ColonColon") && ["Ident", "SelfUpper", "Lt"].contains (← nth 1)) then break
+    bump
+    -- `::<` is Rust's spelling of type arguments
+    if ← at_ "Lt" then fail TURBOFISH ((← prevEnd) - 2)
+  if ← at_ "LParen" then args "ValueArgs"
+
+partial def genericArgs : P Unit := list "Gt" "GenericArgs" atGenericArg genericArg
+
+/-- A generic argument, or a generic parameter's default: a type, a literal
+or a block. -/
+partial def genericArg : P Unit := do
+  if ← atAny ["Int", "Str", "Char", "True", "False", "Minus"] then literal
+  else if ← at_ "LBrace" then discard block
+  else ty
+
+-- Patterns.
+
+/-- A pattern; `P @ name` names the proof a constructor was built from. -/
+partial def pat : P Unit := do
+  let inner ← patInner
+  if ← at_ "At" then
+    let m ← openBefore inner
+    bump
+    if !(← eat "Ident") then
+      if !(← eat "Underscore") then expected
+    discard <| close m "WitnessPat"
+
+partial def patternElement : P Unit := do
+  if ← atAttribute then
+    let a ← openN
+    attributes
+    pat
+    discard <| close a "AttributedForm"
+  else pat
+
+/-- `(p, .., q)` after a tuple struct or a variant: `..` at most once. -/
+partial def positionalPatterns : P Unit := do
+  let outer := (← get).restSeen
+  modify fun s => { s with restSeen := false }
+  listHere "RParen" (return (← at_ "DotDot") || (← atPatternElement)) do
+    if !(← at_ "DotDot") then
+      patternElement
+      return
+    let m ← openN
+    if (← get).restSeen then expected
+    modify fun s => { s with restSeen := true }
+    bump
+    discard <| close m "RestPat"
+  modify fun s => { s with restSeen := outer }
+
+partial def patInner : P Nat := do
+  let m ← openN
+  let k ← do if ← anchored then pure "Ident" else nth 0
+  let kind ← match k with
+    | "Underscore" => bump; pure "WildPat"
+    | "Int" | "Float" | "Str" | "Char" | "True" | "False" => bump; pure "LitPat"
+    | "Minus" =>
+      if ["Int", "Float"].contains (← nth 1) then bumpN 2; pure "LitPat" else expected
+    | "Mut" => bump; expect "Ident"; pure "IdentPat"
+    | "Amp" =>
+      bump
+      discard <| eat "Mut"
+      pat
+      pure "RefPat"
+    | "LParen" =>
+      listHere "RParen" atPatternElement patternElement
+      pure "TuplePat"
+    | "Ident" | "SelfUpper" =>
+      let absolute ← eat "ColonColon"
+      let single := !absolute && !["ColonColon", "LParen", "LBrace"].contains (← nth 1)
+      bump
+      if single then pure "IdentPat"
+      else
+        while ← at_ "ColonColon" do
+          bump
+          expect "Ident"
+        match ← nth 0 with
+        | "LParen" => positionalPatterns; pure "TupleStructPat"
+        | "LBrace" =>
+          listHere "RBrace" (return (← atAny ["Ident", "DotDot"]) || (← atAttribute)) do
+            let f ← openN
+            attributes
+            if ← eat "DotDot" then
+              discard <| close f "RestPat"
+              return
+            bump
+            if ← eat "Colon" then pat
+            discard <| close f "FieldPat"
+          pure "StructPat"
+        | _ => pure "PathPat"
+    | _ => expected
+  close m kind
+
+-- Expressions.
+
+partial def expr : P Unit := discard <| exprBp 0
+
+/-- An expression in the head of `if`, `while`, `for`, `match`, `using`. -/
+partial def headExpr : P Unit := do
+  let before ← noStruct
+  setNoStruct true
+  expr
+  setNoStruct before
+
+partial def exprInBrackets : P Unit := do
+  let before ← noStruct
+  setNoStruct false
+  expr
+  setNoStruct before
+
+partial def exprBp (min : Nat) : P Nat := do
+  if ← atAttribute then
+    let a ← openN
+    attributes
+    discard <| exprBp min
+    return ← close a "AttributedForm"
+  let mut lhs ← prefixExpr
+  let mut compared := false
+  repeat
+    let some op ← infixOp | break
+    if op.left < min then break
+    let opStart := (← tok 0).start
+    let m ← openBefore lhs
+    if op.cls == "Cast" then
+      bump
+      discard tyNoArrow
+      lhs ← close m "CastExpr"
+      continue
+    if op.cls == "Range" then
+      bump
+      if (← atExprStart) && !((← noStruct) && (← at_ "LBrace")) then
+        discard <| exprBp op.right
+      lhs ← close m "RangeExpr"
+      continue
+    if op.cls == "Compare" then
+      if compared then fail CHAINED opStart
+      compared := true
+    else compared := false
+    bumpN op.tokens
+    discard <| exprBp op.right
+    lhs ← close m (if op.cls == "Assign" then "AssignExpr" else "BinExpr")
+  return lhs
+
+partial def prefixExpr : P Nat := do
+  let m ← openN
+  let k ← nth 0
+  if k == "Minus" || k == "Bang" || k == "Star" then
+    bump
+    discard <| exprBp PREFIX
+    close m "PrefixExpr"
+  else if k == "Amp" then
+    bump
+    discard <| eat "Mut"
+    discard <| exprBp PREFIX
+    close m "RefExpr"
+  else if k == "DotDot" || k == "DotDotEq" then
+    bump
+    if (← atExprStart) && !((← noStruct) && (← at_ "LBrace")) then discard <| exprBp 5
+    close m "RangeExpr"
+  else if k == "Move" || k == "Pipe" then
+    closure
+    close m "ClosureExpr"
+  else if k == "Forall" || k == "Exists" then
+    bump
+    if ← at_ "Pipe" then closureParams else expected
+    expr
+    close m "QuantExpr"
+  else if k == "Return" then
+    bump
+    if ← atExprStart then expr
+    close m "ReturnExpr"
+  else if k == "Break" then
+    bump
+    if (← atExprStart) && !((← noStruct) && (← at_ "LBrace")) then expr
+    close m "BreakExpr"
+  else if (← atWord 0 "take") && (← nth 1) == "Ident" then
+    -- `take K(..)`: the permission of that type, from the context
+    bump
+    discard <| exprBp PREFIX
+    close m "TakeExpr"
+  else
+    abandon
+    postfixExpr
+
+partial def postfixExpr : P Nat := do
+  let mut lhs ← atom
+  repeat
+    match ← nth 0 with
+    | "LParen" =>
+      let m ← openBefore lhs
+      args "Args"
+      lhs ← close m "CallExpr"
+    | "LBracket" =>
+      let m ← openBefore lhs
+      let o ← tok 0
+      bump
+      exprInBrackets
+      if !(← eat "RBracket") then unclosed o
+      lhs ← close m "IndexExpr"
+    | "Dot" =>
+      let m ← openBefore lhs
+      bump
+      if ← at_ "Ident" then
+        bump
+        if (← at_ "ColonColon") && (← nth 1) == "Lt" then
+          bump
+          fail TURBOFISH ((← prevEnd) - 2)
+        let generic ← if ← at_ "Lt" then tryGenericArgs ["LParen"] else pure false
+        if generic || (← at_ "LParen") then
+          if ← at_ "LParen" then args "Args"
+          lhs ← close m "MethodCall"
+        else lhs ← close m "FieldExpr"
+      else if ← at_ "Int" then
+        bump
+        lhs ← close m "FieldExpr"
+      else expected
+    | "Question" =>
+      let m ← openBefore lhs
+      bump
+      lhs ← close m "TryExpr"
+    | "Hash" =>
+      if !["LParen", "LBrace"].contains (← nth 1) then break
+      -- the proofs and permissions given to this call
+      let m ← openBefore lhs
+      bump
+      if ← at_ "LBrace" then namedPermissions false else args "Args"
+      lhs ← close m "WithPerms"
+    | "At" =>
+      -- `Ctor(..) @ proof`
+      let m ← openBefore lhs
+      bump
+      match ← nth 0 with
+      | "LParen" => args "Args"
+      | "Ident" | "Underscore" => bump
+      | _ => expected
+      lhs ← close m "WitnessExpr"
+    | _ => break
+  return lhs
+
+partial def args (kind : String) : P Unit := list "RParen" kind atExprStart expr
+
+partial def namedPermissions (binding : Bool) : P Unit := do
+  list "RBrace" "NamedPerms" (at_ "Ident") do
+    let e ← openN
+    bump
+    expect "Colon"
+    if binding then
+      if !(← eat "Ident") then
+        if !(← eat "Underscore") then expected
+    else expr
+    discard <| close e "PermEntry"
+
+partial def parenExpr : P Unit := do
+  let m ← openN
+  let o ← tok 0
+  bump
+  exprInBrackets
+  if !(← eat "RParen") then unclosed o
+  discard <| close m "ParenExpr"
+
+partial def literal : P Unit := do
+  let m ← openN
+  discard <| eat "Minus"
+  bump
+  discard <| close m "Lit"
+
+partial def atom : P Nat := do
+  let m ← openN
+  let k ← nth 0
+  match k with
+  | "Int" | "Float" | "Str" | "Char" | "True" | "False" => bump; close m "Lit"
+  | "Underscore" => bump; close m "Hole"
+  | "FormatStart" => abandon; formatLiteral
+  | "Ident" =>
+    if (← nth 1) == "Bang" then
+      let kind ← bangForm
+      close m kind
+    else pathExpr m
+  | "ColonColon" =>
+    if (← nth 1) == "Ident" then bump; pathExpr m else abandon; expected
+  | "SelfLower" | "SelfUpper" => pathExpr m
+  | "Lt" => qualifiedPath; close m "QualifiedExpr"
+  | "LParen" =>
+    -- `()`, `(e)` or `(a, b)`
+    let o ← tok 0
+    bump
+    let ns ← noStruct
+    setNoStruct false
+    let mut kind := "TupleExpr"
+    if !(← at_ "RParen") then
+      expr
+      kind := if ← at_ "Comma" then "TupleExpr" else "ParenExpr"
+      while ← eat "Comma" do
+        if !(← atExprStart) then break
+        expr
+    if !(← eat "RParen") then
+      if ← atExprStart then fail EXPECTED (← prevEnd)
+      unclosed o
+    setNoStruct ns
+    close m kind
+  | "LBracket" =>
+    -- `[a, b]` or `[a; n]`
+    let o ← tok 0
+    bump
+    let ns ← noStruct
+    setNoStruct false
+    let mut kind := "ArrayExpr"
+    if !(← at_ "RBracket") then
+      expr
+      if ← eat "Semi" then
+        expr
+        kind := "RepeatExpr"
+      else
+        while ← eat "Comma" do
+          if !(← atExprStart) then break
+          expr
+    if !(← eat "RBracket") then unclosed o
+    setNoStruct ns
+    close m kind
+  | "LBrace" => abandon; block
+  | "If" => ifExpr; close m "IfExpr"
+  | "Match" =>
+    bump
+    headExpr
+    if ← at_ "LBrace" then matchArms else expected
+    close m "MatchExpr"
+  | "While" =>
+    bump
+    headExpr
+    body
+    close m "WhileExpr"
+  | "Loop" => bump; body; close m "LoopExpr"
+  | "For" =>
+    bump
+    pat
+    expect "In"
+    headExpr
+    body
+    close m "ForExpr"
+  | "Using" =>
+    usingHead
+    body
+    close m "UsingExpr"
+  | "Continue" => bump; close m "ContinueExpr"
+  | "Unfold" =>
+    bump
+    expect "Bang"
+    expect "LParen"
+    expr
+    expect "RParen"
+    close m "UnfoldExpr"
+  | "Prove" =>
+    bump
+    discard <| eat "Bang"
+    if ← at_ "LParen" then parenExpr else expected
+    if ← atWord 0 "by" then
+      bump
+      let start := (← get).pos
+      let compute ← atWord 0 "compute"
+      let witness ← exprBp 0
+      if compute && (← get).pos == start + 1 then
+        let p ← openBefore witness
+        discard <| close p "ComputeProof"
+    close m "ProveExpr"
+  | _ => abandon; expected
+
+/-- `name!(..)` with a bare name: its kind. The caller opened the node. -/
+partial def bangForm : P String := do
+  let name ← textOf 0
+  bumpN 2
+  let (kind, arguments) := match forms.find? (·.1 == name) with
+    | some (_, k, a) => (k, a)
+    | none => ("BangExpr", Args.exprs 0 1000000000)
+  if !(← at_ "LParen") then expected
+  match arguments with
+  | .none =>
+    bump
+    expect "RParen"
+  | .predicate => cfgArgs
+  | .format =>
+    let o ← tok 0
+    bump
+    if ← at_ "FormatStart" then discard formatLiteral else expected
+    if !(← eat "RParen") then unclosed o
+  | .exprs lo hi =>
+    let o ← tok 0
+    let outer := (← get).count
+    modify fun s => { s with count := 0 }
+    listHere "RParen" atExprStart do
+      modify fun s => { s with count := s.count + 1 }
+      expr
+    let count := (← get).count
+    modify fun s => { s with count := outer }
+    if count < lo || count > hi then fail EXPECTED o.start
+  return kind
+
+/-- `(predicate)` of `cfg!`. -/
+partial def cfgArgs : P Unit := do
+  bump
+  let start ← prevEnd
+  let mut stop := start
+  let mut depth := 1
+  while depth > 0 && !(← at_ "Eof") do
+    match ← nth 0 with
+    | "LParen" => depth := depth + 1
+    | "RParen" =>
+      depth := depth - 1
+      stop := (← tok 0).start
+    | _ => pure ()
+    bump
+  if depth > 0 then expected
+  if !(cfgArguments ((← get).src.extract start stop)) then fail BAD_CONFIGURATION start
+
+/-- `f".."`. -/
+partial def formatLiteral : P Nat := do
+  let m ← openN
+  bump
+  repeat
+    match ← nth 0 with
+    | "FormatText" => bump
+    | "FormatEnd" => bump; break
+    | "LBrace" =>
+      let h ← openN
+      bump
+      if (← at_ "RBrace") || (← at_ "FormatSpec") then fail BAD_FORMAT (← tok 0).start
+      exprInBrackets
+      if ← at_ "FormatSpec" then
+        let spec ← tok 0
+        let text := (String.fromUTF8? ((← get).src.extract (spec.start + 1) spec.stop)).getD ""
+        if !validFormat text then fail BAD_FORMAT spec.start
+        bump
+      -- a hole holds one place
+      expect "RBrace"
+      discard <| close h "FormatHole"
+    | _ => break
+  close m "FormatLit"
+
+/-- `using pattern = scope`, up to the body or `;`. -/
+partial def usingHead : P Unit := do
+  bump
+  pat
+  expect "Eq"
+  headExpr
+
+partial def body : P Unit := do
+  if ← at_ "LBrace" then discard block else expected
+
+partial def ifExpr : P Unit := do
+  bump
+  headExpr
+  body
+  if ← eat "Else" then
+    if ← at_ "If" then
+      let m ← openN
+      ifExpr
+      discard <| close m "IfExpr"
+    else body
+
+partial def matchArms : P Unit := do
+  let o ← tok 0
+  bump
+  let ns ← noStruct
+  setNoStruct false
+  repeat
+    if ← eat "RBrace" then break
+    if !(← atPatStart) && !(← atAttribute) then
+      if (← at_ "Eof") || (← atAny itemStart) then unclosed o
+      expected
+    let m ← openN
+    attributes
+    -- a named proof: `h: pattern =>`
+    if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
+    pat
+    if ← eat "If" then expr
+    -- `->` is a function's result; an arm has `=>`
+    if ← at_ "Arrow" then expected
+    expect "FatArrow"
+    let blockLike ← at_ "LBrace"
+    expr
+    discard <| close m "MatchArm"
+    if !(← eat "Comma") then
+      if !(← at_ "RBrace") && !blockLike && (← atPatStart) then fail EXPECTED (← prevEnd)
+  setNoStruct ns
+
+/-- `move |x, y: T| -> R body` -/
+partial def closure : P Unit := do
+  discard <| eat "Move"
+  if ← at_ "Pipe" then closureParams else expected
+  if ← eat "Arrow" then discard tyNoArrow
+  expr
+
+partial def closureParams : P Unit := do
+  list "Pipe" "Params" (return (← atPatStart) || (← atAttribute)) do
+    let m ← openN
+    attributes
+    pat
+    if ← eat "Colon" then ty
+    discard <| close m "ClosureParam"
+
+/-- A path, then perhaps the fields of a struct literal. -/
+partial def pathExpr (m : Nat) : P Nat := do
+  repeat
+    let seg ← openN
+    bump
+    if ← at_ "Lt" then discard <| tryGenericArgs ["LParen", "ColonColon"]
+    discard <| close seg "PathSeg"
+    if !(← at_ "ColonColon") then break
+    let n1 ← nth 1
+    if !(n1 == "Ident" || n1 == "SelfUpper" || n1 == "Lt"
+        || (n1 == "Prove" && (← nth 2) == "Bang")) then break
+    bump
+    if ← at_ "Lt" then fail TURBOFISH ((← prevEnd) - 2)
+    -- a built-in form is a bare name
+    if (← nth 1) == "Bang" && isBuiltin (← textOf 0) then expected
+    if !(← atAny ["Ident", "SelfUpper"]) then expected
+  let path ← close m "PathExpr"
+  -- `Name { field: value }` and `Name {}`; not in the head of an `if` and
+  -- the like
+  let fieldsHere := !(← noStruct) && (← at_ "LBrace")
+    && ((← nth 1) == "RBrace"
+      || ((← nth 1) == "Hash" && (← nth 2) == "LBracket")
+      || ((← nth 1) == "Ident" && ["Colon", "Comma", "RBrace"].contains (← nth 2)))
+  if !fieldsHere then return path
+  let s ← openBefore path
+  listHere "RBrace" (return (← at_ "Ident") || (← atAttribute)) do
+    let f ← openN
+    attributes
+    expect "Ident"
+    if ← eat "Colon" then expr
+    discard <| close f "FieldInit"
+  close s "StructExpr"
+
+/-- At a `<` after a name: type arguments if they read as such and one of
+`after` follows the `>`, as in `size_of<T>()`; otherwise a comparison, and
+nothing is taken. -/
+partial def tryGenericArgs (after : List String) : P Bool := do
+  let saved ← get
+  let ok ← tryCatch (do genericArgs; atAny after) (fun _ => return false)
+  if !ok then set saved
+  return ok
+
+/-- `{ statements }` -/
+partial def block : P Nat := do
+  let m ← openN
+  let o ← tok 0
+  bump
+  let ns ← noStruct
+  setNoStruct false
+  repeat
+    if ← eat "RBrace" then break
+    if ← at_ "Eof" then unclosed o
+    let before := (← get).pos
+    stmt
+    if (← get).pos == before then
+      if ← atAny ["RParen", "RBracket"] then fail STRAY (← tok 0).start
+      expected
+  setNoStruct ns
+  close m "Block"
+
+partial def stmt : P Unit := do
+  if ← eat "Semi" then return
+  if (← atItemInBlock) || (← attributePrecedesItem) then
+    item
+    return
+  let m ← openN
+  attributes
+  match ← nth 0 with
+  | "Let" =>
+    bump
+    pat
+    if ← eat "Hash" then
+      -- the names of the permissions and proofs a call gives
+      let b ← openN
+      if ← at_ "LBrace" then namedPermissions true
+      else if ← at_ "LParen" then listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+      else if !(← eat "Ident") then
+        if !(← eat "Underscore") then expected
+      discard <| close b "PermBinds"
+    if ← eat "Colon" then ty
+    if ← eat "Eq" then expr
+    endOfStmt
+    discard <| close m "LetStmt"
+  | "Using" =>
+    usingHead
+    if ← at_ "LBrace" then
+      -- the block form: the scope lasts for the block
+      discard block
+      let scope ← close m "UsingExpr"
+      let s ← openBefore scope
+      discard <| eat "Semi"
+      discard <| close s "ExprStmt"
+    else
+      endOfStmt
+      discard <| close m "UsingStmt"
+  | "Rewrite" =>
+    bump
+    expr
+    expect "FatArrow"
+    expr
+    if ← eat "Using" then expr
+    endOfStmt
+    discard <| close m "RewriteStmt"
+  | _ =>
+    if ← atExprStart then
+      let blockLike ← atBlockLike
+      if blockLike then discard atom else expr
+      if !(← eat "Semi") then
+        if !(← at_ "RBrace") && !blockLike then endOfStmt
+      discard <| close m "ExprStmt"
+    else
+      -- attributes with nothing after them: what follows is no statement
+      if (← get).evs.size != m + 1 then expected
+      abandon
+
+partial def endOfStmt : P Unit := do
+  if !(← eat "Semi") then fail MISSING_SEMI (← prevEnd)
+
+end
+
+/-- The events, as the tree's elements: a node, then everything inside it. -/
+def finish (toks : Array Tok) (evs : Array Ev) : Array Elem := Id.run do
+  let mut evs := evs
+  let mut elems : Array Elem := #[]
+  let mut stack : Array Nat := #[]
+  let mut t := 0
+  for i in [0:evs.size] do
+    let e := evs[i]!
+    evs := evs.set! i .skip
+    match e with
+    | .op kind parent =>
+      -- this node, then the nodes that wrap it, innermost first
+      let mut chain := #[kind]
+      let mut at_ := i
+      let mut step := parent
+      let mut fuel := evs.size
+      while step != 0 && fuel > 0 do
+        fuel := fuel - 1
+        at_ := at_ + step
+        match evs[at_]! with
+        | .op k p =>
+          chain := chain.push k
+          step := p
+        | _ => step := 0
+        evs := evs.set! at_ .skip
+      for k in chain.reverse do
+        stack := stack.push elems.size
+        let start := toks[min t (toks.size - 1)]!.start
+        elems := elems.push ⟨k, false, start, start, 0⟩
+    | .cl =>
+      let node := stack.back!
+      stack := stack.pop
+      let stop := elems.size
+      if stop > node + 1 then
+        let mut e := elems[node]!
+        e := { e with stop := max elems[stop - 1]!.stop e.start }
+        match (elems.extract (node + 1) stop).reverse.find? (·.token) with
+        | some tk => e := { e with stop := tk.stop }
+        | none => pure ()
+        elems := elems.set! node e
+      elems := elems.set! node { elems[node]! with next := stop }
+    | .tk =>
+      let k := toks[t]!
+      t := t + 1
+      elems := elems.push ⟨k.kind, true, k.start, k.stop, elems.size + 1⟩
+    | .skip => pure ()
+  return elems
+
+/-- A source file of a package: its tree, or its first error. -/
+def parse (src : ByteArray) (toks : Array Tok) : Except PErr (Array Elem) :=
+  let (r, s) := (file.run).run { src, toks }
+  match r with
+  | .ok () => .ok (finish toks s.evs)
+  | .error e => .error e
+
+end Reference.Parse.Grammar
