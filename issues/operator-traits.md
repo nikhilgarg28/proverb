@@ -104,3 +104,30 @@ came through and how it reads. Its status stays `proposed` until then.
 The first build probe found that an implementation member may not
 restate its trait's generic default (P0116), so the chapter and the
 examples now write `fn add<A: Assurance>` in implementations.
+
+### 2026-12-09, decisions while building (for the owner's review)
+
+The owner authorized agents overnight to take their own recommendation on
+a reversible question and log it. These came from building std against
+the chapter:
+- **An implementation member does not restate the trait's default** for
+  its assurance parameter (P0116 forbids it). Chapter and examples
+  changed.
+- **The integer types' assurance methods are the operator-trait
+  members.** A type may not have an inherent method and a trait member of
+  one name (P0219), so `u32::add<A>` (RFC 0003) and `<u32 as Add>::add`
+  cannot both exist. The trait member's bound is `Self::add_ok(self, rhs)`,
+  opaque outside the implementation, so a caller at `Proved` brings
+  `u32::add_ok_eq(a, b)` into scope. `a + b` itself is the primitive with
+  `by` and is unaffected. Alternative for the revisit: name RFC 0003's
+  methods differently, or let an implementation's logic member be
+  transparent at concrete calls.
+- **Equation lemmas live in an inherent implementation.** A trait
+  implementation may declare only the trait's members (P0112). An
+  inherent implementation of the same type in the same module shares its
+  context (`logic.unfold.context`), so it can open the bodies. For a
+  model, `ops.trait.model` now also allows `impl ModelOf<T> { .. }`.
+- **`Union`'s member is `unite`**, since `union` is a keyword.
+- Trait-method calls on integers, like `a.add<Asserted>(b)`, need `Add` in
+  scope. `std::ops` traits are not in the prelude (`mod.prelude`). Adding
+  them is a separate change to chapter 16.

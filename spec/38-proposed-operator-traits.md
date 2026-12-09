@@ -49,7 +49,7 @@ with one logic function:
 | `a % b` | `Remainder<Rhs = Self>` | `remainder` |
 | `-a` | `Negation` | `negation(a: Self) -> Output` |
 | `a & b` | `Intersection<Rhs = Self>` | `intersection` |
-| `a \| b` | `Union<Rhs = Self>` | `union` |
+| `a \| b` | `Union<Rhs = Self>` | `unite` (`union` is a keyword) |
 | `a ^ b` | `SymmetricDifference<Rhs = Self>` | `symmetric_difference` |
 | `a << n` | `ShiftLeft<Rhs = Self>` | `shift_left` |
 | `a >> n` | `ShiftRight<Rhs = Self>` | `shift_right` |
@@ -85,9 +85,14 @@ inclusion.
 r[ops.trait.model]
 A package may implement a trait for the model of a type it declares,
 whether the type implements `Model` itself or has its structural model
-(`types.logical.model.structural`): `impl Sum for ModelOf<Meters>`. The
-implementation is for that logical type, and no other package may write
-one. This is how a type with a structural model gains logic operators.
+(`types.logical.model.structural`): `impl Sum for ModelOf<Meters>`. It
+may also give that model an inherent implementation of logic functions,
+`impl ModelOf<Meters> { .. }`, which shares the trait implementations'
+context (`logic.unfold.context`) and so may open their bodies: this is
+where an equation about a member is exported, since a trait
+implementation declares only the trait's members (P0112). The
+implementations are for that logical type, and no other package may
+write one. This is how a type with a structural model gains logic operators.
 
 r[ops.trait.shape]
 Each operator trait with an obligation has the shape of `Add`. It states
@@ -160,16 +165,20 @@ in `ops.by.prop` is that row's proposition, and `true` for `&`, `|`,
 operators on `Nat` and `Int` give the result of `ops.int.bits` exactly:
 on a signed operand the infinite two's complement result is the `W`-bit
 one, and on an unsigned one the result is in range. `not_value` is
-`pow2(W) - 1 - a` for an unsigned type and `!a` for a signed one. Each
-implementation also declares the public lemma
-`<op>_ok_eq(a, b) -> @(Self::<op>_ok(a, b) === p)`, where `p` is that
-proposition, and `Not` declares `not_value_eq`, so that
-code which cannot open the bodies (`logic.unfold.lookup`) can rewrite
-with them. Each runtime member calls the method of the integer type with
-the same assurance (`ops.assurance`), whose body is a primitive. So code
-generic in `T: Add` compiles, at `T = u32`, to the primitive. A use of
-the operator on integer operands is the primitive itself, never a call
-of the trait.
+`pow2(W) - 1 - a` for an unsigned type and `!a` for a signed one.
+
+These members are the integer types' methods with an assurance
+(`ops.assurance`): a type has no other method of the same name
+(P0219), so `a.add<Asserted>(b)` on two `u32`s calls `<u32 as Add>::add`.
+The body of each member with a bound is the primitive in the
+assurance's mode, so code generic in `T: Add` compiles, at `T = u32`, to
+the primitive. A use of the operator on integer operands is the
+primitive itself, never a call of the trait. The `_ok` members are
+opaque outside their implementations (`logic.unfold.lookup`), so each
+type's inherent implementation, in the same module, declares the public
+lemmas `<op>_ok_eq(a, b) -> @(Self::<op>_ok(a, b) === p)`, where `p` is
+the proposition, `<op>_assign_ok_eq` likewise, and `not_value_eq`:
+`u32::add_ok_eq(a, b)`.
 
 r[ops.trait.gives]
 A member of `std` that takes an assurance gives back, when it returns,
@@ -293,17 +302,20 @@ caller holds, and its `fail` calls `abort`. `Bound<p>` is a proof type in
 every implementation, so the entry is erased. `exempt()`, `fail()`'s old
 signature and the lemma `Asserted::exempted` are withdrawn. Each
 operation of `ops.no-test` has a method on its type with an assurance as
-a type parameter, which needs `&A::Token` and `A::Bound<p>`, where `p` is
-the bound, calls `fail` where `p` is false, and gives `p`:
+a type parameter, which is the member of its operator trait
+(`ops.trait.prim`). It needs `&A::Token` and `A::Bound<p>`, where `p` is
+the trait's `_ok` member, which `std` states and exports as the bound,
+fails where `p` is false, and gives `p`:
 
 ```
-fn add<A: Assurance>(self, b: u32) -> (r: u32)
-    needs(&A::Token, bound: A::Bound<{self + b < pow2(32)}>)
-    gives(@(self + b < pow2(32)), @(r === self + b))
+fn add<A: Assurance>(self, rhs: u32) -> (r: u32)
+    needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+    gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
 ```
 
-At `A = Proved` the entry is `@(self + b < pow2(32))`, found as a hole or
-passed as `# {bound: h}`. At `A = Asserted` it is `@true`, and the call
+At `A = Proved` the entry is `@(<u32 as Add>::add_ok(a, b))`, found as a
+hole once `u32::add_ok_eq(a, b)` is in scope, or passed as
+`# {bound: h}`. At `A = Asserted` it is `@true`, and the call
 owes only `&Abort`. In code generic over `A`, the function's own bound is
 passed on, through `A::weaken` where the callee's bound is a consequence
 of it.

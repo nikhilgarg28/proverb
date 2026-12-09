@@ -143,7 +143,10 @@ at `Asserted` the test passed. The same holds for RFC 0003's integer
 methods. This follows the owner's principle that functions give every
 fact their body establishes about their result.
 
-**Integer implementations** (`ops.trait.prim`):
+**Integer implementations** (`ops.trait.prim`). They are RFC 0003's
+methods with an assurance: a type may not have an inherent method and a
+trait member of one name (P0219), so `u32`'s `add<A>` is
+`<u32 as Add>::add`, whose body is the primitive in `A`'s mode:
 
 ```
 impl Add for u32 {
@@ -151,15 +154,24 @@ impl Add for u32 {
     logic fn add_ok(a: Nat, b: Nat) -> Prop { a + b < pow2(32) }
     fn add<A: Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
-        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs))
-    { .. }                                   // calls `u32::add<A>` (`ops.assurance`)
-    pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(32))) { .. }
+        gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
+    { .. }
+}
+
+impl u32 {
+    pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(<u32 as Add>::add_ok(a, b) === (a + b < pow2(32))) {
+        unfold!(<u32 as Add>::add_ok(a, b))
+    }
 }
 ```
 
 **Opaque bodies.** An implementation's logic bodies are opaque outside
 it (`logic.unfold.lookup`, RFC 0008): `unfold!` opens them only in the
-implementation's own context. A caller therefore states its needs as
+implementation's context, which an inherent implementation of the same
+type in the same module shares. A trait implementation declares only
+the trait's members (P0112), so equations are exported from the inherent
+implementation, and for a model from `impl ModelOf<T> { .. }`
+(`ops.trait.model`). A caller therefore states its needs as
 `Meters::add_ok(a, b)`, or rewrites with an equation the implementation
 exports. `std` exports `<op>_ok_eq`, and `not_value_eq`, for every
 integer implementation.
