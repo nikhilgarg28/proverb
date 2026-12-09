@@ -117,10 +117,18 @@ fn std_coverage_is_as_recorded() {
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let mut trees = 0usize;
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
-    for (_, tree) in typed_out::emit_std(&resolved, &checked) {
+    for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked) {
         match tree {
             Ok(_) => trees += 1,
-            Err(why) => reasons.entry(why.what).or_default().push(String::new()),
+            Err(why) => {
+                // `TYPED_WHY=<reason>` prints each declaration with it, and where it stops
+                if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
+                    let f = resolved.world.file(proverb_resolve::FileId(file));
+                    let at = f.parsed.tree.node(why.node);
+                    eprintln!("{name}: {}", at.text(&f.text).lines().next().unwrap_or(""));
+                }
+                reasons.entry(why.what).or_default().push(String::new())
+            }
         }
     }
     let mut out = format!("trees: {trees}\n");
