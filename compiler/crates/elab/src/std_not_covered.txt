@@ -991,14 +991,15 @@ fn std::prim::impl#181::rem	elaboration: a logical value of this type is not sup
 fn std::prim::impl#182::rem_assign	typed trees: a call this stage did not resolve to a function
 fn std::prim::impl#183::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#184::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#185::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#186::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#187::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#188::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#189::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#190::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#191::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#192::bitxor_assign	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#185::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#186::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#187::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#188::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#189::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#190::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#191::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#192::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#193::not_value	the chapter 13 checker: `std::prim::impl#193::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#193::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#194::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1049,14 +1050,15 @@ fn std::prim::impl#208::rem	elaboration: a logical value of this type is not sup
 fn std::prim::impl#209::rem_assign	typed trees: a call this stage did not resolve to a function
 fn std::prim::impl#210::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#211::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#212::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#213::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#214::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#215::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#216::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#217::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#218::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#219::bitxor_assign	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#212::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#213::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#214::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#215::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#216::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#217::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#218::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#219::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#220::not_value	the chapter 13 checker: `std::prim::impl#220::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#220::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#221::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1107,14 +1109,15 @@ fn std::prim::impl#235::rem	elaboration: a logical value of this type is not sup
 fn std::prim::impl#236::rem_assign	typed trees: a call this stage did not resolve to a function
 fn std::prim::impl#237::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#238::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#239::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#240::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#241::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#242::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#243::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#244::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#245::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#246::bitxor_assign	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#239::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#240::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#241::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#242::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#243::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#244::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#245::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#246::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#247::not_value	the chapter 13 checker: `std::prim::impl#247::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#247::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#248::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1165,14 +1168,15 @@ fn std::prim::impl#262::rem	elaboration: a logical value of this type is not sup
 fn std::prim::impl#263::rem_assign	typed trees: a call this stage did not resolve to a function
 fn std::prim::impl#264::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#265::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#266::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#267::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#268::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#269::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#270::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#271::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#272::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#273::bitxor_assign	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#266::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#267::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#268::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#269::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#270::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#271::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#272::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#273::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#274::not_value	the chapter 13 checker: `std::prim::impl#274::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#274::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#275::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1223,14 +1227,15 @@ fn std::prim::impl#289::rem	elaboration: a logical value of this type is not sup
 fn std::prim::impl#290::rem_assign	typed trees: a call this stage did not resolve to a function
 fn std::prim::impl#291::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#292::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#293::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#294::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#295::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#296::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#297::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#298::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#299::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#300::bitxor_assign	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#293::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#294::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#295::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#296::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#297::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#298::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#299::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#300::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#301::not_value	the chapter 13 checker: `std::prim::impl#301::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#301::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#302::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1281,14 +1286,15 @@ fn std::prim::impl#316::rem	elaboration: a logical value of this type is not sup
 fn std::prim::impl#317::rem_assign	typed trees: a call this stage did not resolve to a function
 fn std::prim::impl#318::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#319::shl_assign	typed trees: a call this stage did not resolve to a function
-fn std::prim::impl#320::shr	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#321::shr_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#322::bitand	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#323::bitand_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#324::bitor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#325::bitor_assign	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#326::bitxor	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#327::bitxor_assign	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#320::shr	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#321::shr_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#322::bitand	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#323::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#324::bitor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#325::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#326::bitxor	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#327::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#328::not_value	the chapter 13 checker: `std::prim::impl#328::not_value` is not admitted: inferred and claimed types differ
 fn std::prim::impl#328::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#329::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#329::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet

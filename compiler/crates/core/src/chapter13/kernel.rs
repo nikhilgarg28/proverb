@@ -760,15 +760,23 @@ pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
 
 const FUEL: u32 = 64;
 
+/// Why a program's logical declarations are not admitted: the definition
+/// that is not, when it is one (empty for the inductive types), and why.
+pub type Unadmitted = (String, String);
+
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
-fn admit(program: &Program) -> Result<CheckedLogicEnv, String> {
-    let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![])
-        .map_err(|e| format!("the logical types are not admitted: {e}"))?;
+fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![]).map_err(|e| {
+        (
+            String::new(),
+            format!("the logical types are not admitted: {e}"),
+        )
+    })?;
     for d in &program.definitions {
         env = env
             .with_definition(d.clone())
-            .map_err(|e| format!("`{}` is not admitted: {e}", d.name))?;
+            .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
     }
     Ok(env)
 }
@@ -777,7 +785,7 @@ fn admit(program: &Program) -> Result<CheckedLogicEnv, String> {
 /// of the function being checked.
 pub struct Kernel<'p> {
     pub program: &'p Program,
-    env: RefCell<Result<CheckedLogicEnv, String>>,
+    env: RefCell<Result<CheckedLogicEnv, Unadmitted>>,
     pub scope: Vec<TyParam>,
 }
 
@@ -1228,7 +1236,7 @@ impl<'p> Kernel<'p> {
 
     /// Why the program's logical declarations are not admitted, and the
     /// declaration that is not (`core.syntax.decls`).
-    pub fn admission_error(&self) -> Option<String> {
+    pub fn admission_error(&self) -> Option<Unadmitted> {
         self.env.borrow().as_ref().err().cloned()
     }
 
@@ -1685,7 +1693,7 @@ impl<'p> Kernel<'p> {
     ) -> Result<T, String> {
         match &mut *self.env.borrow_mut() {
             Ok(env) => f(env),
-            Err(e) => Err(e.clone()),
+            Err((_, why)) => Err(why.clone()),
         }
     }
 
