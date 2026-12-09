@@ -1,6 +1,7 @@
 import Reference.Foreign
 import Reference.Coherence
 import Reference.GenericQueries
+import Reference.Usefulness
 
 /-!
 The bodies of functions: what type each expression has, and whether each
@@ -71,6 +72,8 @@ structure BSt where
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
+  /-- the string and float literals of patterns, each by its spelling -/
+  patternLiterals : Array String := #[]
 
 abbrev B := ReaderT BCx (StateM BSt)
 
@@ -383,141 +386,376 @@ def adtOf (t : Ty) : B (Option (Adt × List Ty)) := do
 
 def isPatternKind (k : String) : Bool :=
   ["WildPat", "IdentPat", "LitPat", "RefPat", "TuplePat", "PathPat",
-   "TupleStructPat", "StructPat", "RestPat", "WitnessPat"].contains k
+   "TupleStructPat", "StructPat", "RestPat", "WitnessPat", "BindPat", "OrPat",
+   "RangePat", "SlicePat", "ParenPat"].contains k
 
 /-- The first segment's and the last segment's tokens of a path. -/
 def pathToks (f : SFile) (n : Nat) : Array Nat := (segments f n).1
 
-/-- The tuple struct a `Name(..)` pattern names, if it names one. -/
-def tupleStructNamed (f : SFile) (p : Nat) : B (Option String) := do
-  if f.kind p != "TupleStructPat" then return none
-  let head := ((f.children p).toList.takeWhile f.isToken).filter (fun t => f.kind t == "Ident")
-  let some tok := head.getLast? | return none
-  let .item key ← nameOf tok | return none
-  return if ((← read).w.adts[key]?).any (·.tuple) then some key else none
+/-! ## What the arms of a match cover
 
-/-- The parts of a variant or tuple struct pattern of `len` values, one per
-value; `..` stands for as many wildcards as it covers. `none` if the counts
-do not fit. -/
-def payloadRow (f : SFile) (p : Nat) (len : Nat) : Option (List (Option Nat)) :=
-  let subs := (f.nodes p).toList
-  let rest := subs.any (fun s => f.kind s == "RestPat")
-  let named := (subs.filter (fun s => f.kind s != "RestPat")).length
-  if named > len || (!rest && named != len) then none
-  else some (subs.flatMap fun s =>
-    if f.kind s == "RestPat" then List.replicate (len - named) none else [some s])
+The reference model of `types/src/check/patterns.rs`: the patterns of a
+`match` read as `Usefulness` reads them (`ops.match.exhaustive`,
+`ops.match.unreachable`). -/
 
-/-- An unguarded binding, or a product made solely of such bindings,
-covers its whole input. A named constant or variant tests a value. -/
-partial def wholePattern (f : SFile) (p : Nat) : B Bool := do
-  match f.kind p with
-  | "WildPat" | "RestPat" => return true
-  | "IdentPat" =>
-    let some tok := f.child p "Ident" | return false
+/-- The value of a constant a pattern names, or of a literal. -/
+inductive ConstValue
+  | int (v : Int)
+  | char (c : Nat)
+  | bool (b : Bool)
+
+/-- What an opaque pattern becomes: it covers nothing, and is not checked. -/
+def opaqueCtor : Usefulness.Ctor := .lit (2 ^ 32 - 1)
+
+def opaquePat : Usefulness.Pat := .ctor opaqueCtor []
+
+def intBits : String → Option Nat
+  | "i8" | "u8" => some 8
+  | "i16" | "u16" => some 16
+  | "i32" | "u32" => some 32
+  | "i64" | "u64" => some 64
+  | "i128" | "u128" => some 128
+  | _ => none
+
+def isSignedInt (name : String) : Bool := name.startsWith "i"
+
+/-- An encoded signed value: the sign bit flipped. -/
+def encodeSigned (v : Int) : Nat := (v + 2 ^ 127).toNat
+
+/-- The range of an integer type, encoded. `usize` and `isize` reach past
+every literal (`ops.match.exhaustive`). -/
+def intDomain (name : String) : Nat × Nat :=
+  match intBits name with
+  | none => (0, 2 ^ 128 - 1)
+  | some bits =>
+    if isSignedInt name then
+      (encodeSigned (-(2 ^ (bits - 1) : Int)), encodeSigned (2 ^ (bits - 1) - 1))
+    else (0, 2 ^ bits - 1)
+
+def encodeInt (name : String) (v : Int) : Nat :=
+  if isSignedInt name then encodeSigned v else v.toNat
+
+/-- The value of a lexer-validated character literal's body. -/
+def charBody : List Char → Option Nat
+  | ['\\', 'n'] => some 10
+  | ['\\', 'r'] => some 13
+  | ['\\', 't'] => some 9
+  | ['\\', '0'] => some 0
+  | ['\\', c] => if ['\\', '\'', '"'].contains c then some c.toNat else none
+  | '\\' :: 'x' :: digits => some (hexDigits digits)
+  | '\\' :: 'u' :: '{' :: rest => some (hexDigits (rest.takeWhile (· != '}')))
+  | [c] => some c.toNat
+  | _ => none
+where
+  hexDigits (cs : List Char) : Nat :=
+    cs.foldl (fun n c => if c == '_' then n else
+      16 * n + (if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87)) 0
+
+/-- A character or byte literal token's value: a byte is an integer. -/
+def charLiteral (text : String) : Option ConstValue :=
+  let byte := text.startsWith "b"
+  let cs := (if byte then text.toList.drop 1 else text.toList)
+  match cs with
+  | '\'' :: rest =>
+    (charBody rest.dropLast).map fun (v : Nat) => if byte then ConstValue.int (Int.ofNat v) else ConstValue.char v
+  | _ => none
+
+/-- A literal token's value, negated if `negative`. -/
+def tokenValue (f : SFile) (tok : Nat) (negative : Bool) : Option ConstValue :=
+  match f.kind tok with
+  | "Int" => do
+    let v ← intValue (f.text tok)
+    if v ≥ 2 ^ 127 then none
+    else some (.int (if negative then -(v : Int) else v))
+  | "Char" => if negative then none else charLiteral (f.text tok)
+  | "True" => if negative then none else some (.bool true)
+  | "False" => if negative then none else some (.bool false)
+  | _ => none
+
+/-- The value of a constant whose initializer is a literal, a negated
+literal, or names another such constant. -/
+def constValue (key : String) : B (Option ConstValue) := do
+  let w := (← read).w
+  let mut key := key
+  for _ in [0:64] do
+    let some (fi, node) := w.locate key | return none
+    let tf := w.files[fi]!
+    let f := tf.src
+    if f.kind node != "ConstItem" then return none
+    let afterEq := (f.children node).toList.dropWhile (fun c => f.kind c != "Eq")
+    let some init := afterEq.find? (fun c => !f.isToken c) | return none
+    match f.kind init with
+    | "PrefixExpr" =>
+      if !f.has init "Minus" then return none
+      let some lit := (f.children init).find? (fun c => f.kind c == "Lit") | return none
+      let some tok := (f.children lit)[0]? | return none
+      return tokenValue f tok true
+    | "Lit" =>
+      let some tok := (f.children init)[0]? | return none
+      return tokenValue f tok false
+    | "PathExpr" =>
+      let some seg := ((f.children init).filter (fun c => f.kind c == "PathSeg")).back? | return none
+      let some tok := (f.children seg).find? (fun c => f.kind c == "Ident") | return none
+      match tf.names[tok]? with
+      | some (.item next) => key := next
+      | _ => return none
+    | _ => return none
+  return none
+
+/-- A single value of type `t` as a constructor. -/
+def valueCtor (t : Ty) (v : ConstValue) : B (Option Usefulness.Ctor) := do
+  match ← shallow t, v with
+  | .int name, .int n =>
+    if n < 0 && !isSignedInt name then return none
+    let e := encodeInt name n
+    let (lo, hi) := intDomain name
+    return if lo ≤ e && e ≤ hi then some (.range e e) else none
+  | .char, .char c => return some (.range c c)
+  | .bool, .bool b => return some (.variant (if b then 0 else 1))
+  | _, _ => return none
+
+/-- The value of a literal pattern or a range end written as a literal. -/
+def literalValue (f : SFile) (p : Nat) : Option ConstValue := do
+  let tok ← (f.children p).find? (fun c => f.kind c != "Minus")
+  tokenValue f tok (f.has p "Minus")
+
+/-- The value of a range end: a literal or a constant. -/
+def endValue (f : SFile) (e : Nat) : B (Option ConstValue) := do
+  match f.kind e with
+  | "LitPat" => return literalValue f e
+  | "IdentPat" | "PathPat" =>
+    let some tok := ((f.children e).filter (fun c => f.kind c == "Ident")).back? | return none
     match ← nameOf tok with
-    | .item _ | .variant .. => return false
-    | _ => return true
-  | "WitnessPat" =>
-    let some inner := (f.nodes p)[0]? | return false
-    wholePattern f inner
-  | "TuplePat" | "StructPat" | "FieldPat" =>
-    (f.nodes p).allM (wholePattern f)
-  -- a tuple struct has one shape
-  | "TupleStructPat" =>
-    if (← tupleStructNamed f p).isSome then (f.nodes p).allM (wholePattern f) else return false
-  | _ => return false
+    | .item key => constValue key
+    | _ => return none
+  | _ => return none
 
-private def variantIndex (f : SFile) (p : Nat) (owner : String) : B (Option Nat) := do
-  let head := ((f.children p).toList.takeWhile f.isToken).filter (fun t => f.kind t == "Ident")
+/-- What the values of a type are, for usefulness. -/
+def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
+  match ← shallow t with
+  | .bool => return .variants [[], []]
+  | .never => return .variants []
+  | .int name => return .ints [intDomain name]
+  | .char => return .ints [(0, 0xD7FF), (0xE000, 0x10FFFF)]
+  | .tuple ts => return .single ts
+  | .array e n => return .slice e n
+  | .slice e => return .slice e none
+  | .adt key args =>
+    let some a := (← read).w.adts[key]? | return .opaque
+    if a.kind == "EnumItem" || (a.kind == "UnionItem" && !a.variants.isEmpty) then
+      return .variants (a.variants.toList.map fun (_, payload) =>
+        payload.map (·.subst args.toArray))
+    if a.kind == "UnionItem" then return .opaque
+    return .single (a.fields.toList.map fun fl =>
+      if fl.logical then Ty.unknown else fl.ty.subst args.toArray)
+  | _ => return .opaque
+
+/-- The variant a pattern's path names. -/
+def variantOf (f : SFile) (p : Nat) : B (Option (String × Nat)) := do
+  let head := ((f.children p).toList.takeWhile (fun c => f.kind c != "LParen" && f.kind c != "LBrace")).filter
+    (fun c => f.kind c == "Ident")
   let some tok := head.getLast? | return none
-  let .variant decl index ← nameOf tok | return none
-  return if decl == owner then some index else none
+  match ← nameOf tok with
+  | .variant key v => return some (key, v)
+  | _ => return none
 
-/-- A row denotes a conjunction on its fields. For each possible head
-constructor, check just the rows compatible with it, expanding payload
-patterns in front of the remaining columns. An absent pattern is a wildcard. -/
-private partial def coversRows (f : SFile) (types : List Ty)
-    (rows : List (List (Option Nat))) : B Bool := do
-  if rows.isEmpty then return false
-  let ty :: tail := types | return true
-  let wild (head : Option Nat) : B Bool := do
-    if let some p := head then wholePattern f p else return true
-  if ← rows.anyM (fun row => row.allM wild) then return true
-  let defaults ← rows.filterM (fun row => wild row.head?.join)
-  let rest := defaults.map List.tail!
-  if defaults.length == rows.length then return ← coversRows f tail rest
-  let ty ← shallow ty
-  let alternatives : List (List Ty) ← do
-    match ty with
-    | .bool => pure [[], []]
-    | .adt key args =>
-      if let some a := (← read).w.adts[key]? then
-        if a.kind == "EnumItem" then
-          pure (a.variants.toList.map fun (_, fields) => fields.map (·.subst args.toArray))
-        else if a.tuple then
-          pure [a.fields.toList.map fun fl => fl.ty.subst args.toArray]
-        else pure []
-      else pure []
-    | _ => pure []
-  if alternatives.isEmpty then return ← coversRows f tail rest
-  for (fields, index) in alternatives.zipIdx do
-    let mut candidates := rest.map (List.replicate fields.length none ++ ·)
-    for row in rows do
-      let (some p) :: suffix := row | continue
-      let tag ← match ty with
-        | .bool => pure (if f.has p "True" then some 0 else if f.has p "False" then some 1 else none)
-        | .adt owner _ =>
-          match ← tupleStructNamed f p with
-          | some key => pure (if key == owner then some 0 else none)
-          | none => variantIndex f p owner
-        | _ => pure none
-      if tag == some index then
-        if let some parts := payloadRow f p fields.length then
-          candidates := (parts ++ suffix) :: candidates
-    if !(← coversRows f (fields ++ tail) candidates) then return false
-  return true
+def literalId (text : String) : B Nat := do
+  let lits := (← get).patternLiterals
+  match lits.findIdx? (· == text) with
+  | some i => return i
+  | none =>
+    modify fun s => { s with patternLiterals := lits.push text }
+    return lits.size
 
-private def payloadCovered (f : SFile) (pats : Array Nat) (fields : List Ty)
-    (parameters : List Ty) : B Bool := do
-  let rows := pats.toList.filterMap (fun p => payloadRow f p fields.length)
-  coversRows f (fields.map (·.subst parameters.toArray)) rows
+def patternsIn (f : SFile) (p : Nat) : Array Nat :=
+  (f.nodes p).filter (fun c => isPatternKind (f.kind c))
 
-/-- Coverage of the represented flat patterns. A guarded arm may always
-fail. Each variant must cover its entire payload on an unguarded path. -/
-def checkCoverage (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
+def isRestPart (f : SFile) (s : Nat) : Bool :=
+  f.kind s == "RestPat" || (f.kind s == "BindPat" && (f.children s).any (fun c => f.kind c == "RestPat"))
+
+mutual
+/-- A pattern of a value of type `t`, as usefulness reads it; `true` with
+it when the pattern is opaque. -/
+partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
   let f ← file
-  let pats := (arms.filter (fun a => !f.has a "If")).filterMap (fun a => (f.nodes a)[0]?)
-  if ← pats.anyM (wholePattern f) then return
+  let subs := patternsIn f p
+  let reported : StateT Bool B Usefulness.Pat := do set true; return opaquePat
+  match f.kind p with
+  | "WildPat" | "RestPat" => return .wild
+  | "ParenPat" | "RefPat" | "WitnessPat" =>
+    match subs[0]? with
+    | some s => lowerPat s t
+    | none => reported
+  | "OrPat" => return .or (← subs.toList.mapM (lowerPat · t))
+  | "BindPat" =>
+    let first := subs[0]?
+    let binds ← match first.bind (f.child · "Ident") with
+      | some tok => do
+        match ← nameOf tok with
+        | .unresolved | .loc .. => pure true
+        | _ => pure false
+      | none => pure false
+    match binds, first, subs[1]? with
+    | true, _, some s => lowerPat s t
+    | false, some s, _ => lowerPat s t
+    | _, _, _ => reported
+  | "IdentPat" =>
+    let some tok := f.child p "Ident" | reported
+    match ← nameOf tok with
+    | .variant .. => lowerVariant p t subs
+    | .item key =>
+      let c ← match ← constValue key with
+        | some v => valueCtor t v
+        | none => pure none
+      match c with
+      | some c => return .ctor c []
+      | none => reported
+    | _ => return .wild
+  | "LitPat" =>
+    let some tok := (f.children p).find? (fun c => f.kind c != "Minus") | reported
+    if f.kind tok == "Str" || f.kind tok == "Float" then
+      return .ctor (.lit (← literalId (f.text tok))) []
+    let c ← match literalValue f p with
+      | some v => valueCtor t v
+      | none => pure none
+    match c with
+    | some c => return .ctor c []
+    | none => reported
+  | "RangePat" => lowerRange p t
+  | "TuplePat" =>
+    let .tuple parts ← shallow t | reported
+    return .ctor .single (← positional subs parts)
+  | "PathPat" | "TupleStructPat" =>
+    if (← variantOf f p).isSome then lowerVariant p t subs
+    else
+      match ← shapeOf t with
+      | .single parts => return .ctor .single (← positional subs parts)
+      | _ => reported
+  | "StructPat" =>
+    let .adt key _ ← shallow t | reported
+    let .single parts ← shapeOf t | reported
+    let some a := (← read).w.adts[key]? | reported
+    let mut fields := Array.replicate parts.length Usefulness.Pat.wild
+    for fp in f.nodes p do
+      if f.kind fp != "FieldPat" then continue
+      let some tok := f.child fp "Ident" | continue
+      let some i := a.fields.findIdx? (·.name == f.text tok) | continue
+      if let some sub := (f.nodes fp).find? (fun c => isPatternKind (f.kind c)) then
+        fields := fields.set! i (← lowerPat sub parts[i]!)
+    return .ctor .single fields.toList
+  | "SlicePat" => lowerSlice t subs
+  | _ => reported
+
+/-- The parts of a tuple, a tuple struct or a variant: `..` stands for the
+parts not written. -/
+partial def positional (subs : Array Nat) (parts : List Ty) : StateT Bool B (List Usefulness.Pat) := do
+  let f ← file
+  let rest := subs.findIdx? (fun s => f.kind s == "RestPat")
+  let written := subs.size - (if rest.isSome then 1 else 0)
+  let mut out := Array.replicate parts.length Usefulness.Pat.wild
+  if written > parts.length || (rest.isNone && written != parts.length) then
+    set true
+    return out.toList
+  for (s, i) in subs.zipIdx do
+    let at_ := match rest with
+      | some r => if i == r then none else if i > r then some (parts.length - (subs.size - i)) else some i
+      | none => some i
+    let some at_ := at_ | continue
+    out := out.set! at_ (← lowerPat s parts[at_]!)
+  return out.toList
+
+partial def lowerVariant (p : Nat) (t : Ty) (subs : Array Nat) : StateT Bool B Usefulness.Pat := do
+  let f ← file
+  let reported : StateT Bool B Usefulness.Pat := do set true; return opaquePat
+  let some (_, i) ← variantOf f p | reported
+  let .variants vs ← shapeOf t | reported
+  let some parts := vs[i]? | reported
+  return .ctor (.variant i) (← positional subs parts)
+
+/-- `a..=b` and the other ranges (`ops.pat.range`); one that matches no
+value of its type is an error. -/
+partial def lowerRange (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
+  let f ← file
+  let reported : StateT Bool B Usefulness.Pat := do set true; return opaquePat
+  let ends := patternsIn f p
+  let inclusive := f.has p "DotDotEq"
+  let startsOpen := ((f.children p)[0]?).any f.isToken
+  let (lo, hi) ← match startsOpen, ends.toList with
+    | true, [h] => pure (none, some h)
+    | false, [l] => pure (some l, none)
+    | false, [l, h] => pure (some l, some h)
+    | _, _ => return ← reported
+  let .ints domain ← shapeOf t | reported
+  let (min, max) := ((domain.head!).1, (domain.getLast!).2)
+  let value (e : Option Nat) : B (Option (Option Nat)) := do
+    let some e := e | return some none
+    let some v ← endValue f e | return none
+    match ← valueCtor t v with
+    | some (.range v _) => return some (some v)
+    | _ => return none
+  let some lo ← value lo | reported
+  let some hi ← value hi | reported
+  let lo := lo.getD min
+  let hi : Option Nat := match hi with
+    | none => some max
+    | some h => if inclusive then some h else if h == 0 then none else some (h - 1)
+  let empty := match hi with
+    | none => true
+    | some hi => lo > hi || domain.all (fun (a, b) => hi < a || lo > b)
+  if empty then
+    report "P0242" p
+    reported
+  else return .ctor (.range lo (hi.getD max)) []
+
+/-- `[p, .., q]` (`ops.pat.slice`). -/
+partial def lowerSlice (t : Ty) (subs : Array Nat) : StateT Bool B Usefulness.Pat := do
+  let f ← file
+  let reported : StateT Bool B Usefulness.Pat := do set true; return opaquePat
+  let st ← shallow t
+  let elem ← match st with
+    | .array e _ | .slice e => pure e
+    | _ => return ← reported
+  let rest := subs.findIdx? (isRestPart f)
+  let parts ← (subs.filter (fun s => !isRestPart f s)).toList.mapM (lowerPat · elem)
+  let len := parts.length
+  if let .array _ (some n) := st then
+    if len > n || (rest.isNone && len != n) then return ← reported
+  return .ctor (.slice len rest.isSome (rest.getD len)) parts
+end
+
+def usefulAfter (rows : List Usefulness.Pat) (q : Usefulness.Pat) (t : Ty) : B Bool := do
+  return (← Usefulness.useful shapeOf (rows.map ([·])) [q] [t]).isSome
+
+/-- Whether a pattern, or one of the alternatives at its top, matches
+nothing the rows before it do not: P0241 at it if so. -/
+def reachable (p : Nat) (pat : Usefulness.Pat) (rows : List Usefulness.Pat) (t : Ty) : B Unit := do
+  let f ← file
+  if !(← usefulAfter rows pat t) then
+    report "P0241" p
+    return
+  if let (true, .or alts) := (f.kind p == "OrPat", pat) then
+    let mut before := rows
+    for (alt, node) in alts.zip (patternsIn f p).toList do
+      if !(← usefulAfter before alt t) then report "P0241" node
+      before := before ++ [alt]
+
+/-- The arms of a `match` on a value of type `subject`: every value is
+matched by an unguarded arm, and every arm and alternative matches a value
+the ones before it do not. -/
+def checkArms (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
+  let f ← file
   match ← shallow subject with
   -- which arms a proof has is its proposition's (`logic.prop.match.proof`)
-  | .unknown | .error | .never | .var _ | .param _ | .proof => return
-  | .bool =>
-    if ["True", "False"].all (fun b => pats.any (fun p => f.kind p == "LitPat" && f.has p b)) then return
-  | .adt key parameters =>
-    if let some a := (← read).w.adts[key]? then
-      if a.kind == "EnumItem" || (a.kind == "UnionItem" && !a.variants.isEmpty) then
-        let mut covered : Std.HashSet Nat := {}
-        let mut partials : Std.HashMap Nat (Array Nat) := {}
-        for pat in pats do
-          let p := if f.kind pat == "WitnessPat" then ((f.nodes pat)[0]?).getD pat else pat
-          if let some index ← variantIndex f p key then
-            if ← (f.nodes p).allM (wholePattern f) then
-              covered := covered.insert index
-            else
-              partials := partials.insert index (((partials[index]?).getD #[]).push p)
-        for (index, rows) in partials.toList do
-          if !covered.contains index then
-            if let some (_, fields) := a.variants[index]? then
-              if ← payloadCovered f rows fields parameters then covered := covered.insert index
-        if covered.size == a.variants.size then return
-      else if a.tuple then
-        -- one shape: its fields together must be covered
-        let shaped ← pats.filterM (fun p => return (← tupleStructNamed f p) == some key)
-        let fields := a.fields.toList.map (·.ty)
-        if ← shaped.anyM (fun p => (f.nodes p).allM (wholePattern f)) then return
-        if ← payloadCovered f shaped fields parameters then return
+  | .proof | .unknown | .error | .var _ | .param _ => return
   | _ => pure ()
-  report "P0214" n
+  let mut rows : List Usefulness.Pat := []
+  for arm in arms do
+    if f.kind arm != "MatchArm" then continue
+    let some p := (f.nodes arm).find? (fun c => isPatternKind (f.kind c)) | continue
+    let (pat, isOpaque) ← (lowerPat p subject).run false
+    if !isOpaque then reachable p pat rows subject
+    if !f.has arm "If" then rows := rows ++ [pat]
+  if ← usefulAfter rows .wild subject then report "P0214" n
 
 /-- Read the trait application arguments without choosing a receiver. -/
 def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
@@ -2096,7 +2334,7 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       if (← shallow t) != .never && found.isNone then
         found := some t
         if result.isNone then result := some t
-  checkCoverage n st (parts.extract 1 parts.size)
+  checkArms n st (parts.extract 1 parts.size)
   return found.getD .never
 
 /-- A pattern against the type of what it matches, binding its names with
@@ -2116,11 +2354,66 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       if let some a := w.adts[key]? then
         let vs ← instantiate a.generics
         if !(← unify (.adt key vs.toList) t) then report "P0200" n
+    -- a later alternative's name for the first's local (`ops.pat.or`):
+    -- the same type in each
+    | .loc d _ =>
+      if let some first := (← get).locals[d]? then
+        if !(← unify first.ty t) then report "P0200" tok
     | _ =>
       let l : Local := { ty := t, mode, mutable := f.has n "Mut" || mode == .mut }
       modify fun s => { s with locals := s.locals.insert tok l }
       for sub in f.nodes n do pattern sub t mode
   | "WildPat" | "RestPat" => pure ()
+  | "ParenPat" | "OrPat" => for s in patternsIn f n do pattern s t mode
+  | "BindPat" =>
+    -- `x @ p` (`ops.pat.bind`), or the proof pattern `Arm @ h`
+    let subs := patternsIn f n
+    let some first := subs[0]? | return
+    let binds ← match f.child first "Ident" with
+      | some tok => do
+        match ← nameOf tok with
+        | .unresolved | .loc .. => pure true
+        | _ => pure false
+      | none => pure true
+    pattern first t mode
+    if binds then
+      if let some sub := subs[1]? then pattern sub t mode
+    else if let some h := subs[1]?.bind (f.child · "Ident") then
+      modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
+  | "RangePat" =>
+    -- integers or characters, each end of the scrutinee's type (`ops.pat.range`)
+    let ranged := match ← shallow t with
+      | .int _ | .char | .var _ | .unknown | .error => true
+      | _ => false
+    for e in patternsIn f n do pattern e (if ranged then t else .unknown) mode
+    if !ranged then report "P0200" n
+  | "SlicePat" =>
+    -- the parts of an array or a slice; `rest @ ..` binds those under `..`
+    -- (`ops.pat.slice`)
+    let subs := patternsIn f n
+    let rest := subs.find? (isRestPart f)
+    let parts := subs.filter (fun s => !isRestPart f s)
+    let (elem, len) ← match ← shallow t with
+      | .array e k => pure (e, k)
+      | .slice e => pure (e, none)
+      | .unknown | .error | .var _ =>
+        for s in parts do pattern s .unknown mode
+        return
+      | _ =>
+        report "P0200" n
+        return
+    if let some k := len then
+      if (rest.isNone && parts.size != k) || parts.size > k then report "P0201" n
+    for s in parts do pattern s elem mode
+    if let some r := rest then
+      if f.kind r == "BindPat" then
+        if let some namePat := (f.nodes r).find? (fun c => f.kind c == "IdentPat") then
+          if let some tok := f.child namePat "Ident" then
+            let rt := match len, mode with
+              | some k, .val => Ty.array elem (some (k - parts.size))
+              | _, _ => Ty.slice elem
+            let l : Local := { ty := rt, mode, mutable := f.has namePat "Mut" || mode == .mut }
+            modify fun s => { s with locals := s.locals.insert tok l }
   | "LitPat" =>
     let negative := f.has n "Minus"
     let lt ← literal n (some t) negative
@@ -2396,7 +2689,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225", "P0323", "P0324", "P0240"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
