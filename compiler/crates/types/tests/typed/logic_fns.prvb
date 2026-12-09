@@ -1,0 +1,15 @@
+logic fn double(n: Nat) -> Nat { n + n }
+
+#[decreases(w)]
+logic fn count(a: Int, w: Nat) -> Nat {
+    if w === 0 { 0 }
+    else if a % 2 === 0 { count(a / 2, w - 1) }
+    else { 1 + count((a - 1) / 2, w - 1) }
+}
+
+logic fn pick(b: bool, x: Nat, y: Nat) -> Nat { if b { x } else { y } }
+
+logic fn positive(n: Int) -> Prop { n > 0 }
+
+
+fn caller(x: u32) -> u32 needs(@(double(x) < 100)) { x }

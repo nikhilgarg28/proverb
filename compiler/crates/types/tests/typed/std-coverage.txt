@@ -1,12 +1,10 @@
-trees: 682
-366: a logic function
-280: a permission this stage did not type
-278: a function whose body was not checked
-83: a value whose model is not computed yet
+trees: 1003
+548: a call whose implementations this stage did not find
+85: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
-22: a declaration with a logical or const parameter
+51: a type this stage does not check yet
+25: a declaration with a logical or const parameter
 4: a `match` with nothing to match
-4: a call whose implementations this stage did not find
 4: a type of the standard library's permissions
 3: an accessor
 3: an associated type with bounds or indices
@@ -14,5 +12,7 @@ trees: 682
 2: a proposition named by its declaration
 2: a type parameter out of place
 2: an associated type with indices
+2: this logical expression (SnapExpr)
 1: a declaration with bounds on its parameters
+1: a logical function type
 1: a struct with logical, proof or permission fields

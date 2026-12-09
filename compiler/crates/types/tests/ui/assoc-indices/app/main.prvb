@@ -1,0 +1,28 @@
+pub trait Assurance {
+    type Token: ?Discard;
+    type Bound<p: Prop>;
+}
+
+pub struct Proved {}
+
+impl Assurance for Proved {
+    type Token = ();
+    type Bound<p: Prop> = @p;
+}
+
+// accepted: the index term is a proposition over the parameters
+fn direct<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x < 10}>) { x }
+
+// rejected: the index term is a number, not a proposition
+fn number<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x}>) { x }
+
+// rejected: `Token` takes no index terms
+fn token<A: Assurance>(x: u32) -> u32 needs(&A::Token<{x < 10}>) { x }
+
+// rejected: `Bound` takes one index term
+fn two<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x < 10}, {x < 5}>) { x }
+
+// rejected: `Token` takes no index terms
+fn param<A: Assurance>(t: &A::Token<{true}>) {}
+
+fn main() {}

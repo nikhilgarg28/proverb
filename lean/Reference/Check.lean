@@ -547,11 +547,46 @@ def rememberCallMode (n : Nat) (mode : Mode) : B Unit := do
   if (← read).sig.retMode != .val then
     modify fun st => {st with resultModes := st.resultModes.insert n mode}
 
+/-- `T::Name<{e}, ..>`: the terms that index an associated type with
+logical parameters, each written as a block. -/
+def indexTerms (f : SFile) (n : Nat) : Option (Array Nat) := do
+  guard (f.kind n == "PathType" && (f.child n "ValueArgs").isNone)
+  let segs := (f.nodes n).filter (f.kind · == "PathSeg")
+  guard (segs.size == 2)
+  guard ((f.child segs[0]! "GenericArgs").isNone && (f.child segs[0]! "ValueArgs").isNone)
+  let args ← f.child segs[1]! "GenericArgs"
+  let terms := (f.nodes args).filter (f.kind · == "Block")
+  guard (!terms.isEmpty)
+  return terms
+
+/-- The logical parameters of an associated type member, `type Bound<p:
+Prop>`, for the index terms a projection of it is written with: the type
+of each. -/
+def indexParameters (w : World) (key name : String) : Array Ty := Id.run do
+  let some (fi, decl) := w.locate key | return #[]
+  let source := w.files[fi]!.src
+  let some members := source.child decl "ItemList" | return #[]
+  let some member := (source.nodes members).find? (fun m => source.kind m == "TypeItem" &&
+    ((source.child m "Ident").map source.text == some name)) | return #[]
+  let some generics := source.child member "Generics" | return #[]
+  let sc : TyScope := {file := fi, generics := #[], selfTy := none}
+  let mut out := #[]
+  for p in source.nodes generics do
+    if (source.child p "Ident").isNone then continue
+    let bound := ((source.child p "Bounds").bind fun bs =>
+      ((source.nodes bs).filter (source.kind · == "Bound")).findSome? (source.child · "PathType"))
+    out := out.push (match bound with
+      | some b => readTy w sc b
+      | none => .unknown)
+  return out
+
 /-- The propositions (`@( .. )`) written in a node, outermost ones only, in
-order. -/
+order, and the index terms of associated types (`A::Bound<{P}>`). -/
 partial def propositionsIn (f : SFile) (n : Nat) : Array Nat :=
   (f.nodes n).foldl (init := #[]) fun acc c =>
-    if f.kind c == "ProofType" then acc.push c else acc ++ propositionsIn f c
+    if f.kind c == "ProofType" then acc.push c
+    else if (indexTerms f c).isSome then acc.push c
+    else acc ++ propositionsIn f c
 
 /-- The propositions of a declaration outside its body, in order. -/
 def signaturePropositions (f : SFile) (decl : Nat) : Array Nat :=
@@ -889,6 +924,17 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
 `@Name(..)`, is a declared `prop`, checked with proofs. -/
 partial def proposition (n : Nat) : B Unit := do
   let f ← file
+  -- an associated type written with index terms: each is logical code, of
+  -- its parameter's type
+  if let some terms := indexTerms f n then
+    let cx ← read
+    let params : Array Ty := match readTy cx.w cx.sc n with
+      | .assoc key name _ => (indexParameters cx.w key name)
+      | _ => #[]
+    for i in [:terms.size] do
+      let exp := if params.size == terms.size then some params[i]! else none
+      logical do let _ ← expr terms[i]! exp
+    return
   -- `@true` and `@false` are `@(true)` and `@(false)` (`syntax.type.proof`)
   let some p := (f.child n "ParenExpr").orElse (fun _ => f.child n "Lit") | return
   logical do let _ ← expr p (some .prop)
@@ -1066,7 +1112,8 @@ partial def letStmt (n : Nat) : B Bool := do
 partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   let f ← file
   let parts := f.nodes n
-  let _ ← expr parts[0]! (some .bool)
+  -- in logical code the condition is a proposition, a `bool` taken as one
+  let _ ← expr parts[0]! (some (if (← get).logic then .prop else .bool))
   match parts[2]? with
   | none =>
     let _ ← expr parts[1]! (some unit)
@@ -2313,12 +2360,13 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let block := f.child s.node "Block"
   if let some pos := externFunctionError w s then
     return .ok { errors := #[("P0221", f.line pos)] }
-  -- logic fn bodies are not checked here yet
-  let mut runtime := block.filter (!toCome f ·)
+  let runtime := block.filter (!toCome f ·)
+  -- a logic fn's body is logical code (`logic.fn`)
+  let mut logicBody := false
   if s.logic && !hasPermissionContract w s then
     if block.isSome && hasTypedDeedPort s then
       return .error "typed deed bodies are checked by the Core reference"
-    runtime := none
+    logicBody := true
   let props := signaturePropositions f s.node
   if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
@@ -2356,7 +2404,12 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
           modify fun st => { st with locals := st.locals.insert names[k]! { ty, mode := .val, mutable := false } }
       for p in props do proposition p
     if let some b := runtime then
-      let _ ← exprR b (some s.ret) true
+      if logicBody then
+        modify fun st => { st with logic := true }
+        let _ ← exprR b (some s.ret) true
+        modify fun st => { st with logic := false }
+      else
+        let _ ← exprR b (some s.ret) true
     -- explicit parameters the body left unfixed take their defaults
     -- (`gen.param.default.call`)
     let pending := (← get).callDefaults
@@ -2625,7 +2678,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     -- the errors of the types the signature writes
     let written := ((f.child s.node "Params").map (fun ps => (f.nodes ps).flatMap (f.nodes ·))).getD #[] ++
       ((f.child s.node "Ret").map (fun r => (f.nodes r) ++
-        ((f.child r "NamedRet").map (fun nr => (f.nodes nr).flatMap (f.nodes ·))).getD #[])).getD #[]
+        ((f.child r "NamedRet").map (fun nr => (f.nodes nr).flatMap (f.nodes ·))).getD #[])).getD #[] ++
+      -- each permission entry's annotation in `needs` and `gives`
+      (#["Needs", "Gives"].flatMap fun clause => ((f.child s.node clause).map fun c =>
+        (f.nodes c).filterMap fun entry =>
+          if (f.child entry "ProofType").isSome || (f.child entry "If").isSome then none
+          else (f.child entry "RefType").orElse fun _ => f.child entry "PathType").getD #[])
     for t in written do
       if isType (f.kind t) then
         let errs := (typeErrors w s.file t (some {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext})).map fun (c, tok) => (c, f.line tok)

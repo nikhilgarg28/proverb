@@ -700,10 +700,16 @@ pub enum Ty {
         indices: Vec<TermId>,
     },
     Param(String),
+    /// `<args[0] as Trait<args[1..]>>::Name`. An associated type with
+    /// logical parameters (`A::Bound<{P}>`) has its index terms, outside
+    /// type identity; at a call they are the callee's, read from its
+    /// signature, and left empty here.
     Assoc {
         r#trait: PathId,
         name: String,
         args: Vec<TyId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        indices: Vec<TermId>,
     },
     FnPtr {
         modes: Vec<Mode>,
