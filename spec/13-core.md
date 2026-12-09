@@ -435,7 +435,7 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   fresh variable for that argument, and the result replaced by the new
   content of `p0`.
 - A function that implements `Scope::enter` or `Scope::exit` is not called
-  this way, except as [core.check.enter.deed](#checking-statements) allows
+  this way, except as [core.check.enter.pinned](#checking-statements) allows
   for `exit`.
 
 r[core.check.call.part]
@@ -523,7 +523,7 @@ Only then are the `gives` entries mentioning `final` bound to `zs`, with
 those component contents and argument variables substituted. A single
 component cannot release the parent or establish its final facts. No
 permission pinned to `x` remains in `L`
-([core.check.enter.deed](#checking-statements)).
+([core.check.enter.pinned](#checking-statements)).
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
@@ -553,19 +553,21 @@ function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
 ([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
 
-r[core.check.enter.deed]
-The token that `enter` gives is *pinned* to the hold `x`. It may be passed
+r[core.check.enter.pinned]
+The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
 by `&` or `&mut`. It is passed by value only to the function the same
 implementation names for `exit`, called with `&x`, and that is the only way
 a function implementing `Scope::exit` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
 
-The rule is stricter than "the deed is back before the scope ends". A
-helper that takes the deed by value and gives it back is rejected; a
-helper that borrows it is accepted. That is deliberate: the checker never
-follows the deed through calls, fields or other values, and `exit` is the
-only function that can consume it.
+The rule is stricter than "the permission is back before the scope ends".
+A helper that takes it by value and gives it back is rejected; a helper
+that borrows it is accepted. That is deliberate: the checker never follows
+the permission through calls, fields or other values, and `exit` is the
+only function that can consume it. The core does not know what the
+permission is; for a lifetime scope it is a deed
+([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
 
@@ -871,7 +873,7 @@ permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
 `release` and that the deed a scope's `enter` gives is passed to its
-`exit` before then ([core.check.enter.deed](#checking-statements)). Among
+`exit` before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
 

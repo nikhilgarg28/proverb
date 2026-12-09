@@ -154,7 +154,7 @@ let mut n = 5u32;
 `enter` functions are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes
 `Alive(k)` at every exit from it: the core checks both, by
-[core.check.hold](13-core.md) and [core.check.enter.deed](13-core.md),
+[core.check.hold](13-core.md) and [core.check.enter.pinned](13-core.md),
 without knowing that the scope is a lifetime.
 
 r[life.lend.several]

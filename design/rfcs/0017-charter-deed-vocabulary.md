@@ -72,7 +72,9 @@ location and "resource" in its ordinary sense keep their words.
 
 "Token" was also used for any permission: the permission a scope's `enter`
 gives, the memory permissions of chapter 9, the associated permission of
-`Scope` and of `Assurance`. Those uses become "deed". A logic fn with a
+`Scope` and of `Assurance`. Those uses become "deed", except in the core:
+the core does not know which permission a scope's `enter` gives, so its
+rule names it the *pinned permission* (`core.check.enter.pinned`). A logic fn with a
 permission in its signature was a "resource step"; it is a *permission
 step*. The six trusted primitive steps are the *deed rules*.
 
@@ -138,7 +140,7 @@ them.
 | `logic.kept.token` | `logic.kept.deed` |
 | `ops.using.token` | `ops.using.deed` |
 | `mem.tokens` | `mem.deeds` |
-| `core.check.enter.token` | `core.check.enter.deed` |
+| `core.check.enter.token` | `core.check.enter.pinned` |
 
 ## Reworded rules
 
