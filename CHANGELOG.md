@@ -5,15 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
-### `using` blocks (RFC 0030)
+### Recursive and nested logical types ([RFC 0031](design/rfcs/0031-recursive-logical-types.md))
 
-- A `using` scope always has a body: `using [<k>] HEAD [as PAT] { BODY }`.
-  Several scopes are one tuple head, `using (a, b) as (x, y) { .. }`; a
-  tuple of scopes is a scope (`gen.scope.tuple`), checked in Core by
-  `core.check.enter.tuple`, and a tuple of permissions is a permission.
-- The key is named by a binder before the head, `using<k>`. The keyword
-  stays `using`, reserved; `with` is an ordinary name.
-- The owner accepted the RFC on PR #134 (2026-12-09).
+- Accepted, not yet in force: a logical struct or enum may mention itself,
+  directly or nested through another logical type's parameter (a `Tree`
+  with `Seq<Tree>` children). Every logical type becomes an inductive
+  declaration of the kernel, with positivity checked and nested
+  occurrences turned into auxiliary mutual types. Logic fns over nested
+  types recurse by a measure (`size_by`); permissions, runtime fields and
+  recursive `perm` records stay out.
 
 ## 2026-12-05
 

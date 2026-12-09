@@ -1,12 +1,12 @@
 # 33. Proposed: recursive and nested logical types (RFC 0031)
 
-**Every rule in this chapter is proposed by
-[RFC 0031](../design/rfcs/0031-recursive-logical-types.md). None is
-accepted and none is implemented.** If the RFC is accepted, the `types.*`
-rules move to chapter 2 beside `types.class.logical`,
-`logic.fn.total.nested` to chapter 5, and `core.decl.inductive` to
-chapter 13. Decisions R1 to R6 of
-[recursive-logical-types](../issues/recursive-logical-types.md) are open.
+**Every rule in this chapter is accepted by
+[RFC 0031](../design/rfcs/0031-recursive-logical-types.md) and none is
+implemented yet.** When the build lands, the `types.*` rules move to
+chapter 2 beside `types.class.logical`, `logic.fn.total.nested` to
+chapter 5, and `core.decl.inductive` to chapter 13. Decisions R1 to R6 of
+[recursive-logical-types](../issues/recursive-logical-types.md) took the
+recommended options.
 
 r[types.logical.recursive]
 A struct or enum declared `Logical` may mention itself in the declared
