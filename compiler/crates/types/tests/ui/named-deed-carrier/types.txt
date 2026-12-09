@@ -90,78 +90,12 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/logical/mod.prvb:
-  19:22 a: Nat
-  19:30 b: Nat
-  20:21 a: Nat
-  20:29 b: Nat
-  21:22 a: Nat
-  21:30 b: Nat
-  24:18 a: Nat
-  24:26 n: Nat
-  25:18 a: Nat
-  25:26 n: Nat
-  33:27 a: Int
-  33:35 w: Nat
-  117:36 a: A
-  119:42 a: Nat
-  120:42 a: Int
-  121:42 a: Nat
-  125:52 a: Nat
-  125:60 b: Nat
-  126:66 a: Nat
-  126:74 b: Nat
-  127:60 a: Nat
-  127:68 b: Nat
-  128:62 a: Nat
-  128:70 b: Nat
-  129:64 a: Nat
-  129:72 b: Nat
-  130:70 a: Nat
-  130:78 b: Nat
-  131:56 a: Nat
-  131:64 b: Nat
-  132:85 a: Nat
-  132:93 b: Nat
-  134:65 a: Nat
-  134:73 n: Nat
-  136:67 a: Nat
-  136:75 n: Nat
-  139:52 a: Int
-  139:60 b: Int
-  140:66 a: Int
-  140:74 b: Int
-  141:60 a: Int
-  141:68 b: Int
-  142:62 a: Int
-  142:70 b: Int
-  143:64 a: Int
-  143:72 b: Int
-  144:62 a: Int
-  145:70 a: Int
-  145:78 b: Int
-  146:56 a: Int
-  146:64 b: Int
-  147:85 a: Int
-  147:93 b: Int
-  148:70 a: Int
-  148:78 n: Nat
-  149:72 a: Int
-  149:80 n: Nat
-  151:66 a: Int
-  165:21 l: List<T>
-  168:23 rest: List<T>
-  174:21 l: List<T>
-  174:33 i: Nat
-  179:20 x: T
-  179:23 rest: List<T>
-std/mem/mem.prvb:
-  19:29 dest: T, held by `&mut`
-  19:43 value: T
-  19:57 old: T
-  22:9 old: T
-  28:26 a: T, held by `&mut`
-  28:37 b: T, held by `&mut`
-  31:9 x: T
+  38:27 a: Int
+  38:35 w: Nat
+  122:36 a: A
+  124:42 a: Nat
+  125:42 a: Int
+  126:42 a: Nat
 std/ops/ops.prvb:
   8:20 p: @(..)
   38:20 p: Prop
