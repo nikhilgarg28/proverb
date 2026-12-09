@@ -1,0 +1,13 @@
+// An enum with a payload matched by value.
+enum Shape { Dot, Square(u32) }
+
+fn side(s: Shape) -> u32 {
+    match s {
+        Shape::Dot => 0,
+        Shape::Square(n) => n,
+    }
+}
+
+fn main() -> u32 {
+    side(Shape::Square(12))
+}
