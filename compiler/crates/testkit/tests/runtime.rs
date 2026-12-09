@@ -126,10 +126,26 @@ fn erasure_and_generation_are_deterministic_and_remove_logical_fields() {
                 "logical data survived erasure: {ghost}"
             );
         }
-        if let Some(b) = one.structs.iter().find(|s| s.name == "Box") {
+        // A permission field is removed and every other field kept, in order.
+        for source in &f.program.structs {
+            let Some(erased) = one.structs.iter().find(|s| s.name == source.name) else {
+                continue;
+            };
+            let runtime: Vec<&str> = source
+                .fields
+                .iter()
+                .filter(|(_, ty)| !matches!(ty, proverb_core::Ty::Perm(..)))
+                .map(|(name, _)| name.as_str())
+                .collect();
             assert_eq!(
-                b.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
-                ["p", "val"]
+                erased
+                    .fields
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>(),
+                runtime,
+                "fields of {} after erasure",
+                source.name
             );
         }
     }
