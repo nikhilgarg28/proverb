@@ -464,6 +464,9 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ("Nat.mod", 17, 5, 2),
         ("Nat.div", 17, 0, 0),
         ("Nat.mod", 17, 0, 17),
+        ("Nat.land", 12, 10, 8),
+        ("Nat.lor", 12, 10, 14),
+        ("Nat.xor", 12, 10, 6),
     ] {
         add(
             &format!("numeral {operation} {a} {b2} computes"),
@@ -1216,6 +1219,9 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.sub",
         "Nat.div",
         "Nat.mod",
+        "Nat.land",
+        "Nat.lor",
+        "Nat.xor",
         "Nat.beq",
         "Nat.ble",
         "Bool",
