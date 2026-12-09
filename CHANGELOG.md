@@ -5,6 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
+### Tuple structs (RFC 0025)
+
+- `struct Name(T, ..);` declares a struct whose fields are named `0`, `1`,
+  .., built by `Name(e, ..)` and matched by `Name(p, ..)`.
+- Where all its fields are runtime fields, its name is also its
+  constructor where a function pointer is expected, as in Rust (T1). A
+  tuple struct is not `extern` (T2).
+- The owner accepted the RFC on PR #129 (2026-12-09).
+
 ### Erased functions in place of permission steps (RFC 0023)
 
 - A function that takes, gives or borrows permissions and has no runtime

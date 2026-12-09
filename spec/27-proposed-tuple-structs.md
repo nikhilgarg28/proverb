@@ -1,11 +1,10 @@
 # 27. Proposed: tuple structs (RFC 0025)
 
-**Every rule in this chapter is proposed by
-[RFC 0025](../design/rfcs/0025-tuple-structs.md). None is accepted and none
-is implemented.** If the RFC is accepted, these rules move to chapter 2
-beside `types.struct`, and the existing rules listed at the end of this
-chapter are revised as it says. `types.struct.tuple.constructor` depends on
-issue T1 of [tuple-structs](../issues/tuple-structs.md).
+**Every rule in this chapter is from
+[RFC 0025](../design/rfcs/0025-tuple-structs.md), which the owner accepted
+on 2026-12-09. None is implemented yet.** These rules are to move to
+chapter 2 beside `types.struct`, and the existing rules listed at the end of
+this chapter are revised as it says.
 
 r[types.struct.tuple]
 A tuple struct is declared `struct Name<params>(V T, ..) where ..;` with
@@ -53,8 +52,9 @@ with one has no such constructor.
 
 ## Existing rules this chapter would revise
 
-These revisions are not in force. The rules named keep their accepted text
-until the owner decides the RFC.
+The owner accepted RFC 0025 on 2026-12-09, so these revisions are in force.
+Where a rule named below still shows its earlier text in its own chapter,
+the revision here governs until that chapter is rewritten to match.
 
 | Rule | Revision |
 |---|---|
