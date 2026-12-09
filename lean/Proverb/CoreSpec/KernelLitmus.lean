@@ -1084,6 +1084,22 @@ def nowBody (y : KTm) : S :=
 
 def nowSig : Sig := { params := [], ret := .owned .bool }
 
+/-- `let e: @P := proof; return true`: a fact the kernel checks by
+computation. -/
+def factBody (P proof : KTm) : S :=
+  .letE "e" (.ty P) proof (.ret (.const (.bool true)) [])
+
+/-- `Int` arithmetic on numerals, `Int.ofNat n` or `Int.negSucc (n - 1)`. -/
+def intNum : Int → KTm
+  | .ofNat n => .app (c "Int.ofNat") (.nat n)
+  | .negSucc n => .app (c "Int.negSucc") (.nat n)
+
+def intOp (f : String) (a b : KTm) : KTm := apps (c f) [a, b]
+
+/-- `@(f(a, b) == r)` on `Int`, proved by `refl r`. -/
+def intFact (f : String) (a b r : Int) : KTm × KTm :=
+  (eq (c "Int") (intOp f (intNum a) (intNum b)) (intNum r), refl (c "Int") (intNum r))
+
 /-- `fn main(; g: @True) -> bool { r := takes_true::<<proof>>(); return copy r }` -/
 def indexSig : Sig :=
   { params := [], needs := [{ name := "g", ty := .ty (c "True") }], ret := .owned .bool }
@@ -1120,12 +1136,28 @@ def filledCases : List Case := [
   ⟨"an index filled with the fact in scope", indexSig, indexBody (v "g"), "ok"⟩,
   ⟨"a hole left in a checked program", holeSig true, holeBody (.hole 0), "core.syntax.terms"⟩]
 
+/-- Arithmetic of the prelude on numerals, which the kernel computes. -/
+def arithCases : List Case := [
+  ⟨"Int division rounds toward zero", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-2)).1 (intFact "Int.tdiv" (-7) 3 (-2)).2, "ok"⟩,
+  ⟨"Int division is not floor division", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-3)).1 (intFact "Int.tdiv" (-7) 3 (-3)).2, "core.syntax.terms"⟩,
+  ⟨"the Int remainder has the dividend's sign", nowSig, factBody (intFact "Int.tmod" (-7) 3 (-1)).1 (intFact "Int.tmod" (-7) 3 (-1)).2, "ok"⟩,
+  ⟨"the Int remainder of a negative divisor", nowSig, factBody (intFact "Int.tmod" 7 (-3) 1).1 (intFact "Int.tmod" 7 (-3) 1).2, "ok"⟩,
+  ⟨"Int division by zero is zero", nowSig, factBody (intFact "Int.tdiv" (-7) 0 0).1 (intFact "Int.tdiv" (-7) 0 0).2, "ok"⟩,
+  ⟨"a 128-bit Euclidean wrap computes", nowSig,
+    let m := intNum (2^128)
+    let w := intOp "Int.tmod" (intOp "Int.add" (intOp "Int.tmod" (intNum (-1)) m) m) m
+    factBody (eq (c "Int") w (intNum (2^128 - 1))) (refl (c "Int") (intNum (2^128 - 1))), "ok"⟩,
+  ⟨"Nat division on numerals", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.div") [.nat 17, .nat 5]) (.nat 3)) (refl (c "Nat") (.nat 3)), "ok"⟩,
+  ⟨"Nat remainder by zero leaves the dividend", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  (cases ++ filledCases).map (fun t =>
+  (cases ++ filledCases ++ arithCases).map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++

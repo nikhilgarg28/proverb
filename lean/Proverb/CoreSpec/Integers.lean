@@ -19,6 +19,10 @@ an operation on numerals computes:
 * `Int.neg`, `Int.add`, `Int.sub` and `Int.mul` are the mathematical
   operations, with `Int.subNatNat m n` (`m - n` as an `Int`) and
   `Int.negOfNat n` (`-n`) as helpers.
+* `Int.tdiv` and `Int.tmod` are division rounding toward zero and its
+  remainder, which has the dividend's sign (`ops.int.div`), over the
+  kernel's `Nat.div` and `Nat.mod`; dividing by zero gives `0` and leaves
+  the dividend, as on `Nat`.
 * `pow2 n` is `2^n`.
 -/
 namespace Proverb.CoreSpec.Kernel.Integers
@@ -118,13 +122,38 @@ def mul : ProofKernel.Definition :=
         (casesInt int (.v "b") "n" (negOf (nmul (succ (.v "m")) (.v "n")))
           (ofNat (nmul (succ (.v "m")) (succ (.v "n")))))
 
+/-- Division rounding toward zero (`ops.int.div`), by the signs: the
+quotient of the magnitudes, negated when the signs differ. `a / 0` is `0`,
+as `Nat.div` gives. -/
+def tdiv : ProofKernel.Definition :=
+  let ndiv (a b : N) := ap (.c "Nat.div") [a, b]
+  let negOf (n : N) := .app (.c "Int.negOfNat") n
+  defn "Int.tdiv" (binary int) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt int (.v "a") "m"
+        (casesInt int (.v "b") "n" (ofNat (ndiv (.v "m") (.v "n"))) (negOf (ndiv (.v "m") (succ (.v "n")))))
+        (casesInt int (.v "b") "n" (negOf (ndiv (succ (.v "m")) (.v "n")))
+          (ofNat (ndiv (succ (.v "m")) (succ (.v "n")))))
+
+/-- The remainder of `tdiv` (`ops.int.div`): the remainder of the
+magnitudes, with the dividend's sign. `a % 0` is `a`. -/
+def tmod : ProofKernel.Definition :=
+  let nmod (a b : N) := ap (.c "Nat.mod") [a, b]
+  let negOf (n : N) := .app (.c "Int.negOfNat") n
+  defn "Int.tmod" (binary int) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt int (.v "a") "m"
+        (casesInt int (.v "b") "n" (ofNat (nmod (.v "m") (.v "n"))) (ofNat (nmod (.v "m") (succ (.v "n")))))
+        (casesInt int (.v "b") "n" (negOf (nmod (succ (.v "m")) (.v "n")))
+          (negOf (nmod (succ (.v "m")) (succ (.v "n")))))
+
 def pow2 : ProofKernel.Definition :=
   defn "pow2" (.pi "_" nat nat) <|
     .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
 
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, pow2]
+  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

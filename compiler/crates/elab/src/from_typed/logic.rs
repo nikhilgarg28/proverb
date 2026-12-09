@@ -304,9 +304,19 @@ impl Types<'_> {
                 }
                 k::app(k::c("Int.neg", &[]), at(s, 0, Sort::Int)?)
             }
-            O::Div | O::Rem => return unsupported(node, "division in logic"),
-            O::BitAnd | O::BitOr | O::BitXor | O::Shl | O::Shr | O::Complement => {
-                return unsupported(node, "a bit operation in logic");
+            // `Nat` division is the prelude's, total (`n / 0` is `0`); `Int`
+            // division rounds toward zero and the remainder has the
+            // dividend's sign (`ops.int.div`).
+            O::Div | O::Rem => {
+                let (a, b) = two(s, result)?;
+                let name = match (op, result) {
+                    (O::Div, Sort::Nat) => "Nat.div",
+                    (O::Rem, Sort::Nat) => "Nat.mod",
+                    (O::Div, Sort::Int) => "Int.tdiv",
+                    (O::Rem, Sort::Int) => "Int.tmod",
+                    _ => return unsupported(node, "arithmetic of this type"),
+                };
+                k::nat_op(name, a, b)
             }
             O::Lt | O::Le | O::Gt | O::Ge => {
                 let (a, b) = two(s, common)?;

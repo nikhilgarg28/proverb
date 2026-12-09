@@ -532,7 +532,15 @@ impl Fx<'_, '_> {
     /// `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of
     /// `T`'s drop glue on `p`, or nothing for a type with no cleanup.
     fn drop_call(&mut self, types: &[Ty], args: &[CArg]) -> Result<Value> {
-        let ([t], [CArg::Val { o: c::Operand::Move { p } }]) = (types, args) else {
+        let (
+            [t],
+            [
+                CArg::Val {
+                    o: c::Operand::Move { p },
+                },
+            ],
+        ) = (types, args)
+        else {
             return Err(unsupported("a drop of something other than a moved place"));
         };
         if !self.cleanup(t)? {
@@ -576,7 +584,10 @@ impl Fx<'_, '_> {
         let unit = self.type_id(RTy::Tuple(vec![]));
         let call = |fx: &mut Self, f: usize, q: Place| {
             let u = fx.new_local(&format!("$u{}", fx.locals.len()), fx.types[unit.0].clone());
-            fx.emit(Stmt::Assign(Place::local(u), Value::Call(f, vec![Arg::Mutable(q)])))
+            fx.emit(Stmt::Assign(
+                Place::local(u),
+                Value::Call(f, vec![Arg::Mutable(q)]),
+            ))
         };
         let parts = |fx: &mut Self, p: &Place, ts: &[Ty], proj: &dyn Fn(usize) -> Proj| {
             let rts = ts.iter().map(|u| fx.rty(u)).collect::<Result<Vec<_>>>()?;
@@ -599,7 +610,14 @@ impl Fx<'_, '_> {
                 .iter()
                 .find(|d| d.name == *name)
                 .map(|d| &d.drop)
-                .or_else(|| self.cx.p.enums.iter().find(|d| d.name == *name).map(|d| &d.drop))
+                .or_else(|| {
+                    self.cx
+                        .p
+                        .enums
+                        .iter()
+                        .find(|d| d.name == *name)
+                        .map(|d| &d.drop)
+                })
                 .and_then(|d| d.clone())
                 .map(|f| (f, args.clone())),
             _ => None,
@@ -617,7 +635,8 @@ impl Fx<'_, '_> {
             Ty::Named { .. } => {
                 let mut arms = vec![];
                 for (vi, (_, ts)) in self.cx.enum_variants(t)?.into_iter().enumerate() {
-                    let inner = parts(self, &p, &ts, &|field| Proj::Payload { variant: vi, field })?;
+                    let inner =
+                        parts(self, &p, &ts, &|field| Proj::Payload { variant: vi, field })?;
                     let stmts = inner.into_iter().map(|(g, q)| call(self, g, q)).collect();
                     let body = self.emit(Stmt::Block(stmts));
                     arms.push(Arm {
@@ -1583,7 +1602,13 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let work = fx.glue_body(Place::local(x), t)?;
     let ret = fx.emit(Stmt::Return(Operand::Unit));
     let body = fx.emit(Stmt::Block(vec![work, ret]));
-    Ok(fx.finish(instance_name(inst), crate::Linkage::Internal, params, result, Some(body)))
+    Ok(fx.finish(
+        instance_name(inst),
+        crate::Linkage::Internal,
+        params,
+        result,
+        Some(body),
+    ))
 }
 
 /// The IR operand of a runtime constant.
