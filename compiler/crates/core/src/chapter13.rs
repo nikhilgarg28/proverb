@@ -762,6 +762,12 @@ pub struct TraitDecl {
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
     pub members: Vec<(String, FnSig)>,
+    /// For a member with a default body, the function that is its body: it
+    /// takes `Self: I` and the trait's parameters first, then the member's
+    /// own; an implementation that names no function for the member uses
+    /// it at its receiver and arguments (`core.check.trait`).
+    #[serde(default)]
+    pub defaults: Vec<(String, String)>,
 }
 
 /// An implementation: the term it gives for the trait's family at the type.
