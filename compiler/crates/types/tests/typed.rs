@@ -100,3 +100,33 @@ fn litmus_coverage_is_as_recorded() {
         assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
     }
 }
+
+/// What of the standard library has a typed tree, and why the rest has
+/// none. Elaboration takes the standard library's trees once.
+#[test]
+fn std_coverage_is_as_recorded() {
+    let resolved = resolve(PackageSource::from_example("fn main() {}"));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let mut trees = 0usize;
+    let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (_, tree) in typed_out::emit_std(&resolved, &checked) {
+        match tree {
+            Ok(_) => trees += 1,
+            Err(why) => reasons.entry(why.what).or_default().push(String::new()),
+        }
+    }
+    let mut out = format!("trees: {trees}\n");
+    let mut by_count: Vec<_> = reasons.into_iter().map(|(w, v)| (w, v.len())).collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (what, n) in by_count {
+        out += &format!("{n}: {what}\n");
+    }
+    let recorded = here().join("tests/typed/std-coverage.txt");
+    if std::env::var_os("BLESS").is_some() {
+        fs::write(&recorded, &out).unwrap();
+    } else {
+        assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
+    }
+}
