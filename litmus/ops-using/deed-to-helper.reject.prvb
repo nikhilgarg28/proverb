@@ -1,5 +1,5 @@
 //~ question: Is a scope's deed rejected when passed by value to a helper, even one that gives it back?
-//~ spec: core.check.enter.deed
+//~ spec: core.check.enter.pinned
 
 use std::lifetime::{Alive, Lifetime};
 
