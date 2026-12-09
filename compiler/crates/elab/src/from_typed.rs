@@ -1407,9 +1407,32 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
         let node = self.d.node;
-        if f.attrs.trusted || f.attrs.lang.is_some() {
-            return unsupported(node, "a trusted or language item");
+        if f.attrs.trusted {
+            return unsupported(node, "a trusted item");
         }
+        // A function of `std` that is a primitive of the core carries its
+        // language item and has no body (`core.check.intrinsic`).
+        let intrinsic = match &f.attrs.lang {
+            None => None,
+            Some(item) => match intrinsic_of_lang_item(item) {
+                Some((i, ty))
+                    if f.body.is_none()
+                        && matches!(
+                            self.d.ty(f.params.first().map_or(f.ret, |p| p.ty)),
+                            t::Ty::Int(x) if *x == ty
+                        ) =>
+                {
+                    Some(i)
+                }
+                Some(_) => {
+                    return unsupported(
+                        node,
+                        "a primitive operation with a body or of another type",
+                    );
+                }
+                None => return unsupported(node, "a language item this stage does not bind"),
+            },
+        };
         let params = f
             .params
             .iter()
@@ -1481,6 +1504,11 @@ impl Types<'_> {
                 self.entry_type(node, g.ty, &mut s)?.0,
             ));
         }
+        if intrinsic.is_some() && !gives.is_empty() {
+            // the core does not yet check a primitive's `gives` against
+            // what the operation computes, so it is not taken on trust
+            return unsupported(node, "a `gives` on a primitive operation");
+        }
         Ok(c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
             generic,
@@ -1496,9 +1524,80 @@ impl Types<'_> {
             c_abi: f.attrs.c_abi,
             drop_def: false,
             erased: f.attrs.erased,
-            intrinsic: None,
+            intrinsic,
         })
     }
+}
+
+/// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
+/// (`mod.std.lang`, RFC 0018), with the integer type it is at; an
+/// operation with no mode leaves `<mode>` out.
+fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
+    use c::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode as M};
+    let parts: Vec<&str> = item.strip_prefix("intrinsic.")?.split('.').collect();
+    let mode = |m: &str| match m {
+        "proved" => Some(M::Proved),
+        "wrapping" => Some(M::Wrapping),
+        "overflowing" => Some(M::Overflowing),
+        _ => None,
+    };
+    let (i, ty) = match parts.as_slice() {
+        [op, m, ty] => {
+            let mode = mode(m)?;
+            let i = match *op {
+                "neg" => I::Neg { mode },
+                "convert" => I::Convert { mode },
+                _ => I::Arith {
+                    op: match *op {
+                        "add" => A::Add,
+                        "sub" => A::Sub,
+                        "mul" => A::Mul,
+                        "div" => A::Div,
+                        "rem" => A::Rem,
+                        "shl" => A::Shl,
+                        "shr" => A::Shr,
+                        "and" => A::And,
+                        "or" => A::Or,
+                        "xor" => A::Xor,
+                        _ => return None,
+                    },
+                    mode,
+                },
+            };
+            (i, *ty)
+        }
+        [op, ty] => (
+            match *op {
+                "not" => I::Not,
+                "eq" => I::Cmp { op: C::Eq },
+                "ne" => I::Cmp { op: C::Ne },
+                "lt" => I::Cmp { op: C::Lt },
+                "le" => I::Cmp { op: C::Le },
+                "gt" => I::Cmp { op: C::Gt },
+                "ge" => I::Cmp { op: C::Ge },
+                _ => return None,
+            },
+            *ty,
+        ),
+        _ => return None,
+    };
+    use t::IntTy::*;
+    let ty = match ty {
+        "i8" => I8,
+        "i16" => I16,
+        "i32" => I32,
+        "i64" => I64,
+        "i128" => I128,
+        "isize" => Isize,
+        "u8" => U8,
+        "u16" => U16,
+        "u32" => U32,
+        "u64" => U64,
+        "u128" => U128,
+        "usize" => Usize,
+        _ => return None,
+    };
+    Some((i, ty))
 }
 
 /// The locals of a function's logic: its generic group and the names of
