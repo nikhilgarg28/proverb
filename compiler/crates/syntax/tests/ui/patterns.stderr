@@ -1,0 +1,57 @@
+error[P0010]: a `let` is not an operand of `||`
+ --> patterns.prvb:3:24
+  |
+3 |     if let Some(x) = m || done { 1 } else { 0 }
+  |                        ^^ here
+  |
+  = the links of a condition are joined by `&&` alone
+help: put the `let` in a condition of its own, or write a `match`
+
+error[P0010]: a `let` here is not a link of a condition
+ --> patterns.prvb:6:9
+  |
+6 |     if (let Some(x) = m) { 1 } else { 0 }
+  |         ^^^ not a link
+  |
+  = `let p = e` stands in the condition of `if` or `while`, alone or joined to other links by `&&`, never in brackets or after `!`
+
+error[P0010]: a `let` here is not a link of a condition
+ --> patterns.prvb:9:13
+  |
+9 |     let b = let Some(x) = m;
+  |             ^^^ not a link
+  |
+  = `let p = e` stands in the condition of `if` or `while`, alone or joined to other links by `&&`, never in brackets or after `!`
+
+error[P0010]: `..` appears at most once in a pattern
+  --> patterns.prvb:13:20
+   |
+13 |     let (a, .., b, ..) = t;
+   |                    ^^ a second `..`
+
+error[P0010]: the value of a `let .. else` cannot end with `}`
+  --> patterns.prvb:17:44
+   |
+17 |     let Some(x) = if c { m } else { None } else { return 0; };
+   |                                            ^^^^ read as the `else` of what comes before
+help: put the value in parentheses
+
+error[P0010]: a named branch tests a Boolean condition, with no `let`
+  --> patterns.prvb:21:8
+   |
+21 |     if h: let Some(x) = m { x } else { 0 }
+   |        ^^ a name for a condition with a `let`
+help: name the arms of a `match` instead: `h: pattern => ..`
+
+error[P0010]: expected a pattern after `|`, found `=>`
+  --> patterns.prvb:24:19
+   |
+24 |     match n { 0 | => 1, _ => 2 }
+   |                   ^^ expected a pattern after `|`
+
+error[P0010]: expected the end of the range, found `=>`
+  --> patterns.prvb:27:20
+   |
+27 |     match n { 3..= => 1, _ => 2 }
+   |                    ^^ expected the end of the range
+

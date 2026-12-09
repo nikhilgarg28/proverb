@@ -5616,6 +5616,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if matches!(self.kind(t), Kind::Unknown | Kind::Error) {
                         return t;
                     }
+                    // `Negation` on a model not computed here (`ops.trait.logic`)
+                    if self.model_pending(t) {
+                        return self.unknown();
+                    }
                     let Some(number) = self.number(t) else {
                         self.no_operator(
                             "-",

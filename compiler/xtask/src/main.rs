@@ -522,7 +522,16 @@ fn check(root: &Path) -> bool {
                 found.dedup();
                 found
             };
-            let syntax = codes_of(&proverb_syntax::parse(code).diags);
+            // configuration selection is part of reading a file: it reports
+            // the attributes that are not Proverb's (`syntax.attr`)
+            let syntax = {
+                use proverb_syntax::configuration::{Atom, Configuration, select};
+                let configuration = Configuration {
+                    declared: [Atom::Flag("test".into())].into(),
+                    enabled: Default::default(),
+                };
+                codes_of(&select(proverb_syntax::parse(code), code, &configuration).diags)
+            };
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
             let checked = proverb_types::check_with_locals(&resolved, 1);
