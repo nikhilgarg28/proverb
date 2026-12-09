@@ -1,0 +1,11 @@
+fn small(x: u32) -> u32 {
+    prove!(x < 10);
+    let h = prove!(x < 20);
+    let _ = prove!(x != 30 && true);
+    x
+}
+
+fn flag(b: bool) -> bool {
+    let k = prove!(b);
+    b
+}
