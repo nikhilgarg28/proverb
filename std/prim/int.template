@@ -12,6 +12,7 @@ use std::logical::{pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 impl {T} {
     pub const MIN: {T} = {MIN}{T};
@@ -241,6 +242,36 @@ impl {T} {
     pub fn to_ne_bytes(self) -> (b: [u8; {BYTES}])
         gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({SELF_BITS} / pow2(8 * ({NATIVE_BYTE_INDEX}))) % 256))
     { .. }
+}
+
+// The comparison traits for `{T}` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = {T}`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `{T}`s never
+// calls these.
+impl PartialEq for {T} {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for {T} {}
+
+impl PartialOrd for {T} {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for {T} {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `{T}` (`ops.trait.prim`, RFC 0037). Their members

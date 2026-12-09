@@ -7,6 +7,7 @@ use std::logical::{pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 impl isize {
     pub const MIN: isize = -9223372036854775808isize;
@@ -152,6 +153,36 @@ impl isize {
     pub fn to_ne_bytes(self) -> (b: [u8; 8])
         gives(@(forall |i: Nat| i < 8 ==> b[i] === (((self + pow2(64)) % pow2(64)) / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `isize` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = isize`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `isize`s never
+// calls these.
+impl PartialEq for isize {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for isize {}
+
+impl PartialOrd for isize {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for isize {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `isize` (`ops.trait.prim`, RFC 0037). Their members
