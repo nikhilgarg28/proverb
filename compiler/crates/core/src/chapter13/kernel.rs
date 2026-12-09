@@ -1358,7 +1358,12 @@ impl<'p> Kernel<'p> {
     /// or array of plain types declared with no cleanup and holding no
     /// permission (`Kernel.isPlain`). A type parameter is never plain.
     pub fn plain(&self, t: &Ty) -> bool {
-        is_plain(&self.program.structs, &self.program.enums, &|t| self.norm_ty(t), t)
+        is_plain(
+            &self.program.structs,
+            &self.program.enums,
+            &|t| self.norm_ty(t),
+            t,
+        )
     }
 
     /// `core.ctx.drop`: a `drop` exists for the type. Today that is a type

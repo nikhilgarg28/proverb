@@ -487,6 +487,11 @@ def canWrite (S : State Tm LT) (p : RPlace Tm) : Prop :=
 
 end State
 
+/-- `core.check.clear`: a local or a field of one, so no static, element or
+range place, nor a payload. Writability is `canWrite`. -/
+def RPlace.clearable (p : RPlace Tm) : Bool :=
+  (p.root matches .loc _) && p.path.all fun j => j matches .field _
+
 /-! ## Reading and writing a place -/
 
 /-- The path stays inside one whole value, and at no level goes through a

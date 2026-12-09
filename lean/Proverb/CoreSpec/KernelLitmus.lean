@@ -610,6 +610,38 @@ def dropCases : List TraitCase :=
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
       (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }) ]
 
+/-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
+def clearCases : List TraitCase :=
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
+      TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], bodies := [("pair_get", pairGetBody)],
+      sig, body, expect, statics }
+  let boolSig (ps : List (String × Mode × Ty)) : Sig := { params := ps, ret := .owned .bool }
+  let overwrite (p : Place KTm KTy) (rest : S) : S :=
+    .clear p (.assign p (.use (.const (.bool true))) rest)
+  let back (x : String) : S := .ret (.copy (loc x)) []
+  [ case_ "a plain local overwritten" (boolSig [])
+      (.var "x" .bool (.assign (.loc "x") (.use (.const (.bool false))) (overwrite (.loc "x") (back "x"))))
+      "ok",
+    case_ "a &mut parameter overwritten" (boolSig [("r", .mut, .bool)])
+      (overwrite (.loc "r") (back "r")) "ok",
+    case_ "a field of an open struct overwritten" (boolSig [("p", .val, pair)])
+      (.unpack (loc "p") (overwrite (.field (loc "p") "a")
+        (.pack (loc "p") [] (.ret (.copy (.field (loc "p") "a")) [])))) "ok",
+    case_ "a field of a whole struct cleared" (boolSig [("p", .val, pair)])
+      (overwrite (.field (loc "p") "a") (.ret (.copy (.field (loc "p") "b")) [])) "core.check.move",
+    case_ "a & parameter cleared" (boolSig [("r", .shr, .bool)])
+      (overwrite (.loc "r") (back "r")) "core.check.hold",
+    case_ "a local held by & cleared" (boolSig [])
+      (.var "x" .bool (.assign (.loc "x") (.use (.const (.bool false)))
+        (.hold "h" false (loc "x") [] (overwrite (.loc "x") (.release "h" [] (back "x"))))))
+      "core.check.hold",
+    case_ "a static cleared" (boolSig []) (.clear (.stat "LIMIT") (retBool true)) "core.check.clear"
+      (statics := [limit]),
+    case_ "a value of a type parameter cleared"
+      { typeParams := [{ name := "T" }], params := [("x", .val, .param "T")], ret := .owned .bool }
+      (.clear (loc "x") (retBool true)) "core.check.clear" ]
+
 structure Case where
   name : String
   sig : Sig
@@ -743,6 +775,7 @@ def programs (base : Program) : List (String × Program) :=
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
   joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
-  dropCases.map fun t => (s!"drops, {t.name}", traitProgram P t)
+  dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
+  clearCases.map fun t => (s!"clears, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus
