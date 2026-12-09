@@ -64,6 +64,11 @@ structure BSt where
   accessor's may end in a borrow (`fn.accessor`) -/
   result : Bool := false
   unsupported : Option String := none
+  /-- checking logical code: a proposition, a quantifier, a proof -/
+  logic : Bool := false
+  /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
+  negative) -/
+  logicLiterals : Array (Ty × Bool) := #[]
 
 abbrev B := ReaderT BCx (StateM BSt)
 
@@ -201,21 +206,88 @@ partial def unify (a b : Ty) : B Bool := do
   | .param i, .param j => return i == j
   | _, _ => return false
 
+/-- What a type is as a number of the logic: `Nat` for an unsigned
+integer, `Int` for a signed one (its model), the type itself for a logical
+number or an integer literal not yet fixed. -/
+def number (t : Ty) : B (Option Ty) := do
+  match ← shallow t with
+  | .int s => return some (if signed s then .logicInt else .nat)
+  -- a `char`'s model is a `Nat` (`text.char`)
+  | .char => return some .nat
+  | .nat => return some .nat
+  | .logicInt => return some .logicInt
+  | .var i => return if (← get).vkinds[i]! == .int then some (.var i) else none
+  | _ => return none
+
+/-- Two numbers of logical code, both of known type. -/
+def numbersKnown (a b : Ty) : B Bool := do
+  match (← number a), (← number b) with
+  | some (.var _), _ | _, some (.var _) => return false
+  | some _, some _ => return true
+  | _, _ => return false
+
+/-- Two numbers of logical code: the type they meet at, `Int` if either is
+one, else `Nat`. A literal not yet fixed takes the other's type. -/
+def numbers (a b : Ty) : B (Option Ty) := do
+  let some a ← number a | return none
+  let some b ← number b | return none
+  match a, b with
+  | .var _, .var _ => let _ ← unify a b; return some a
+  | .var _, _ => let _ ← unify a b; return some b
+  | _, .var _ => let _ ← unify b a; return some a
+  | _, _ => return some (if a == .logicInt || b == .logicInt then .logicInt else a)
+
 /-- A value where a logical type is expected stands for its model
 (`types.logical.model.structural`): an unsigned integer is a `Nat`, any
-integer and a `Nat` an `Int`, and a `bool` a proposition. -/
+integer and a `Nat` an `Int`, and a `bool` a proposition; a `char` is a
+`Nat` (`text.char`). -/
 def byModel : Ty → Ty → Bool
   | .int s, .nat => !signed s
+  | .char, .nat | .char, .logicInt => true
   | .int _, .logicInt | .nat, .logicInt | .bool, .prop => true
   | _, _ => false
 
+/-- In logical code, whether a value of type `found` may stand where a value
+of `expected` is: a runtime value stands for its model, part by part in a
+tuple. The model of a runtime struct, enum, array, slice or parameter is
+not computed here yet, so such a value stands for any. -/
+partial def standsFor (found expected : Ty) : B Bool := do
+  let found ← shallow found
+  let expected ← shallow expected
+  match found, expected with
+  | .tuple xs, .tuple ys =>
+    if xs.length != ys.length then return false
+    let mut ok := true
+    for (x, y) in xs.zip ys do
+      if !ok then break
+      let (x', y') := (← shallow x, ← shallow y)
+      ok := byModel x' y' || (← numbersKnown x y) || (← unify x y) || (← standsFor x y)
+    return ok
+  | .adt k _, _ =>
+    let w := (← read).w
+    return (w.adts[k]?).any fun a => !hasClass w a.file a.node "Logical"
+  | .array .., _ | .slice _, _ | .param _, _ | .assoc .., _ => return true
+  | _, _ => return false
+
 /-- What an expression is found to be, against what it is expected to be
 (`P0200`). An expression that does not return agrees with any. -/
-def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
+partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   let some e := exp | return
   if (← shallow found) == .never then return
   if byModel (← shallow found) (← shallow e) then return
-  if !(← unify found e) then report "P0200" n
+  let logic := (← get).logic
+  if logic && (← numbersKnown found e) then return
+  if (← unify found e) then return
+  if logic && (← standsFor found e) then return
+  report "P0200" n
+
+/-- Check logical code. -/
+def logical {α : Type} (k : B α) : B α := do
+  let was := (← get).logic
+  modify fun s => { s with logic := true }
+  let a ← k
+  modify fun s => { s with logic := was }
+  return a
 
 /-- Fresh variables for the generic parameters of a declaration. -/
 def instantiate (gens : Array Generic) : B (Array Ty) :=
@@ -461,6 +533,19 @@ def rememberCallMode (n : Nat) (mode : Mode) : B Unit := do
   if (← read).sig.retMode != .val then
     modify fun st => {st with resultModes := st.resultModes.insert n mode}
 
+/-- The propositions (`@( .. )`) written in a node, outermost ones only, in
+order. -/
+partial def propositionsIn (f : SFile) (n : Nat) : Array Nat :=
+  (f.nodes n).foldl (init := #[]) fun acc c =>
+    if f.kind c == "ProofType" then acc.push c else acc ++ propositionsIn f c
+
+/-- The propositions of a declaration outside its body, in order. -/
+def signaturePropositions (f : SFile) (decl : Nat) : Array Nat :=
+  (f.nodes decl).foldl (init := #[]) fun acc c =>
+    if f.kind c == "Block" then acc
+    else if f.kind c == "ProofType" then acc.push c
+    else acc ++ propositionsIn f c
+
 partial def resultBase (f : SFile) (n : Nat) : Nat :=
   if ["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms"].contains (f.kind n) then
     resultBase f (f.nodes n)[0]!
@@ -631,7 +716,33 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "RangeExpr" =>
     for p in parts do let _ ← expr p (some .unknown)
     return .unknown
+  | "QuantExpr" =>
+    logical do
+      if let some ps := f.child n "Params" then
+        for p in f.nodes ps do
+          if f.kind p != "ClosureParam" then continue
+          let cx ← read
+          let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
+            | some t => pure (readTy cx.w cx.sc t)
+            | none => fresh
+          if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
+            pattern pat ty .val
+      if let some body := parts.find? (fun c => f.kind c != "Params") then
+        let _ ← expr body (some .prop)
+    expect n .prop exp
+    return .prop
+  | "Hole" =>
+    if let some t := exp then
+      if (← shallow t) == .proof then return .proof
+    return .unknown
   | "ProveExpr" | "UnfoldExpr" | "AssumeExpr" =>
+    logical do
+      if f.kind n == "ProveExpr" then
+        if let some p := parts[0]? then let _ ← expr p (some .prop)
+        if let some w := parts[1]? then
+          if f.kind w != "ComputeProof" then let _ ← expr w (some .proof)
+      else if f.kind n == "AssumeExpr" then
+        if let some p := parts[0]? then let _ ← expr p (some .prop)
     -- The proof stage checks its proposition. A proof cannot supply a
     -- concrete runtime value, even when its enclosing body is trusted.
     if let some t := exp then
@@ -641,12 +752,25 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if let some t := exp then let _ ← unify t .proof
     return .proof
   -- logical code is not this stage's (TYPES.md), nor are closures
-  | "Hole" | "ClosureExpr" | "QuantExpr" | "TakeExpr" => return .unknown
+  | "ClosureExpr" | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" => expr parts[0]! exp
   | k =>
     unsupported k
     return .unknown
+
+/-- `@( P )`: `P` is a proposition (`logic.prop`). One named by a path,
+`@Name(..)`, is a declared `prop`, checked with proofs. -/
+partial def proposition (n : Nat) : B Unit := do
+  let f ← file
+  let some p := f.child n "ParenExpr" | return
+  logical do let _ ← expr p (some .prop)
+
+/-- The propositions written in a type in a body. -/
+partial def propositions (t : Nat) : B Unit := do
+  let f ← file
+  let found := if f.kind t == "ProofType" then #[t] else propositionsIn f t
+  for p in found do proposition p
 
 partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B Ty := do
   let f ← file
@@ -655,7 +779,11 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
   let t ← match f.kind tok with
     | "Int" => match suffix (f.text tok) with
       | some s => pure (if s.startsWith "f" then Ty.float (if s == "f32" then 32 else 64) else .int s)
-      | none => fresh .int
+      | none => do
+        let v ← fresh .int
+        if (← get).logic then
+          modify fun st => { st with logicLiterals := st.logicLiterals.push (v, negative) }
+        pure v
     | "Float" => match suffix (f.text tok) with
       | some "f32" => pure (Ty.float 32)
       | some _ => pure (Ty.float 64)
@@ -779,6 +907,7 @@ partial def letStmt (n : Nat) : B Bool := do
   let annTy := ann.map (readTy cx.w cx.sc ·)
   if let some a := ann then
     for tok in notTypes cx.w cx.fi a do report "P0209" tok
+    propositions a
   let mut t := Ty.unknown
   let mut mode := Mode.val
   let mut diverges := false
@@ -887,6 +1016,39 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
   let parts := f.nodes n
   let op := operator f n
   let (l, r) := (parts[0]!, parts[1]!)
+  if (← get).logic then
+    -- the operators of logical code (`logic.prop.forms`, `logic.ops.total`)
+    if ["&&", "||", "==>", "<==>"].contains op then
+      let _ ← expr l (some .prop)
+      let _ ← expr r (some .prop)
+      expect n .prop exp
+      return .prop
+    if ["+", "-", "*", "/", "%"].contains op then
+      let lt ← expr l none
+      let rt ← expr r none
+      let (lt', rt') := (← shallow lt, ← shallow rt)
+      if lt' == .error || rt' == .error then
+        expect n .error exp
+        return .error
+      if lt' == .unknown || rt' == .unknown then
+        expect n .unknown exp
+        return .unknown
+      let some t ← numbers lt rt | do
+        report "P0206" n
+        expect n .error exp
+        return .error
+      let t := if op == "-" && (match t with | .nat | .var _ => true | _ => false) then .logicInt else t
+      expect n t exp
+      return t
+    if ["==", "!=", "<", "<=", ">", ">=", "===", "!=="].contains op then
+      let lt ← expr l none
+      if (← number lt).isSome then
+        let rt ← expr r none
+        if (← numbers lt rt).isNone then expect r rt (some lt)
+      else
+        let _ ← expr r (some lt)
+      expect n .prop exp
+      return .prop
   if ["===", "!==", "==>", "<==>"].contains op then
     -- the logic's operators (`logic.eq`)
     report "P0213" n
@@ -1003,6 +1165,24 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let op := ((f.children n).find? (fun c => f.isToken c)).map f.text |>.getD ""
   let inner := (f.nodes n)[0]!
+  let isIntLit := f.kind inner == "Lit" && ((f.children inner).any fun c => f.kind c == "Int")
+  if (← get).logic && op == "!" then
+    let _ ← expr inner (some .prop)
+    expect n .prop exp
+    return .prop
+  if (← get).logic && op == "-" && !isIntLit then
+    let t ← expr inner none
+    let t' ← shallow t
+    if t' == .unknown || t' == .error then
+      expect n t exp
+      return t
+    let some num ← number t | do
+      report "P0206" n
+      expect n .error exp
+      return .error
+    if let .var _ := num then let _ ← unify num .logicInt
+    expect n .logicInt exp
+    return .logicInt
   match op with
   | "*" =>
     let _ ← expr inner none
@@ -1403,6 +1583,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if let some i := found then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
             return ← callSig n w.fns[i]! true exp
+          -- a member of a trait the type implements
+          if let some a := w.adts[key]? then
+            let receiver := Ty.adt key (← a.generics.toList.mapM fun _ => fresh)
+            let candidates ← concreteMembers receiver name #[] #[]
+            if candidates.size == 1 then
+              return ← associatedConcreteCall n last receiver candidates[0]! exp
       if ["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
         unsupported "universal place-method signatures are not represented"
       unknownArgs n
@@ -1890,14 +2076,17 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
-  let b ← f.child s.node "Block"
+  let block := f.child s.node "Block"
   if let some pos := externFunctionError w s then
     return .ok { errors := #[("P0221", f.line pos)] }
-  if toCome f b then none
+  -- logic fn bodies are not checked here yet
+  let mut runtime := block.filter (!toCome f ·)
   if s.logic && !hasPermissionContract w s then
-    if hasTypedDeedPort s then
+    if block.isSome && hasTypedDeedPort s then
       return .error "typed deed bodies are checked by the Core reference"
-    else none
+    runtime := none
+  let props := signaturePropositions f s.node
+  if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
@@ -1909,6 +2098,9 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
       for item in f.nodes needs do
         if f.kind item != "ContractItem" then continue
         let some name := f.child item "Ident" | continue
+        if f.has item "ProofType" then
+          modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false } }
+          continue
         let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
         let (mode, ty) := modeTy w sc written
         if (match ty with | .adt "Alive" [_] | .adt "Deed" [_] => true | _ => false) then
@@ -1917,7 +2109,20 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut }
       modify fun st => { st with locals := st.locals.insert tok l }
-    let _ ← exprR b (some s.ret) true
+    -- the signature's propositions, with the named results in scope
+    if !props.isEmpty then
+      if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
+        let names := ((f.nodes named).filter (f.kind · == "Param")).filterMap (f.child · "Ident")
+        let parts := match s.ret with
+          | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
+          | t => #[t]
+        let whole := parts.size == names.size
+        for k in [:names.size] do
+          let ty := if whole then parts[k]! else .unknown
+          modify fun st => { st with locals := st.locals.insert names[k]! { ty, mode := .val, mutable := false } }
+      for p in props do proposition p
+    if let some b := runtime then
+      let _ ← exprR b (some s.ret) true
     -- explicit parameters the body left unfixed take their defaults
     -- (`gen.param.default.call`)
     let pending := (← get).callDefaults
@@ -1943,6 +2148,11 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         bind i .error
       | some t, none => discard <| unify (.var i) t
       | none, _ => pure ()
+    -- numbers of logical code nothing fixed are `Nat`s, or `Int`s if
+    -- negative (`types.logical`)
+    for (t, negative) in (← get).logicLiterals do
+      if let .var i ← shallow t then
+        if (← get).vkinds[i]! == .int then bind i (if negative then .logicInt else .nat)
     -- numbers nothing fixed (`types.primitive`)
     let st ← get
     for i in [0:st.vars.size] do

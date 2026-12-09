@@ -177,6 +177,9 @@ pub struct FnResult {
     pub locals: Vec<(Span, String, String)>,
     /// the types found, when asked to keep them
     pub body: Option<Body>,
+    /// For a function whose body is not checked as runtime code: the types
+    /// found in the logical code of its signature, when asked to keep them.
+    pub logical: Option<Body>,
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -341,6 +344,11 @@ struct Fcx<'c, 'r> {
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
     lexical_block: Option<Span>,
     normalizations: FastMap<Ty, Ty>,
+    /// checking logical code: a proposition, a quantifier, a proof
+    logic: bool,
+    /// integer literals of logical code, which are `Nat`s unless something
+    /// fixes another type (`types.logical`)
+    logic_literals: Vec<(Ty, bool)>,
 }
 
 /// The types made most often, made once.
@@ -427,9 +435,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let f = &sigs.fns[id.0 as usize];
     let tree = cx.reader.tree(f.file);
     let decl = tree.node(f.node);
-    let Some(body) = decl.child(K::Block) else {
-        return FnResult::default();
-    };
+    let block = decl.child(K::Block);
     // where the syntax is wrong, the tree may be the parser's guess
     let file = cx.reader.resolved.world.file(f.file);
     let span = decl.span();
@@ -449,7 +455,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
-    if (f.logic && !f.permission_step) || elided(body) {
+    // logic fn bodies are not checked here yet
+    let runtime = block.filter(|b| !(f.logic && !f.permission_step) && !elided(*b));
+    if runtime.is_none() && !has_propositions(decl) {
         return FnResult::default();
     }
     let mut fcx = Fcx {
@@ -478,6 +486,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         filled: f.filled.clone(),
         call_defaults: Vec::new(),
         default_notes: FastMap::default(),
+        logic: false,
+        logic_literals: Vec::new(),
         common: Common {
             unit: Ty::default(),
             bool: Ty::default(),
@@ -494,6 +504,14 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         never: fcx.tys.mk(Kind::Never),
     };
     fcx.params(decl);
+    fcx.signature(decl);
+    let Some(body) = runtime else {
+        let mut result = fcx.finish();
+        result.logical = result.body.take();
+        // the locals listed are a body's
+        result.locals.clear();
+        return result;
+    };
     let why = f.ret_span.map(|span| Why {
         file: f.file,
         span,
@@ -501,6 +519,39 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     });
     fcx.body(body, f.ret, why);
     fcx.finish()
+}
+
+/// The propositions (`@( .. )`) written in a node, outermost ones only, in
+/// order.
+fn propositions_in<'t>(n: Node<'t>, out: &mut Vec<Node<'t>>) {
+    for c in n.children().filter(|c| !c.is_token()) {
+        if c.kind() == K::ProofType {
+            out.push(c);
+        } else {
+            propositions_in(c, out);
+        }
+    }
+}
+
+/// The propositions of a declaration outside its body, in order.
+fn signature_propositions(decl: Node<'_>) -> Vec<Node<'_>> {
+    let mut out = Vec::new();
+    for c in decl
+        .children()
+        .filter(|c| !c.is_token() && c.kind() != K::Block)
+    {
+        if c.kind() == K::ProofType {
+            out.push(c);
+        } else {
+            propositions_in(c, &mut out);
+        }
+    }
+    out
+}
+
+/// Whether a signature holds a proposition.
+fn has_propositions(decl: Node<'_>) -> bool {
+    !signature_propositions(decl).is_empty()
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -606,15 +657,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// A value where a logical type is expected stands for its model
-    /// (`types.logical.model.structural`): an unsigned integer is a `Nat`,
-    /// any integer and a `Nat` an `Int`, and a `bool` a proposition.
+    /// (`types.logical.model.structural`): an unsigned integer or a `char`
+    /// is a `Nat`, any integer and a `Nat` an `Int`, and a `bool` a
+    /// proposition.
     fn by_model(&self, found: Ty, expected: Ty) -> bool {
         matches!(
             (self.kind(found), self.kind(expected)),
             (Kind::Int(i), Kind::Nat) if !i.signed()
         ) || matches!(
             (self.kind(found), self.kind(expected)),
-            (Kind::Int(_) | Kind::Nat, Kind::LogicInt) | (Kind::Bool, Kind::Prop)
+            (Kind::Char, Kind::Nat)
+                | (Kind::Int(_) | Kind::Nat | Kind::Char, Kind::LogicInt)
+                | (Kind::Bool, Kind::Prop)
         )
     }
 
@@ -1031,7 +1085,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(exp) = exp
             && self.shallow(found) != self.common.never
             && !self.by_model(found, exp.ty)
+            && !(self.logic && self.numbers_known(found, exp.ty))
             && !self.unify(found, exp.ty)
+            && !(self.logic && self.stands_for(found, exp.ty))
         {
             self.mismatch(n, exp, found);
         }
@@ -1089,6 +1145,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
                 (mode, self.common.unit)
+            } else if entry.child(K::ProofType).is_some() {
+                (Mode::Val, self.mk(Kind::Proof))
             } else if let Some(need) = f
                 .record_needs
                 .iter()
@@ -1131,6 +1189,230 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     origin: Origin::Param,
                 },
             );
+        }
+    }
+
+    /// The logical code of the signature: each proposition, with the
+    /// parameters, the `needs` entries and the named results in scope.
+    fn signature(&mut self, decl: Node<'r>) {
+        let propositions = signature_propositions(decl);
+        if propositions.is_empty() {
+            return;
+        }
+        if let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) {
+            // each named result has its part of the signature's result type
+            let names: Vec<Node<'r>> = named
+                .children()
+                .filter(|c| c.kind() == K::Param)
+                .filter_map(|p| p.child(K::Ident))
+                .collect();
+            let ret = self.f.ret;
+            let parts: Vec<Ty> = match self.tys.kind(ret) {
+                Kind::Tuple(l) if names.len() != 1 => self.tys.list(l).to_vec(),
+                _ => vec![ret],
+            };
+            // a result the signature leaves out of its type is not known here
+            let whole = parts.len() == names.len();
+            for (k, name) in names.into_iter().enumerate() {
+                let ty = if whole { parts[k] } else { self.unknown() };
+                self.locals.insert(
+                    name.index(),
+                    Local {
+                        name: name.text(self.text).to_owned(),
+                        ty,
+                        mutable: false,
+                        mode: Mode::Val,
+                        span: name.span(),
+                        deferred: false,
+                        origin: Origin::Param,
+                    },
+                );
+            }
+        }
+        for p in propositions {
+            self.proposition(p);
+        }
+    }
+
+    /// `@( P )`: `P` is a proposition (`logic.prop`). A proposition named
+    /// by a path, `@Name(..)`, is a declared `prop`, checked with proofs.
+    fn proposition(&mut self, n: Node<'r>) {
+        let Some(p) = n.child(K::ParenExpr) else {
+            return;
+        };
+        let prop = self.mk(Kind::Prop);
+        let exp = Exp {
+            ty: prop,
+            why: self.why(n.span(), Reason::Said("a proposition is a `Prop`")),
+        };
+        self.logical(|s| {
+            s.check(p, Some(&exp));
+        });
+    }
+
+    /// The propositions written in a type in a body.
+    fn propositions(&mut self, ty: Node<'r>) {
+        let mut found = Vec::new();
+        if ty.kind() == K::ProofType {
+            found.push(ty);
+        } else {
+            propositions_in(ty, &mut found);
+        }
+        for p in found {
+            self.proposition(p);
+        }
+    }
+
+    /// Check logical code.
+    fn logical<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.logic, true);
+        let t = f(self);
+        self.logic = was;
+        t
+    }
+
+    /// What a type is as a number of the logic: `Nat` for an unsigned
+    /// integer, `Int` for a signed one (its model), the type itself for a
+    /// logical number or an integer literal not yet fixed.
+    fn number(&mut self, t: Ty) -> Option<Ty> {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Int(i) if i.signed() => Some(self.mk(Kind::LogicInt)),
+            // a `char`'s model is a `Nat` (`text.char`)
+            Kind::Int(_) | Kind::Char => Some(self.mk(Kind::Nat)),
+            Kind::Nat | Kind::LogicInt => Some(t),
+            Kind::Var(i) if self.vars[i as usize].kind == VarKind::Int => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Two numbers of logical code, both of known type.
+    fn numbers_known(&mut self, a: Ty, b: Ty) -> bool {
+        match (self.number(a), self.number(b)) {
+            (Some(a), Some(b)) => {
+                !matches!(self.tys.kind(a), Kind::Var(_))
+                    && !matches!(self.tys.kind(b), Kind::Var(_))
+            }
+            _ => false,
+        }
+    }
+
+    /// In logical code, whether a value of type `found` may stand where a
+    /// value of `expected` is: a runtime value stands for its model
+    /// (`types.logical.model.structural`), part by part in a tuple. The
+    /// model of a runtime struct, enum, array, slice or parameter is not
+    /// computed here yet, so such a value stands for any.
+    fn stands_for(&mut self, found: Ty, expected: Ty) -> bool {
+        let (found, expected) = (self.shallow(found), self.shallow(expected));
+        match (self.tys.kind(found), self.tys.kind(expected)) {
+            (Kind::Tuple(a), Kind::Tuple(b)) => {
+                let (a, b) = (self.tys.list(a).to_vec(), self.tys.list(b).to_vec());
+                a.len() == b.len()
+                    && a.into_iter().zip(b).all(|(x, y)| {
+                        self.by_model(x, y)
+                            || self.numbers_known(x, y)
+                            || self.unify(x, y)
+                            || self.stands_for(x, y)
+                    })
+            }
+            (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
+            (Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..), _) => true,
+            _ => false,
+        }
+    }
+
+    /// Two numbers of logical code: the type they meet at, `Int` if either
+    /// is one, else `Nat`. A literal not yet fixed takes the other's type.
+    fn numbers(&mut self, a: Ty, b: Ty) -> Option<Ty> {
+        let (a, b) = (self.number(a)?, self.number(b)?);
+        let var = |s: &Self, t: Ty| matches!(s.tys.kind(t), Kind::Var(_));
+        match (var(self, a), var(self, b)) {
+            (true, true) => {
+                self.unify(a, b);
+                Some(a)
+            }
+            (true, false) => {
+                self.unify(a, b);
+                Some(b)
+            }
+            (false, true) => {
+                self.unify(b, a);
+                Some(a)
+            }
+            (false, false) => Some(
+                if self.tys.kind(a) == Kind::LogicInt || self.tys.kind(b) == Kind::LogicInt {
+                    self.mk(Kind::LogicInt)
+                } else {
+                    a
+                },
+            ),
+        }
+    }
+
+    /// An operator of logical code (`logic.prop.forms`, `logic.ops.total`).
+    fn logic_binary(&mut self, n: Node<'r>, l: Node<'r>, r: Node<'r>, op: &str, span: Span) -> Ty {
+        let prop = self.mk(Kind::Prop);
+        match op {
+            "&&" | "||" | "==>" | "<==>" => {
+                let exp = Exp {
+                    ty: prop,
+                    why: self.why(
+                        span,
+                        Reason::Said("the operands of a connective are propositions"),
+                    ),
+                };
+                self.check(l, Some(&exp));
+                self.check(r, Some(&exp));
+                prop
+            }
+            "+" | "-" | "*" | "/" | "%" => {
+                let (lt, rt) = (self.check(l, None), self.check(r, None));
+                let known = |s: &Self, t: Ty| !matches!(s.kind(t), Kind::Unknown | Kind::Error);
+                if !known(self, lt) || !known(self, rt) {
+                    return if self.kind(lt) == Kind::Error || self.kind(rt) == Kind::Error {
+                        self.error_ty()
+                    } else {
+                        self.unknown()
+                    };
+                }
+                let Some(t) = self.numbers(lt, rt) else {
+                    let bad = if self.number(lt).is_none() { lt } else { rt };
+                    self.no_operator(
+                        op,
+                        span,
+                        bad,
+                        "in logical code, the arithmetic operators are defined on numbers",
+                    );
+                    return self.error_ty();
+                };
+                // the difference of two naturals can be negative
+                if op == "-" && matches!(self.kind(t), Kind::Nat | Kind::Var(_)) {
+                    self.mk(Kind::LogicInt)
+                } else {
+                    t
+                }
+            }
+            "==" | "!=" | "<" | "<=" | ">" | ">=" | "===" | "!==" => {
+                let lt = self.check(l, None);
+                if self.number(lt).is_some() {
+                    let rt = self.check(r, None);
+                    if self.numbers(lt, rt).is_none() {
+                        let exp = Exp {
+                            ty: lt,
+                            why: self.why(l.span(), Reason::Said("the other operand")),
+                        };
+                        self.expect(r, rt, Some(&exp));
+                    }
+                } else {
+                    let exp = Exp {
+                        ty: lt,
+                        why: self.why(l.span(), Reason::Said("the other operand")),
+                    };
+                    self.check(r, Some(&exp));
+                }
+                prop
+            }
+            _ => self.runtime_binary(n, l, r, op, span),
         }
     }
 
@@ -1220,6 +1502,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn finish(mut self) -> FnResult {
         self.take_call_defaults();
+        // a number of logical code that nothing fixed is a `Nat`, or an
+        // `Int` if it is negative
+        for (t, negative) in std::mem::take(&mut self.logic_literals) {
+            let t = self.shallow(t);
+            if let Kind::Var(i) = self.tys.kind(t)
+                && self.vars[i as usize].kind == VarKind::Int
+            {
+                let default = if negative { Kind::LogicInt } else { Kind::Nat };
+                self.vars[i as usize].bound = Some(self.mk(default));
+            }
+        }
         // a number whose type nothing fixed is an `i32` or an `f64`
         // (`types.primitive`)
         let mut defaulted = vec![false; self.vars.len()];
@@ -1459,6 +1752,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
             }),
+            logical: None,
         }
     }
 
@@ -1898,6 +2192,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()));
         let annotated = annot.map(|t| (self.lower(t), t.span()));
+        if let Some(t) = annot {
+            self.propositions(t);
+        }
         // `let x = &p;` names a place
         if let Some(init) = init
             && init.kind() == K::RefExpr
@@ -2298,7 +2595,74 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, t, exp);
                 t
             }
+            K::QuantExpr => {
+                let prop = self.mk(Kind::Prop);
+                self.logical(|s| {
+                    for p in n
+                        .child(K::Params)
+                        .into_iter()
+                        .flat_map(|ps| ps.children())
+                        .filter(|c| c.kind() == K::ClosureParam)
+                    {
+                        let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
+                            Some(t) => s.lower(t),
+                            None => s.fresh(VarKind::Any),
+                        };
+                        if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {
+                            s.pattern(pat, ty, Mode::Val);
+                        }
+                    }
+                    if let Some(body) = first_expr(n) {
+                        let exp = Exp {
+                            ty: prop,
+                            why: s.why(
+                                n.span(),
+                                Reason::Said("a quantifier's body is a proposition"),
+                            ),
+                        };
+                        s.check(body, Some(&exp));
+                    }
+                });
+                self.expect(n, prop, exp);
+                prop
+            }
+            // a hole where a proof is expected: the proof is found later
+            K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
+                exp.map_or_else(|| self.unknown(), |e| e.ty)
+            }
             K::ProveExpr | K::UnfoldExpr | K::AssumeExpr => {
+                let prop = self.mk(Kind::Prop);
+                let proof = self.mk(Kind::Proof);
+                let parts = exprs(n);
+                self.logical(|s| match n.kind() {
+                    K::ProveExpr => {
+                        if let Some(p) = parts.first() {
+                            let exp = Exp {
+                                ty: prop,
+                                why: s.why(p.span(), Reason::Said("`prove!` proves a proposition")),
+                            };
+                            s.check(*p, Some(&exp));
+                        }
+                        if let Some(by) = parts.get(1).filter(|b| b.kind() != K::ComputeProof) {
+                            let exp = Exp {
+                                ty: proof,
+                                why: s.why(by.span(), Reason::Said("`by` gives a proof")),
+                            };
+                            s.check(*by, Some(&exp));
+                        }
+                    }
+                    K::AssumeExpr => {
+                        if let Some(p) = parts.first() {
+                            let exp = Exp {
+                                ty: prop,
+                                why: s.why(p.span(), Reason::Said("`assume!` takes a proposition")),
+                            };
+                            s.check(*p, Some(&exp));
+                        }
+                    }
+                    // `unfold!(call)`: the call is checked with proofs
+                    _ => {}
+                });
                 // The logical checker verifies which proposition the proof
                 // inhabits. Concrete runtime contexts can already reject it.
                 if let Some(exp) = exp
@@ -2687,7 +3051,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let ty = match parsed.and_then(|(_, s)| s) {
             Some(Suffix::Int(t)) => self.mk(Kind::Int(t)),
             Some(Suffix::Float(w)) => self.mk(Kind::Float(w)),
-            None => self.fresh(VarKind::Int),
+            None => {
+                let var = self.fresh(VarKind::Int);
+                if self.logic {
+                    self.logic_literals.push((var, negated.is_some()));
+                }
+                var
+            }
         };
         if let Some((minus, _)) = negated {
             self.negations.push((minus, ty));
@@ -5094,6 +5464,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let (op, span) = self.operator(n);
+        if self.logic {
+            self.logic_binary(n, l, r, &op, span)
+        } else {
+            self.runtime_binary(n, l, r, &op, span)
+        }
+    }
+
+    fn runtime_binary(
+        &mut self,
+        n: Node<'r>,
+        l: Node<'r>,
+        r: Node<'r>,
+        op: &str,
+        span: Span,
+    ) -> Ty {
+        let op = op.to_owned();
         match op.as_str() {
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let lt = self.check(l, None);
@@ -5175,6 +5561,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .find(|c| c.is_token())
             .map_or(K::Error, |t| t.kind());
         let span = n.children().next().map_or(n.span(), |t| t.span());
+        if self.logic {
+            match op {
+                K::Bang => {
+                    let prop = self.mk(Kind::Prop);
+                    let exp = Exp {
+                        ty: prop,
+                        why: self.why(span, Reason::Said("`!` negates a proposition")),
+                    };
+                    self.check(e, Some(&exp));
+                    return prop;
+                }
+                // a negative literal is one value, an `Int` unless fixed
+                K::Minus if e.kind() == K::Lit && e.child(K::Int).is_some() => {}
+                K::Minus => {
+                    let t = self.check(e, None);
+                    if matches!(self.kind(t), Kind::Unknown | Kind::Error) {
+                        return t;
+                    }
+                    let Some(number) = self.number(t) else {
+                        self.no_operator(
+                            "-",
+                            span,
+                            t,
+                            "in logical code, negation is defined on numbers",
+                        );
+                        return self.error_ty();
+                    };
+                    let int = self.mk(Kind::LogicInt);
+                    if matches!(self.kind(number), Kind::Var(_)) {
+                        self.unify(number, int);
+                    }
+                    return int;
+                }
+                _ => {}
+            }
+        }
         match op {
             K::Minus => {
                 // a negative literal is one value
@@ -5455,8 +5877,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.visible(adt.fields[i].vis, adt.file) {
                         self.field_not_visible(name_tok, adt, i);
                     }
+                    // a proof field takes a proof
                     if adt.fields[i].logical
-                        && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
+                        && !matches!(
+                            self.tys.kind(adt.fields[i].ty),
+                            Kind::Std(Std::Alive, _) | Kind::Proof
+                        )
                     {
                         self.field_init(*init, None);
                         continue;
