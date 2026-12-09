@@ -1,6 +1,6 @@
-trees: 1505
-123: a type this stage does not check yet
-109: a value whose model is not computed yet
+trees: 1506
+124: a type this stage does not check yet
+110: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
 25: a declaration with a logical or const parameter
 21: a call whose implementations this stage did not find
