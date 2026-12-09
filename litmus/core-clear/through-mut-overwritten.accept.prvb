@@ -1,0 +1,7 @@
+//~ question: May the target of a &mut parameter of a plain type be overwritten?
+//~ spec: core.check.clear, elab.overwrite
+//~ rfc: 0032
+
+fn set(r: &mut u32) {
+    r = 5u32;
+}

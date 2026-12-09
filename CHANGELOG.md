@@ -3,6 +3,18 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Clearing a plain place (RFC 0032)
+
+- Core gains `clear p`: the plain value in a clearable place ends with no
+  action and the place is moved-out. Its conditions are those of `end`,
+  applied to a place.
+- `p = e` on a plain place elaborates to `clear p; p := r`, the shape of a
+  non-plain overwrite `drop<T>(move p); p := r` (`elab.overwrite`).
+  `core.check.assign` is unchanged.
+- The owner accepted the RFC on PR #138 (2026-12-09).
+
 ## 2026-12-08
 
 ### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)

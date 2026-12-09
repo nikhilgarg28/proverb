@@ -1,0 +1,9 @@
+//~ question: May a local of a plain type be overwritten, its old value cleared first?
+//~ spec: core.check.clear, elab.overwrite
+//~ rfc: 0032
+
+fn f() -> u32 {
+    let mut x: u32 = 1u32;
+    x = 2u32;
+    x
+}
