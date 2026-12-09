@@ -1,0 +1,12 @@
+struct Pair<A, B = A> { a: A, b: B }
+struct Gap<A = u32, B> { a: A, b: B }
+struct Later<A = B, B = u32> { a: A, b: B }
+struct Own<A = Option<A>> { a: A }
+fn pick<T, U = T>() -> Option<U> { None }
+
+trait Make { fn make<T = u8>() -> Option<T>; type Out<X>; }
+struct S {}
+impl<T = u32> Make for S {
+    fn make<T = u16>() -> Option<T> { None }
+    type Out<X = u8> = X;
+}

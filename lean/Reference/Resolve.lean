@@ -55,7 +55,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -723,6 +723,18 @@ inductive DeclarationOrigin where
   | source | header | localHeader
   deriving BEq, Inhabited
 
+/-- The default a generic parameter declares after `=`. -/
+def genericDefault (f : SFile) (p : Nat) : Option Nat :=
+  if f.kind p != "GenericParam" && f.kind p != "ConstParam" then none else
+  let after := (f.children p).toList.dropWhile (fun c => f.kind c != "Eq")
+  after.find? (fun c => !f.isToken c)
+
+/-- `gen.param.default`: a list whose parameters take no default. -/
+def noDefaults (g : Nat) : M Unit := do
+  let f := (← read).f
+  for p in f.nodes g do
+    if let some d := genericDefault f p then report "P0116" d
+
 mutual
 
 /-- A path written as `PathSeg` nodes, in an expression or a type. -/
@@ -799,8 +811,25 @@ partial def generics (n : Nat) : M Unit := do
         set saved
         ty := !c.w.logicalType d
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
+  -- `gen.param.default.order`: no default mentions its own parameter or a
+  -- later one, and none is missing after the first
+  let decls := params.filterMap (fun p => f.child p "Ident")
+  let mut defaulted := false
   for p in f.nodes g do
+    let before := (← get).uses.size
     for x in f.nodes p do visit x
+    let some i := params.findIdx? (· == p) | continue
+    match genericDefault f p with
+    | some d =>
+      let stop := f.elems[d]!.next
+      let us := (← get).uses
+      let later := (us.extract before us.size).find? fun (tok, df) =>
+        d ≤ tok && tok < stop && match df with
+          | .loc t "generic" => (decls.extract i decls.size).contains t
+          | _ => false
+      if let some (tok, _) := later then report "P0116" tok
+      defaulted := true
+    | none => if defaulted then report "P0116" p
 
 /-- Parameters in order: each type sees the parameters before it, and a
 name may not repeat (`P0101`). -/
@@ -945,6 +974,13 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
     let outer := (← get).selfType
     modify fun s => { s with selfType := true }
     push
+    if f.kind n == "ImplItem" then
+      if let some g := f.child n "Generics" then noDefaults g
+    if let some l := f.child n "ItemList" then
+      for m in f.nodes l do
+        if let some g := f.child m "Generics" then
+          if f.kind m == "TypeItem" then noDefaults g
+          else if f.kind n == "ImplItem" && f.has n "For" then noDefaults g
     generics n
     let mut heads := #[]
     for x in f.nodes n do
