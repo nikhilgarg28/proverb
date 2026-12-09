@@ -282,6 +282,9 @@ kinds! {
         PathSeg,
         Hole,
         ParenExpr,
+        // `(h: c)`: an operand of `&&`, `||` or `==>` with a name for its
+        // fact (`logic.facts.flow.named`)
+        NamedCond,
         TupleExpr,
         ArrayExpr,
         RepeatExpr,

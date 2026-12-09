@@ -12,6 +12,16 @@ only the current rules; the history lives here.
   for its marker traits. `mod.std.builtin` and the prelude table of
   `mod.prelude` say so; nothing else changes.
 
+### Facts of left operands, and their names ([RFC 0042](design/rfcs/0042-operand-facts.md))
+
+- In a chain of `&&`, `||` or `==>`, each operand is checked knowing the
+  operands before it: true for `&&` and `==>`, false for `||`
+  (`logic.facts.flow`, now covering `==>`).
+- `(h: c)` names an operand other than the last: `h` proves `c` (`!c`
+  for `||`) in the later operands of its chain and nowhere else. A
+  guarded branch gets the whole condition's proof through `if g: c`,
+  and names a part with `prove!` (`logic.facts.flow.named`).
+
 ### What a loop's exits prove ([RFC 0040](design/rfcs/0040-loop-exits.md))
 
 - `while h: c` names the condition: `@C` in the body, `@!C` in the loop's

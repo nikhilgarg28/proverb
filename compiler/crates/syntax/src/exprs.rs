@@ -695,12 +695,18 @@ impl P<'_> {
                 QualifiedExpr
             }
             LParen => {
-                // `()`, `(e)` or `(a, b)`
+                // `()`, `(e)`, `(a, b)`, or `(h: c)`, a named condition
+                // (`logic.facts.flow.named`); where one may stand is a
+                // later stage's to check
                 let open = self.tok(0);
                 self.bump();
                 let no_struct = self.enter_brackets();
                 let mut kind = TupleExpr;
-                if !self.at(RParen) {
+                if matches!(self.nth(0), Ident | Underscore) && self.nth(1) == Colon {
+                    self.bump_n(2);
+                    self.expr();
+                    kind = NamedCond;
+                } else if !self.at(RParen) {
                     self.expr();
                     kind = if self.at(Comma) { TupleExpr } else { ParenExpr };
                     while self.eat(Comma) {
