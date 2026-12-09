@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
+### `std::class` is `std::marker`
+
+- The module that declares `Copy`, `Discard`, `Drop` and `Logical` is
+  renamed `std::marker` (owner's decision, 2026-12-09), the name Rust uses
+  for its marker traits. `mod.std.builtin` and the prelude table of
+  `mod.prelude` say so; nothing else changes.
+
 ### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
 
 - `abort &k` borrows the root permission `Abort`; `absurd t` ends a path

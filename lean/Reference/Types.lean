@@ -466,7 +466,7 @@ def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
   (name == "Logical" && f.isPermRecord n) ||
   ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
     !(f.has b "Bang") && !(f.has b "Question") &&
-    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
+    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "marker" name)).getD false
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
   match fuel, d with
@@ -929,7 +929,7 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
     match (segments f n).1.back? with
     | some last => match tf.names[last]?.getD .unresolved with
       | .builtin "logical" _ => true
-      | .builtin "class" _ => true
+      | .builtin "marker" _ => true
       | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" ||
         (w.locate key).any (fun (file,decl) =>
           ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
@@ -951,7 +951,7 @@ private def linearLogicalResult (w : World) (fi n : Nat) : Bool := Id.run do
   return (owner.src.nodes bounds).any fun b =>
     owner.src.has b "Bang" && (owner.src.nodes b).any fun p =>
       ((segments owner.src p).1.back?.bind (fun tok => owner.names[tok]?)) ==
-        some (.builtin "class" "Discard")
+        some (.builtin "marker" "Discard")
 
 private partial def opaqueLogicalResult (w : World) (fi n : Nat)
     (seen : List String := []) : Bool := Id.run do

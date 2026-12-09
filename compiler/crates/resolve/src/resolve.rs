@@ -636,7 +636,7 @@ impl<'w> R<'w> {
                         let mut r = Self::imported_file(self.w, it.file);
                         r.type_namespace = true;
                         bs.children().flat_map(|b| b.children()).filter(|b| b.kind() == Kind::PathType)
-                            .any(|p| matches!(r.path(&r.segments(p), absolute_path(p)), Def::Builtin(i) if BUILTIN[i as usize].0 == "Logical" && BUILTIN[i as usize].1 == "class"))
+                            .any(|p| matches!(r.path(&r.segments(p), absolute_path(p)), Def::Builtin(i) if BUILTIN[i as usize].0 == "Logical" && BUILTIN[i as usize].1 == "marker"))
                     })
                 }
                 _ => false,
