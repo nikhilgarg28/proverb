@@ -84,54 +84,54 @@ impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::result::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::result::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
-fn std::clone::Clone::clone	typed trees: a function with `needs` or `gives`
-fn std::cmp::PartialEq::eq	typed trees: a function with `needs` or `gives`
+fn std::clone::Clone::clone	typed trees: a value whose model is not computed yet
+fn std::cmp::PartialEq::eq	typed trees: a value whose model is not computed yet
 fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::Ord::cmp	typed trees: a function with `needs` or `gives`
-fn std::iter::Iterator::next	typed trees: a function with `needs` or `gives`
+fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
+fn std::iter::Iterator::next	typed trees: an associated type
 fn std::iter::Consume::into_iter	typed trees: an associated type
-fn std::lifetime::read	typed trees: a function with `needs` or `gives`
-fn std::lifetime::Ref::get	typed trees: a function with `needs` or `gives`
-fn std::lifetime::Ref::deref	typed trees: a function with `needs` or `gives`
-fn std::lifetime::begin_shared	typed trees: a function with `needs` or `gives`
-fn std::lifetime::end_shared	typed trees: a function with `needs` or `gives`
-fn std::lifetime::RefMut::deref_mut	typed trees: a function with `needs` or `gives`
+fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::begin_shared	typed trees: a type parameter out of place
+fn std::lifetime::end_shared	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::RefMut::deref_mut	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::begin_mutable	typed trees: a function with `needs` or `gives`
-fn std::lifetime::end_mutable	typed trees: a function with `needs` or `gives`
-fn std::lifetime::State::cases	typed trees: a function whose body was not checked
-fn std::lifetime::State::empty_left	typed trees: a function whose body was not checked
-fn std::lifetime::State::empty_right	typed trees: a function whose body was not checked
-fn std::lifetime::State::conflict_left	typed trees: a function whose body was not checked
-fn std::lifetime::State::conflict_right	typed trees: a function whose body was not checked
-fn std::lifetime::State::live_live	typed trees: a function whose body was not checked
-fn std::lifetime::State::live_ended	typed trees: a function whose body was not checked
-fn std::lifetime::State::ended_live	typed trees: a function whose body was not checked
-fn std::lifetime::State::ended_ended	typed trees: a function whose body was not checked
-fn std::lifetime::State::comm_live	typed trees: a function whose body was not checked
-fn std::lifetime::State::comm_ended	typed trees: a function whose body was not checked
-fn std::lifetime::State::assoc_through	typed trees: a function whose body was not checked
-fn std::lifetime::State::assoc_live_live	typed trees: a function whose body was not checked
-fn std::lifetime::State::assoc_live_ended	typed trees: a function whose body was not checked
-fn std::lifetime::State::assoc_live	typed trees: a function whose body was not checked
-fn std::lifetime::State::assoc_ended_live	typed trees: a function whose body was not checked
-fn std::lifetime::State::assoc_ended_ended	typed trees: a function whose body was not checked
-fn std::lifetime::State::assoc_ended	typed trees: a function whose body was not checked
-fn std::lifetime::State::end_with_frame	typed trees: a function whose body was not checked
-fn std::lifetime::State::end_frame	typed trees: a function whose body was not checked
-fn std::lifetime::State::valid_live	typed trees: a function whose body was not checked
+fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
+fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::State::cases	typed trees: a logic function
+fn std::lifetime::State::empty_left	typed trees: a logic function
+fn std::lifetime::State::empty_right	typed trees: a logic function
+fn std::lifetime::State::conflict_left	typed trees: a logic function
+fn std::lifetime::State::conflict_right	typed trees: a logic function
+fn std::lifetime::State::live_live	typed trees: a logic function
+fn std::lifetime::State::live_ended	typed trees: a logic function
+fn std::lifetime::State::ended_live	typed trees: a logic function
+fn std::lifetime::State::ended_ended	typed trees: a logic function
+fn std::lifetime::State::comm_live	typed trees: a logic function
+fn std::lifetime::State::comm_ended	typed trees: a logic function
+fn std::lifetime::State::assoc_through	typed trees: a logic function
+fn std::lifetime::State::assoc_live_live	typed trees: a logic function
+fn std::lifetime::State::assoc_live_ended	typed trees: a logic function
+fn std::lifetime::State::assoc_live	typed trees: a logic function
+fn std::lifetime::State::assoc_ended_live	typed trees: a logic function
+fn std::lifetime::State::assoc_ended_ended	typed trees: a logic function
+fn std::lifetime::State::assoc_ended	typed trees: a logic function
+fn std::lifetime::State::end_with_frame	typed trees: a logic function
+fn std::lifetime::State::end_frame	typed trees: a logic function
+fn std::lifetime::State::valid_live	typed trees: a logic function
 fn std::lifetime::impl#4::join	typed trees: a function whose body was not checked
 fn std::lifetime::impl#4::valid	typed trees: a function whose body was not checked
 fn std::lifetime::impl#4::empty	typed trees: a function whose body was not checked
-fn std::lifetime::impl#4::comm	typed trees: a function whose body was not checked
-fn std::lifetime::impl#4::assoc	typed trees: a function whose body was not checked
-fn std::lifetime::impl#4::unit	typed trees: a function whose body was not checked
-fn std::lifetime::impl#4::valid_part	typed trees: a function whose body was not checked
-fn std::lifetime::impl#4::valid_empty	typed trees: a function whose body was not checked
-fn std::lifetime::new_live	typed trees: a logic function
-fn std::lifetime::end_live	typed trees: a logic function
-fn std::lifetime::certify_death	typed trees: a logic function
-fn std::lifetime::end_with_proof	typed trees: a logic function
+fn std::lifetime::impl#4::comm	typed trees: a logic function
+fn std::lifetime::impl#4::assoc	typed trees: a logic function
+fn std::lifetime::impl#4::unit	typed trees: a logic function
+fn std::lifetime::impl#4::valid_part	typed trees: a logic function
+fn std::lifetime::impl#4::valid_empty	typed trees: a logic function
+fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
+fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
+fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
+fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::logical::Model::model	typed trees: a logic function
 fn std::logical::Sum::sum	typed trees: a logic function
 fn std::logical::Difference::difference	typed trees: a logic function
@@ -182,23 +182,23 @@ fn std::logical::impl#22::shift_left	typed trees: a logic function
 fn std::logical::impl#23::shift_right	typed trees: a logic function
 fn std::logical::impl#24::complement	typed trees: a logic function
 fn std::ops::Assurance::weaken	typed trees: a logic function
-fn std::ops::Assurance::fail	typed trees: a function with `needs` or `gives`
+fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::Index::in_bounds	typed trees: a logic function
 fn std::ops::Index::index_value	typed trees: a logic function
-fn std::ops::Index::index	typed trees: a function with `needs` or `gives`
-fn std::ops::IndexMut::index_mut	typed trees: a function with `needs` or `gives`
-fn std::ops::unreachable	typed trees: a proof type, whose proposition is not typed yet
-fn std::ops::abort	typed trees: a function with `needs` or `gives`
-fn std::ops::assert	typed trees: a function with `needs` or `gives`
-fn std::ops::impl#0::weaken	typed trees: a function whose body was not checked
+fn std::ops::Index::index	typed trees: an accessor
+fn std::ops::IndexMut::index_mut	typed trees: an accessor
+fn std::ops::unreachable	typed trees: a proposition named by its declaration
+fn std::ops::abort	elaboration: a `needs` clause is not supported yet
+fn std::ops::assert	typed trees: a proposition named by its declaration
+fn std::ops::impl#0::weaken	typed trees: a logic function
 fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#1::weaken	typed trees: a function whose body was not checked
-fn std::ops::impl#1::fail	typed trees: a function with `needs` or `gives`
-fn std::option::Option::is_some	typed trees: a function with `needs` or `gives`
-fn std::option::Option::is_none	typed trees: a function with `needs` or `gives`
-fn std::option::Option::unwrap	typed trees: a function with `needs` or `gives`
-fn std::option::Option::get	typed trees: a function with `needs` or `gives`
-fn std::option::impl#1::eq	typed trees: a function with `needs` or `gives`
+fn std::ops::impl#1::weaken	typed trees: a logic function
+fn std::ops::impl#1::fail	typed trees: a declaration with a logical or const parameter
+fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
+fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
+fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
+fn std::option::Option::get	typed trees: an accessor
+fn std::option::impl#1::eq	typed trees: a value whose model is not computed yet
 fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
 fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
 fn std::perm::Fungible::same	typed trees: a logic function
@@ -210,449 +210,449 @@ fn std::perm::Charter::assoc	typed trees: a logic function
 fn std::perm::Charter::unit	typed trees: a logic function
 fn std::perm::Charter::valid_part	typed trees: a logic function
 fn std::perm::Charter::valid_empty	typed trees: a logic function
-fn std::perm::impl#0::same	typed trees: a function whose body was not checked
-fn std::perm::impl#1::create	typed trees: a logic function
-fn std::perm::impl#1::validate	typed trees: a logic function
-fn std::perm::impl#1::split	typed trees: a logic function
-fn std::perm::impl#1::join	typed trees: a logic function
-fn std::perm::impl#1::update	typed trees: a logic function
-fn std::perm::impl#1::validate_two	typed trees: a logic function
-fn std::prim::impl#0::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::cast_unsigned	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#0::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::cast_unsigned	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#1::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::cast_unsigned	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#2::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::cast_unsigned	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#3::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::cast_unsigned	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#4::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::cast_unsigned	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#5::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::cast_signed	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#6::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::cast_signed	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#7::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::cast_signed	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#8::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::cast_signed	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#9::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::cast_signed	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#10::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::wrapping_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::checked_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::overflowing_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::saturating_add	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::wrapping_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::checked_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::overflowing_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::saturating_sub	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::wrapping_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::checked_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::overflowing_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::saturating_mul	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::wrapping_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::checked_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::overflowing_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::saturating_neg	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::wrapping_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::checked_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::overflowing_shl	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::wrapping_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::checked_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::overflowing_shr	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::count_ones	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::count_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::leading_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::trailing_zeros	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::rotate_left	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::rotate_right	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::swap_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::cast_signed	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::from_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::from_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::to_le_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::to_be_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::from_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::prim::impl#11::to_ne_bytes	typed trees: a function with `needs` or `gives`
-fn std::result::Result::is_ok	typed trees: a function with `needs` or `gives`
-fn std::result::Result::is_err	typed trees: a function with `needs` or `gives`
-fn std::result::Result::unwrap	typed trees: a function with `needs` or `gives`
-fn std::result::Result::or_abort	typed trees: a function with `needs` or `gives`
-fn std::result::impl#1::eq	typed trees: a function with `needs` or `gives`
+fn std::perm::impl#0::same	typed trees: a logic function
+fn std::perm::impl#1::create	typed trees: a declaration with a logical or const parameter
+fn std::perm::impl#1::validate	typed trees: a declaration with a logical or const parameter
+fn std::perm::impl#1::split	typed trees: a declaration with a logical or const parameter
+fn std::perm::impl#1::join	typed trees: a declaration with a logical or const parameter
+fn std::perm::impl#1::update	typed trees: a declaration with a logical or const parameter
+fn std::perm::impl#1::validate_two	typed trees: a declaration with a logical or const parameter
+fn std::prim::impl#0::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#0::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#0::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#0::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#0::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#0::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#0::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::cast_unsigned	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#0::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#0::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#0::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#0::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#0::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#0::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#1::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#1::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#1::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#1::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#1::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#1::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#1::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#1::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::cast_unsigned	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#1::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#1::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#1::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#1::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#1::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#1::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#2::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#2::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#2::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#2::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#2::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#2::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#2::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#2::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::cast_unsigned	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#2::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#2::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#2::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#2::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#2::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#2::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#3::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#3::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#3::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#3::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#3::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#3::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#3::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#3::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::cast_unsigned	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#3::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#3::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#3::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#3::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#3::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#3::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#4::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#4::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#4::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#4::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#4::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#4::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#4::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::cast_unsigned	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#4::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#4::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#4::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#4::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#4::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#4::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#5::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#5::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#5::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#5::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#5::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#5::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#5::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#5::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::cast_unsigned	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#5::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#5::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#5::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#5::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#5::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#5::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#6::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#6::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#6::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#6::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#6::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#6::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#6::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#6::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::cast_signed	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#6::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#6::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#6::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#6::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#6::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#6::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#7::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#7::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#7::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#7::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#7::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#7::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#7::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#7::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::cast_signed	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#7::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#7::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#7::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#7::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#7::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#7::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#8::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#8::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#8::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#8::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#8::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#8::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#8::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#8::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::cast_signed	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#8::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#8::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#8::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#8::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#8::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#8::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#9::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#9::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#9::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#9::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#9::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#9::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#9::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#9::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::cast_signed	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#9::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#9::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#9::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#9::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#9::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#9::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#10::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#10::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#10::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#10::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#10::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#10::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#10::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#10::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::cast_signed	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#10::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#10::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#10::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#10::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#10::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#10::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#11::wrapping_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::overflowing_add	typed trees: a result with more than one name
+fn std::prim::impl#11::saturating_add	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::wrapping_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::overflowing_sub	typed trees: a result with more than one name
+fn std::prim::impl#11::saturating_sub	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::wrapping_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::overflowing_mul	typed trees: a result with more than one name
+fn std::prim::impl#11::saturating_mul	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::wrapping_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::overflowing_neg	typed trees: a result with more than one name
+fn std::prim::impl#11::saturating_neg	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::wrapping_shl	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::overflowing_shl	typed trees: a result with more than one name
+fn std::prim::impl#11::wrapping_shr	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#11::overflowing_shr	typed trees: a result with more than one name
+fn std::prim::impl#11::count_ones	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::count_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::leading_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::trailing_zeros	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::rotate_left	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::rotate_right	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::swap_bytes	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::cast_signed	elaboration: a `gives` clause is not supported yet
+fn std::prim::impl#11::from_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#11::from_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#11::to_le_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#11::to_be_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#11::from_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::prim::impl#11::to_ne_bytes	typed trees: this logical expression (IndexExpr)
+fn std::result::Result::is_ok	typed trees: a value whose model is not computed yet
+fn std::result::Result::is_err	typed trees: a value whose model is not computed yet
+fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
+fn std::result::Result::or_abort	typed trees: a value whose model is not computed yet
+fn std::result::impl#1::eq	typed trees: a value whose model is not computed yet
 fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
 fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
