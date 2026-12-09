@@ -287,7 +287,10 @@ impl Fx<'_, '_> {
             c::Operand::Const {
                 c: Const::Int { value, .. },
             } => Ok(Index::Literal(
-                u64::try_from(*value).map_err(|_| unsupported("a negative index"))?,
+                value
+                    .to_u128()
+                    .and_then(|v| u64::try_from(v).ok())
+                    .ok_or_else(|| unsupported("an index out of range"))?,
             )),
             c::Operand::Copy { p } | c::Operand::Move { p } => {
                 let PlaceL::Whole(path, t) = self.place(p)? else {
@@ -1262,22 +1265,19 @@ pub(crate) fn constant(c: &Const) -> Result<Operand> {
             width,
             signed,
         } => {
+            if !value.fits(*width, *signed) {
+                return Err(unsupported("a constant out of its type's range"));
+            }
             if *width == 32 && !*signed {
-                Operand::U32(
-                    u32::try_from(*value)
-                        .map_err(|_| unsupported("a u32 constant out of range"))?,
-                )
+                Operand::U32(value.to_u128().and_then(|v| u32::try_from(v).ok()).unwrap())
             } else {
                 Operand::Integer {
                     bits: *width,
                     signed: *signed,
                     value: if *signed {
-                        IntegerValue::Signed(*value)
+                        IntegerValue::Signed(value.to_i128().unwrap())
                     } else {
-                        IntegerValue::Unsigned(
-                            u128::try_from(*value)
-                                .map_err(|_| unsupported("a negative unsigned constant"))?,
-                        )
+                        IntegerValue::Unsigned(value.to_u128().unwrap())
                     },
                 }
             }

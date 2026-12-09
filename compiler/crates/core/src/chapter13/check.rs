@@ -80,39 +80,22 @@ fn is_move(o: &Operand) -> bool {
     matches!(o, Operand::Move { .. })
 }
 
-/// `2^w`, or `None` past the range of `i128`.
-fn pow2(w: u32) -> Option<i128> {
-    1i128.checked_shl(w).filter(|m| *m > 0)
-}
-
 /// `ConstOk`: the type of a constant.
 fn const_ty(c: &Const) -> Chk<Ty> {
     match c {
         Const::Int {
             value,
             width,
-            signed: false,
+            signed,
         } => {
             need!(
-                *value >= 0 && pow2(*width).is_none_or(|m| *value < m),
+                value.fits(*width, *signed),
                 Rule::CheckLiteral,
                 "the integer is out of range"
             );
             Ok(Ty::Int {
                 width: *width,
-                signed: false,
-            })
-        }
-        Const::Int {
-            value,
-            width,
-            signed: true,
-        } => {
-            let ok = *width > 0 && pow2(*width - 1).is_none_or(|m| -m <= *value && *value < m);
-            need!(ok, Rule::CheckLiteral, "the integer is out of range");
-            Ok(Ty::Int {
-                width: *width,
-                signed: true,
+                signed: *signed,
             })
         }
         Const::Bool { .. } => Ok(Ty::Bool),
@@ -442,7 +425,19 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `Writes`.
+    /// `Writes`: a write through a payload a `case` fixed first sets the
+    /// place to the arm's value of it.
     fn writes(&self, s: State, p: &RPlace, c: Content) -> Chk<State> {
+        match s.payload_under(p) {
+            None => self.writes_here(s, p, c),
+            Some((q, value)) => {
+                let s0 = self.writes_here(s, &q, Content::Whole(value))?;
+                self.writes_here(s0, p, c)
+            }
+        }
+    }
+
+    fn writes_here(&self, s: State, p: &RPlace, c: Content) -> Chk<State> {
         match &p.root {
             Root::Stat(x) => fail!(Rule::CheckStatic, "the static {x} is not written"),
             Root::Loc(x) => {
@@ -664,7 +659,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     fail!(Rule::CheckCase, "no variant {v}")
                 };
                 let j = RProj::Payload(v.clone());
-                let part = k.part(&w, &j);
+                let part = k.part(s.payload_value(&rp, v).unwrap_or(&w), &j);
                 Ok((rp.push(j), Ty::Tuple { elems: us }, Content::Whole(part)))
             }
         }
@@ -1519,6 +1514,15 @@ impl<'k, 'p> Checker<'k, 'p> {
                 })
                 .cloned()
                 .collect(),
+            payloads: base
+                .payloads
+                .iter()
+                .filter(|e| match &e.0.root {
+                    Root::Loc(x) => !is_listed(x),
+                    Root::Stat(_) => true,
+                })
+                .cloned()
+                .collect(),
         })
     }
 
@@ -2305,7 +2309,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                                     )
                                 })
                                 .collect(),
-                            true,
+                            k.linear(&t),
                         )
                     }
                     Content::Moved => Content::Opened(
@@ -2489,9 +2493,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     let facts = arm_facts(k, &t, &v, h, variant, us);
                     let value = k.variant(&t, variant, ys.iter().map(|y| var(y)).collect());
-                    let mut arm =
-                        self.writes(s.clone().add_logic(facts), &rp, Content::Whole(value))?;
+                    let mut arm = s.clone().add_logic(facts);
                     arm.known.insert(0, (rp.clone(), variant.clone()));
+                    arm.payloads.insert(0, (rp.clone(), variant.clone(), value));
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;
                 }
@@ -3008,6 +3012,7 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
             })
             .collect(),
         known: vec![],
+        payloads: vec![],
     };
     Checker::new(k)
         .check_stmt(sig, Joins::Nil, state, body)

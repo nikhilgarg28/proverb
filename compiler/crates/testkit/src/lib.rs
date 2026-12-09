@@ -261,7 +261,29 @@ pub fn run_c_with_objects(
 pub fn run_ir_c(ir: &Program, optimized: bool, sanitize: bool) -> Result<String> {
     let mut source = proverb_backend_c::emit(ir, &test_options())?;
     source.push_str(&proverb_backend_c::namespace_types(ir, &harness(ir)?));
-    run_c(&source, optimized, sanitize)
+    let output = run_c(&source, optimized, sanitize)?;
+    // The harness prints a 128-bit result's bits; read them at main's type.
+    let Some(hex) = output.strip_prefix("wide ") else {
+        return Ok(output);
+    };
+    let bits =
+        u128::from_str_radix(hex, 16).map_err(|_| format!("invalid wide result: {output}"))?;
+    let main = ir
+        .functions
+        .iter()
+        .find(|f| f.name == "main")
+        .ok_or("no main")?;
+    match ir.types[main.result.0] {
+        Type::Integer {
+            bits: 128,
+            signed: false,
+        } => Ok(format!("returns {bits}")),
+        Type::Integer {
+            bits: 128,
+            signed: true,
+        } => Ok(format!("returns {}", bits as i128)),
+        _ => Err(format!("unexpected wide result: {output}")),
+    }
 }
 
 pub fn run_program(p: &proverb_core::Program, optimized: bool, sanitize: bool) -> Result<String> {

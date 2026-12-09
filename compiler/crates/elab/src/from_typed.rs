@@ -198,7 +198,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
                 indices: vec![],
-                plain: fields.iter().all(|f| plain_scalar(&f.1)),
+                plain: NO_CLEANUP,
+                linear: false,
                 fields,
             }))
         }
@@ -218,6 +219,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
+                plain: NO_CLEANUP,
             }))
         }
         _ => unsupported(d.node, "this kind of declaration"),
@@ -245,16 +247,11 @@ pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     Ok(p)
 }
 
-/// A struct whose fields are all scalars or `()` needs no cleanup. A
-/// field of struct type, and a `Drop` implementation, are not looked at
-/// yet, so such a struct is not plain.
-fn plain_scalar(t: &c::Ty) -> bool {
-    match t {
-        c::Ty::Bool | c::Ty::Int { .. } | c::Ty::Ptr { .. } => true,
-        c::Ty::Tuple { elems } => elems.is_empty(),
-        _ => false,
-    }
-}
+/// Whether a struct or enum is declared with no cleanup. The subset has
+/// no `Drop` implementations and no `!Discard` declarations, so every one
+/// is (and none is linear); Core decides plainness from this and the field
+/// types.
+const NO_CLEANUP: bool = true;
 
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.
@@ -1259,8 +1256,8 @@ impl<'a> Body<'a> {
                 let c::Ty::Int { width, signed } = self.ty(e)? else {
                     return unsupported(e.node, "a non-integer numeric literal");
                 };
-                let Ok(value) = digits.parse::<i128>() else {
-                    return unsupported(e.node, "an integer literal above i128::MAX");
+                let Ok(value) = digits.parse::<c::Integer>() else {
+                    return unsupported(e.node, "an integer literal beyond 128 bits");
                 };
                 c::Const::Int {
                     value,
@@ -1831,11 +1828,7 @@ impl<'a> Body<'a> {
                         p: col.place.clone(),
                     })
                 } else {
-                    // Core writes the tested place's content in each arm
-                    // (`core.check.case`), so a join after the match lists it.
-                    if let Some(x) = root(&col.place) {
-                        self.seg.written.insert(x.to_string());
-                    }
+                    // A case on a place keeps its content (`core.check.case`).
                     None
                 };
                 for (v, n) in &ctors {

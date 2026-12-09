@@ -141,6 +141,10 @@ def cases : List RunCase := shiftCases ++ [
     (-(2 ^ 127)) (-1) 0,
   wide "a wrapping 128-bit division of the minimum by minus one" .div .wrapping true
     (-(2 ^ 127)) (-1) (-(2 ^ 127)),
+  wide "a wrapping unsigned 128-bit subtraction below zero" .sub .wrapping false
+    1 2 (2 ^ 128 - 1),
+  wide "a checked unsigned 128-bit addition past the maximum" .add .checked false
+    (2 ^ 128 - 1) 1 0,
   wide "a wrapping unsigned 128-bit multiplication past the maximum" .mul .wrapping false
     (2 ^ 64) (2 ^ 64) 0,
   wide "a checked unsigned 128-bit multiplication past the maximum" .mul .checked false

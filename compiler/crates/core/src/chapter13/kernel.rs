@@ -13,8 +13,8 @@
 
 use super::context::RProj;
 use super::{
-    Callee, Const, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape, StructDecl, Tm,
-    Ty, TyParam,
+    Callee, Const, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape,
+    StructDecl, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::runtime_model;
@@ -179,7 +179,7 @@ fn numeral_le(value: u128, max: u128) -> Term {
 
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
-pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
+pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
     let (domain, range) = match runtime_model::integer_snapshot(width, signed) {
         Ok(parts) => parts,
         Err(e) => return Tm::Unrepresented { what: e },
@@ -191,14 +191,17 @@ pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
         (1u128 << bits) - 1
     };
     let (v, magnitude) = if signed {
-        if value >= 0 {
-            (kapps(kc("Int.ofNat", &[]), [knat(value)]), value as u128)
+        if !value.is_negative() {
+            (
+                kapps(kc("Int.ofNat", &[]), [knat(value.magnitude())]),
+                value.magnitude(),
+            )
         } else {
-            let n = (-(value + 1)) as u128;
+            let n = value.magnitude() - 1;
             (kapps(kc("Int.negSucc", &[]), [knat(n)]), n)
         }
     } else {
-        let n = value.max(0) as u128;
+        let n = value.to_u128().unwrap_or(0);
         (knat(n), n)
     };
     embed(&kapps(
@@ -1288,16 +1291,56 @@ impl<'p> Kernel<'p> {
         t.is_copy()
     }
 
+    /// A primitive, a pointer, a function pointer, or a struct, enum, tuple
+    /// or array of plain types declared with no cleanup and holding no
+    /// permission (`Kernel.isPlain`). A type parameter is never plain.
     pub fn plain(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.plain),
+        self.plain_fuel(64, t)
+    }
+
+    fn plain_fuel(&self, fuel: u32, t: &Ty) -> bool {
+        let Some(n) = fuel.checked_sub(1) else {
+            return false;
+        };
+        match self.norm_ty(t) {
+            Ty::Bool
+            | Ty::Int { .. }
+            | Ty::Char
+            | Ty::Float { .. }
+            | Ty::Ptr { .. }
+            | Ty::FnPtr { .. }
+            | Ty::ExternFn { .. }
+            | Ty::Never => true,
+            Ty::Tuple { elems } => elems.iter().all(|u| self.plain_fuel(n, u)),
+            Ty::Array { elem, .. } => self.plain_fuel(n, &elem),
+            Ty::Logical {
+                ty: LogicalTy::Perm { .. },
+            } => false,
+            Ty::Logical { .. } => true,
+            Ty::Named { name, args, .. } => {
+                let p = &self.program;
+                let sigma = |ps: &[TyParam]| {
+                    ps.iter()
+                        .map(|q| q.name.clone())
+                        .zip(args.iter().cloned())
+                        .collect::<Vec<_>>()
+                };
+                if let Some(d) = p.structs.iter().find(|d| d.name == name) {
+                    let s = sigma(&d.type_params);
+                    d.plain
+                        && d.fields
+                            .iter()
+                            .all(|f| self.plain_fuel(n, &f.1.subst(&s, &[])))
+                } else if let Some(d) = p.enums.iter().find(|d| d.name == name) {
+                    let s = sigma(&d.type_params);
+                    d.plain
+                        && d.variants
+                            .iter()
+                            .all(|v| v.1.iter().all(|u| self.plain_fuel(n, &u.subst(&s, &[]))))
+                } else {
+                    false
+                }
+            }
             _ => false,
         }
     }
@@ -1322,6 +1365,20 @@ impl<'p> Kernel<'p> {
 
     pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
         false
+    }
+
+    /// A struct type declared `!Discard`: an open place of it keeps an
+    /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
+    pub fn linear(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.linear),
+            _ => false,
+        }
     }
 
     pub fn destructible(&self, _t: &Ty) -> bool {

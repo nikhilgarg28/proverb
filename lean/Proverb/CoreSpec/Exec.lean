@@ -47,6 +47,8 @@ structure Oracle (Tm LT : Type) where
   droppable : CTy Tm LT → Bool
   dependedOn : CTy Tm LT → String → Bool
   destructible : CTy Tm LT → Bool
+  /-- Declared `!Discard` (`Decls.linear`). -/
+  linear : CTy Tm LT → Bool := fun _ => false
   complete : CTy Tm LT → Bool
   erasable : CTy Tm LT → Bool
   root : LT → Bool
@@ -231,7 +233,7 @@ def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT 
   | _, _, _, _ => throw (err "core.check.move" "a part of a whole value is not moved-out or opened; unpack first")
 
 /-- `Writes`. -/
-def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
+def writesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
   match p.root with
   | .stat x => throw (err "core.check.static" s!"the static {x} is not written")
   | .loc x =>
@@ -240,6 +242,15 @@ def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm
     | some l => do
       let c1 ← replace K D O l.ty l.content p.path c
       pure ((S.setContent x c1).forget p)
+
+/-- `Writes`: a write through a payload a `case` fixed first sets the place
+to the arm's value of it. -/
+def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
+  match S.payloadUnder p with
+  | none => writesHere K D O S p c
+  | some e => do
+    let S0 ← writesHere K D O S e.1 (.whole e.2.2)
+    writesHere K D O S0 p c
 
 /-- `WritesAll`. -/
 def writesAll (S : State Tm LT) : List (RPlace Tm × Tm) → Chk (State Tm LT)
@@ -377,7 +388,7 @@ def place (S : State Tm LT) : Place Tm LT → Chk (RPlace Tm × CTy Tm LT × Con
     let .whole t := c | throw (err "core.check.case" "the payload of a place that is not whole")
     need (S.known.contains (rp, v)) (err "core.check.select" s!"the variant {v} is not known here")
     let some Us := payloadOf D T v | throw (err "core.check.case" s!"no variant {v}")
-    pure (rp.push (.payload v), .tuple Us, .whole (K.part t (.payload v)))
+    pure (rp.push (.payload v), .tuple Us, .whole (S.payloadTerm K rp v t))
 
 /-- `OperandOk`. -/
 def operand (S : State Tm LT) : Operand Tm LT → Chk (CTy Tm LT × Tm × State Tm LT)
@@ -711,6 +722,10 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
       known := base.known.filter fun e =>
         match e.1.root with
         | .loc x => x ∉ listed.map Prod.fst
+        | .stat _ => true
+      payloads := base.payloads.filter fun e =>
+        match e.1.root with
+        | .loc x => x ∉ listed.map Prod.fst
         | .stat _ => true }
 
 /-! ## Right-hand sides -/
@@ -1003,7 +1018,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     | .whole t =>
       let S1 ← writes K D O S rp
         (.opened (fs.map fun e =>
-          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) true)
+          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) (O.linear T))
       inRest <| checkStmt sig J S1 s
     | .moved =>
       let S1 ← writes K D O S rp (.opened (fs.map fun e => (e.1, e.2, .moved)) false)
@@ -1085,9 +1100,10 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let ys := payloadNames h Us.length
       need (ys.all fun y => decide (y ∉ S.names))
         (err "core.check.case" s!"the payload names of {h} are not fresh")
-      let S2 ← writes K D O (S.addLogic (armFacts K T t h a.1.1 Us)) rp
-        (.whole (K.variant T a.1.1 (ys.map K.var)))
-      inChild i <| checkStmt sig J { S2 with known := (rp, a.1.1) :: S2.known } a.1.2
+      let S2 := S.addLogic (armFacts K T t h a.1.1 Us)
+      inChild i <| checkStmt sig J
+        { S2 with known := (rp, a.1.1) :: S2.known
+                  payloads := (rp, a.1.1, K.variant T a.1.1 (ys.map K.var)) :: S2.payloads } a.1.2
       i := i + 1
   | .select p v pr s => do
     let (rp, T, c) ← place K D O S p

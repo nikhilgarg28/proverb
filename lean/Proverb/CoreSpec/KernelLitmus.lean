@@ -49,6 +49,15 @@ def fiveSig (n : Int) : Sig :=
 def fiveBody (n : Int) : S :=
   .ret (.const (.int n 8 false)) [.term (refl (intTy 8 false) (intConst 5 8 false))]
 
+/-- `fn wide() -> (uW; pf: @(result = n))` returning the constant `n` of
+the integer type of width `w`. -/
+def wideSig (n : Int) (w : Nat) (signed : Bool) : Sig :=
+  { params := [], ret := .owned (.int w signed)
+    gives := [("pf", .ty (eq (intTy w signed) (v "result") (intConst n w signed)))] }
+
+def wideBody (n : Int) (w : Nat) (signed : Bool) : S :=
+  .ret (.const (.int n w signed)) [.term (refl (intTy w signed) (intConst n w signed))]
+
 /-- `fn make(x: bool) -> (Pair; pf: @(result.<f> = x))`. -/
 def makeSig : Sig :=
   { params := [("x", .val, .bool)], ret := .owned pair
@@ -304,6 +313,15 @@ def lookBody : S :=
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
+/-- `fn peek(o: &Opt) -> bool` with both arms jumping to one join point that
+lists only `r`: a `case` on a place leaves its content as it was
+(`core.check.case`), so `o` agrees at the join. -/
+def peekJoinBody : S :=
+  let read : S := .assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0"))) (.jump "j" [])
+  .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
+    (.casePlace false (loc "o") "h"
+      [("None", .assign (.loc "r") (.use (.const (.bool false))) (.jump "j" [])), ("Some", read)]))
+
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
@@ -398,6 +416,8 @@ structure TraitCase where
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
   statics : List StaticDecl := []
+  /-- Declarations that replace the base program's of the same name. -/
+  enums : List EnumDecl := []
   sig : Sig
   body : S
   expect : String
@@ -448,7 +468,8 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
     traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
-    statics := P.statics ++ t.statics }
+    statics := P.statics ++ t.statics
+    enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums }
 
 /-- `static LIMIT: u8 = 5`. -/
 def limit (init : Const := .int 5 8 false) (mutable := false) : StaticDecl :=
@@ -461,11 +482,15 @@ def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
 
 def opt : Ty := .named "Opt" [] []
 
-/-- `fn sink(o: Opt) -> bool`, which consumes its argument. -/
-def sinkSig : Sig := { params := [("o", .val, opt)], ret := .owned .bool }
+/-- `fn sink(o: T) -> bool`, which consumes its argument. -/
+def sinkSig (t : Ty := opt) : Sig := { params := [("o", .val, t)], ret := .owned .bool }
 
-/-- `fn spend(c: bool, o: Opt) -> bool`. -/
-def spendSig : Sig := { params := [("c", .val, .bool), ("o", .val, opt)], ret := .owned .bool }
+/-- `fn spend(c: bool, o: T) -> bool`. -/
+def spendSig (t : Ty := opt) : Sig :=
+  { params := [("c", .val, .bool), ("o", .val, t)], ret := .owned .bool }
+
+/-- `Opt` declared with no cleanup. -/
+def plainOpt : EnumDecl := { name := "Opt", variants := [("None", []), ("Some", [.bool])], plain := true }
 
 /-- `var r: bool; join j = return r in case c { true => r := sink(move o); jump j
 | false => <other>; jump j }` -/
@@ -486,7 +511,26 @@ def joinCases : List TraitCase := [
   { name := "a local moved on one path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig,
     body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
-    expect := "core.check.join" }]
+    expect := "core.check.join" },
+  { name := "a plain enum moved on one path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig,
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a tuple of plain types moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.tuple [.bool, opt]))], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig (.tuple [.bool, opt]),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a tuple holding a type with cleanup moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.tuple [.bool, opt]))], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [.bool, opt]),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "core.check.join" },
+  { name := "an array of a plain enum moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.array opt (.lit 2)))], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig (.array opt (.lit 2)),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" }]
 
 /-- Statics (`core.check.static`): their content is their initializer's
 term; a string literal is a static of type `str`, never an operand. -/
@@ -596,6 +640,10 @@ def cases : List Case := [
   ⟨"an integer constant is its snapshot", fiveSig 5, fiveBody 5, "ok"⟩,
   ⟨"the proof is of another constant", fiveSig 6, fiveBody 5, "core.check.join"⟩,
   ⟨"a constant out of range", fiveSig 5, fiveBody 300, "core.check.literal"⟩,
+  ⟨"the largest u128 constant", wideSig (2^128 - 1) 128 false, wideBody (2^128 - 1) 128 false, "ok"⟩,
+  ⟨"the smallest i128 constant", wideSig (-2^127) 128 true, wideBody (-2^127) 128 true, "ok"⟩,
+  ⟨"an i128 constant past its range", wideSig (2^127) 128 true, wideBody (2^127) 128 true,
+    "core.check.literal"⟩,
   ⟨"a field of a struct value built here", makeSig, makeBody (.copy (loc "x")), "ok"⟩,
   ⟨"the field holds another value", makeSig, makeBody (.const (.bool true)), "core.check.join"⟩,
   ⟨"a needs proof at a call", callerSig, callerBody true, "ok"⟩,
@@ -637,6 +685,7 @@ def cases : List Case := [
   ⟨"two pointers are not known to share an address", addrSig, addrBody, "core.check.join"⟩,
   ⟨"a payload read in its arm", peekSig, peekBody false, "ok"⟩,
   ⟨"a payload read in another variant's arm", peekSig, peekBody true, "core.check.select"⟩,
+  ⟨"a place matched in its arms keeps its content at the join", peekSig, peekJoinBody, "ok"⟩,
   ⟨"a payload read through the place is the arm's name", lookSig, lookBody, "ok"⟩,
   ⟨"the arm's equation proves the payload", unwrapOptSig (some_ (v "result")), unwrapOptBody, "ok"⟩,
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
