@@ -25,6 +25,8 @@ variable {Tm LT : Type} [DecidableEq Tm] [DecidableEq LT]
 deriving instance BEq for RProj
 deriving instance BEq for RPlace
 deriving instance BEq for CTy
+deriving instance BEq for Bound
+deriving instance BEq for TyParam
 deriving instance BEq for Callee
 deriving instance BEq for Target
 deriving instance BEq for Content
@@ -41,7 +43,7 @@ structure Oracle (Tm LT : Type) where
   hasType : List (String × LT) → Tm → LT → Bool
   conv : List (String × LT) → List Tm → LT → LT → Bool
   convTy : List (String × LT) → List Tm → CTy Tm LT → CTy Tm LT → Bool
-  implements : CTy Tm LT → String → Bool
+  implements : CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
   droppable : CTy Tm LT → Bool
@@ -337,12 +339,13 @@ def indices (L : List (String × LT)) : Inst Tm LT → List Tm → List (String 
   | _, _, _ => throw (err "core.check.call" "the number of logical indices differs")
 
 /-- `Instantiates`. -/
-def instantiate (L : List (String × LT)) (typeParams : List TyParam)
+def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
-  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun I => O.implements e.2 I)
+  let types := (typeParams.map TyParam.name).zip f.types
+  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (b.subst types))
     (err "core.check.trait" "a type argument does not meet its bound")
-  indices K O L { types := (typeParams.map TyParam.name).zip f.types } f.indices generic
+  indices K O L { types, params := typeParams } f.indices generic
 
 def Operand.isMove : Operand Tm LT → Bool
   | .move _ => true
@@ -699,7 +702,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     M Tm (FnSig Tm LT × Inst Tm LT × State Tm LT × List (RPlace Tm × Tm) ×
       List (RPlace Tm × Mode) × List (String × Mode)) := do
   let some fs := D.sig f.callee | throw (noSig f.callee)
-  let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types } f.indices fs.generic
+  let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   need (fs.intrinsic != some .drop || f.types.all O.droppable)

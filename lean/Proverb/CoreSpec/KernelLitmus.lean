@@ -389,7 +389,7 @@ def getOf (T : Ty) (x : String) : S :=
 /-- `fn main(p: Pair) -> bool { Flag::get<Pair>(&p) }` -/
 def concreteSig : Sig := { params := [("p", .val, pair)], ret := .owned .bool }
 /-- `fn main<T: Flag>(x: &T) -> bool { Flag::get<T>(&x) }` -/
-def boundSig (bounds : List String) : Sig :=
+def boundSig (bounds : List Bound) : Sig :=
   { typeParams := [{ name := "T", bounds }], params := [("x", .shr, .param "T")], ret := .owned .bool }
 /-- `fn main() -> Flag::Out<Pair> { true }` -/
 def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] []) }
@@ -464,7 +464,7 @@ def genericImplCases : List TraitCase :=
       (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
 
 /-- `trait Strict: Flag {}`: no members of its own. -/
-def strictTrait (supers : List String := ["Flag"]) : TraitDecl :=
+def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
   { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
 
 def strictImpl (ps : List TyParam := []) (ty : Ty := pair) : Impl :=
@@ -518,8 +518,35 @@ def defaultCases : List TraitCase :=
     { base with name := "an implementation that names no function for a member with no default"
                 traits := [dfltTrait []], expect := "core.check.trait" } ]
 
+/-- `trait Pick<R> { fn pick(x: &Self) -> bool; }`, implemented for
+`Pair` at `u8` and at `u16`: a trait with an argument, bounded at one. -/
+def pickTrait : TraitDecl :=
+  { name := "Pick", interface := .lam (.sort 1) boolTy, params := ["R"]
+    members := [("pick", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+def pickImpl (R : Ty) : Impl :=
+  { ty := pair, trait := "Pick", witness := star, args := [R], members := [("pick", "pair_get")] }
+
+def pickOf (T R : Ty) (x : String) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Pick" [T, R] "pick" } [.shr (loc x)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+def pickCase (name : String) (bound : List Bound) (T R : Ty) (x : String) (expect : String)
+    (sig : Sig := boundSig bound) : TraitCase :=
+  { name, traits := [pickTrait], impls := [flagImpl, pickImpl u8, pickImpl (.int 16 false)], sig,
+    body := pickOf T R x, expect }
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
+  pickCase "a member called through a bound with an argument" [{ trait := "Pick", args := [u8] }]
+    (.param "T") u8 "x" "ok",
+  pickCase "a member called through a bound at another argument" [{ trait := "Pick", args := [u8] }]
+    (.param "T") (.int 16 false) "x" "core.check.trait",
+  pickCase "a member at a concrete receiver and an implemented argument" [] pair (.int 16 false) "p" "ok"
+    (sig := concreteSig),
+  pickCase "a member at a concrete receiver and an argument with no implementation" [] pair (.int 32 false)
+    "p" "core.check.trait" (sig := concreteSig),
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
     body := getOf pair "p", expect := "core.check.trait" },
   { name := "a member called through a bound", sig := boundSig ["Flag"], body := getOf (.param "T") "x",

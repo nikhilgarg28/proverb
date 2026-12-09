@@ -408,11 +408,14 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
                 .map(|b| {
-                    if b.args.is_empty() {
-                        Ok(tys.path(b.r#trait))
-                    } else {
-                        unsupported(d.node, "a supertrait with type arguments")
-                    }
+                    Ok(c::Bound {
+                        r#trait: tys.path(b.r#trait),
+                        args: b
+                            .args
+                            .iter()
+                            .map(|a| tys.ty(d.node, *a))
+                            .collect::<R<_>>()?,
+                    })
                 })
                 .collect::<R<Vec<_>>>()?;
             Ok(Elaborated::Trait(c::TraitDecl {
@@ -924,11 +927,10 @@ impl Types<'_> {
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
                     .map(|b| {
-                        if b.args.is_empty() {
-                            Ok(self.path(b.r#trait))
-                        } else {
-                            unsupported(node, "a bound with type arguments")
-                        }
+                        Ok(c::Bound {
+                            r#trait: self.path(b.r#trait),
+                            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+                        })
                     })
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
