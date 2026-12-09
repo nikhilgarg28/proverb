@@ -5,10 +5,12 @@
 fn example() -> u32 {
     let n = 42u32;
     let other = 7u32;
-    using left = n.lend();
-    using right = other.lend();
-    let value = left.get();
-    prove(value === right); //~ error[P0312]: cannot prove
-    value
+    using n.lend() as left {
+        using other.lend() as right {
+            let value = left.get();
+            prove(value === right); //~ error[P0312]: cannot prove
+            value
+        }
+    }
 }
 //~ if-run: the proof would identify the read of 42 with the model 7

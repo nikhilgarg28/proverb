@@ -259,7 +259,6 @@ kinds! {
 
         // statements
         LetStmt,
-        UsingStmt,
         RewriteStmt,
         ExprStmt,
 
@@ -283,6 +282,8 @@ kinds! {
         LoopExpr,
         ForExpr,
         UsingExpr,
+        // `<k>` or `<(j, k)>` after `using`: the key's names
+        UsingKey,
         ReturnExpr,
         BreakExpr,
         ContinueExpr,

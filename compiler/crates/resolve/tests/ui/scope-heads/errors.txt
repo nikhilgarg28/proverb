@@ -1,12 +1,12 @@
 error[P0100]: nothing named `element` is in scope
-  --> app/main.prvb:19:22
+  --> app/main.prvb:14:22
    |
-19 |     for element in { element } { element; }
+14 |     for element in { element } { element; }
    |                      ^^^^^^^ not found
 
 error[P0100]: nothing named `reference` is in scope
-  --> app/main.prvb:20:32
+  --> app/main.prvb:15:18
    |
-20 |     using (key, reference) = { reference.lend() } { reference; }
-   |                                ^^^^^^^^^ not found
+15 |     using<key> { reference.lend() } as reference { reference; }
+   |                  ^^^^^^^^^ not found
 
