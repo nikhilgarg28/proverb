@@ -3,6 +3,19 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Copy in the core (owner decision)
+
+- Define *Copy* in chapter 13: primitives, pointers, function pointers,
+  tuples and arrays of Copy types, a type parameter bounded `Copy`, and a
+  struct or enum declared `Copy` whose fields are Copy at its arguments.
+  Before, the core treated only primitives and pointers as Copy, so a
+  `T: Copy` value could be neither moved nor returned.
+- A type parameter bounded `Copy` is plain. A Copy type has no cleanup:
+  declaring a type `Copy` together with `!Discard` or `Drop`, or a
+  parameter `Copy` together with `?Discard`, is an error.
+
 ## 2026-12-08
 
 ### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)

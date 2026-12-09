@@ -260,7 +260,16 @@ A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, a
 function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
-only if every payload is. A type parameter is never plain.
+only if every payload is. A type parameter is plain only when it is bounded
+`Copy`.
+
+A type is *Copy* when a value of it may be copied: a primitive, a pointer,
+a function pointer, a tuple or array of Copy types, a type parameter
+bounded `Copy`, or a struct or enum declared `Copy` whose fields or
+payloads are Copy at its arguments. A Copy type has no cleanup: a program
+that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a
+`Drop` implementation, or a type parameter both `Copy` and `?Discard`, is
+rejected (`core.check.copy`).
 
 r[core.ctx.drop]
 `drop<T>(move p)` is a primitive that ends a whole value. It exists for a
