@@ -2,7 +2,7 @@
 
 **Every rule in this chapter is from
 [RFC 0039](../design/rfcs/0039-logical-matches.md), which the owner
-accepted on 2026-12-09. None is implemented yet.** When it is built, `logic.matches` and
+accepted on 2026-12-09, including `ops.match.named.let`; the guard of a named arm awaits his word. None is implemented yet.** When it is built, `logic.matches` and
 `logic.matches.use` move to chapter 5 after `logic.forms`,
 `ops.matches` moves to chapter 6 after `ops.match.while-let`, and
 `logic.match.refine`, `ops.match.named`, `ops.match.facts`,
@@ -136,19 +136,37 @@ its arms cannot be named.
 | alternatives `p \| q` | `matches!(s, p \| q)`, with ties for their shared names | the same | its negation |
 | slice `[a, .., z]` | the length (`s.len() >= 2`), each named part `=== s[i]` (`ops.pat.slice`) | error: a slice's model is not structural | the length is not that (`s.len() < 2`) |
 | through `&` or by-reference bindings | as the pattern without `&`; each binding's model is its part's | the same | the same |
-| any arm `p if g` | the arm's fact, then `G` (what `g` states) | the arm's fact, without `G` | `!matches!(s, p if G)` |
+| any arm `p if g` | the arm's fact, then `G` (what `g` states) | the arm's fact `&& G`; an error if `g` states nothing | `!matches!(s, p if G)` |
 | arm closed by a known fact | an arm its pattern excludes, given a known `matches!` or `===` fact, has `false`: `unreachable(_)` | — | — |
 
 | Form | First branch or body | `h` | Else, or after |
 |---|---|---|---|
-| `if let p = e { .. } else { .. }` | the arm `p`'s fact | cannot be named (`ops.match.named`) | `!matches!(e, p)` |
-| `if let` chain `let p = e && c` | `p`'s fact and `C` | cannot be named | the first failed link's negation, the links before it holding (`ops.match.if-let`) |
-| `let p = e else { b };` | after the `let`: the arm `p`'s fact | cannot be named | in `b`: `!matches!(e, p)` |
-| `while let p = e { .. }` | each iteration: the arm `p`'s fact | cannot be named | after the loop, with `e` a place and no `break`: `!matches!(e, p)` |
+| `if let p = e { .. } else { .. }` | the arm `p`'s fact | `if h: let p = e`: the arm's proposition | `!matches!(e, p)`, unnamed |
+| `if let` chain `let p = e && c` | `p`'s fact and `C` | `if h: let ..`: their conjunction | the first failed link's negation, the links before it holding (`ops.match.if-let`), unnamed |
+| `let p = e else { b };` | after the `let`: the arm `p`'s fact | `h: let p = e else { b };`: the arm's proposition | in `b`: `!matches!(e, p)`, unnamed |
+| `while let p = e { .. }` | each iteration: the arm `p`'s fact | `while h: let p = e`: the arm's proposition | after the loop, with `e` a place and no `break`: `!matches!(e, p)`, unnamed |
 | `if c { .. }` (`c` a `bool`) | `C` | `if h: c`: `h: @C` | `!C`, also in every later branch of the chain |
 | `if matches!(e, p if g)` | `matches!(e, p if G)` | `h: @matches!(e, p if G)` | its negation; nothing if `g` states no proposition |
 | a known `h: @matches!(s, p)` used in `match s` | the arm `p` selects knows `p`'s guard of its parts; the arms it excludes have `false` | — | — |
 | a known `s === V(x)` | a goal `matches!(s, q)` is taken at `V(x)` and evaluates (`logic.hole`) | — | — |
+
+r[ops.match.named.let]
+`if h: let p = e { a } else { b }`, `while h: let p = e { a }` and the
+statement `h: let p = e else { b };` name the fact of the `let`:
+`h` is a proof of the proposition the arm `h: p =>` of a `match` on `e`
+would prove, in `a` (for `let .. else`, in the rest of the block). In a
+chain, `if h: let p = e && c`, `h` proves the conjunction of the links'
+propositions, each `let` link's as above and each test's `C`. The `else`
+of `if` and the block `b` know no name; their facts stay unnamed. The
+rules on what can be named follow `ops.match.named`: `e` must be a place,
+and `p` must be able to fail.
+
+```
+if h: let Some(x) = m { get(m, x)#(h) } else { 0 }       // h: @(m === Some(x))
+while h: let Some(_) = cur { step(cur)#(h); }           // h: @matches!(cur, Some(_))
+h: let Some(x) = m else { return 0; };                  // h: @(m === Some(x)) from here on
+match m { h: Some(x) if x > 0 => pos(x)#(h), _ => 0 }  // h: @(m === Some(x) && x > 0)
+```
 
 ## Revised rules
 
@@ -179,8 +197,12 @@ standing for the parts of `s` they name. Otherwise it is
 `matches!(s, q if x1 === y1 && .. && xn === yn)`, where `q` is the
 pattern with each of its bindings `yi` renamed to a fresh `xi` (in
 `yi @ r`, too), the conjuncts in the order the bindings are written;
-with no bindings it is `matches!(s, q)`. The guard is not part of it, and
-the arm gives no name to later arms. A name on an arm whose pattern
+with no bindings it is `matches!(s, q)`. With a guard, `h: p if g =>`,
+`h` proves that proposition `&& G`, `G` being what `g` states of the
+arm's bindings, as for a named branch; a guard that states no
+proposition (it calls a run-time function, say) makes the name an error,
+since `h` would claim less than the arm knows. The arm gives no name to
+later arms. A name on an arm whose pattern
 cannot fail (`_`, a binding), or on an arm of a `match` whose scrutinee
 is not a place or has a model that is not structural, is an error." The
 rest of the rule is unchanged. So `h: Some(x)` proves `m === Some(x)`,
@@ -203,6 +225,10 @@ hole whose goal is that proposition is closed by it.
 which reads its places without moving them, at run time as in logic.
 
 `builtin.syntax`, revised: `matches!(...)` joins the list of bare forms.
+
+`syntax.expr.if` and `syntax.stmt`, revised: a
+`let` condition of `if` or `while`, and a `let .. else` statement, may be
+preceded by `name :` (`ops.match.named.let`).
 
 `syntax.expr.builtin`, revised: the table gains the row
 "`matches!` | one expression, `,`, one pattern, then optionally `if` and

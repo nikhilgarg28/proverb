@@ -119,6 +119,16 @@ match n { h: 0..=9 => digit(n)#(h), _ => 10 } // h: @matches!(n, 0..=9)
   names bound inside `matches!`. Names on arms that cannot fail, on
   matches of values that are not places, and on scrutinees whose model
   is not structural (a user `impl Model`, `Vec`'s `Seq`) stay errors.
+- **Guards** (M9). `h: p if g =>` proves the arm's proposition `&& G`.
+  A guard that states no proposition (a run-time call) makes the name an
+  error, since `h` would claim less than the arm knows; such an arm can
+  name the condition inside its body with `if h: ..`.
+- **Named `let` forms** (`ops.match.named.let`, M8). `if h: let p = e`,
+  `while h: let p = e` and the statement `h: let p = e else { .. };`
+  name the `let`'s fact; the name goes before the condition, as in
+  `if h: c`. The name cannot go before the pattern (`let h: p = e`),
+  which is `let x: Type = e`. In a chain `h` proves the conjunction of the
+  links. Else branches stay unnamed.
 - **Every arm knows its proposition** (`ops.match.facts`, revised), named
   or not, as an unnamed fact. So `Some(_) => get(m)` meets
   `needs(@(matches!(m, Some(_))))` from the fact, with no rewriting.
@@ -145,9 +155,10 @@ user is closed when it is exactly a known fact, up to bound names.
 | Rule | Examples |
 |---|---|
 | `ops.matches` | `litmus-packages/logical-matches/runtime-bool.accept.json`, `litmus-packages/logical-matches/runtime-if-fact.accept.json`, `litmus-packages/logical-matches/runtime-else-negation.reject.json`, `litmus-packages/logical-matches/runtime-linear-temp.reject.json` |
+| `ops.match.named.let` | `litmus-packages/logical-matches/named-if-let.accept.json`, `litmus-packages/logical-matches/named-while-let.accept.json`, `litmus-packages/logical-matches/named-let-else.accept.json`, `litmus-packages/logical-matches/named-let-value.reject.json` |
 | `logic.matches.use` | `litmus-packages/logical-matches/from-sameness.accept.json`, `litmus-packages/logical-matches/from-sameness-explicit.accept.json`, `litmus-packages/logical-matches/from-equivalence.reject.json`, `litmus-packages/logical-matches/use-dead-arm.accept.json`, `litmus-packages/logical-matches/use-ties.accept.json`, `litmus-packages/logical-matches/use-no-extraction.reject.json` |
 | `logic.matches` | `litmus-packages/logical-matches/cannot-fail.reject.json`, `litmus-packages/logical-matches/alternatives-different-names.reject.json`, `litmus-packages/logical-matches/slice-pattern.reject.json`, `litmus-packages/logical-matches/is-some.accept.json`, `litmus-packages/logical-matches/is-some-unknown.reject.json`, `litmus-packages/logical-matches/guard.accept.json`, `litmus-packages/logical-matches/binding-escapes.reject.json`, `litmus-packages/logical-matches/ranges-alternatives.accept.json` |
-| `ops.match.named` | `litmus-packages/logical-matches/named-wildcard.accept.json`, `litmus-packages/logical-matches/named-partial.accept.json`, `litmus-packages/logical-matches/named-range.accept.json`, `litmus-packages/logical-matches/named-alternatives.accept.json`, `litmus-packages/logical-matches/named-full-same.accept.json`, `litmus-packages/logical-matches/named-partial-other-part.reject.json`, `litmus-packages/match-forms/named-catch-all.reject.json`, `litmus-packages/match-forms/named-arm.accept.json` |
+| `ops.match.named` | `litmus-packages/logical-matches/named-wildcard.accept.json`, `litmus-packages/logical-matches/named-partial.accept.json`, `litmus-packages/logical-matches/named-range.accept.json`, `litmus-packages/logical-matches/named-alternatives.accept.json`, `litmus-packages/logical-matches/named-full-same.accept.json`, `litmus-packages/logical-matches/named-partial-other-part.reject.json`, `litmus-packages/logical-matches/named-guard.accept.json`, `litmus-packages/logical-matches/named-guard-opaque.reject.json`, `litmus-packages/match-forms/named-catch-all.reject.json`, `litmus-packages/match-forms/named-arm.accept.json` |
 
 ## Revised rules
 
@@ -155,6 +166,7 @@ user is closed when it is exactly a known fact, up to bound names.
 |---|---|
 | `ops.match.named` | A fully named pattern proves `s === p` (was `s == p`); any other pattern that can fail, ranges and alternatives included, proves a `matches!` with each name tied; scrutinees need a structural model. Text in chapter 39. |
 | `ops.match.facts` | Every arm knows its proposition as an unnamed fact. |
+| `syntax.expr.if`, `syntax.stmt` | A `let` condition or `let .. else` may be preceded by `name :`. |
 | `logic.hole` | A known `x === v`, `v` closed or constructor-headed, lets the goal be taken at `v` before evaluation. |
 | `logic.match.refine` | In a match on a run-time place, facts naming its model are also known with the model replaced by the arm's pattern. |
 | `logic.prop.forms`, `logic.forms` | Both lists gain `matches!`. |
@@ -209,9 +221,9 @@ user is closed when it is exactly a known fact, up to bound names.
 
 Decisions M1 to M7 are decided: the owner took (a) for M1 on 2026-12-09
 and accepted the proposed rules, with every recommendation (M3 (b), the
-others (a)), the same day
-([logical-matches](../../issues/logical-matches.md)). No question remains
-open.
+others (a)), the same day. He then asked for named `let` forms and
+guards in named arms: M8 (spelling) is decided, (a); M9 (guards) follows his suggestion and awaits his word on its one addition, the error for a guard that states nothing
+([logical-matches](../../issues/logical-matches.md)). M9 blocks its part of the build.
 
 Implementation sequence, in one build PR after acceptance:
 
