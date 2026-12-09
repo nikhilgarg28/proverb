@@ -13,8 +13,8 @@
 
 use super::context::RProj;
 use super::{
-    Callee, Const, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape, StructDecl, Tm,
-    Ty, TyParam,
+    Callee, Const, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape,
+    StructDecl, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::runtime_model;
@@ -179,7 +179,7 @@ fn numeral_le(value: u128, max: u128) -> Term {
 
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
-pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
+pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
     let (domain, range) = match runtime_model::integer_snapshot(width, signed) {
         Ok(parts) => parts,
         Err(e) => return Tm::Unrepresented { what: e },
@@ -191,14 +191,17 @@ pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
         (1u128 << bits) - 1
     };
     let (v, magnitude) = if signed {
-        if value >= 0 {
-            (kapps(kc("Int.ofNat", &[]), [knat(value)]), value as u128)
+        if !value.is_negative() {
+            (
+                kapps(kc("Int.ofNat", &[]), [knat(value.magnitude())]),
+                value.magnitude(),
+            )
         } else {
-            let n = (-(value + 1)) as u128;
+            let n = value.magnitude() - 1;
             (kapps(kc("Int.negSucc", &[]), [knat(n)]), n)
         }
     } else {
-        let n = value.max(0) as u128;
+        let n = value.to_u128().unwrap_or(0);
         (knat(n), n)
     };
     embed(&kapps(

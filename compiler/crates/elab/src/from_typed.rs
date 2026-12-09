@@ -1256,8 +1256,8 @@ impl<'a> Body<'a> {
                 let c::Ty::Int { width, signed } = self.ty(e)? else {
                     return unsupported(e.node, "a non-integer numeric literal");
                 };
-                let Ok(value) = digits.parse::<i128>() else {
-                    return unsupported(e.node, "an integer literal above i128::MAX");
+                let Ok(value) = digits.parse::<c::Integer>() else {
+                    return unsupported(e.node, "an integer literal beyond 128 bits");
                 };
                 c::Const::Int {
                     value,

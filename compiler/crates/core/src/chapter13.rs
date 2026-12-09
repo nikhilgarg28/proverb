@@ -205,10 +205,7 @@ pub enum Ty {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Const {
     Int {
-        /// Written as a decimal string, so a value beyond 64 bits survives a
-        /// reader that holds JSON numbers as floats.
-        #[serde(with = "decimal")]
-        value: i128,
+        value: Integer,
         width: u32,
         signed: bool,
     },
@@ -771,16 +768,131 @@ pub struct Fixture {
 }
 
 /// An `i128` as a decimal string in JSON.
-mod decimal {
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+/// A mathematical integer in the range of the integer types, from
+/// `-2^127` to `2^128 - 1`: a sign and a magnitude. It is written as a
+/// decimal string, so a value beyond 64 bits survives a reader that holds
+/// JSON numbers as floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Integer {
+    negative: bool,
+    magnitude: u128,
+}
 
-    pub fn serialize<S: Serializer>(v: &i128, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&v.to_string())
+impl Integer {
+    /// `-magnitude` if `negative`, else `magnitude`; `None` below `-2^127`.
+    pub fn new(negative: bool, magnitude: u128) -> Option<Integer> {
+        if negative && magnitude > 1u128 << 127 {
+            return None;
+        }
+        Some(Integer {
+            negative: negative && magnitude != 0,
+            magnitude,
+        })
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<i128, D::Error> {
+    pub fn is_negative(self) -> bool {
+        self.negative
+    }
+
+    /// The absolute value.
+    pub fn magnitude(self) -> u128 {
+        self.magnitude
+    }
+
+    pub fn to_i128(self) -> Option<i128> {
+        if self.negative {
+            0i128.checked_sub_unsigned(self.magnitude)
+        } else {
+            i128::try_from(self.magnitude).ok()
+        }
+    }
+
+    pub fn to_u128(self) -> Option<u128> {
+        (!self.negative).then_some(self.magnitude)
+    }
+
+    /// The two's complement bits of the value in `width` bits.
+    pub fn bits(self, width: u32) -> u128 {
+        let v = if self.negative {
+            self.magnitude.wrapping_neg()
+        } else {
+            self.magnitude
+        };
+        if width >= 128 {
+            v
+        } else {
+            v & ((1u128 << width) - 1)
+        }
+    }
+
+    /// Whether the value is in the range of the integer type.
+    pub fn fits(self, width: u32, signed: bool) -> bool {
+        match (signed, width) {
+            (_, 0) => self.magnitude == 0,
+            (false, w) => !self.negative && (w >= 128 || self.magnitude < 1u128 << w),
+            (true, w) if w > 128 => true,
+            (true, w) => {
+                let half = 1u128 << (w - 1);
+                if self.negative {
+                    self.magnitude <= half
+                } else {
+                    self.magnitude < half
+                }
+            }
+        }
+    }
+}
+
+impl From<i128> for Integer {
+    fn from(v: i128) -> Integer {
+        Integer {
+            negative: v < 0,
+            magnitude: v.unsigned_abs(),
+        }
+    }
+}
+
+impl From<u128> for Integer {
+    fn from(v: u128) -> Integer {
+        Integer {
+            negative: false,
+            magnitude: v,
+        }
+    }
+}
+
+impl std::fmt::Display for Integer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.negative {
+            write!(f, "-")?;
+        }
+        write!(f, "{}", self.magnitude)
+    }
+}
+
+impl std::str::FromStr for Integer {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Integer, String> {
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let magnitude = digits.parse::<u128>().map_err(|e| format!("{text}: {e}"))?;
+        Integer::new(negative, magnitude).ok_or_else(|| format!("{text}: below -2^127"))
+    }
+}
+
+impl Serialize for Integer {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Integer {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Integer, D::Error> {
         let text = String::deserialize(d)?;
-        text.parse().map_err(D::Error::custom)
+        text.parse().map_err(serde::de::Error::custom)
     }
 }
 

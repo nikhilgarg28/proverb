@@ -80,39 +80,22 @@ fn is_move(o: &Operand) -> bool {
     matches!(o, Operand::Move { .. })
 }
 
-/// `2^w`, or `None` past the range of `i128`.
-fn pow2(w: u32) -> Option<i128> {
-    1i128.checked_shl(w).filter(|m| *m > 0)
-}
-
 /// `ConstOk`: the type of a constant.
 fn const_ty(c: &Const) -> Chk<Ty> {
     match c {
         Const::Int {
             value,
             width,
-            signed: false,
+            signed,
         } => {
             need!(
-                *value >= 0 && pow2(*width).is_none_or(|m| *value < m),
+                value.fits(*width, *signed),
                 Rule::CheckLiteral,
                 "the integer is out of range"
             );
             Ok(Ty::Int {
                 width: *width,
-                signed: false,
-            })
-        }
-        Const::Int {
-            value,
-            width,
-            signed: true,
-        } => {
-            let ok = *width > 0 && pow2(*width - 1).is_none_or(|m| -m <= *value && *value < m);
-            need!(ok, Rule::CheckLiteral, "the integer is out of range");
-            Ok(Ty::Int {
-                width: *width,
-                signed: true,
+                signed: *signed,
             })
         }
         Const::Bool { .. } => Ok(Ty::Bool),

@@ -56,7 +56,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 211);
+    assert_eq!(count, 214);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -88,4 +88,33 @@ fn the_checker_agrees_with_the_model_on_every_program() {
         paths.len(),
         disagreements.join("\n")
     );
+}
+
+/// An integer constant covers both 128-bit types and reads back from its
+/// decimal form.
+#[test]
+fn an_integer_covers_u128_and_i128() {
+    use super::Integer;
+    let max: Integer = u128::MAX.to_string().parse().unwrap();
+    assert_eq!(max.to_u128(), Some(u128::MAX));
+    assert_eq!(max.to_i128(), None);
+    assert!(max.fits(128, false) && !max.fits(128, true));
+    let min: Integer = i128::MIN.to_string().parse().unwrap();
+    assert_eq!(min.to_i128(), Some(i128::MIN));
+    assert!(min.fits(128, true) && !min.fits(128, false));
+    assert_eq!(min.bits(128), 1u128 << 127);
+    assert_eq!(Integer::from(-1i128).bits(8), 0xff);
+    assert!(
+        "-170141183460469231731687303715884105729"
+            .parse::<Integer>()
+            .is_err()
+    );
+    assert!(
+        "340282366920938463463374607431768211456"
+            .parse::<Integer>()
+            .is_err()
+    );
+    assert_eq!(Integer::from(0i128), "-0".parse().unwrap());
+    let json = serde_json::to_string(&max).unwrap();
+    assert_eq!(serde_json::from_str::<Integer>(&json).unwrap(), max);
 }
