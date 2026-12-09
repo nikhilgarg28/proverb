@@ -193,13 +193,13 @@ static inline bool pv_mul_o_i128(pv_i128 a, pv_i128 b) {
 }
 #define PV_WIDE_CHECKED(tag, ty) \
 static inline ty pv_add_##tag(ty a, ty b) { \
-    if (pv_add_o_##tag(a, b)) pv_abort("integer addition overflow"); return pv_add_w_##tag(a, b); \
+    if (pv_add_o_##tag(a, b)) { pv_abort("integer addition overflow"); } return pv_add_w_##tag(a, b); \
 } \
 static inline ty pv_sub_##tag(ty a, ty b) { \
-    if (pv_sub_o_##tag(a, b)) pv_abort("integer subtraction overflow"); return pv_sub_w_##tag(a, b); \
+    if (pv_sub_o_##tag(a, b)) { pv_abort("integer subtraction overflow"); } return pv_sub_w_##tag(a, b); \
 } \
 static inline ty pv_mul_##tag(ty a, ty b) { \
-    if (pv_mul_o_##tag(a, b)) pv_abort("integer multiplication overflow"); return pv_mul_w_##tag(a, b); \
+    if (pv_mul_o_##tag(a, b)) { pv_abort("integer multiplication overflow"); } return pv_mul_w_##tag(a, b); \
 }
 PV_WIDE_CHECKED(u128, pv_u128)
 PV_WIDE_CHECKED(i128, pv_i128)
