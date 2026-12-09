@@ -123,11 +123,11 @@ impl Lower<'_> {
             Index::Literal(n) => n.to_string(),
             Index::Local(l) | Index::Deref(l) => {
                 let place = if matches!(i, Index::Deref(_)) {
-                    Place::Deref(l)
+                    Place::local(l).deref()
                 } else {
-                    Place::Local(l)
+                    Place::local(l)
                 };
-                let (address, ty) = self.place(place);
+                let (address, ty) = self.place(&place);
                 let v = self.load(&address, ty);
                 if self.p.types[v.ty.0] == Type::U32 {
                     self.expr(format!("zext i32 {} to i64", v.v))
@@ -154,47 +154,37 @@ impl Lower<'_> {
             t,
         )
     }
-    fn place(&mut self, p: Place) -> (String, TypeId) {
-        match p {
-            Place::Static(i) => (format!("@pv_s{i}"), self.p.statics[i].ty),
-            Place::StaticElement(i, x) => {
-                self.element(&format!("@pv_s{i}"), self.p.statics[i].ty, x)
-            }
-            Place::Local(l) => (self.locals[l.0].clone(), self.f.locals[l.0].ty),
-            Place::Deref(l) => {
-                let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
-                let Type::Pointer(t) = self.p.types[v.ty.0] else {
-                    unreachable!()
-                };
-                (v.v, t)
-            }
-            Place::DerefElement(l, i) => {
-                let (base, element) = self.place(Place::Deref(l));
-                self.element(&base, element, i)
-            }
-            Place::Field(l, i) | Place::DerefField(l, i) => {
-                let root = if matches!(p, Place::DerefField(..)) {
-                    Place::Deref(l)
-                } else {
-                    Place::Local(l)
-                };
-                let (base, t) = self.place(root);
-                let Type::Struct(s) = self.p.types[t.0] else {
-                    unreachable!()
-                };
-                (
-                    self.offset(&base, self.layouts[t.0].fields[i]),
-                    self.p.structs[s].fields[i].ty,
-                )
-            }
-            Place::Element(l, i) => {
-                self.element(&self.locals[l.0].clone(), self.f.locals[l.0].ty, i)
-            }
+    /// The address of a place and its type.
+    fn place(&mut self, p: &Place) -> (String, TypeId) {
+        let (mut base, mut ty) = match p.root {
+            Root::Static(i) => (format!("@pv_s{i}"), self.p.statics[i].ty),
+            Root::Local(l) => (self.locals[l.0].clone(), self.f.locals[l.0].ty),
+        };
+        for &proj in &p.path {
+            (base, ty) = match proj {
+                Proj::Deref => {
+                    let v = self.load(&base, ty);
+                    let Type::Pointer(t) = self.p.types[v.ty.0] else {
+                        unreachable!()
+                    };
+                    (v.v, t)
+                }
+                Proj::Element(i) => self.element(&base, ty, i),
+                Proj::Field(i) => (
+                    self.offset(&base, self.layouts[ty.0].fields[i]),
+                    self.p.project(ty, proj).unwrap(),
+                ),
+                Proj::Payload { variant, field } => (
+                    self.offset(&base, self.layouts[ty.0].variants[variant][field]),
+                    self.p.project(ty, proj).unwrap(),
+                ),
+            };
         }
+        (base, ty)
     }
-    fn operand(&mut self, o: Operand) -> Val {
-        match o {
-            Operand::Read(p) => {
+    fn operand(&mut self, o: &Operand) -> Val {
+        match *o {
+            Operand::Read(ref p) => {
                 let (p, t) = self.place(p);
                 self.load(&p, t)
             }
@@ -244,9 +234,9 @@ impl Lower<'_> {
     fn args(&mut self, args: &[Arg]) -> Vec<Val> {
         args.iter()
             .map(|a| match a {
-                Arg::Value(o) => self.operand(*o),
+                Arg::Value(o) => self.operand(o),
                 Arg::Shared(p) | Arg::Mutable(p) => {
-                    let (v, ty) = self.place(*p);
+                    let (v, ty) = self.place(p);
                     Val { ty, v }
                 }
             })
@@ -341,17 +331,17 @@ impl Lower<'_> {
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
-            Value::Use(o) => self.operand(*o),
+            Value::Use(o) => self.operand(o),
             Value::CharConversion(o) | Value::FloatBitConversion(o) => Val {
                 ty: expected,
-                v: self.operand(*o).v,
+                v: self.operand(o).v,
             },
             Value::PointerCast(o, t) => Val {
                 ty: *t,
-                v: self.operand(*o).v,
+                v: self.operand(o).v,
             },
             Value::Address(p) => {
-                let (v, t) = self.place(*p);
+                let (v, t) = self.place(p);
                 Val {
                     ty: self.type_id(Type::Pointer(t)),
                     v,
@@ -375,7 +365,7 @@ impl Lower<'_> {
                 )
             }
             Value::CallPtr(o, args) => {
-                let p = self.operand(*o);
+                let p = self.operand(o);
                 let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
                     unreachable!()
                 };
@@ -385,8 +375,8 @@ impl Lower<'_> {
                 self.call(&p.v, &abi, t, &args)
             }
             Value::Prim(op, a, b) => {
-                let a = self.operand(*a);
-                let b = self.operand(*b);
+                let a = self.operand(a);
+                let b = self.operand(b);
                 let ty = scalar(self.p, a.ty).unwrap();
                 let signed = matches!(self.p.types[a.ty.0], Type::Integer { signed: true, .. });
                 let bits = match self.p.types[a.ty.0] {
@@ -466,7 +456,7 @@ impl Lower<'_> {
                     self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
                 }
                 for (i, o) in os.iter().enumerate() {
-                    let x = self.operand(*o);
+                    let x = self.operand(o);
                     let offset = match v {
                         Value::Struct(..) => self.layouts[expected.0].fields[i],
                         Value::Enum(_, tag, _) => self.layouts[expected.0].variants[*tag][i],
@@ -487,7 +477,7 @@ impl Lower<'_> {
                 let ptr = self.stack(expected);
                 let stride = self.layouts[t.0].size;
                 if stride != 0 {
-                    let elem = self.operand(*o);
+                    let elem = self.operand(o);
                     self.store(&ptr, &elem);
                     let mut filled = 1;
                     while filled < count {
@@ -506,7 +496,7 @@ impl Lower<'_> {
                 }
             }
             Value::Range(place, lo, hi) => {
-                let (ptr, ty) = self.place(*place);
+                let (ptr, ty) = self.place(place);
                 let (base, _) = self.element(&ptr, ty, *lo);
                 let a = self.index(*lo);
                 let b = self.index(*hi);
@@ -522,7 +512,7 @@ impl Lower<'_> {
                 }
             }
             Value::Len(p, bits) => {
-                let (address, ty) = self.place(*p);
+                let (address, ty) = self.place(p);
                 let v = match self.p.types[ty.0] {
                     Type::Array(_, n) => n.to_string(),
                     Type::Slice(_) => {
@@ -551,13 +541,13 @@ impl Lower<'_> {
                 }
             }
             Stmt::Assign(p, v) => {
-                let (_, t) = self.place(p);
+                let (_, t) = self.place(&p);
                 let v = self.value(&v, t);
-                let (ptr, _) = self.place(p);
+                let (ptr, _) = self.place(&p);
                 self.store(&ptr, &v);
             }
             Stmt::If(o, a, b) => {
-                let o = self.operand(o);
+                let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
                 let yes = self.id();
                 let no = self.id();
@@ -582,7 +572,7 @@ impl Lower<'_> {
             | Stmt::CasePlace(_, arms)
             | Stmt::CaseMove(_, arms)
             | Stmt::CaseShared(_, arms) => {
-                let (saved, ty) = match self.f.statements[id.0] {
+                let (saved, ty) = match &self.f.statements[id.0] {
                     Stmt::Case(o, _) => {
                         let value = self.operand(o);
                         let slot = self.stack(value.ty);
@@ -669,7 +659,7 @@ impl Lower<'_> {
                 return false;
             }
             Stmt::Return(o) => {
-                let v = self.operand(o);
+                let v = self.operand(&o);
                 self.return_(v);
                 return false;
             }
@@ -683,13 +673,13 @@ impl Lower<'_> {
             }
             Stmt::End(_) => (),
             Stmt::Assert(o) => {
-                let o = self.operand(o);
+                let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
                 self.require(&bit, 3);
             }
             Stmt::Store(l, o) => {
                 let p = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
-                let v = self.operand(o);
+                let v = self.operand(&o);
                 self.store(&p.v, &v);
             }
         }

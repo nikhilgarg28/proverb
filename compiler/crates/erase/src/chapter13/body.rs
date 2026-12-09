@@ -21,72 +21,23 @@ pub(crate) struct Lowered {
     pub(crate) callees: Vec<Instance>,
 }
 
-/// A place before it is written in the IR's form: a local and the steps
-/// from it.
-#[derive(Debug, Clone, PartialEq)]
-struct Path {
-    root: LocalId,
-    proj: Vec<Proj>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Proj {
-    Deref,
-    /// A runtime field of a struct or a runtime component of a tuple, by
-    /// its position among the runtime ones.
-    Field(usize),
-    Element(Index),
-    /// A runtime field of the payload of a variant, by position among the
-    /// runtime ones.
-    Payload(usize, usize),
-}
-
-impl Path {
-    fn local(id: LocalId) -> Path {
-        Path {
-            root: id,
-            proj: vec![],
-        }
-    }
-
-    fn then(&self, p: Proj) -> Path {
-        let mut out = self.clone();
-        out.proj.push(p);
-        out
-    }
-
-    /// The IR place, where the IR has a form for it.
-    fn ir(&self) -> Result<Place> {
-        let l = self.root;
-        Ok(match self.proj.as_slice() {
-            [] => Place::Local(l),
-            [Proj::Deref] => Place::Deref(l),
-            [Proj::Field(f)] => Place::Field(l, *f),
-            [Proj::Deref, Proj::Field(f)] => Place::DerefField(l, *f),
-            [Proj::Element(i)] => Place::Element(l, *i),
-            [Proj::Deref, Proj::Element(i)] => Place::DerefElement(l, *i),
-            _ => return Err(unsupported("a place more than one step from a local")),
-        })
-    }
-}
-
 /// What a name stands for.
 #[derive(Debug, Clone)]
 enum Bind {
     /// A place of this type.
-    Place(Path, Ty),
+    Place(Place, Ty),
     /// A borrowed tuple: one place per component, none for a logical one.
-    Split(Vec<Option<Path>>, Ty),
+    Split(Vec<Option<Place>>, Ty),
     /// Something of a logical type.
     Erased(Ty),
 }
 
 /// A place of the core, lowered.
 enum PlaceL {
-    Whole(Path, Ty),
-    Split(Vec<Option<Path>>, Ty),
+    Whole(Place, Ty),
+    Split(Vec<Option<Place>>, Ty),
     /// The payload of a variant: the enum's place, the variant, its payload.
-    Payload(Path, usize, Vec<Ty>),
+    Payload(Place, usize, Vec<Ty>),
     Erased(Ty),
 }
 
@@ -207,7 +158,13 @@ impl Fx<'_, '_> {
                         .map(|t| self.rty(t))
                         .collect::<Result<Vec<_>>>()?;
                     if rts[i].is_runtime() {
-                        PlaceL::Whole(path.then(Proj::Payload(v, runtime_position(&rts, i))), ti)
+                        PlaceL::Whole(
+                            path.then(Proj::Payload {
+                                variant: v,
+                                field: runtime_position(&rts, i),
+                            }),
+                            ti,
+                        )
                     } else {
                         PlaceL::Erased(ti)
                     }
@@ -245,10 +202,10 @@ impl Fx<'_, '_> {
                 };
                 let lo = self.index(lo)?;
                 let hi = self.index(hi)?;
-                let base = path.ir()?;
+                let base = path.clone();
                 let tmp = self.temp(rt);
-                self.emit(Stmt::Assign(Place::Local(tmp), Value::Range(base, lo, hi)));
-                PlaceL::Whole(Path::local(tmp), slice)
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Range(base, lo, hi)));
+                PlaceL::Whole(Place::local(tmp), slice)
             }
             c::Place::Payload { p, variant } => {
                 let PlaceL::Whole(path, t) = self.place(p)? else {
@@ -264,7 +221,7 @@ impl Fx<'_, '_> {
         })
     }
 
-    fn field(&mut self, path: Path, t: &Ty, f: &str) -> Result<PlaceL> {
+    fn field(&mut self, path: Place, t: &Ty, f: &str) -> Result<PlaceL> {
         let (tys, i) = match t {
             Ty::Tuple { elems } => (elems.clone(), tuple_index(f)?),
             _ => {
@@ -302,15 +259,15 @@ impl Fx<'_, '_> {
                 let PlaceL::Whole(path, t) = self.place(p)? else {
                     return Err(unsupported("an index that is not a whole place"));
                 };
-                match path.proj.as_slice() {
-                    [] => Ok(Index::Local(path.root)),
-                    [Proj::Deref] => Ok(Index::Deref(path.root)),
+                match (path.root, path.path.as_slice()) {
+                    (Root::Local(l), []) => Ok(Index::Local(l)),
+                    (Root::Local(l), [Proj::Deref]) => Ok(Index::Deref(l)),
                     _ => {
                         let rt = self.rty(&t)?;
                         let tmp = self.temp(rt);
-                        let from = path.ir()?;
+                        let from = path.clone();
                         self.emit(Stmt::Assign(
-                            Place::Local(tmp),
+                            Place::local(tmp),
                             Value::Use(Operand::Read(from)),
                         ));
                         Ok(Index::Local(tmp))
@@ -327,13 +284,13 @@ impl Fx<'_, '_> {
             Index::Literal(_) => ix,
             Index::Local(l) | Index::Deref(l) => {
                 let from = if matches!(ix, Index::Deref(_)) {
-                    Place::Deref(l)
+                    Place::local(l).deref()
                 } else {
-                    Place::Local(l)
+                    Place::local(l)
                 };
                 let tmp = self.temp(t);
                 self.emit(Stmt::Assign(
-                    Place::Local(tmp),
+                    Place::local(tmp),
                     Value::Use(Operand::Read(from)),
                 ));
                 Index::Local(tmp)
@@ -380,7 +337,7 @@ impl Fx<'_, '_> {
             c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
                 PlaceL::Whole(path, t) => {
                     if self.rty(&t)?.is_runtime() {
-                        Some(Operand::Read(path.ir()?))
+                        Some(Operand::Read(path.clone()))
                     } else {
                         None
                     }
@@ -390,12 +347,12 @@ impl Fx<'_, '_> {
                     let ops = parts
                         .iter()
                         .flatten()
-                        .map(|p| p.ir().map(Operand::Read))
-                        .collect::<Result<Vec<_>>>()?;
+                        .map(|p| Operand::Read(p.clone()))
+                        .collect();
                     let tmp = self.temp(rt.clone());
                     let sid = self.type_id(rt).0;
-                    self.emit(Stmt::Assign(Place::Local(tmp), Value::Struct(sid, ops)));
-                    Some(Operand::Read(Place::Local(tmp)))
+                    self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+                    Some(Operand::Read(Place::local(tmp)))
                 }
                 PlaceL::Payload(..) => return Err(unsupported("a whole payload as a value")),
                 PlaceL::Erased(_) => None,
@@ -480,7 +437,7 @@ impl Fx<'_, '_> {
                     let PlaceL::Whole(path, _) = self.place(p)? else {
                         return Err(unsupported("a part of a tuple of places that is not whole"));
                     };
-                    out.push(lend(path.ir()?));
+                    out.push(lend(path.clone()));
                 }
             }
             (CMode::Shr | CMode::Mut, CArg::Shr { p } | CArg::Mut { p }) => {
@@ -494,19 +451,19 @@ impl Fx<'_, '_> {
                             .collect::<Result<Vec<_>>>()?;
                         for (i, rt) in rts.iter().enumerate() {
                             if rt.is_runtime() {
-                                let at = path.then(Proj::Field(runtime_position(&rts, i)));
-                                out.push(lend(at.ir()?));
+                                let at = path.clone().then(Proj::Field(runtime_position(&rts, i)));
+                                out.push(lend(at.clone()));
                             }
                         }
                     }
                     (Ty::Tuple { .. }, PlaceL::Split(parts, _)) => {
                         for p in parts.iter().flatten() {
-                            out.push(lend(p.ir()?));
+                            out.push(lend(p.clone()));
                         }
                     }
                     (_, PlaceL::Whole(path, pt)) => {
                         if self.rty(&pt)?.is_runtime() {
-                            out.push(lend(path.ir()?));
+                            out.push(lend(path.clone()));
                         }
                     }
                     (_, PlaceL::Split(..) | PlaceL::Payload(..)) => {
@@ -635,7 +592,7 @@ impl Fx<'_, '_> {
                 let Ty::Int { width, .. } = t else {
                     return Err(unsupported("a length that is not an integer"));
                 };
-                Some(Value::Len(path.ir()?, *width))
+                Some(Value::Len(path.clone(), *width))
             }
         })
     }
@@ -655,19 +612,19 @@ impl Fx<'_, '_> {
         };
         match (dest, write) {
             (_, Some(path)) => {
-                let place = path.ir()?;
+                let place = path.clone();
                 let id = self.emit(Stmt::Assign(place, value));
                 out.push(id);
             }
             (PlaceL::Split(parts, t), None) => {
                 let rt = self.rty(&t)?;
                 let tmp = self.temp(rt);
-                let id = self.emit(Stmt::Assign(Place::Local(tmp), value));
+                let id = self.emit(Stmt::Assign(Place::local(tmp), value));
                 out.push(id);
                 for (i, part) in parts.iter().flatten().enumerate() {
                     let id = self.emit(Stmt::Assign(
-                        part.ir()?,
-                        Value::Use(Operand::Read(Place::Field(tmp, i))),
+                        part.clone(),
+                        Value::Use(Operand::Read(Place::local(tmp).field(i))),
                     ));
                     out.push(id);
                 }
@@ -676,7 +633,7 @@ impl Fx<'_, '_> {
                 // A runtime call whose result is logical: run it for its
                 // effects into a place of no size.
                 let tmp = self.temp(RTy::unit());
-                let id = self.emit(Stmt::Assign(Place::Local(tmp), value));
+                let id = self.emit(Stmt::Assign(Place::local(tmp), value));
                 out.push(id);
             }
         }
@@ -699,7 +656,7 @@ impl Fx<'_, '_> {
         }
         let l = self.new_local(x, rt);
         self.names
-            .insert(x.to_string(), Bind::Place(Path::local(l), t));
+            .insert(x.to_string(), Bind::Place(Place::local(l), t));
         Ok(Some(l))
     }
 
@@ -732,9 +689,8 @@ impl Fx<'_, '_> {
                 }
                 c::Stmt::EndE { x, rest } => {
                     if let Some(Bind::Place(path, _)) = self.names.get(x)
-                        && path.proj.is_empty()
+                        && let Some(l) = path.as_local()
                     {
-                        let l = path.root;
                         let id = self.emit(Stmt::End(l));
                         out.push(id);
                     }
@@ -849,9 +805,9 @@ impl Fx<'_, '_> {
     fn hold(&mut self, x: &str, p: &c::Place) -> Result<()> {
         let bind = match self.place(p)? {
             PlaceL::Whole(path, t) => {
-                let mut proj = vec![];
-                for step in path.proj {
-                    proj.push(match step {
+                let mut fixed = vec![];
+                for step in path.path {
+                    fixed.push(match step {
                         Proj::Element(ix) => Proj::Element(self.fixed(
                             ix,
                             RTy::Int {
@@ -862,9 +818,9 @@ impl Fx<'_, '_> {
                         other => other,
                     });
                 }
-                let path = Path {
+                let path = Place {
                     root: path.root,
-                    proj,
+                    path: fixed,
                 };
                 match &t {
                     Ty::Tuple { elems } => {
@@ -876,8 +832,9 @@ impl Fx<'_, '_> {
                             .iter()
                             .enumerate()
                             .map(|(i, rt)| {
-                                rt.is_runtime()
-                                    .then(|| path.then(Proj::Field(runtime_position(&rts, i))))
+                                rt.is_runtime().then(|| {
+                                    path.clone().then(Proj::Field(runtime_position(&rts, i)))
+                                })
                             })
                             .collect();
                         Bind::Split(parts, t)
@@ -911,17 +868,17 @@ impl Fx<'_, '_> {
         let args = self.args(&sig.params, args)?;
         let rt = result_rty(self.cx, &sig.ret)?;
         let tmp = self.temp(rt);
-        self.emit(Stmt::Assign(Place::Local(tmp), Value::Call(id, args)));
+        self.emit(Stmt::Assign(Place::local(tmp), Value::Call(id, args)));
         self.flush(start, out);
         let bind = match components.as_slice() {
-            [(_, t)] => Bind::Place(Path::local(tmp).then(Proj::Deref), t.clone()),
+            [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
             _ => {
                 let mut parts = vec![];
                 let mut i = 0;
                 for (_, t) in components {
                     if self.rty(t)?.is_runtime() {
                         parts.push(Some(
-                            Path::local(tmp).then(Proj::Field(i)).then(Proj::Deref),
+                            Place::local(tmp).then(Proj::Field(i)).then(Proj::Deref),
                         ));
                         i += 1;
                     } else {
@@ -950,9 +907,9 @@ impl Fx<'_, '_> {
                     if !rt.is_runtime() {
                         continue;
                     }
-                    let place = path.ir()?;
+                    let place = path.clone();
                     let tmp = self.temp(RTy::Ptr(Box::new(rt)));
-                    self.emit(Stmt::Assign(Place::Local(tmp), Value::Address(place)));
+                    self.emit(Stmt::Assign(Place::local(tmp), Value::Address(place)));
                     addrs.push((tmp, self.locals[tmp.0].ty));
                 }
                 PlaceL::Erased(_) => {}
@@ -960,7 +917,7 @@ impl Fx<'_, '_> {
             }
         }
         let o = match addrs.as_slice() {
-            [(one, _)] => Operand::Read(Place::Local(*one)),
+            [(one, _)] => Operand::Read(Place::local(*one)),
             _ => {
                 let rt = RTy::Tuple(
                     addrs
@@ -972,10 +929,10 @@ impl Fx<'_, '_> {
                 let tmp = self.temp(rt);
                 let ops = addrs
                     .iter()
-                    .map(|(a, _)| Operand::Read(Place::Local(*a)))
+                    .map(|(a, _)| Operand::Read(Place::local(*a)))
                     .collect();
-                self.emit(Stmt::Assign(Place::Local(tmp), Value::Struct(sid, ops)));
-                Operand::Read(Place::Local(tmp))
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+                Operand::Read(Place::local(tmp))
             }
         };
         self.flush(start, out);
@@ -1052,7 +1009,7 @@ impl Fx<'_, '_> {
         let PlaceL::Whole(path, t) = self.place(p)? else {
             return Err(unsupported("a case on a place that is not whole"));
         };
-        let place = path.ir()?;
+        let place = path.clone();
         self.flush(start, out);
         let saved = self.names.clone();
         if t == Ty::Bool {
@@ -1183,7 +1140,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                             local,
                             mode: ir_mode,
                         });
-                        parts.push(Some(Path::local(local)));
+                        parts.push(Some(Place::local(local)));
                     } else {
                         parts.push(None);
                     }
@@ -1197,7 +1154,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                     mode: ir_mode,
                 });
                 fx.names
-                    .insert(x.clone(), Bind::Place(Path::local(local), t.clone()));
+                    .insert(x.clone(), Bind::Place(Place::local(local), t.clone()));
             }
         }
     }

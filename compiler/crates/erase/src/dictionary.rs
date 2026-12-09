@@ -1747,7 +1747,7 @@ impl Runtime<'_> {
         i
     }
     fn assign(f: &mut Function, local: LocalId, value: Value) -> StmtId {
-        Self::stmt(f, Stmt::Assign(Place::Local(local), value))
+        Self::stmt(f, Stmt::Assign(Place::local(local), value))
     }
     fn raw(&mut self) -> TypeId {
         let unit = self.intern(Type::Unit);
@@ -1836,11 +1836,11 @@ impl Runtime<'_> {
             Self::assign(
                 f,
                 ptr,
-                Value::PointerCast(Operand::Read(Place::Field(LocalId(0), i)), ptr_ty),
+                Value::PointerCast(Operand::Read(Place::local(LocalId(0)).field(i)), ptr_ty),
             ),
             Self::assign(f, value, Value::Load(ptr)),
         ];
-        Ok((ss, Operand::Read(Place::Local(value))))
+        Ok((ss, Operand::Read(Place::local(value))))
     }
     fn scalar_type(&mut self, ty: &c::Ty) -> Result<TypeId> {
         Ok(self.intern(match ty {
@@ -1882,7 +1882,7 @@ impl Runtime<'_> {
         ss.push(Self::assign(
             f,
             address,
-            Value::PointerCast(Operand::Read(Place::Field(LocalId(0), i)), ptr),
+            Value::PointerCast(Operand::Read(Place::local(LocalId(0)).field(i)), ptr),
         ));
         Ok((address, ty))
     }
@@ -1898,7 +1898,7 @@ impl Runtime<'_> {
                 let (address, ty) = self.slot_pointer(plan, f, n, ss)?;
                 let value = Self::local(f, "scalar value", ty);
                 ss.push(Self::assign(f, value, Value::Load(address)));
-                Operand::Read(Place::Local(value))
+                Operand::Read(Place::local(value))
             }
             c::Operand::Nat(n) => Operand::U32(
                 (*n).try_into()
@@ -1959,7 +1959,7 @@ impl Runtime<'_> {
         ss.push(Self::assign(f, result, value));
         ss.push(Self::stmt(
             f,
-            Stmt::Store(address, Operand::Read(Place::Local(result))),
+            Stmt::Store(address, Operand::Read(Place::local(result))),
         ));
         Ok(Self::stmt(f, Stmt::Block(ss)))
     }
@@ -1981,15 +1981,14 @@ impl Runtime<'_> {
                 destination,
                 source,
             } => Stmt::Assign(
-                Place::Field(LocalId(0), *destination),
-                Value::Use(Operand::Read(Place::Field(LocalId(0), *source))),
+                Place::local(LocalId(0)).field(*destination),
+                Value::Use(Operand::Read(Place::local(LocalId(0)).field(*source))),
             ),
             Control::RestoreSlot(home) => Stmt::Assign(
-                Place::Field(LocalId(0), plan.projection_slots[*home]),
-                Value::Use(Operand::Read(Place::Field(
-                    LocalId(0),
-                    plan.slots.len() + *home,
-                ))),
+                Place::local(LocalId(0)).field(plan.projection_slots[*home]),
+                Value::Use(Operand::Read(
+                    Place::local(LocalId(0)).field(plan.slots.len() + *home),
+                )),
             ),
             Control::Operation(i) => {
                 let unit = self.intern(Type::Unit);
@@ -1998,7 +1997,7 @@ impl Runtime<'_> {
                 let mut args = Vec::with_capacity(op.roots.len());
                 let mut code = Vec::new();
                 for (position, &root) in op.roots.iter().enumerate() {
-                    let field = Place::Field(LocalId(0), root);
+                    let field = Place::local(LocalId(0)).field(root);
                     let value = if op.outputs_address(position) {
                         let raw = self.raw();
                         let pointer = self.intern(Type::Pointer(raw));
@@ -2008,17 +2007,17 @@ impl Runtime<'_> {
                         code.push(Self::assign(
                             f,
                             erased,
-                            Value::PointerCast(Operand::Read(Place::Local(addr)), raw),
+                            Value::PointerCast(Operand::Read(Place::local(addr)), raw),
                         ));
-                        Operand::Read(Place::Local(erased))
+                        Operand::Read(Place::local(erased))
                     } else {
                         Operand::Read(field)
                     };
                     args.push(Arg::Value(value));
                 }
                 let call = Stmt::Assign(
-                    Place::Local(local),
-                    Value::CallPtr(Operand::Read(Place::Field(LocalId(1), *i)), args),
+                    Place::local(local),
+                    Value::CallPtr(Operand::Read(Place::local(LocalId(1)).field(*i)), args),
                 );
                 if code.is_empty() {
                     call
@@ -2052,13 +2051,13 @@ impl Runtime<'_> {
                         cond,
                         Value::Prim(
                             Op::Eq,
-                            tag,
+                            tag.clone(),
                             Operand::U32(i.try_into().map_err(|_| err("too many enum branches"))?),
                         ),
                     );
                     let body = self.control(plan, f, arm, loops, next_loop)?;
                     let branch =
-                        Self::stmt(f, Stmt::If(Operand::Read(Place::Local(cond)), body, next));
+                        Self::stmt(f, Stmt::If(Operand::Read(Place::local(cond)), body, next));
                     next = Self::stmt(f, Stmt::Block(vec![compare, branch]));
                 }
                 ss.push(next);
@@ -2110,11 +2109,11 @@ impl Runtime<'_> {
             ss.push(Self::assign(
                 &mut f,
                 ptr,
-                Value::PointerCast(Operand::Read(Place::Local(input)), ty),
+                Value::PointerCast(Operand::Read(Place::local(input)), ty),
             ));
             args.push(match p.mode {
-                Mode::Shared => Arg::Shared(Place::Deref(ptr)),
-                Mode::Mutable => Arg::Mutable(Place::Deref(ptr)),
+                Mode::Shared => Arg::Shared(Place::local(ptr).deref()),
+                Mode::Mutable => Arg::Mutable(Place::local(ptr).deref()),
                 Mode::Value => unreachable!("operation roots are borrowed"),
             });
         }
@@ -2161,18 +2160,18 @@ impl Runtime<'_> {
             ss.push(Self::assign(
                 &mut f,
                 address,
-                Value::Address(Place::Local(LocalId(i))),
+                Value::Address(Place::local(LocalId(i))),
             ));
             let erased = Self::local(&mut f, "erased slot address", raw);
             ss.push(Self::assign(
                 &mut f,
                 erased,
-                Value::PointerCast(Operand::Read(Place::Local(address)), raw),
+                Value::PointerCast(Operand::Read(Place::local(address)), raw),
             ));
-            pointers.push(Operand::Read(Place::Local(erased)));
+            pointers.push(Operand::Read(Place::local(erased)));
         }
         for &slot in &plan.projection_slots {
-            pointers.push(pointers[slot]);
+            pointers.push(pointers[slot].clone());
         }
         let frame_ty = self.intern(Type::Struct(shared.frame));
         let frame = Self::local(&mut f, "frame", frame_ty);
@@ -2202,11 +2201,11 @@ impl Runtime<'_> {
                 vec![
                     if plan.projection_slots.is_empty() && plan.definition.ret_mode == c::Mode::Val
                     {
-                        Arg::Shared(Place::Local(frame))
+                        Arg::Shared(Place::local(frame))
                     } else {
-                        Arg::Mutable(Place::Local(frame))
+                        Arg::Mutable(Place::local(frame))
                     },
-                    Arg::Shared(Place::Local(dictionary)),
+                    Arg::Shared(Place::local(dictionary)),
                 ],
             ),
         ));
@@ -2216,7 +2215,10 @@ impl Runtime<'_> {
             ss.push(Self::assign(
                 &mut f,
                 typed,
-                Value::PointerCast(Operand::Read(Place::Field(frame, plan.result)), result_type),
+                Value::PointerCast(
+                    Operand::Read(Place::local(frame).field(plan.result)),
+                    result_type,
+                ),
             ));
             typed
         } else {
@@ -2224,7 +2226,7 @@ impl Runtime<'_> {
         };
         ss.push(Self::stmt(
             &mut f,
-            Stmt::Return(Operand::Read(Place::Local(returned))),
+            Stmt::Return(Operand::Read(Place::local(returned))),
         ));
         f.body = Some(Self::stmt(&mut f, Stmt::Block(ss)));
         self.program.functions[instance.function] = f;

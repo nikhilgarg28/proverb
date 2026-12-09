@@ -172,8 +172,8 @@ pub enum Reference {
 /// An indirect call can reach any address retained by this walk.
 pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
     fn place(p: &Place, visit: &mut impl FnMut(Reference)) {
-        if let Place::Static(id) | Place::StaticElement(id, _) = p {
-            visit(Reference::Static(*id));
+        if let Root::Static(id) = p.root {
+            visit(Reference::Static(id));
         }
     }
     fn operand(o: &Operand, visit: &mut impl FnMut(Reference)) {
