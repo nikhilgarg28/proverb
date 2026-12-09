@@ -40,7 +40,7 @@ predate numbered RFCs without changing their status.
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
-| [37-proposed-proof-slots](37-proposed-proof-slots.md) | Proposed proof slots on proved operations, `e by p` (RFC 0036) |
+| [37-proposed-proof-slots](37-proposed-proof-slots.md) | Accepted by RFC 0036, not yet implemented: proof slots on proved operations, `e by p` |
 
 ## Conventions
 
