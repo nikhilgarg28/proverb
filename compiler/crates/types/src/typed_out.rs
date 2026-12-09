@@ -149,7 +149,6 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
-        proof: false,
     }];
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
@@ -909,9 +908,8 @@ impl<'a> Emit<'a> {
             }
         };
         for (i, entry) in crate::items::contract_entries(callee_decl, K::Needs).enumerate() {
-            let proof = sig.proof_entry(self.sigs, entry);
             if let Some(&Some(given)) = givens.get(i) {
-                if !proof {
+                if entry.child(K::ProofType).is_none() {
                     return unsupported(given, "a permission passed with `#`");
                 }
                 out.push(match given.kind() {
@@ -930,7 +928,7 @@ impl<'a> Emit<'a> {
                 return unsupported(n, "a call of a function with an entry with no type");
             };
             out.push(match written.kind() {
-                _ if proof => t::Entry::Hole,
+                K::ProofType => t::Entry::Hole,
                 _ => {
                     let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
                     t::Entry::Perm { ty, mode }
