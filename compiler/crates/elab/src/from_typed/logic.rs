@@ -1543,8 +1543,26 @@ impl Types<'_> {
                 k::nat_op(if op == O::And { "Bool.and" } else { "Bool.or" }, a, b)
             }
             O::And | O::Or => {
+                // The left side, or its negation for `||`, is a fact for
+                // the proofs the right side leaves (`logic.and.fact`):
+                // `a && b` is `And a (a -> b)` and `a || b` is
+                // `Or a (!a -> b)` when `b` has holes, else plain.
+                let holes = s.holes.as_ref().map(Vec::len);
                 let (a, b) = two(s, Sort::Prop)?;
-                k::apps(k::c(if op == O::And { "And" } else { "Or" }, &[]), [a, b])
+                let name = if op == O::And { "And" } else { "Or" };
+                if s.holes.as_ref().map(Vec::len) == holes {
+                    k::apps(k::c(name, &[]), [a, b])
+                } else {
+                    if let (Some(hs), Some(n)) = (&mut s.holes, holes) {
+                        hs.truncate(n);
+                    }
+                    let b = s.under(None, |s| at(s, 1, Sort::Prop))?;
+                    let fact = match op {
+                        O::And => a.clone(),
+                        _ => pi(a.clone(), k::c("False", &[])),
+                    };
+                    k::apps(k::c(name, &[]), [a, pi(fact, b)])
+                }
             }
             O::Not if result == Sort::Bool => {
                 if args.len() != 1 {

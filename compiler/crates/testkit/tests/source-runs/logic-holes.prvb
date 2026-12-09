@@ -4,5 +4,8 @@
 logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) { n }
 logic fn guarded(n: Nat) -> Nat { if 1 <= n { pred(n) } else { 0 } }
 logic fn passed(n: Nat) -> Nat needs(h: @(1 <= n)) { pred(n) }
+// The left side of `&&`, or its negation for `||`, is a fact for the right.
+logic fn both(n: Nat) -> Prop { 1 <= n && pred(n) == n }
+logic fn either(n: Nat) -> Prop { n < 1 || pred(n) == n }
 
 fn main() -> u32 { 42 }
