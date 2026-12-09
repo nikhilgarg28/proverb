@@ -34,7 +34,8 @@ def builtin : List (String × String) :=
    ("Copy", "class"), ("Discard", "class"), ("Logical", "class"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
-   ("model", "logical"), ("snap", "logical"), ("final", "logical")]
+   ("model", "logical"), ("snap", "logical"), ("final", "logical"),
+   ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm")]
 
 /-- `mod.prelude`: a name, and the module of `std` that declares it. -/
 def prelude : List (String × String) :=
@@ -430,6 +431,18 @@ def qualifiedArgumentSpaces (w : World) (interface : Def) (name kind : String) :
     (f.nodes group).filterMap (fun p => (f.child p "Ident").map f.text))
   return (f.nodes g).map (fun p => w.genericType item.file g p (outer.getD #[]))
 
+/-- The argument namespaces of `Self::Name<..>` inside the trait or `impl`
+block `container` of file `fi` that declares the associated type `Name`. -/
+def ownArgumentSpaces (w : World) (fi container : Nat) (name : String) : Option (Array Bool) := do
+  let f := w.files[fi]!.src
+  let items ← f.child container "ItemList"
+  let member ← (f.nodes items).find? (fun m =>
+    f.kind m == "TypeItem" && ((f.child m "Ident").map f.text) == some name)
+  let some g := f.child member "Generics" | return #[]
+  let outer := (f.child container "Generics").map (fun group =>
+    (f.nodes group).filterMap (fun p => (f.child p "Ident").map f.text))
+  return (f.nodes g).map (fun p => w.genericType fi g p (outer.getD #[]))
+
 end World
 
 /-! ## Walking a file -/
@@ -446,6 +459,8 @@ structure St where
   /-- whether `Self` means something: inside an interface or an
   implementation -/
   selfType : Bool := false
+  /-- the trait or `impl` block being walked, whose members `Self::Name` names -/
+  container : Option Nat := none
   /-- the scopes, innermost first; in each, the latest last -/
   scopes : List (Array (String × Def)) := [#[]]
   localTypes : Array (Nat × Bool) := #[]
@@ -761,7 +776,14 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
       let st ← get
       let owner := segs.toList.reverse.find? (fun t => t < x)
       let d := owner.bind (fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2))
-      let spaces := d.map (← read).w.argumentSpaces |>.getD #[]
+      let c ← read
+      let own := match d, st.container with
+        | some .member, some k =>
+          if segs.size == 2 && f.kind segs[0]! == "SelfUpper" && owner == some segs[1]! then
+            c.w.ownArgumentSpaces c.fi k (f.text segs[1]!)
+          else none
+        | _, _ => none
+      let spaces := own.getD (d.map c.w.argumentSpaces |>.getD #[])
       genericArguments x spaces
     else visit x
 
@@ -972,7 +994,8 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
     pop
   | "TraitItem" | "ImplItem" =>
     let outer := (← get).selfType
-    modify fun s => { s with selfType := true }
+    let outerContainer := (← get).container
+    modify fun s => { s with selfType := true, container := some n }
     push
     if f.kind n == "ImplItem" then
       if let some g := f.child n "Generics" then noDefaults g
@@ -1026,7 +1049,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
     itemList n
     modify fun s => { s with memberVis := none }
     pop
-    modify fun s => { s with selfType := outer }
+    modify fun s => { s with selfType := outer, container := outerContainer }
   | "PropItem" | "PermItem" =>
     push
     generics n

@@ -24,6 +24,8 @@ use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
 use std::collections::HashMap;
 
+mod logic;
+
 /// A form this stage does not put in a tree yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported {
@@ -122,7 +124,7 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     let path = e.path(fn_path(resolved, sigs, id));
-    if f.logic {
+    if f.logic && !f.permission_step {
         return unsupported(decl, "a logic function");
     }
     let kind = e.fn_decl(decl, f)?;
@@ -255,6 +257,8 @@ struct Emit<'a> {
     /// whether a pattern emitted since this was last cleared binds a part
     /// that is not `Copy` by value: one that moves out of what it matches
     moves: bool,
+    /// inside logical code: expressions are terms and propositions
+    logic: bool,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -351,6 +355,7 @@ impl<'a> Emit<'a> {
             locals: Vec::new(),
             local_index: HashMap::new(),
             moves: false,
+            logic: false,
         }
     }
 
@@ -455,7 +460,9 @@ impl<'a> Emit<'a> {
                     });
             }
             Kind::Param(i) => {
-                let g = &self.generics[i as usize];
+                let Some(g) = self.generics.get(i as usize) else {
+                    return unsupported(at, "a type parameter out of place");
+                };
                 if g.kind != GenericKind::Type {
                     return unsupported(at, "a type that depends on a logical parameter");
                 }
@@ -518,11 +525,11 @@ impl<'a> Emit<'a> {
     }
 
     fn fn_decl(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<t::FnDecl> {
-        if !f.record_needs.is_empty() || !f.record_gives.is_empty() || !f.unit_needs.is_empty() {
-            return unsupported(decl, "a function with `needs` or `gives`");
+        if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
+            return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        if decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some() {
-            return unsupported(decl, "a function with `needs` or `gives`");
+        if !f.unit_needs.is_empty() {
+            return unsupported(decl, "a `()` entry in `needs`");
         }
         let type_params = self.type_params(decl, &f.generics, &f.bounds)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
@@ -540,9 +547,24 @@ impl<'a> Emit<'a> {
                 ty,
             });
         }
-        for p in &f.params {
+        let written: Vec<Node<'a>> = decl
+            .child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::Param)
+            .collect();
+        if written.len() != f.params.len() {
+            return unsupported(decl, "a parameter list this stage did not read");
+        }
+        for (p, syntax) in f.params.iter().zip(written) {
             let token = tree.node(p.decl);
-            let ty = self.ty(token, p.ty)?;
+            let ty = match syntax
+                .children()
+                .find(|c| crate::items::is_type_node(c.kind()))
+            {
+                Some(written) => self.written_ty(written, p.ty)?,
+                None => self.ty(token, p.ty)?,
+            };
             let local = self.declare(token, &p.name, ty, p.mutable);
             params.push(t::Param {
                 local,
@@ -554,22 +576,139 @@ impl<'a> Emit<'a> {
             return unsupported(decl, "an accessor");
         }
         let ret = self.ty(decl, f.ret)?;
-        let body = match decl.child(K::Block) {
-            Some(block) => Some(self.block(block)?),
+        let needs = self.needs(decl)?;
+        let result = self.result(decl, ret)?;
+        let gives = self.gives(decl)?;
+        let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
+            Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
+            Some(block) => return unsupported(block, "the body of a logic function"),
             None => None,
         };
         Ok(t::FnDecl {
             type_params,
             generic: Vec::new(),
             params,
-            needs: Vec::new(),
+            needs,
             ret,
-            result: None,
-            gives: Vec::new(),
+            result,
+            gives,
             attrs: t::FnAttrs::default(),
             locals: std::mem::take(&mut self.locals),
             body,
         })
+    }
+
+    /// The entries of `needs`, each a local: a proof of a proposition, or
+    /// a root permission.
+    fn needs(&mut self, decl: Node<'a>) -> R<Vec<t::Need>> {
+        let mut out = Vec::new();
+        for entry in crate::items::contract_entries(decl, K::Needs) {
+            let (local, mode, ty) = self.contract_entry(entry)?;
+            out.push(t::Need {
+                local,
+                mode,
+                ty,
+                after: None,
+            });
+        }
+        Ok(out)
+    }
+
+    fn gives(&mut self, decl: Node<'a>) -> R<Vec<t::Give>> {
+        let mut out = Vec::new();
+        for entry in crate::items::contract_entries(decl, K::Gives) {
+            let (local, mode, ty) = self.contract_entry(entry)?;
+            if mode != t::Mode::Val {
+                return unsupported(entry, "a borrowed entry in `gives`");
+            }
+            out.push(t::Give { local, ty });
+        }
+        Ok(out)
+    }
+
+    /// The named result, `-> (r: T)`, a local the `gives` entries may use.
+    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<Option<t::LocalId>> {
+        let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
+            return Ok(None);
+        };
+        let names: Vec<Node<'a>> = named
+            .children()
+            .filter(|c| c.kind() == K::Param)
+            .filter_map(|p| p.child(K::Ident))
+            .collect();
+        match names[..] {
+            [name] => Ok(Some(self.declare(name, name.text(self.text), ret, false))),
+            _ => unsupported(named, "a result with more than one name"),
+        }
+    }
+
+    /// One entry of `needs` or `gives`: its local, mode and type.
+    fn contract_entry(&mut self, entry: Node<'a>) -> R<(t::LocalId, t::Mode, t::TyId)> {
+        if entry.child(K::If).is_some() {
+            return unsupported(entry, "a conditional entry");
+        }
+        let Some(written) = entry
+            .children()
+            .find(|c| crate::items::is_type_node(c.kind()))
+        else {
+            return unsupported(entry, "an entry with no type");
+        };
+        let (mode, ty) = match written.kind() {
+            K::ProofType => (t::Mode::Val, self.proof_ty(written)?),
+            K::RefType => {
+                let mode = if written.child(K::Mut).is_some() {
+                    t::Mode::Mut
+                } else {
+                    t::Mode::Shr
+                };
+                let Some(inner) = written
+                    .children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                else {
+                    return unsupported(written, "a borrow of nothing");
+                };
+                (mode, self.permission_ty_in(written, self.file, inner)?)
+            }
+            _ => (
+                t::Mode::Val,
+                self.permission_ty_in(written, self.file, written)?,
+            ),
+        };
+        let (token, name) = match entry.child(K::Ident) {
+            Some(name) => (name, name.text(self.text)),
+            None => (entry, "_"),
+        };
+        Ok((self.declare(token, name, ty, false), mode, ty))
+    }
+
+    /// A permission written in a contract in `file`: for now, the root
+    /// permissions (`perm.root`), as the declarations `std::perm` holds
+    /// them by. Reported at `at`.
+    fn permission_ty_in(&mut self, at: Node<'_>, file: FileId, written: Node<'_>) -> R<t::TyId> {
+        if written.kind() == K::PathType
+            && let Some(Def::Builtin(i)) = self.def_of_type_path(file, written)
+        {
+            let name = proverb_resolve::names::BUILTIN[i as usize].0;
+            if ["Abort", "Heap", "Globals"].contains(&name) {
+                let path = self.path(format!("std::perm::{name}"));
+                return Ok(self.intern(t::Ty::Adt {
+                    path,
+                    args: Vec::new(),
+                    indices: Vec::new(),
+                }));
+            }
+        }
+        unsupported(at, "a permission other than a root in a contract")
+    }
+
+    /// What the last name of a path type in `file` refers to.
+    fn def_of_type_path(&self, file: FileId, n: Node<'_>) -> Option<Def> {
+        let seg = n.children().filter(|c| c.kind() == K::PathSeg).last()?;
+        let tok = seg.children().find(|c| c.kind() == K::Ident)?;
+        let uses = &self.resolved.files[file.0 as usize].uses;
+        uses.binary_search_by_key(&tok.index(), |u| u.at)
+            .ok()
+            .map(|i| uses[i].def)
     }
 
     /// The type parameters in scope, each with the bounds whose receiver
@@ -634,14 +773,20 @@ impl<'a> Emit<'a> {
     /// The function a call at `n` calls, with every argument checking
     /// found for it.
     fn callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
+        let (sig, callee) = self.any_callee(n)?;
+        if sig.logic {
+            return unsupported(n, "a call of a logic function");
+        }
+        Ok((sig, callee))
+    }
+
+    /// The function a call calls, a logic function included.
+    fn any_callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
         let body = self.body;
         let Some(call) = body.calls.get(&n.index()) else {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if sig.logic {
-            return unsupported(n, "a call of a logic function");
-        }
         if !sig.unit_needs.is_empty()
             || !sig.record_needs.is_empty()
             || !sig.record_gives.is_empty()
@@ -666,6 +811,51 @@ impl<'a> Emit<'a> {
                 impls,
             },
         ))
+    }
+
+    /// What a call passes for each entry of the callee's `needs`
+    /// (`fn.contract`): a hole for a proposition, a permission at its
+    /// exact type.
+    fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig) -> R<Vec<t::Entry>> {
+        let file = self.resolved.world.file(sig.file);
+        let callee_decl = file.parsed.tree.node(sig.node);
+        let mut out = Vec::new();
+        for entry in crate::items::contract_entries(callee_decl, K::Needs) {
+            if entry.child(K::If).is_some() {
+                return unsupported(n, "a call of a function with a conditional entry");
+            }
+            let Some(written) = entry
+                .children()
+                .find(|c| crate::items::is_type_node(c.kind()))
+            else {
+                return unsupported(n, "a call of a function with an entry with no type");
+            };
+            out.push(match written.kind() {
+                K::ProofType => t::Entry::Hole,
+                K::RefType => {
+                    let mode = if written.child(K::Mut).is_some() {
+                        t::Mode::Mut
+                    } else {
+                        t::Mode::Shr
+                    };
+                    let Some(inner) = written
+                        .children()
+                        .find(|c| crate::items::is_type_node(c.kind()))
+                    else {
+                        return unsupported(n, "a call of a function with a borrow of nothing");
+                    };
+                    t::Entry::Perm {
+                        ty: self.permission_ty_in(n, sig.file, inner)?,
+                        mode,
+                    }
+                }
+                _ => t::Entry::Perm {
+                    ty: self.permission_ty_in(n, sig.file, written)?,
+                    mode: t::Mode::Val,
+                },
+            });
+        }
+        Ok(out)
     }
 
     /// An argument passed in mode `m`: by value, a move or a copy; by `&`
@@ -1076,6 +1266,13 @@ impl<'a> Emit<'a> {
     }
 
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
+            return self.term(n);
+        }
+        self.expr_inner(n)
+    }
+
+    fn expr_inner(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
             K::ParenExpr => {
                 let inner = n
@@ -1197,7 +1394,10 @@ impl<'a> Emit<'a> {
             K::AssignExpr => self.assign(n)?,
             K::BinExpr => self.binary(n)?,
             K::ChainExpr => self.chain(n)?,
-            K::PrefixExpr => self.prefix(n)?,
+            K::PrefixExpr => match self.negative_lit(n) {
+                Some(lit) => t::ExprKind::Lit(lit?),
+                None => self.prefix(n)?,
+            },
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
@@ -1257,6 +1457,19 @@ impl<'a> Emit<'a> {
         Ok(lit)
     }
 
+    /// `-N`, a negative literal: checking types it as one value.
+    fn negative_lit(&mut self, n: Node<'a>) -> Option<R<t::Lit>> {
+        if self.operator_token(n) != Some("-") {
+            return None;
+        }
+        let operand = n.children().find(|c| !c.is_token())?;
+        let tok = operand.children().next().filter(|t| t.kind() == K::Int)?;
+        if operand.kind() != K::Lit || self.body.exprs.contains_key(&operand.index()) {
+            return None;
+        }
+        Some(self.lit_token(operand, tok, true))
+    }
+
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if n.child(K::Let).is_some() {
             return unsupported(n, "`if let`");
@@ -1275,11 +1488,15 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The operator of a binary or prefix expression, all its tokens
+    /// (`==>` is more than one).
     fn operator_token(&self, n: Node<'a>) -> Option<&'a str> {
-        let text = self.text;
-        n.children()
-            .find(|c| c.is_token() && !matches!(c.kind(), K::LParen | K::RParen))
-            .map(|tok| tok.text(text))
+        let mut toks = n
+            .children()
+            .filter(|c| c.is_token() && !matches!(c.kind(), K::LParen | K::RParen));
+        let first = toks.next()?;
+        let last = toks.last().unwrap_or(first);
+        Some(&self.text[first.span().start as usize..last.span().end as usize])
     }
 
     /// An operator on primitive operands: the operation the compiler
@@ -1364,7 +1581,11 @@ impl<'a> Emit<'a> {
                 return unsupported(at, format!("`{op}` through a member with other arguments"));
             }
             let args = vec![self.operand(a, modes[0])?, self.operand(b, modes[1])?];
-            let call = t::ExprKind::Call { callee, args };
+            let call = t::ExprKind::Call {
+                callee,
+                args,
+                needs: Vec::new(),
+            };
             return match (op, sig.name.as_str()) {
                 ("==", "eq") | ("!=", "ne") => Ok(call),
                 ("!=", "eq") => {
@@ -1685,7 +1906,12 @@ impl<'a> Emit<'a> {
             .zip(modes)
             .map(|(a, m)| self.argument(a, m))
             .collect::<R<Vec<_>>>()?;
-        Ok(t::ExprKind::Call { callee, args })
+        let needs = self.call_needs(n, sig)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
     }
 
     /// `recv.m(args)`: a call with the receiver first, borrowed or read as
@@ -1713,7 +1939,12 @@ impl<'a> Emit<'a> {
         for (a, p) in written.into_iter().zip(&sig.params) {
             args.push(self.argument(a, p.mode)?);
         }
-        Ok(t::ExprKind::Call { callee, args })
+        let needs = self.call_needs(n, sig)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
     }
 
     /// `match`: the arms first, so that the scrutinee is read by a move
@@ -2029,7 +2260,12 @@ fn emit_where(
             .node(f.node)
             .child(K::Block)
             .is_some_and(|b| !crate::check::elided(b));
-        let tree = match checked.bodies.get(i).and_then(|b| b.as_ref()) {
+        let checked_body = checked
+            .bodies
+            .get(i)
+            .and_then(|b| b.as_ref())
+            .or_else(|| checked.logical.get(i).and_then(|b| b.as_ref()));
+        let tree = match checked_body {
             Some(body) => emit_fn(resolved, sigs, body, id),
             None if !has_body => emit_fn(resolved, sigs, &empty, id),
             None => Err(Unsupported {

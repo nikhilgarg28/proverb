@@ -310,6 +310,16 @@ pub enum LogicOp {
     Not,
     Implies,
     Iff,
+    /// `&`, `|`, `^` on `Nat` and `Int`: the set operations on their bits
+    /// (`ops.trait.logic`)
+    BitAnd,
+    BitOr,
+    BitXor,
+    /// `a << n` is `a * pow2(n)`, `a >> n` the floor of `a / pow2(n)`
+    Shl,
+    Shr,
+    /// `!a` on an `Int`: `-a - 1`
+    Complement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -445,6 +455,9 @@ pub enum ExprKind {
     Call {
         callee: Callee,
         args: Vec<Expr>,
+        /// One per entry of the callee's `needs`, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<Entry>,
     },
     CallPtr {
         f: Box<Expr>,
@@ -532,12 +545,29 @@ pub enum ExprKind {
     Snap(Box<Expr>),
     Final(LocalId),
     Take(Box<Expr>),
+    /// `_` where a proof is expected: the proof is found later (the
+    /// kernel fills it). Its type is the proof type expected.
+    Hole,
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {
         name: String,
         args: Vec<Expr>,
     },
+}
+
+/// What a call passes for one entry of the callee's `needs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Entry {
+    /// A proposition with nothing written: the callee's proposition at
+    /// the call's arguments, proved later (the kernel fills it).
+    Hole,
+    /// A proof written at the call (role `Proof`).
+    Given(Box<Expr>),
+    /// A permission, with its exact type at this call: the value consumed
+    /// or borrowed is chosen from what is in scope.
+    Perm { ty: TyId, mode: Mode },
 }
 
 /// A primitive operator (`ops.split`): binary `+ - * / % << >> & | ^`

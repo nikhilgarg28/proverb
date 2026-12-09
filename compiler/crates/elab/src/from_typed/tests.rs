@@ -170,6 +170,7 @@ impl B {
                     impls: vec![],
                 },
                 args,
+                needs: vec![],
             },
         )
     }

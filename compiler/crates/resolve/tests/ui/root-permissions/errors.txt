@@ -1,0 +1,6 @@
+error[P0100]: nothing named `Clock` is in scope
+ --> app/main.prvb:7:21
+  |
+7 | fn missing() needs(&Clock) {}
+  |                     ^^^^^ not found
+

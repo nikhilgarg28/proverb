@@ -1,0 +1,390 @@
+//! Logical code in typed trees: propositions, contract entries and the
+//! terms they are made of (`logic.prop`, `fn.contract`).
+//!
+//! Everything elaboration needs is explicit in the tree. A runtime value
+//! read in logical code is a `Model` node typed at its model; a `bool`
+//! where a proposition is expected is `b === true`; a proof type carries
+//! its proposition as a term of the declaration's term table.
+
+use super::{Emit, R, unsupported};
+use crate::ty::Kind;
+use proverb_resolve::Def;
+use proverb_syntax::{Kind as K, Node};
+use proverb_typed as t;
+
+impl<'a> Emit<'a> {
+    /// `@( P )`: the type of a proof of `P`, its proposition in the term
+    /// table.
+    pub(super) fn proof_ty(&mut self, pt: Node<'a>) -> R<t::TyId> {
+        // `@true` and `@false` are `@(true)` and `@(false)`
+        let Some(p) = pt.child(K::ParenExpr).or_else(|| pt.child(K::Lit)) else {
+            return unsupported(pt, "a proposition named by its declaration");
+        };
+        let was = std::mem::replace(&mut self.logic, true);
+        let term = self.prop(p);
+        self.logic = was;
+        let term = term?;
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(term);
+        Ok(self.intern(t::Ty::Proof(id)))
+    }
+
+    /// The type written at `syntax`, which checking found to be `ty`: a
+    /// proof type takes its proposition from what is written.
+    pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
+        if syntax.kind() == K::ProofType {
+            return self.proof_ty(syntax);
+        }
+        if self.view.kind(ty) == Kind::Proof {
+            return unsupported(syntax, "a proof type inside another type");
+        }
+        self.ty(syntax, ty)
+    }
+
+    /// A proposition: a `bool` there is `b === true`.
+    pub(super) fn prop(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let e = self.term(n)?;
+        Ok(self.as_prop(n, e))
+    }
+
+    fn as_prop(&mut self, n: Node<'a>, e: t::Expr) -> t::Expr {
+        if self.tys[e.ty.0 as usize] != t::Ty::Bool {
+            return e;
+        }
+        let bool_ty = e.ty;
+        let truth = t::Expr {
+            node: t::NodeId(n.index()),
+            ty: bool_ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Lit(t::Lit::Bool(true)),
+        };
+        let prop = self.intern(t::Ty::Prop);
+        t::Expr {
+            node: t::NodeId(n.index()),
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp {
+                op: t::LogicOp::StrictEq,
+                args: vec![e, truth],
+            },
+        }
+    }
+
+    fn role(&self, ty: t::TyId) -> t::Role {
+        match self.tys[ty.0 as usize] {
+            t::Ty::Prop => t::Role::Prop,
+            t::Ty::Proof(_) => t::Role::Proof,
+            _ => t::Role::Term,
+        }
+    }
+
+    /// A term of logical code.
+    pub(super) fn term(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let kind = match n.kind() {
+            K::ParenExpr => {
+                let Some(inner) = n.children().find(|c| !c.is_token()) else {
+                    return unsupported(n, "empty parentheses");
+                };
+                return self.term(inner);
+            }
+            K::BinExpr => self.logic_binary(n)?,
+            K::ChainExpr => self.logic_chain(n)?,
+            K::PrefixExpr if self.negative_lit_at(n) => return self.lit_term(n),
+            K::PrefixExpr => self.logic_prefix(n)?,
+            K::QuantExpr => self.quant(n)?,
+            K::Lit => return self.lit_term(n),
+            K::PathExpr | K::FieldExpr => return self.read(n),
+            K::CallExpr | K::MethodCall => self.logic_call(n)?,
+            K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
+            _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: self.role(ty),
+            kind,
+        })
+    }
+
+    fn negative_lit_at(&mut self, n: Node<'a>) -> bool {
+        let operand = n.children().find(|c| !c.is_token());
+        self.operator_token(n) == Some("-")
+            && operand.is_some_and(|o| {
+                o.kind() == K::Lit
+                    && !self.body.exprs.contains_key(&o.index())
+                    && o.children().next().is_some_and(|t| t.kind() == K::Int)
+            })
+    }
+
+    /// A literal, `-N` included: a literal is its own model.
+    fn lit_term(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let lit = match n.kind() {
+            K::PrefixExpr => match self.negative_lit(n) {
+                Some(lit) => lit?,
+                None => return unsupported(n, "this literal"),
+            },
+            _ => self.lit(n)?,
+        };
+        let Some(&ty) = self.body.exprs.get(&n.index()) else {
+            return unsupported(n, "an expression this stage did not type");
+        };
+        let ty = match self.model_ty(n, ty)? {
+            Some(m) => m,
+            None => self.ty(n, ty)?,
+        };
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: self.role(ty),
+            kind: t::ExprKind::Lit(lit),
+        })
+    }
+
+    /// A name or field read in logical code: a logical value as it is, a
+    /// runtime one as its model (`logic.capture`).
+    fn read(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(&checked) = self.body.exprs.get(&n.index()) else {
+            return unsupported(n, "an expression this stage did not type");
+        };
+        if let Some(Def::Local(l)) = self.def_of_path(n)
+            && !self.local_index.contains_key(&l.decl)
+        {
+            return unsupported(n, "a name bound outside this declaration");
+        }
+        let was = std::mem::replace(&mut self.logic, false);
+        let e = self.expr(n);
+        self.logic = was;
+        let mut e = e?;
+        if self.view.kind(checked).logical() {
+            e.role = self.role(e.ty);
+            return Ok(e);
+        }
+        let Some(model) = self.model_ty(n, checked)? else {
+            return unsupported(n, "a value whose model is not computed yet");
+        };
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: model,
+            role: t::Role::Term,
+            kind: t::ExprKind::Model(Box::new(e)),
+        })
+    }
+
+    /// The model of a runtime type, where this stage computes it: `Nat`
+    /// for an unsigned integer and `char`, `Int` for a signed integer,
+    /// `bool` for `bool`. `None` for a logical type.
+    fn model_ty(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
+        let m = match self.view.kind(ty) {
+            Kind::Int(i) if i.signed() => t::Ty::IntLogic,
+            Kind::Int(_) | Kind::Char => t::Ty::Nat,
+            Kind::Bool => t::Ty::Bool,
+            k if k.logical() => return Ok(None),
+            Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
+            _ => return unsupported(at, "a value whose model is not computed yet"),
+        };
+        Ok(Some(self.intern(m)))
+    }
+
+    /// A call of a logic function: a logical argument is a term, a
+    /// runtime one is passed as the value it is.
+    fn logic_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (sig, callee) = self.any_callee(n)?;
+        if !sig.logic || sig.permission_step {
+            return unsupported(n, "a call of a runtime function in logical code");
+        }
+        let mut written: Vec<Node<'a>> = Vec::new();
+        let mut params: Vec<crate::ty::Ty> = Vec::new();
+        if n.kind() == K::MethodCall {
+            let Some(recv) = n.children().find(|c| super::is_expr(c.kind())) else {
+                return unsupported(n, "a method call with no receiver");
+            };
+            let (Some(_), Some(self_ty)) = (sig.receiver, sig.written_receiver.or(sig.self_ty))
+            else {
+                return unsupported(n, "a method call of a function with no `self`");
+            };
+            written.push(recv);
+            params.push(self_ty);
+        }
+        written.extend(
+            n.child(K::Args)
+                .into_iter()
+                .flat_map(|a| a.children())
+                .filter(|c| !c.is_token()),
+        );
+        params.extend(sig.params.iter().map(|p| p.ty));
+        if written.len() != params.len() {
+            return unsupported(n, "a call with a different number of arguments");
+        }
+        let mut args = Vec::new();
+        for (a, p) in written.into_iter().zip(params) {
+            // a parameter's type in the callee's own terms: logical or not
+            // is all that is asked of it here
+            let logical = self.view.kind(p).logical();
+            args.push(if logical {
+                self.term(a)?
+            } else {
+                let was = std::mem::replace(&mut self.logic, false);
+                let e = self.value(a);
+                self.logic = was;
+                e?
+            });
+        }
+        let needs = self.call_needs(n, sig)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
+    }
+
+    fn logic_binary(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        use t::LogicOp as L;
+        let mut operands = n.children().filter(|c| !c.is_token());
+        let (Some(a), Some(b)) = (operands.next(), operands.next()) else {
+            return unsupported(n, "an operator with a missing operand");
+        };
+        let token = self.operator_token(n).unwrap_or("");
+        let (op, props) = match token {
+            "&&" => (L::And, true),
+            "||" => (L::Or, true),
+            "==>" => (L::Implies, true),
+            "<==>" => (L::Iff, true),
+            "+" => (L::Add, false),
+            "-" => (L::Sub, false),
+            "*" => (L::Mul, false),
+            "/" => (L::Div, false),
+            "%" => (L::Rem, false),
+            "&" => (L::BitAnd, false),
+            "|" => (L::BitOr, false),
+            "^" => (L::BitXor, false),
+            "<<" => (L::Shl, false),
+            ">>" => (L::Shr, false),
+            "==" => (L::Eq, false),
+            "!=" => (L::Ne, false),
+            "<" => (L::Lt, false),
+            "<=" => (L::Le, false),
+            ">" => (L::Gt, false),
+            ">=" => (L::Ge, false),
+            "===" => (L::StrictEq, false),
+            "!==" => (L::StrictNe, false),
+            _ => return unsupported(n, format!("the operator `{token}` in logical code")),
+        };
+        let args = if props {
+            vec![self.prop(a)?, self.prop(b)?]
+        } else {
+            vec![self.term(a)?, self.term(b)?]
+        };
+        Ok(t::ExprKind::LogicOp { op, args })
+    }
+
+    /// A comparison chain in logical code: the conjunction of its links
+    /// (`ops.compare.chain.eval`), each link the comparison it is alone.
+    fn logic_chain(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        use t::LogicOp as L;
+        let (operands, links) = crate::check::chain::parts(n, self.text);
+        if operands.len() != links.len() + 1 || links.is_empty() {
+            return unsupported(n, "a chain with a missing operand");
+        }
+        let terms = operands
+            .iter()
+            .map(|o| self.term(*o))
+            .collect::<R<Vec<_>>>()?;
+        let prop = self.intern(t::Ty::Prop);
+        let mut out: Option<t::Expr> = None;
+        for (i, link) in links.iter().enumerate() {
+            let op = match link.op.as_str() {
+                "==" => L::Eq,
+                "<" => L::Lt,
+                "<=" => L::Le,
+                ">" => L::Gt,
+                ">=" => L::Ge,
+                "===" => L::StrictEq,
+                other => return unsupported(n, format!("`{other}` in a chain")),
+            };
+            let e = t::Expr {
+                node: t::NodeId(n.index()),
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op,
+                    args: vec![terms[i].clone(), terms[i + 1].clone()],
+                },
+            };
+            out = Some(match out {
+                None => e,
+                Some(acc) => t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: prop,
+                    role: t::Role::Prop,
+                    kind: t::ExprKind::LogicOp {
+                        op: L::And,
+                        args: vec![acc, e],
+                    },
+                },
+            });
+        }
+        Ok(out.expect("a chain has a link").kind)
+    }
+
+    fn logic_prefix(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let token = self.operator_token(n).unwrap_or("");
+        let Some(operand) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "an operator with a missing operand");
+        };
+        let (op, arg) = match token {
+            "!" if {
+                let ty = self.expr_ty(n)?;
+                self.tys[ty.0 as usize] == t::Ty::IntLogic
+            } =>
+            {
+                (t::LogicOp::Complement, self.term(operand)?)
+            }
+            "!" => (t::LogicOp::Not, self.prop(operand)?),
+            "-" => (t::LogicOp::Neg, self.term(operand)?),
+            _ => return unsupported(n, format!("the prefix `{token}` in logical code")),
+        };
+        Ok(t::ExprKind::LogicOp {
+            op,
+            args: vec![arg],
+        })
+    }
+
+    /// `forall |x: T| P` and `exists |x: T| P`: each binder a local.
+    fn quant(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let quantifier = if n.child(K::Exists).is_some() {
+            t::Quantifier::Exists
+        } else {
+            t::Quantifier::Forall
+        };
+        let mut binders = Vec::new();
+        for p in n
+            .child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::ClosureParam)
+        {
+            let Some(name) = p.child(K::IdentPat).and_then(|i| i.child(K::Ident)) else {
+                return unsupported(p, "a quantifier binder that is not a name");
+            };
+            let Some(local) = self.body.locals.get(&name.index()).copied() else {
+                return unsupported(name, "a binding this stage did not type");
+            };
+            let ty = self.ty(name, local.ty)?;
+            binders.push(self.declare(name, name.text(self.text), ty, false));
+        }
+        let Some(body) = n
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != K::Params)
+            .last()
+        else {
+            return unsupported(n, "a quantifier with no body");
+        };
+        let body = self.prop(body)?;
+        Ok(t::ExprKind::Quant {
+            quantifier,
+            binders,
+            body: Box::new(body),
+        })
+    }
+}

@@ -1745,7 +1745,9 @@ fn derive_list_arguments(
                         word.span(),
                         "not an argument of this derive",
                     )
-                    .note(format!("`{name}(derive(..))` names the derives of the type `{name}` generates"))
+                    .note(format!(
+                        "`{name}(derive(..))` names the derives of the type `{name}` generates"
+                    ))
                     .help(format!("write `{name}(derive(..))`")),
                 ));
             }

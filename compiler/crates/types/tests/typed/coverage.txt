@@ -1,24 +1,29 @@
-trees: 222
-72: a function with `needs` or `gives`
-25: a declaration with a logical or const parameter
-14: a type this stage does not check yet
+trees: 249
+28: a declaration with a logical or const parameter
+25: a type this stage does not check yet
+12: a call this stage did not resolve to a function
+9: a value whose model is not computed yet
 7: an operator on a type that is not primitive
 6: a struct with logical, proof or permission fields
 6: an associated type
-5: a function whose body was not checked
-4: a call this stage did not resolve to a function
+5: a proposition named by its declaration
+4: a logic function
 4: this expression (RefExpr)
+3: a field of a value that is not a place
+3: an accessor
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
-2: an accessor
+2: this expression (ArrayExpr)
+2: this expression (Hole)
+2: this name as a value
 1: a `match` with nothing to match
 1: a constant in a pattern
 1: a declaration with bounds on its parameters
-1: a logic function
+1: a function whose body was not checked
+1: a permission other than a root in a contract
 1: an assignment to something that is not a local or field
-1: an operand this stage did not type
+1: an index of a value that is not a place
 1: this expression (ClosureExpr)
-1: this expression (Hole)
 1: this expression (ProveExpr)
-1: this name as a value
+1: this expression (WithPerms)
 1: this statement
