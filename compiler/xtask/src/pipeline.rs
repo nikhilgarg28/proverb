@@ -181,10 +181,16 @@ pub fn pipeline(root: &Path) -> bool {
                     .map(|f| f.0.clone())
                     .find(|n| n.ends_with("::main"))
                 else {
+                    if std::env::var_os("PIPELINE_VERBOSE").is_some() {
+                        println!("{rel}: erases, no main");
+                    }
                     continue;
                 };
                 let sig = &p.fns.iter().find(|f| f.0 == entry).unwrap().1;
                 if !sig.params.is_empty() || !sig.type_params.is_empty() {
+                    if std::env::var_os("PIPELINE_VERBOSE").is_some() {
+                        println!("{rel}: erases, main takes parameters");
+                    }
                     continue;
                 }
                 for f in &mut p.fns {

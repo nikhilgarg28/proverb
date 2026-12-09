@@ -1956,7 +1956,8 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
             match def {
                 Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                     logical_std(def)
-                        || std_name(def).is_some_and(|(_, standing, _)| standing == Standing::Family)
+                        || std_name(def)
+                            .is_some_and(|(_, standing, _)| standing == Standing::Family)
                 }
                 Some(Def::Item(id)) => {
                     let item = reader.resolved.world.item(id);
