@@ -446,14 +446,13 @@ fact the same way: `for i # (s) in a..b` with `s: @(a <= i && i < b)`.
 Loop 1 with every step named:
 
 ```
-for i # (s) in &mut r {
-    // s: Range::step(r₀, Some(i), r)
-    let st = unfold!(Range::step(r₀, Some(i), r));     // s's `if`, decided by r₀.start < r₀.end
+for i # (st) in &mut r {
+    // st: Range::step(r₀, Some(i), r); the search unfolds `step` and decides its `if`
     s = s + v[i];
     let u = unfold!(sum(v, i + 1));
     inv = _;
 } else {
-    // s: Range::step(r₀, None, r), so r === r₀ and !(r.start < r.end)
+    // st: Range::step(r₀, None, r), so r === r₀ and !(r.start < r.end)
     ..
 }
 ```
