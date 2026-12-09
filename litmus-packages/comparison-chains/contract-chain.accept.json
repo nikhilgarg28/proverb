@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn mid(lo: u32, hi: u32) -> u32\n    needs(@(lo < hi < 1000))\n    gives(@(lo <= result < hi))\n{ lo }\n"
+    "app/src/lib.prvb": "fn mid(lo: u32, hi: u32) -> (r: u32)\n    needs(@(lo < hi < 1000))\n    gives(@(lo <= r < hi))\n{ lo }\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0035 comparison chains await implementation; paper source."
