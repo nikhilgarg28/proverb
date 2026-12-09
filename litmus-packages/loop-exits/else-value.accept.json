@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn find(v: &[u32], k: u32) -> usize {\n    let mut i = 0;\n    while i < v.len() {\n        if v[i] == k { break i; }\n        i = i + 1;\n    } else {\n        v.len()\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
   }
 }
