@@ -1,10 +1,23 @@
 // An iterator states the permission required to take a step.
 use std::option::Option;
+use std::logical::ModelOf;
 
+// The trait `for` steps through (`gen.std.iter`, `ops.for.iter`,
+// `ops.for.place`, RFC 0040). `step` states what one call of `next` does,
+// over models: the iterator before, what `next` returned, and the iterator
+// after. Every implementation restates `next`'s contract, so the trait
+// makes one generic promise and each iterator gives it meaning through
+// `step`; a loop over `&mut it` knows `step(it, Some(x), it')` in its body
+// and `step(it, None, it')` where it ends.
+#[attr(Lang { item: "iterator" })]
 pub trait Iterator {
     type Item;
     type Needs;
-    fn next(&mut self) -> Option<Self::Item> needs(&Self::Needs);
+    logic fn step(before: ModelOf<Self>, item: ModelOf<Option<Self::Item>>, after: ModelOf<Self>) -> Prop;
+    #[attr(Lang { item: "iterator.next" })]
+    fn next(&mut self) -> (item: Option<Self::Item>)
+        needs(&Self::Needs)
+        gives(@(Self::step(self, item, final!(self))));
 }
 
 pub trait Consume {
