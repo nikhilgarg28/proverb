@@ -2817,24 +2817,28 @@ impl<'w> R<'w> {
                     }
                 }
             }
-            Kind::UsingStmt | Kind::UsingExpr | Kind::ForExpr => {
-                // Only the body sees this pattern. The head can be a block too.
-                let mut expressions = n
-                    .children()
-                    .filter(|c| !c.is_token() && !is_pattern(c.kind()));
+            Kind::UsingExpr | Kind::ForExpr => {
+                // Only the body sees this pattern, and a `using` block's
+                // key. The head can be a block too.
+                let mut expressions = n.children().filter(|c| {
+                    !c.is_token() && !is_pattern(c.kind()) && c.kind() != Kind::UsingKey
+                });
                 if let Some(head) = expressions.next() {
                     self.walk(head);
                 }
                 let scope = self.locals.len();
-                for pattern in n.children().filter(|c| is_pattern(c.kind())) {
+                let keys = n.children().filter(|c| c.kind() == Kind::UsingKey);
+                for pattern in keys
+                    .flat_map(|k| k.children())
+                    .chain(n.children())
+                    .filter(|c| is_pattern(c.kind()))
+                {
                     self.pattern(pattern, scope);
                 }
                 for body in expressions {
                     self.walk(body);
                 }
-                if n.kind() != Kind::UsingStmt {
-                    self.leave(scope);
-                }
+                self.leave(scope);
             }
             Kind::MatchArm => {
                 let scope = self.locals.len();

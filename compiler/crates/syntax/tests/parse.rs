@@ -1,6 +1,7 @@
 //! The parser against the litmus programs, against damaged copies of them,
 //! and against the recorded text of its error messages.
 
+use proverb_syntax::configuration::{Atom, Configuration, select};
 use proverb_syntax::kind::Kind;
 use proverb_syntax::{Parsed, Source, codes, lex, parse, render_json, render_text};
 use std::fs;
@@ -256,6 +257,12 @@ fn the_messages_are_as_recorded() {
         let name = case.file_name().unwrap().to_string_lossy().to_string();
         let parsed = parse(&text);
         check(&text, &parsed);
+        // selection reads the attributes (`syntax.attr`)
+        let configuration = Configuration {
+            declared: [Atom::Flag("test".into())].into(),
+            enabled: Default::default(),
+        };
+        let parsed = select(parsed, &text, &configuration);
         assert!(!parsed.diags.is_empty(), "{name} is accepted");
         let source = Source::new(&name, &text);
         let mut out = String::new();
@@ -411,7 +418,7 @@ fn capture_forms_are_bare_bang_expressions_with_one_operand() {
 
 #[test]
 fn using_block_retains_its_statement_and_terminator() {
-    let text = "fn f() { using x = { a } { x }; using y = b; using z = c { z } }";
+    let text = "fn f() { using { a } as x { x }; using b { 1 } using c as z { z } }";
     let parsed = parse(text);
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
     check(text, &parsed);
@@ -420,17 +427,102 @@ fn using_block_retains_its_statement_and_terminator() {
         .all()
         .filter(|n| n.kind() == Kind::ExprStmt && n.child(Kind::UsingExpr).is_some())
         .collect();
-    assert_eq!(statements.len(), 2);
+    assert_eq!(statements.len(), 3);
     assert!(statements[0].child(Kind::Semi).is_some());
     assert!(statements[1].child(Kind::Semi).is_none());
-    assert_eq!(
-        parsed
+}
+
+/// `ops.using`, `ops.using.as`, `ops.using.key`: the head ends at a
+/// top-level `as`, which begins the pattern; `<K>` names the key.
+#[test]
+fn using_head_ends_at_its_as_and_the_key_comes_first() {
+    let cases = [
+        ("using s as r { r }", "s", Some("r"), None),
+        (
+            "using (x as T).lend() as r { r }",
+            "(x as T).lend()",
+            Some("r"),
+            None,
+        ),
+        (
+            "using<k> s.lend() as r { r }",
+            "s.lend()",
+            Some("r"),
+            Some("<k>"),
+        ),
+        (
+            "using<(j, k)> (a, b) as (x, y) { x }",
+            "(a, b)",
+            Some("(x, y)"),
+            Some("<(j, k)>"),
+        ),
+        (
+            "using <T as Scope>::global() as g { g }",
+            "<T as Scope>::global()",
+            Some("g"),
+            None,
+        ),
+        (
+            "using s as Point::Origin { 0 }",
+            "s",
+            Some("Point::Origin"),
+            None,
+        ),
+        ("using s { 0 }", "s", None, None),
+    ];
+    for (form, head, pattern, key) in cases {
+        let text = format!("fn f() {{ {form} }}");
+        let parsed = parse(&text);
+        assert!(parsed.diags.is_empty(), "{text}: {:?}", parsed.diags);
+        check(&text, &parsed);
+        let using = parsed
             .tree
             .all()
-            .filter(|n| n.kind() == Kind::UsingStmt)
-            .count(),
-        1
-    );
+            .find(|n| n.kind() == Kind::UsingExpr)
+            .unwrap();
+        let mut nodes = using.children().filter(|n| !n.is_token());
+        let mut first = nodes.next().unwrap();
+        if first.kind() == Kind::UsingKey {
+            assert_eq!(Some(first.text(&text)), key, "{text}");
+            first = nodes.next().unwrap();
+        } else {
+            assert_eq!(key, None, "{text}");
+        }
+        assert_eq!(first.text(&text), head, "{text}");
+        let rest: Vec<_> = nodes.map(|n| n.text(&text)).collect();
+        match pattern {
+            Some(p) => assert_eq!(rest[0], p, "{text}"),
+            None => assert_eq!(rest.len(), 1, "{text}"),
+        }
+        assert_eq!(
+            using.children().last().unwrap().kind(),
+            Kind::Block,
+            "{text}"
+        );
+    }
+}
+
+/// `ops.using`: there is no statement form, and the old binding with `=`
+/// is reported with the block form.
+#[test]
+fn using_has_a_body_and_binds_with_as() {
+    for (form, says) in [
+        ("using r = s.lend();", "names what it enters with `as`"),
+        ("using r = s.lend() { r }", "names what it enters with `as`"),
+        ("using s.lend() as r;", "has a body"),
+    ] {
+        let text = format!("fn f() {{ {form} }}");
+        let parsed = parse(&text);
+        assert!(
+            parsed
+                .diags
+                .first()
+                .is_some_and(|d| d.message.contains(says)),
+            "{text}: {:?}",
+            parsed.diags
+        );
+        check(&text, &parsed);
+    }
 }
 
 #[test]
@@ -467,5 +559,148 @@ fn proof_bang_takes_a_proposition_and_an_optional_witness() {
             assert!(!parsed.tree.all().any(|n| n.kind() == Kind::ProveExpr));
         }
         check(&text, &parsed);
+    }
+}
+
+#[test]
+fn bang_forms_and_formatting_literals_are_trees() {
+    let text = r#"fn check(t: Ticket, x: u32, v: &[u32]) -> Held<Ticket> {
+    assert!(x == 3u32);
+    assert!(x == 3u32, f"x is {x}");
+    assert_eq!(x, v[0], "first");
+    debug!(f"ticket {t.id:>8} of {v[x]:#x} {{literal}}");
+    custom!(x, 1);
+    let h = held!(t);
+    h
+}"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let forms: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                Kind::AssertExpr
+                    | Kind::AssertEqExpr
+                    | Kind::DebugExpr
+                    | Kind::BangExpr
+                    | Kind::HeldExpr
+                    | Kind::FormatHole
+            )
+        })
+        .map(|n| (n.kind(), n.text(text)))
+        .collect();
+    assert_eq!(
+        forms,
+        [
+            (Kind::AssertExpr, "assert!(x == 3u32)"),
+            (Kind::AssertExpr, r#"assert!(x == 3u32, f"x is {x}")"#),
+            (Kind::FormatHole, "{x}"),
+            (Kind::AssertEqExpr, r#"assert_eq!(x, v[0], "first")"#),
+            (
+                Kind::DebugExpr,
+                r#"debug!(f"ticket {t.id:>8} of {v[x]:#x} {{literal}}")"#
+            ),
+            (Kind::FormatHole, "{t.id:>8}"),
+            (Kind::FormatHole, "{v[x]:#x}"),
+            (Kind::BangExpr, "custom!(x, 1)"),
+            (Kind::HeldExpr, "held!(t)"),
+        ]
+    );
+    // a hole holds the place as an expression, then its format
+    let hole = parsed
+        .tree
+        .all()
+        .find(|n| n.kind() == Kind::FormatHole && n.text(text) == "{t.id:>8}")
+        .unwrap();
+    let kinds: Vec<_> = hole.children().map(|c| c.kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            Kind::LBrace,
+            Kind::FieldExpr,
+            Kind::FormatSpec,
+            Kind::RBrace
+        ]
+    );
+}
+
+#[test]
+fn generic_parameter_defaults_are_generic_arguments() {
+    let text = "struct V<T, A = System>;\nfn read<T: Copy, f: Frac = 1, const N: usize = 16, b: Bool = { true }>() {}";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    // the default is the last child of its parameter, after `=`
+    let defaults: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| matches!(n.kind(), Kind::GenericParam | Kind::ConstParam))
+        .filter_map(|n| {
+            let children: Vec<_> = n.children().collect();
+            let eq = children.iter().position(|c| c.kind() == Kind::Eq)?;
+            let d = children[eq + 1];
+            Some((d.kind(), d.text(text)))
+        })
+        .collect();
+    assert_eq!(
+        defaults,
+        [
+            (Kind::PathType, "System"),
+            (Kind::Lit, "1"),
+            (Kind::Lit, "16"),
+            (Kind::Block, "{ true }"),
+        ]
+    );
+}
+
+#[test]
+fn tuple_structs_are_declared_built_and_taken_apart() {
+    let text = "struct P<T>(pub u16, T, @(true)) where T: Copy;\n\
+                perm Deed(asset: Asset, stake: u32);\n\
+                fn f(p: P<u8>) -> u16 { let P(a, .., c) = p; let q = P(1u16, 2u8, _); p.0 }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let fields: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::TupleField)
+        .map(|n| n.text(text))
+        .collect();
+    assert_eq!(fields, ["pub u16", "T", "@(true)"]);
+    assert!(parsed.tree.all().any(|n| n.kind() == Kind::RestPat));
+    // the old spelling of a permission record is still one error
+    let old = "struct Deed(asset: Asset, stake: u32) {}";
+    let parsed = parse(old);
+    assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+    assert!(parsed.diags[0].message.contains("perm"));
+}
+
+#[test]
+fn an_embedded_manifest_is_one_token_before_the_declarations() {
+    let text = "\u{feff}#!/usr/bin/env proverb\n\n----proverb \r\n[package]\nname = \"x\"\n---\n----\r\nfn main() {}\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let first: Vec<_> = parsed.tree.tokens().take(3).map(|t| t.kind).collect();
+    assert_eq!(first, [Kind::Shebang, Kind::Frontmatter, Kind::Fn]);
+    assert_eq!(
+        proverb_syntax::embedded_manifest(text),
+        Some("[package]\nname = \"x\"\n---")
+    );
+    assert_eq!(proverb_syntax::embedded_manifest("fn main() {}"), None);
+    let empty = "---proverb\n---\nfn main() {}";
+    assert!(parse(empty).diags.is_empty());
+    assert_eq!(proverb_syntax::embedded_manifest(empty), Some(""));
+    for broken in [
+        "---proverb\n[package]\n",
+        "fn main() {}\n---proverb\n---\n",
+        "---toml\n---\n",
+    ] {
+        let parsed = parse(broken);
+        assert_eq!(parsed.diags.len(), 1, "{broken:?}: {:?}", parsed.diags);
+        assert_eq!(parsed.diags[0].code, codes::BAD_FRONTMATTER);
     }
 }

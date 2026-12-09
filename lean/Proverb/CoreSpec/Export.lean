@@ -6,7 +6,8 @@ import Proverb.CoreSpec.Kernel
 
 One JSON shape for a `Kernel.Program`, for comparing the compiler's core
 with `CoreSpec.Kernel` (question 7 of `issues/core-conformance-stages.md`).
-Every instance is derived: a structure is an object of its fields, a
+Every instance but `Const`'s is derived (an integer's value is a decimal
+string there): a structure is an object of its fields, a
 constructor with arguments is an object with the constructor's name as its
 one key, and a constructor with none is its name. That is the externally
 tagged form serde derives for the same declarations in Rust.
@@ -15,9 +16,33 @@ The environment of the kernel is not part of the form; the reader supplies
 it.
 -/
 namespace Proverb.CoreSpec
-open Lean (ToJson FromJson)
+open Lean (ToJson FromJson Json toJson)
 
-deriving instance ToJson, FromJson for Mode, Len, CTy, Const, Place, Operand, Arg, LArg, Callee,
+/-- A constant's JSON form. An integer's value is a decimal string, so a
+value beyond 64 bits survives a reader that holds JSON numbers as floats. -/
+instance : ToJson Const where
+  toJson
+    | .int value width signed =>
+      Json.mkObj [("int", Json.mkObj [("signed", toJson signed), ("value", toJson (toString value)),
+        ("width", toJson width)])]
+    | .bool value => Json.mkObj [("bool", Json.mkObj [("value", toJson value)])]
+    | .char scalar => Json.mkObj [("char", Json.mkObj [("scalar", toJson scalar)])]
+    | .unit => "unit"
+    | .str value => Json.mkObj [("str", Json.mkObj [("value", toJson value)])]
+
+instance : FromJson Const where
+  fromJson? j := do
+    if j == "unit" then return .unit
+    if let .ok o := j.getObjVal? "int" then
+      let text ← o.getObjValAs? String "value"
+      let some value := text.toInt? | throw s!"not an integer: {text}"
+      return .int value (← o.getObjValAs? Nat "width") (← o.getObjValAs? Bool "signed")
+    if let .ok o := j.getObjVal? "bool" then return .bool (← o.getObjValAs? Bool "value")
+    if let .ok o := j.getObjVal? "char" then return .char (← o.getObjValAs? Nat "scalar")
+    if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
+    throw "not a constant"
+
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy, Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel
@@ -113,7 +138,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord
+deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
 /-- A program without the kernel's environment. -/
 structure Exported where
@@ -129,17 +154,18 @@ structure Exported where
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
   roots : List String := []
   bodies : List (String × Stmt KTm KTy) := []
+  statics : List StaticDecl := []
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, roots := P.roots, bodies := P.bodies }
+    erasedFns := P.erasedFns, roots := P.roots, bodies := P.bodies, statics := P.statics }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, roots := E.roots, bodies := E.bodies }
+    erasedFns := E.erasedFns, roots := E.roots, bodies := E.bodies, statics := E.statics }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -162,7 +188,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     trusted := ← rest "trusted" E.trusted prelude.trusted
     erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
     roots := ← rest "roots" E.roots prelude.roots
-    bodies := ← rest "bodies" E.bodies prelude.bodies }
+    bodies := ← rest "bodies" E.bodies prelude.bodies
+    statics := ← rest "statics" E.statics prelude.statics }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -177,7 +204,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     trusted := prelude.trusted ++ E.trusted
     erasedFns := prelude.erasedFns ++ E.erasedFns
     roots := prelude.roots ++ E.roots
-    bodies := prelude.bodies ++ E.bodies }
+    bodies := prelude.bodies ++ E.bodies
+    statics := prelude.statics ++ E.statics }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/
@@ -185,12 +213,14 @@ def Program.reread (prelude : Exported) (P : Program) : Except String Program :=
   let json ← Json.parse (toJson (← P.exported.own prelude)).compress
   return ((← (fromJson? json : Except String Exported)).after prelude).program P.env
 
+deriving instance ToJson, FromJson for CoreError
+
 /-- One litmus program in the chapter 13 form, with this checker's verdict
-and, for a rejection, its message. -/
+and, for a rejection, its error. -/
 structure Fixture where
   name : String
   accept : Bool
-  error : Option String := none
+  error : Option CoreError := none
   program : Exported
   deriving ToJson, FromJson
 

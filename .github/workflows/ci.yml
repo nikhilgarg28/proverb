@@ -112,12 +112,13 @@ jobs:
           cargo xtask diff-proof-plan --fuzz 2000
           cargo xtask diff-proof-control --fuzz 2000
           cargo xtask diff-source-fact-scope --fuzz 2000
-      - name: The compiler's name resolution and type checking against their Lean references
+      - name: The compiler's lexer, parser, name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build reference)
           (cd lean && lake build Reference.TypeDecisionsTests Reference.GenericCallsTests && lake env lean Reference/LetDivergenceTests.lean)
           cd compiler
+          cargo xtask lean-compare parse
           cargo xtask lean-compare configuration
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types

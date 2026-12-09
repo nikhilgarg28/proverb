@@ -8,6 +8,8 @@ pub const BAD_ESCAPE: Code = Code(3);
 pub const BAD_NUMBER: Code = Code(4);
 pub const QUOTED_LIFETIME: Code = Code(5);
 pub const BAD_CHARACTER: Code = Code(6);
+pub const BAD_FORMAT: Code = Code(7);
+pub const BAD_FRONTMATTER: Code = Code(8);
 pub const EXPECTED: Code = Code(10);
 pub const UNCLOSED_BRACKET: Code = Code(11);
 pub const STRAY_CLOSER: Code = Code(12);
@@ -17,6 +19,8 @@ pub const TURBOFISH: Code = Code(15);
 pub const WORD_FROM_RUST: Code = Code(16);
 pub const OLD_SPELLING: Code = Code(17);
 pub const BAD_CONFIGURATION: Code = Code(18);
+pub const CHAINED_RANGE: Code = Code(19);
+pub const UNKNOWN_ATTRIBUTE: Code = Code(20);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -26,6 +30,8 @@ pub const ALL: &[Code] = &[
     BAD_NUMBER,
     QUOTED_LIFETIME,
     BAD_CHARACTER,
+    BAD_FORMAT,
+    BAD_FRONTMATTER,
     EXPECTED,
     UNCLOSED_BRACKET,
     STRAY_CLOSER,
@@ -35,4 +41,6 @@ pub const ALL: &[Code] = &[
     WORD_FROM_RUST,
     OLD_SPELLING,
     BAD_CONFIGURATION,
+    CHAINED_RANGE,
+    UNKNOWN_ATTRIBUTE,
 ];

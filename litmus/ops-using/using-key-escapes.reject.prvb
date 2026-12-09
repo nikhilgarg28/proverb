@@ -4,7 +4,8 @@
 fn bad(set: &Set<u32>) {
     let keep;
     {
-        using r = set.lend();
-        keep = r; //~ error[P0234]: r's type mentions a key local to the inner block
+        using set.lend() as r {
+            keep = r; //~ error[P0234]: r's type mentions a key local to the inner block
+        }
     }
 }

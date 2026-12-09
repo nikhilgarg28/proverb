@@ -4,8 +4,9 @@
 fn ok() -> u32 {
     let mut n = 5u32;
     {
-        using r = n.lend_mut();
-        *r += 1;
+        using n.lend_mut() as r {
+            *r += 1;
+        }
     }
     assert(n == 6);
     n

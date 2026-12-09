@@ -26,13 +26,20 @@ impl Workspace {
     }
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_proverb"));
-        c.current_dir(&self.0).args(args);
+        // Scripts keep their lock and build output in this per-user cache.
+        c.current_dir(&self.0)
+            .env("PROVERB_CACHE_DIR", self.cache())
+            .args(args);
         c
+    }
+    fn cache(&self) -> PathBuf {
+        self.0.with_extension("cache")
     }
 }
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(self.cache());
     }
 }
 fn success(out: Output) -> Output {
@@ -173,7 +180,7 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
 #[test]
 fn checked_lending_builds_report_the_three_admitted_assumptions() {
     let w = Workspace::new();
-    let source = "fn main() -> u32 { let n = 42u32; using r = n.lend(); r.get() }";
+    let source = "fn main() -> u32 { let n = 42u32; using n.lend() as r { r.get() } }";
     w.write("main.prvb", source);
     for profile in ["dev", "release"] {
         success(w.run(&[
@@ -240,7 +247,7 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
     w.write("Proverb.toml", "[package]\nname = \"lender\"\n");
     w.write(
         "src/main.prvb",
-        "mod seed; fn main() -> u32 { let n = seed::value(); using r = n.lend(); r.get() }",
+        "mod seed; fn main() -> u32 { let n = seed::value(); using n.lend() as r { r.get() } }",
     );
     let args = ["run", "--backend", "c", "--timings"];
     w.write("src/seed.prvb", "pub fn value() -> u32 { 42u32 }");
@@ -299,13 +306,16 @@ fn build_run_statuses_profiles_and_stage_timings() {
                 assert_eq!(timing["backend"], backend);
                 assert_eq!(timing["profile"], profile);
                 let stages = timing["stages"].as_array().unwrap();
-                for name in ["erase", "backend-prepare", "c-compile", "link"] {
+                for name in ["erase", "backend-prepare", "link"] {
                     assert!(stages.iter().any(|s| s["stage"] == name), "{timing}");
                 }
-                let compile = stages.iter().find(|s| s["stage"] == "c-compile").unwrap()["ms"]
-                    .as_f64()
-                    .unwrap();
-                assert_eq!(compile == 0.0, backend != "c");
+                // Only the C backend runs a C compiler; a native backend
+                // reports its own stages.
+                let compile = stages
+                    .iter()
+                    .find(|s| s["stage"] == "c-compile")
+                    .map_or(0.0, |s| s["ms"].as_f64().unwrap());
+                assert_eq!(compile == 0.0, backend != "c", "{timing}");
                 assert!(
                     stages
                         .iter()
@@ -1664,7 +1674,7 @@ fn inline_modules_and_path_attributes_use_logical_identities() {
     w.write("Proverb.toml", "[package]\nname = \"paths\"\n");
     w.write(
         "src/lib.prvb",
-        "#[cfg_attr(true, path = \"chosen.prvb\")]\nmod source;\n\
+        "#[when(true, path = \"chosen.prvb\")]\nmod source;\n\
          mod inline {\n\
             mod child;\n\
             fn helper() -> u32 { crate::source::value() }\n\
@@ -1768,7 +1778,7 @@ fn cfg_selects_list_elements_and_validates_the_remaining_form() {
     w.write(
         "src/main.prvb",
         r#"
-#[cfg_attr(all(), cfg_attr(true, derive(Copy)))]
+#[when(all(), when(true, derive(Copy)))]
 struct Pair { #[cfg(false)] gone: Missing, kept: u32 }
 enum Shape { Value(#[cfg(false)] Missing, u32), #[cfg(false)] Hidden(Missing) }
 fn pick(#[cfg(false)] gone: Missing, x: u32) -> u32 { x }
@@ -1806,7 +1816,7 @@ fn main() {
             "unknown configuration option",
         ),
         (
-            "#[cfg_attr(false, unimplemented)] fn main() {}",
+            "#[when(false, decreases(1))] fn main() {}",
             "unsupported conditional attribute",
         ),
         (
@@ -2296,7 +2306,7 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
         "src/lib.prvb",
         "#[test]\nfn aborts() { assert(false); }\n\
         #[cfg(test)] mod inner { #[test] fn survives() {} }\n\
-        #[test] #[ignore = \"fixture\"] fn ignored() {}\n",
+        #[test(ignore = \"fixture\")] fn ignored() {}\n",
     );
     success(w.run(&["check"]));
     let output = w.run(&["test", "--", "--test-threads", "1"]);
@@ -3535,8 +3545,7 @@ mod tests {
     #[test]
     fn fails() -> TestResult { expect(answer() == 3u32) }
 
-    #[test]
-    #[ignore]
+    #[test(ignore)]
     fn ignored() { abort!(); }
 }
 "#,
@@ -3814,4 +3823,122 @@ pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
         "{}",
         text(&unsupported),
     );
+}
+
+#[test]
+fn a_source_file_is_a_single_file_package() {
+    let w = Workspace::new();
+    let script = "#!/usr/bin/env proverb\n---proverb\n[package]\nversion = \"0.1.0\"\n---\n\
+                  mod inner { pub fn code() -> u32 { 7u32 } }\nfn main() -> u32 { inner::code() }\n";
+    w.write("hello-world.prvb", script);
+    let run = w.run(&["run", "hello-world.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{}", text(&run));
+    success(w.run(&["check", "--manifest-path", "hello-world.prvb"]));
+    // The lock and the build output live in the cache, keyed by the file.
+    let names = |dir: &PathBuf| {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&w.0), ["hello-world.prvb"]);
+    let state = w.cache().join("scripts");
+    let [entry] = names(&state).try_into().unwrap();
+    assert!(entry.starts_with("hello-world-"), "{entry}");
+    let lock = fs::read_to_string(state.join(&entry).join("Proverb.lock")).unwrap();
+    assert!(lock.contains("name = \"hello_world\""), "{lock}");
+    assert!(lock.contains("path = \"hello-world.prvb\""), "{lock}");
+    assert!(state.join(&entry).join("target/dev/hello-world").is_file());
+    w.write(
+        "unit.prvb",
+        "#[test]\nfn works() { let x = 1u32; }\nfn main() {}\n",
+    );
+    let tested = success(w.run(&["test", "--manifest-path", "unit.prvb"]));
+    assert!(String::from_utf8_lossy(&tested.stdout).contains("test works ... ok"));
+    assert_eq!(names(&w.0), ["hello-world.prvb", "unit.prvb"]);
+
+    // Paths in the frontmatter are relative to the file's directory.
+    fs::create_dir_all(w.0.join("tools/dep/src")).unwrap();
+    w.write("tools/dep/Proverb.toml", "[package]\nname = \"dep\"\n");
+    w.write("tools/dep/src/lib.prvb", "pub fn one() -> u32 { 1u32 }\n");
+    w.write(
+        "tools/use-dep.prvb",
+        "---proverb\n[dependencies]\ndep = { path = \"dep\" }\n---\nfn main() -> u32 { dep::one() }\n",
+    );
+    let run = w.run(&["run", "tools/use-dep.prvb"]);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run));
+
+    for (source, message) in [
+        (
+            "---proverb\n[workspace]\n---\nfn main() {}\n",
+            "a single-file package cannot set `workspace`",
+        ),
+        (
+            "---proverb\n[package]\nautobins = true\n---\nfn main() {}\n",
+            "a single-file package cannot set `package.autobins`",
+        ),
+        (
+            "---proverb\n[[bin]]\nname = \"x\"\n---\nfn main() {}\n",
+            "a single-file package cannot set `bin`",
+        ),
+        (
+            "mod other;\nfn main() {}\n",
+            "module `other` would load another file, but a single-file package is one file",
+        ),
+    ] {
+        w.write("bad.prvb", source);
+        let out = w.run(&["check", "bad.prvb"]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains(message), "{}", text(&out));
+    }
+    w.write("1st.prvb", "fn main() {}\n");
+    let out = w.run(&["check", "1st.prvb"]);
+    assert!(
+        text(&out).contains("\"1st\" needs a valid source target name"),
+        "{}",
+        text(&out)
+    );
+    let out = w.run(&["check", "hello-world.prvb", "1st.prvb"]);
+    assert!(
+        text(&out).contains("a command takes one single-file package"),
+        "{}",
+        text(&out)
+    );
+    let out = w.run(&["add", "dep", "--manifest-path", "hello-world.prvb"]);
+    assert!(text(&out).contains("its frontmatter"), "{}", text(&out));
+    let out = w.run(&["build", "hello-world.prvb", "--toolchain", "pinned"]);
+    assert!(
+        text(&out).contains("has no workspace toolchain file"),
+        "{}",
+        text(&out)
+    );
+
+    // A frontmatter belongs only to a single-file package.
+    fs::create_dir_all(w.0.join("pkg/src")).unwrap();
+    w.write("pkg/Proverb.toml", "[package]\nname = \"pkg\"\n");
+    w.write("pkg/src/main.prvb", "---proverb\n---\nfn main() {}\n");
+    let out = w.run(&["check", "pkg"]);
+    assert!(
+        text(&out)
+            .contains("an embedded manifest is read only at the top of a single-file package"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn a_standard_library_directory_replaces_the_built_in_one() {
+    let w = Workspace::new();
+    let std = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../std");
+    w.write("main.prvb", "fn main() -> u32 { 3u32 }\n");
+    let run = w.run(&["run", "--std", std, "main.prvb"]);
+    assert_eq!(run.status.code(), Some(3), "{}", text(&run));
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    w.write("app/Proverb.toml", "[package]\nname = \"app\"\n");
+    w.write("app/src/main.prvb", "fn main() {}\n");
+    success(w.run(&["check", "--std", std, "app"]));
+    let out = w.run(&["check", "--std", "missing", "main.prvb"]);
+    assert!(text(&out).contains("missing"), "{}", text(&out));
 }

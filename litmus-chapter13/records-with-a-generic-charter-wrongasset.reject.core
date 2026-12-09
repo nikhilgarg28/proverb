@@ -1,0 +1,44 @@
+struct WrappedCarrier<R: Charter> { value: u32 }
+
+#[plain]
+struct Fields<; x> { permission: Deed(PUnit.{1}, Charter.unit, x, PUnit.unit.{1}) }
+
+impl Charter for PUnit.{1} {
+    witness := Charter.unit;
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (asset, deed);
+    end unit;
+    var input: WrappedCarrier<PUnit.{1}>;
+    unpack input;
+    input.value := 42u32;
+    pack input;
+    var in fields: Fields<; asset>;
+    unpack in fields;
+    put in fields.permission := deed;
+    pack in fields;
+    unpack in fields;
+    take passed := in fields.permission;
+    var output: WrappedCarrier<PUnit.{1}>;
+    output := forward<PUnit.{1}; asset, PUnit.unit.{1}>(move input; perm passed) -> (returned);
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (other asset, other deed);
+    end unit;
+    var out fields: Fields<; other asset>;
+    unpack out fields;
+    put out fields.permission := returned;
+    pack out fields;
+    destruct output;
+    unpack out fields;
+    take recovered := out fields.permission;
+    var unit: ();
+    unit := Deed::validate<; PUnit.{1}, Charter.unit, other asset, PUnit.unit.{1}>(; &recovered) -> (valid);
+    end unit;
+    return (copy output.value)
+}
+
+fn forward<R: Charter; x: Asset R, s: R>(record: WrappedCarrier<R>; perm owned: Deed(R, R::Charter, x, s)) -> (result: val WrappedCarrier<R>; out: Deed(R, R::Charter, x, s)) {
+    return (move record; perm owned)
+}

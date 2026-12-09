@@ -35,7 +35,7 @@ def oracle : Oracle String LTy where
 def verdict (sig : FnSig String LTy) (body : Stmt String LTy) : String :=
   match checkFn toy decls oracle sig body with
   | .ok _ => "ok"
-  | .error e => (e.splitOn ":").head!
+  | .error e => e.rule
 
 /-! Seen to fail: with the linear-permission check at `return` removed from
 `Exec`, the `leak` guard fails; with the missing-proof case of `apartFrom`

@@ -64,6 +64,12 @@ kinds! {
         Int "a number",
         Float "a number",
         Str "a string",
+        Shebang "a `#!` line",
+        Frontmatter "an embedded manifest",
+        FormatStart "a formatting literal",
+        FormatText "text in a formatting literal",
+        FormatSpec "a format",
+        FormatEnd "the end of a formatting literal",
         Char "a character",
         Underscore "`_`",
         LParen "`(`",
@@ -170,6 +176,13 @@ kinds! {
         CfgExpr,
         AttributedForm,
         AbortExpr,
+        HeldExpr,
+        DebugExpr,
+        AssertExpr,
+        AssertEqExpr,
+        BangExpr,
+        FormatLit,
+        FormatHole,
         ModItem,
         Vis,
         UseItem,
@@ -195,6 +208,8 @@ kinds! {
         ConstParam,
         Bounds,
         Bound,
+        DeriveArgs,
+        DeriveArg,
         WhereClause,
         WherePred,
         Params,
@@ -208,6 +223,8 @@ kinds! {
         Elided,
         FieldList,
         Field,
+        TupleFieldList,
+        TupleField,
         VariantList,
         Variant,
         ItemList,
@@ -240,11 +257,20 @@ kinds! {
         FieldPat,
         RestPat,
         WitnessPat,
+        // `x @ p`, and in a slice `rest @ ..` (`ops.pat.bind`)
+        BindPat,
+        // `p | q`
+        OrPat,
+        // `a..=b`, `a..b`, `a..`, `..=b`, `..b`
+        RangePat,
+        // `[p, .., q]`
+        SlicePat,
+        // `(p)`
+        ParenPat,
         PermBinds,
 
         // statements
         LetStmt,
-        UsingStmt,
         RewriteStmt,
         ExprStmt,
 
@@ -268,6 +294,8 @@ kinds! {
         LoopExpr,
         ForExpr,
         UsingExpr,
+        // `<k>` or `<(j, k)>` after `using`: the key's names
+        UsingKey,
         ReturnExpr,
         BreakExpr,
         ContinueExpr,
@@ -284,6 +312,9 @@ kinds! {
         PrefixExpr,
         RefExpr,
         BinExpr,
+        ChainExpr,
+        // `let p = e`, a link of the condition of `if` or `while`
+        LetExpr,
         AssignExpr,
         RangeExpr,
         CastExpr,
