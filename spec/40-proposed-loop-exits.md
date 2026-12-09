@@ -19,9 +19,10 @@ the loop's own name: it is never in scope after the loop, with or without
 a `break`. A fact leaves the loop through its `gives`, proved at each exit
 (the `else` block's tail at the condition-false exit, using `h` there).
 After the loop the name means what it meant before it, and if nothing,
-using it is an error that suggests a `gives` on the loop. The unnamed
-`!C` after a loop no `break` leaves (`logic.facts.loop-exit`) is
-unchanged. `while h: let p = e` (`ops.match.named.let`, RFC 0039) names
+using it is an error that suggests a `gives` on the loop. Nothing about
+the condition is known after the loop, named or not, even when no `break`
+leaves it: `!C` is known in the `else` block and leaves only through the
+`gives` (`logic.facts.loop-exit`, revised). `while h: let p = e` (`ops.match.named.let`, RFC 0039) names
 the body's fact only; as after the `else` of `if h: let`, the fact
 `!matches!(e, p)` of `ops.match.while-let` is unnamed in `b`. As for
 `if h: c`, a condition that states no proposition makes the name an error.
@@ -239,9 +240,12 @@ let total = for i # (st) in &mut r {   // st: Range::step(r₀, Some(i), r)
 
 ## Revised rules
 
-`logic.facts.loop-exit`, revised: its last sentence reads "After a loop
-that has one, what is known is what the loop's kept bindings carry and
-what its `gives` states (`ops.loop.gives`)."
+`logic.facts.loop-exit`, revised, reads in full: "The negation of a
+`while` condition is known on the exit taken when the condition is false:
+in the loop's `else` block (`ops.loop.gives`), unnamed or as `h` of
+`while h: c`. It is not known on an exit by `break`, nor after the loop,
+whether or not a `break` leaves it. After a loop, what is known is what
+its kept bindings carry and what its `gives` states (`ops.loop.gives`)."
 
 `syntax.expr`, revised: the grammar's loop rows read
 
@@ -259,9 +263,11 @@ call (`fn.contract.explicit`).
 operator position after a loop's complete head (`while a < n gives(..)`;
 in `while a < gives(x)` it is a call).
 
-`ops.match.while-let`, revised: its sentence "This rule gives no other
-fact after the loop" reads "This rule gives no other fact after the loop;
-a loop's `gives` does (`ops.loop.gives`)".
+`ops.match.while-let`, revised: its sentences from "When `e` is a place"
+read "When `e` is a place, the exit taken when it does not match knows
+that the place does not match `p`: in the loop's `else` block, and after
+the loop only through its `gives` (`ops.loop.gives`). This rule gives no
+other fact after the loop; the facts kept by `ops.loop` are unchanged."
 
 `ops.for.kept`, revised: its last sentence reads "A loop that keeps a
 fact about its position is written over a named iterator
