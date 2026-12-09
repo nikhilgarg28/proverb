@@ -722,32 +722,7 @@ impl<'a> Emit<'a> {
         if !world.in_std(world.file(self.file).module) {
             return None;
         }
-        decl.children()
-            .filter(|c| c.kind() == K::Attr)
-            .find_map(|attr| {
-                let toks: Vec<Node<'_>> = attr.children().collect();
-                let words = [
-                    (1, K::LBracket, None),
-                    (2, K::Ident, Some("attr")),
-                    (3, K::LParen, None),
-                    (4, K::Ident, Some("Lang")),
-                    (5, K::LBrace, None),
-                    (6, K::Ident, Some("item")),
-                    (7, K::Colon, None),
-                    (9, K::RBrace, None),
-                    (10, K::RParen, None),
-                    (11, K::RBracket, None),
-                ];
-                if toks.len() != 12
-                    || !words.iter().all(|&(i, k, text)| {
-                        toks[i].kind() == k && text.is_none_or(|w| toks[i].text(self.text) == w)
-                    })
-                    || toks[8].kind() != K::Str
-                {
-                    return None;
-                }
-                proverb_syntax::lex::string_value(toks[8].text(self.text))
-            })
+        proverb_resolve::lang_attr(decl, self.text)
     }
 
     /// The entries of `needs`, each a local: a proof of a proposition, or
