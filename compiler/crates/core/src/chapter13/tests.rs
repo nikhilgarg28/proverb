@@ -465,7 +465,13 @@ fn models_of_struct_and_enum_values_reduce() {
     let l = vec![("o".to_string(), LogicalTy::Snap { s: pair.clone() })];
     let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());
     assert_eq!(
-        k.check(&l, &on_var, &LogicalTy::Ty { r#type: pair_nat.clone() }),
+        k.check(
+            &l,
+            &on_var,
+            &LogicalTy::Ty {
+                r#type: pair_nat.clone()
+            }
+        ),
         Ok(())
     );
     // Under a binder whose domain is the snapshot type.
