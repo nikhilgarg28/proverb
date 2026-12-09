@@ -3283,6 +3283,51 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
             return cleanup(&d.name);
         }
     }
+    // A `Drop` implementation's `drop` (`core.check.drop-def`): a function
+    // written `fn drop(self: &mut T)` for the type at its own parameters,
+    // of a type declared with cleanup (`Kernel.Program.check`).
+    let drops = p
+        .structs
+        .iter()
+        .map(|d| (&d.name, &d.type_params, &d.drop, d.plain))
+        .chain(
+            p.enums
+                .iter()
+                .map(|d| (&d.name, &d.type_params, &d.drop, d.plain)),
+        );
+    for (name, ps, drop, plain) in drops {
+        let Some(f) = drop else { continue };
+        let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
+        if plain {
+            return bad("a type with a Drop implementation is declared with no cleanup");
+        }
+        let Some(sig) = lookup(&p.fns, f.as_str()) else {
+            return bad("its drop is not a function of the program");
+        };
+        let this = Ty::Named {
+            name: name.clone(),
+            args: ps
+                .iter()
+                .map(|q| Ty::Param {
+                    name: q.name.clone(),
+                })
+                .collect(),
+            indices: vec![],
+        };
+        let unit = matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+        if !(sig.drop_def
+            && sig.intrinsic.is_none()
+            && !sig.erased
+            && sig.type_params.iter().map(|q| &q.name).eq(ps.iter().map(|q| &q.name))
+            && sig.params.len() == 1
+            && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
+            && sig.needs.is_empty()
+            && sig.gives.is_empty()
+            && unit)
+        {
+            return bad("its drop is not written `fn drop(self: &mut Self)`");
+        }
+    }
     // A permission record's functions have no type parameters.
     let params = p
         .structs
