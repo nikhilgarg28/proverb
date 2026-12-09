@@ -12,7 +12,8 @@ chapter.
 r[ops.pat.forms]
 A pattern is one of: `_`; a literal (an integer, which may be negative
 only for a signed type, a character, a string, `true` or `false`); a
-constant ([ops.pat.const](#patterns)); a binding `x` or `mut x`; `&p` or
+constant ([ops.pat.const](#patterns)); a binding `x` or `mut x`; a
+binding of a tested value `x @ p` ([ops.pat.bind](#patterns)); `&p` or
 `&mut p`; a tuple `(p, ..)`; a struct `S { f: p, g, .. }`; a variant or
 tuple struct `V(p, ..)` or a unit variant `V`; a slice `[p, .., q]`; a
 range ([ops.pat.range](#patterns)); alternatives `p | q`
@@ -29,6 +30,30 @@ match msg {
     _ => (),
 }                                                       // accept
 let (a, .., b, ..) = t;                                 // reject: ops.pat.forms (two `..`)
+```
+
+r[ops.pat.bind]
+`x @ p`, or `mut x @ p`, matches what `p` matches and binds the new name
+`x` to the whole value matched, besides the bindings of `p`. The binding
+knows what `p` tells the arm. `x` is bound in the pattern's mode
+(`ops.pat.modes`): matched by value, `x` takes the value, so `p` may bind
+by value only parts that are `Copy`; matched by `&` or `&mut`, `x` and
+`p`'s bindings are borrows, and through `&mut` they may not both be used
+while both are live. In a slice, `rest @ ..` binds the parts under `..`:
+a subslice of the scrutinee's mode, or an array of the remaining length
+when an array is matched by value. `x @ p | q` is `(x @ p) | q`; a binding
+of alternatives is written `x @ (p | q)`.
+
+What stands before `@` decides the form. A new name makes this binding. A
+constructor of a proposition, including a unit arm that a single name
+resolves to (as for [ops.pat.const](#patterns)), makes the proof pattern
+of `logic.prop.match`, after which comes a name or `_`. `x @ y` where both
+are new names is an error: it binds one value twice.
+
+```
+match age { n @ 13..=19 => teen(n), _ => other() }        // accept: n is age, and 13 <= n && n <= 19 is known
+match v { [first, rest @ .., last] => use3(first, rest, last), _ => () }   // accept: rest.len() == v.len() - 2
+match n { x @ y => x }                                    // reject: ops.pat.bind (binds one value twice)
 ```
 
 r[ops.pat.const]
@@ -108,7 +133,9 @@ matches exactly `n` parts; with `..` it matches at least the parts written,
 the ones before `..` from the start and the ones after it from the end.
 The arm knows the length the pattern requires (`v.len() == n` or
 `v.len() >= n`) and that each part is the element at its index, and
-nothing about the parts under `..`. `..` binds nothing.
+nothing about the parts under `..`. `..` binds nothing, unless it is
+written `rest @ ..` ([ops.pat.bind](#patterns)); then `rest` has the
+length that remains.
 
 ```
 match v { [] => 0, [x] => *x, [first, .., last] => *first + *last }  // accept
@@ -187,9 +214,23 @@ knows what the arm `p` would; `b` knows that `e`'s value does not match
 `p`. `else if` and `else if let` chain as for `if`. Without `else` the
 form has type `()`.
 
+The condition of `if` or `while` may be a chain of links joined by `&&`,
+each link a Boolean expression or `let p = e`. The links are evaluated
+left to right, and the first that fails ends the chain. A `let` link's
+bindings are in scope in the links after it and in the first branch or
+loop body, which knows every link's fact. The `else` branch, or the code
+after a `while` left when its chain fails, knows that some link failed:
+the first link's fact is false, or it holds and the second's is false, and
+so on, with a `let` link's bindings standing for the parts of its
+scrutinee they name, as in [ops.match.facts](#matching). The expression
+after `=` in a `let` link holds no `&&` or `||` outside brackets, and a
+`let` link is not an operand of `||`, of `!` or of brackets.
+
 ```
 if let Some(x) = find(v) { use(x) } else { none() }     // accept
 if let Some(x) = find(v) { use(x) } else { use(x) }     // reject: ops.match.if-let (x is bound only in the first branch)
+if let Some(x) = find(v) && x > 0 { 10 / x } else { 0 } // accept: the first branch knows x != 0
+if let Some(x) = find(v) || done { 1 } else { 0 }        // reject: ops.match.if-let (a `let` link is not an operand of `||`)
 ```
 
 r[ops.match.let-else]
