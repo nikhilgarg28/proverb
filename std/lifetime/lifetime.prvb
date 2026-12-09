@@ -1,6 +1,6 @@
 // Lifetimes (chapter 10 of the specification).
 //
-use std::class::{Copy, Logical};
+use std::marker::{Copy, Logical};
 use std::logical::{False, sym};
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Deed};

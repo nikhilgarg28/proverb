@@ -31,7 +31,7 @@ def primitives : List String :=
 def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
-   ("Copy", "class"), ("Discard", "class"), ("Logical", "class"),
+   ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
@@ -43,7 +43,7 @@ def prelude : List (String × String) :=
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
    ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
-   ("Copy", "class"), ("Discard", "class"), ("Drop", "class"), ("Logical", "class"),
+   ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -391,7 +391,7 @@ def logicalType (w : World) (d : Def) : Bool :=
     let f := w.files[it.file]!.src
     f.isPermRecord it.node ||
     ((f.child it.node "Bounds").map fun bs => (f.nodes bs).any fun b =>
-      (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "class" "Logical")).getD false
+      (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "marker" "Logical")).getD false
   | .loc _ "generic" => true
   | _ => false
 

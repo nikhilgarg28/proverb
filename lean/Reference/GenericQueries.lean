@@ -199,7 +199,7 @@ private def readData (w : World) (key : String) : Build Unit := do
   let f := tf.src
   let linear := (((f.child a.node "Bounds").map f.nodes).getD #[]).any fun b =>
     f.has b "Bang" && ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any
-      (fun tok => tf.names[tok]? == some (.builtin "class" "Discard"))
+      (fun tok => tf.names[tok]? == some (.builtin "marker" "Discard"))
   if a.kind == "StructItem" && linear && !a.copy &&
       hasClass w a.file a.node "Logical" && (f.child a.node "Extern").isNone &&
       (f.child a.node "WhereClause").isNone && (f.child a.node "Params").isNone &&
@@ -225,7 +225,7 @@ private def readData (w : World) (key : String) : Build Unit := do
         | some (.item key) => match w.locate key with
           | some (source,n) =>
             let declaration := w.files[source]!
-            declaration.standard && declaration.path == "class/drop.prvb" &&
+            declaration.standard && declaration.path == "marker/drop.prvb" &&
               (declaration.src.child n "Ident").any (fun t => declaration.src.text t == "Drop")
           | none => false
         | _ => false

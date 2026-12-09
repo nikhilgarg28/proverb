@@ -39,7 +39,7 @@ geo/solid/volume.prvb:
   3:17 area = function geo::area
   5:25 Rect = struct geo::Rect
   5:38 u32 = built-in std::prim::u32
-  7:18 Copy = built-in std::class::Copy
+  7:18 Copy = built-in std::marker::Copy
   7:28 Box3 = struct geo::solid::Box3
   7:41 T = generic parameter at 7:15
   7:51 u32 = built-in std::prim::u32
