@@ -190,10 +190,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match end.kind() {
             K::LitPat => self.literal_value(end),
             K::IdentPat | K::PathPat => {
-                let name = end
-                    .children()
-                    .filter(|c| c.kind() == K::Ident)
-                    .last()?;
+                let name = end.children().filter(|c| c.kind() == K::Ident).last()?;
                 match self.cx.reader.def(self.file, name.index())? {
                     Def::Item(id) => self.const_value(id),
                     _ => None,
@@ -228,18 +225,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(s) => self.lower_pat(*s, ty, opaque),
                 None => reported(opaque),
             },
-            K::OrPat => Pat::Or(subs.iter().map(|s| self.lower_pat(*s, ty, opaque)).collect()),
+            K::OrPat => Pat::Or(
+                subs.iter()
+                    .map(|s| self.lower_pat(*s, ty, opaque))
+                    .collect(),
+            ),
             K::BindPat => {
                 // `x @ p` matches what `p` does; `Arm @ h` what `Arm` does
                 let first = subs.first().copied();
-                let binds = first
-                    .and_then(|f| f.child(K::Ident))
-                    .is_some_and(|n| {
-                        matches!(
-                            self.cx.reader.def(self.file, n.index()),
-                            None | Some(Def::Local(_))
-                        )
-                    });
+                let binds = first.and_then(|f| f.child(K::Ident)).is_some_and(|n| {
+                    matches!(
+                        self.cx.reader.def(self.file, n.index()),
+                        None | Some(Def::Local(_))
+                    )
+                });
                 match (binds, first, subs.get(1)) {
                     (true, _, Some(s)) => self.lower_pat(*s, ty, opaque),
                     (false, Some(f), _) => self.lower_pat(f, ty, opaque),
@@ -252,16 +251,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 match self.cx.reader.def(self.file, name.index()) {
                     Some(Def::Variant(..)) => self.lower_variant(p, ty, &subs, opaque),
-                    Some(Def::Item(id)) => match self
-                        .const_value(id)
-                        .and_then(|v| self.value_ctor(ty, v))
-                    {
-                        Some(c) => Pat::Ctor(c, Vec::new()),
-                        None => {
-                            *opaque = true;
-                            Pat::Ctor(Ctor::Lit(u32::MAX), Vec::new())
+                    Some(Def::Item(id)) => {
+                        match self.const_value(id).and_then(|v| self.value_ctor(ty, v)) {
+                            Some(c) => Pat::Ctor(c, Vec::new()),
+                            None => {
+                                *opaque = true;
+                                Pat::Ctor(Ctor::Lit(u32::MAX), Vec::new())
+                            }
                         }
-                    },
+                    }
                     // a const generic parameter, reported
                     Some(Def::Local(l)) if l.kind == LocalKind::Generic => reported(opaque),
                     _ => Pat::Wild,
@@ -409,10 +407,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (min, max) = (domain[0].0, domain[domain.len() - 1].1);
         let value = |s: &Self, n: Option<Node<'r>>| -> Option<Option<Int>> {
             let Some(n) = n else { return Some(None) };
-            match s
-                .end_value(n)
-                .and_then(|v| s.value_ctor(ty, v))
-            {
+            match s.end_value(n).and_then(|v| s.value_ctor(ty, v)) {
                 Some(Ctor::Range(v, _)) => Some(Some(v)),
                 _ => None,
             }
@@ -429,12 +424,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let empty = match hi {
             None => true,
-            Some(hi) => {
-                lo > hi
-                    || domain
-                        .iter()
-                        .all(|&(a, b)| hi < a || lo > b)
-            }
+            Some(hi) => lo > hi || domain.iter().all(|&(a, b)| hi < a || lo > b),
         };
         if empty {
             let shown = self.show(ty);
@@ -540,7 +530,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     _ => (
                         adt.name.clone(),
                         adt.tuple,
-                        adt.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+                        adt.fields
+                            .iter()
+                            .map(|f| f.name.clone())
+                            .collect::<Vec<_>>(),
                     ),
                 };
                 let types = match (self.shape(ty), c) {
@@ -640,7 +633,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if arms.iter().any(|a| a.child(K::If).is_some()) {
             d = d.note("an arm with a guard does not count, since its guard may be false");
         }
-        d = d.help(format!("add an arm for {list}, or `_ => ..` for every value not matched"));
+        d = d.help(format!(
+            "add an arm for {list}, or `_ => ..` for every value not matched"
+        ));
         self.report(d);
     }
 
@@ -652,7 +647,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let refs: Vec<Vec<&Pat>> = rows.iter().map(|p| vec![p]).collect();
             let w = {
                 let mut shapes = Types { fcx: self };
-                let mut useful = Usefulness { shapes: &mut shapes };
+                let mut useful = Usefulness {
+                    shapes: &mut shapes,
+                };
                 useful.useful(&refs, &[&Pat::Wild], &[ty])
             };
             let Some(mut w) = w else { break };
@@ -672,7 +669,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let useful = |s: &mut Self, rows: &[Pat], q: &Pat| {
             let refs: Vec<Vec<&Pat>> = rows.iter().map(|p| vec![p]).collect();
             let mut shapes = Types { fcx: s };
-            let mut u = Usefulness { shapes: &mut shapes };
+            let mut u = Usefulness {
+                shapes: &mut shapes,
+            };
             u.useful(&refs, &[q], &[ty]).is_some()
         };
         if !useful(self, rows, pat) {
@@ -732,7 +731,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             None => match p.kind() {
                 K::WildPat => true,
                 K::IdentPat => p.child(K::Ident).is_some_and(|n| {
-                    matches!(self.cx.reader.def(self.file, n.index()), None | Some(Def::Local(_)))
+                    matches!(
+                        self.cx.reader.def(self.file, n.index()),
+                        None | Some(Def::Local(_))
+                    )
                 }),
                 _ => false,
             },
@@ -796,13 +798,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let why = if !place {
-            Some(("an arm can be named only in a `match` on a place", "the `match` is on a value"))
+            Some((
+                "an arm can be named only in a `match` on a place",
+                "the `match` is on a value",
+            ))
         } else if top.kind() == K::OrPat {
             Some(("an arm with alternatives cannot be named", "alternatives"))
         } else if top.kind() == K::RangePat {
             Some(("an arm with a range cannot be named", "a range"))
         } else if self.cannot_fail(p, ty) {
-            Some(("this arm's pattern cannot fail, so a name proves nothing", "matches every value"))
+            Some((
+                "this arm's pattern cannot fail, so a name proves nothing",
+                "matches every value",
+            ))
         } else {
             None
         };
@@ -918,7 +926,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let parts = vs.get(i)?.clone();
                     self.positional_dropped(&subs, &parts, |i| format!("part {i} of the payload"))
                 }
-                Shape::Single(parts) => self.positional_dropped(&subs, &parts, |i| format!("`{i}`")),
+                Shape::Single(parts) => {
+                    self.positional_dropped(&subs, &parts, |i| format!("`{i}`"))
+                }
                 _ => None,
             },
             K::StructPat => {
@@ -928,8 +938,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Shape::Single(parts) = self.shape(ty) else {
                     return None;
                 };
-                let names: Vec<String> =
-                    self.cx.sigs.adts[&id].fields.iter().map(|f| f.name.clone()).collect();
+                let names: Vec<String> = self.cx.sigs.adts[&id]
+                    .fields
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect();
                 let mut named = vec![false; parts.len()];
                 for f in p.children().filter(|c| c.kind() == K::FieldPat) {
                     let Some(name) = f.child(K::Ident) else {
@@ -1053,14 +1066,13 @@ pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue>
                 let v = i128::try_from(v).ok()?;
                 Some(ConstValue::Int(if negative { -v } else { v }))
             }
-            K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text))
-                .map(|c| {
-                    if tok.text(text).starts_with('b') {
-                        ConstValue::Int(c as i128)
-                    } else {
-                        ConstValue::Char(c)
-                    }
-                }),
+            K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text)).map(|c| {
+                if tok.text(text).starts_with('b') {
+                    ConstValue::Int(c as i128)
+                } else {
+                    ConstValue::Char(c)
+                }
+            }),
             K::True if !negative => Some(ConstValue::Bool(true)),
             K::False if !negative => Some(ConstValue::Bool(false)),
             _ => None,

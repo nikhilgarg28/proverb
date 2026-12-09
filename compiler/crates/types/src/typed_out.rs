@@ -1088,8 +1088,7 @@ impl<'a> Emit<'a> {
             }
             // `x @ p` (`ops.pat.bind`)
             K::BindPat => {
-                let parts: Vec<Node<'a>> =
-                    p.children().filter(|c| is_pattern(c.kind())).collect();
+                let parts: Vec<Node<'a>> = p.children().filter(|c| is_pattern(c.kind())).collect();
                 let name = parts.first().and_then(|n| n.child(K::Ident));
                 let (Some(name), Some(&sub)) = (name, parts.get(1)) else {
                     return unsupported(p, "a binding with no pattern after `@`");
@@ -1238,9 +1237,10 @@ impl<'a> Emit<'a> {
         if let Some(Def::Local(l)) = self.def_at(name)
             && l.decl != name.index()
         {
-            let (Some(&id), Some(local)) =
-                (self.local_index.get(&l.decl), self.body.locals.get(&l.decl).copied())
-            else {
+            let (Some(&id), Some(local)) = (
+                self.local_index.get(&l.decl),
+                self.body.locals.get(&l.decl).copied(),
+            ) else {
                 return unsupported(name, "a binding this stage did not type");
             };
             return Ok(t::PatKind::Bind {
@@ -1320,7 +1320,12 @@ impl<'a> Emit<'a> {
         let (elem, len) = match self.tys[ty.0 as usize].clone() {
             t::Ty::Array { elem, len } => (elem, Some(len)),
             t::Ty::Slice(elem) => (elem, None),
-            _ => return unsupported(p, "a slice pattern of a value that is not an array or slice"),
+            _ => {
+                return unsupported(
+                    p,
+                    "a slice pattern of a value that is not an array or slice",
+                );
+            }
         };
         let is_rest = |s: &Node<'_>| {
             s.kind() == K::RestPat
@@ -1331,8 +1336,14 @@ impl<'a> Emit<'a> {
             Some(i) => (&subs[..i], &subs[i + 1..]),
             None => (subs, &subs[..0]),
         };
-        let prefix = before.iter().map(|s| self.pattern(*s)).collect::<R<Vec<_>>>()?;
-        let suffix = after.iter().map(|s| self.pattern(*s)).collect::<R<Vec<_>>>()?;
+        let prefix = before
+            .iter()
+            .map(|s| self.pattern(*s))
+            .collect::<R<Vec<_>>>()?;
+        let suffix = after
+            .iter()
+            .map(|s| self.pattern(*s))
+            .collect::<R<Vec<_>>>()?;
         let rest = match at.map(|i| subs[i]) {
             None => None,
             Some(r) => {
@@ -2417,7 +2428,9 @@ impl<'a> Emit<'a> {
             }
             let (Some(p), Some(value)) = (
                 part.children().find(|c| is_pattern(c.kind())),
-                part.children().skip_while(|c| c.kind() != K::Eq).find(|c| is_expr(c.kind())),
+                part.children()
+                    .skip_while(|c| c.kind() != K::Eq)
+                    .find(|c| is_expr(c.kind())),
             ) else {
                 return unsupported(part, "a `let` link with no pattern or value");
             };
