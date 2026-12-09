@@ -386,7 +386,7 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     if w != w' then none else
     some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
   | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], [pf] =>
-    some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+    some (exactly w (apps (c "Nat.mul") [intModel w false a, apps (c "Nat.pow") [.nat 2, intModel wn false n]]) pf)
   | _, _, _ =>
   match i, ins with
   | .cmp op, [(a, .int w s), (b, .int w' s')] =>
@@ -408,12 +408,13 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
 
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
 operands' models (`ops.by.prop`, RFC 0036), or `none` when it owes none:
-a conversion that cannot fail is not proved. `Int` order and arithmetic and
-`pow2` are the prelude's definitions (`CoreSpec.Integers`); a shift's
+a conversion that cannot fail is not proved. `Int` order and arithmetic are
+the prelude's definitions (`CoreSpec.Integers`), and `2^n` is the kernel's
+`Nat.pow 2 n`; a shift's
 amount is unsigned, and its model is a `Nat`. -/
 def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KTm KTy) : Option KTm :=
   let pow2 (n : Nat) : KTm := .nat (2 ^ n)
-  let pow2Of (n : KTm) : KTm := .app (c "pow2") n
+  let pow2Of (n : KTm) : KTm := apps (c "Nat.pow") [.nat 2, n]
   match i, ins, ret with
   | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], _ =>
     some (natLt (apps (c "Nat.mul") [intModel w false a, pow2Of (intModel wn false n)]) (pow2 w))
