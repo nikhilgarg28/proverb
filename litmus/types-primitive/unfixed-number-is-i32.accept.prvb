@@ -6,3 +6,4 @@ fn doubled() -> i64 {
     let m = n * 2;
     m as i64
 }
+//~ run: doubled() => 42

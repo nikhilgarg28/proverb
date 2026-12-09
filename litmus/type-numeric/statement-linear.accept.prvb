@@ -7,3 +7,4 @@ struct Ticket { n: u32 }
 fn make() -> Ticket { Ticket { n: 0u32 } }
 fn consume(t: Ticket) { let Ticket { n } = t; }
 fn f() { consume(make()); }
+//~ run: f() => ()

@@ -8,8 +8,8 @@ union Slot<T> { Empty, Full(T) }
 impl<T> Slot<T> {
     logic fn is_full(self) -> bool {
         match self {
-            Full(_) => true,
-            Empty => false,
+            Slot::Full(_) => true,
+            Slot::Empty => false,
         }
     }
 }
@@ -17,8 +17,8 @@ impl<T> Slot<T> {
 fn take_full<T>(s: &mut Slot<T>) -> T
     needs(@(s.is_full()))
 {
-    match replace(&mut s, Empty) {
-        Full(x) => x,
-        Empty => unreachable(_),
+    match replace(&mut s, Slot::Empty) {
+        Slot::Full(x) => x,
+        Slot::Empty => unreachable(_),
     }
 }
