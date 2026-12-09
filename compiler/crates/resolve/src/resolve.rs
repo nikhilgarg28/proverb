@@ -86,6 +86,16 @@ pub struct Use {
     pub def: Def,
 }
 
+/// The default a generic parameter declares after `=`.
+fn generic_default(p: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(p.kind(), Kind::GenericParam | Kind::ConstParam) {
+        return None;
+    }
+    p.children()
+        .skip_while(|c| c.kind() != Kind::Eq)
+        .find(|c| !c.is_token())
+}
+
 fn is_pattern(kind: Kind) -> bool {
     matches!(
         kind,
@@ -1855,8 +1865,84 @@ impl<'w> R<'w> {
                 }
             }
         }
+        let params: Vec<Node<'w>> = g
+            .children()
+            .filter(|p| matches!(p.kind(), Kind::GenericParam | Kind::ConstParam))
+            .collect();
+        let decls: Vec<u32> = params
+            .iter()
+            .filter_map(|p| p.child(Kind::Ident).map(|n| n.index()))
+            .collect();
+        let mut defaulted: Option<Node<'w>> = None;
         for p in g.children() {
+            let from = self.uses.len();
             self.children(p);
+            let Some(i) = params.iter().position(|q| q.index() == p.index()) else {
+                continue;
+            };
+            let name = p.child(Kind::Ident).map_or("", |n| self.text(n));
+            match generic_default(p) {
+                Some(default) => {
+                    let (lo, hi) = (default.index(), default.end_index());
+                    let later = self.uses[from..].iter().find_map(|u| match u.def {
+                        Def::Local(l)
+                            if l.kind == LocalKind::Generic
+                                && (lo..=hi).contains(&u.at)
+                                && decls[i..].contains(&l.decl) =>
+                        {
+                            Some((u.at, l.decl))
+                        }
+                        _ => None,
+                    });
+                    if let Some((at, decl)) = later {
+                        let used = self.f.parsed.tree.node(decl).text(&self.f.text);
+                        let what = if decl == decls[i] {
+                            "its own parameter".to_string()
+                        } else {
+                            format!("`{used}`, a later parameter")
+                        };
+                        self.error(
+                            Diagnostic::new(
+                                codes::MISPLACED_DEFAULT,
+                                format!("the default of `{name}` mentions {what}"),
+                                self.f.parsed.tree.node(at).span(),
+                                "not declared before this default",
+                            )
+                            .help("a default may mention only the parameters declared before it"),
+                        );
+                    }
+                    defaulted = Some(p);
+                }
+                None => {
+                    if let Some(first) = defaulted {
+                        let earlier = first.child(Kind::Ident).map_or("", |n| self.text(n));
+                        self.error(
+                            Diagnostic::new(
+                                codes::MISPLACED_DEFAULT,
+                                format!("`{name}` has no default, and comes after `{earlier}`, which has one"),
+                                p.span(),
+                                "a parameter without a default",
+                            )
+                            .help("put the parameters with defaults last, or give this one a default"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Report each default in a parameter list that takes none.
+    fn no_defaults(&mut self, g: Node<'w>, why: &str) {
+        for p in g.children() {
+            if let Some(default) = generic_default(p) {
+                let name = p.child(Kind::Ident).map_or("", |n| self.text(n));
+                self.error(Diagnostic::new(
+                    codes::MISPLACED_DEFAULT,
+                    format!("`{name}` takes no default: {why}"),
+                    default.span(),
+                    "a default",
+                ));
+            }
         }
     }
 
@@ -2501,7 +2587,12 @@ impl<'w> R<'w> {
                     self.walk(c);
                     types.push((c, Def::Unresolved));
                 }
-                Kind::Generics => self.generics(c),
+                Kind::Generics => {
+                    if n.kind() == Kind::ImplItem {
+                        self.no_defaults(c, "the parameters of an `impl` header take none");
+                    }
+                    self.generics(c)
+                }
                 Kind::ItemList => {
                     self.implementation_header = false;
                     if record_impl {
@@ -2566,6 +2657,16 @@ impl<'w> R<'w> {
                         }
                     }
                     for member in c.children().filter(|m| ItemKind::of(m.kind()).is_some()) {
+                        if let Some(g) = member.child(Kind::Generics) {
+                            if member.kind() == Kind::TypeItem {
+                                self.no_defaults(g, "the parameters of an associated type take none");
+                            } else if implements {
+                                self.no_defaults(
+                                    g,
+                                    "a member of a trait implementation takes the defaults its trait declares",
+                                );
+                            }
+                        }
                         if n.kind() == Kind::ImplItem
                             && self.record_signatures
                             && !self.quiet
