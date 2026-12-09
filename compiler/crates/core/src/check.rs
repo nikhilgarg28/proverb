@@ -1486,7 +1486,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.n(f)
             ));
         }
-        // core.check.enter.deed: `exit` takes the deed pinned to the place
+        // core.check.enter.pinned: `exit` takes the deed pinned to the place
         // it is called on
         let exit = if callee.is_exit {
             let [IArg::Shr(IPlace::Loc(x))] = args else {

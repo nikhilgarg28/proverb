@@ -253,7 +253,7 @@ New rules:
 | `core.check.release` | Ending a hold, and the `final` facts of a `&mut` accessor |
 | `core.check.hold.exit` | No hold at a return; holds agree at join points |
 | `core.check.enter` | `enter` only on a place held by `&`, once per hold |
-| `core.check.enter.deed` | The pinned deed: borrowed, passed by value only to `exit`, gone before `release` |
+| `core.check.enter.pinned` | The pinned permission: borrowed, passed by value only to `exit`, gone before `release` |
 | `core.check.fn-address` | The address of a function, and its type |
 | `core.check.call-pointer` | A call through a pointer |
 | `core.check.trait` | A call through a bound, and an implementation's members |
@@ -291,5 +291,5 @@ Restated:
 ## Trust
 
 `trusted.lifetimes` now names the declarations of `std::lifetime` and is
-discharged against `core.check.enter.deed`. `assert` was never trusted and
+discharged against `core.check.enter.pinned`. `assert` was never trusted and
 is not now. No other trust changes.
