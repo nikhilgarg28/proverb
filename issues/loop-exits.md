@@ -103,3 +103,11 @@ in scope after the loop, even when no `break` leaves it; a fact leaves
 through the loop's `gives`, proved in the `else` block where `h: !C` is
 known. L2 is now (c) and L9 follows. The unnamed `!C` after a breakless
 loop (`logic.facts.loop-exit`, an earlier rule) is unchanged.
+
+### 2026-12-09, owner (via the coordinator)
+
+The owner dropped the unnamed `!C` after a breakless loop too: every fact
+leaves a loop only through its `gives`. `logic.facts.loop-exit` and
+`ops.match.while-let` are revised so that the negation (or the non-match)
+is known in the `else` block only. Fixture `while-let-exit` now states
+its fact in a `gives`; new reject `exit-fact-dropped`.
