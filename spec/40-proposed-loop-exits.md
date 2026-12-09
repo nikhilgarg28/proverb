@@ -63,9 +63,15 @@ entry is a hole (`logic.hole`) unless given explicitly:
   in parentheses: `break (f(x) # (q)) # (p)`. `break # (..)` on a loop
   with no `gives` is an error.
 
-To prove an entry explicitly at the condition-false exit, write the loop
-so that exit is a `break`: `loop { if h: !c { break # (p); } .. }`, which
-means the same as `while c { .. }`. An exit that cannot prove an entry is
+The condition-false exit of a `while` or `for` with a `gives` passes its
+entries explicitly with `else # (p, ..)` or `else # {h: p}` after the
+body: `while h: c gives(@Q) { .. } else # (p)`. `p` is checked where the
+condition is false, knowing what that exit knows (below the list above),
+and may use `h`. The clause holds proofs and permissions only: it runs no
+code, and `else` after a loop takes nothing but `#`. A `loop` has no
+such exit, so `loop { .. } else # (..)` is an error, as is `else # (..)`
+on a loop with no `gives`. Without the clause, each entry at that exit is
+a hole. An exit that cannot prove an entry is
 an error at that exit. A loop with no exit (`loop` with no `break`, or
 `while true` with none) does not end: its `gives` holds trivially, and
 the code after it is unreachable. A `gives` cannot mention the value a
@@ -179,9 +185,10 @@ what its `gives` states (`ops.loop.gives`)."
 `syntax.expr`, revised: the grammar's loop rows read
 
 ```
-while       = `while` (name `:`)? head gives? block
+while       = `while` (name `:`)? head gives? block exit?
 loop        = `loop` gives? block
-for         = `for` pattern `in` head gives? block
+for         = `for` pattern `in` head gives? block exit?
+exit        = `else` `#` proofs
 gives       = `gives` `(` list( (name `:`)? type ) `)`
 ```
 
