@@ -4,9 +4,15 @@
 [RFC 0028](../design/rfcs/0028-surface-grammar.md). None is accepted.**
 Most of it states what the parser already accepts. The parts that differ
 from the parser today are marked *(change)*: the closed set of attributes
-(`syntax.attr`), `@true` and `@false` as proof types (`syntax.type.proof`),
-and the facts of `else` branches (the revision of `logic.facts.flow` at the
-end). The revisions at the end also correct a slip in chapter 15.
+(`syntax.attr`) and `@true` and `@false` as proof types
+(`syntax.type.proof`). The revisions at the end state what an `else`
+branch knows, which the checker already does, and correct a slip in
+chapter 15.
+
+Some rules this chapter cites are from RFCs on other branches: chapter 28
+and `pkg.script.*` from RFC 0026, `gen.param.default` from RFC 0027 (both
+accepted), chapter 31 from RFC 0029, and `#[attr(..)]` from RFC 0018 (both
+proposed).
 
 This chapter is the source text's grammar: which texts are programs, and
 how a text is grouped into declarations, statements, expressions, types
@@ -43,7 +49,8 @@ Self static struct trait true trusted type union unfold use using where
 while
 ```
 
-`export`, `import` and `interface` are reserved: they are not names, and a
+`try` becomes a keyword if RFC 0002 is accepted. `export`, `import` and
+`interface` are reserved: they are not names, and a
 program that writes one is told the word Proverb uses instead.
 
 r[syntax.lex.contextual]
@@ -56,14 +63,16 @@ a path or in a visibility. Elsewhere each is an ordinary name.
 
 r[syntax.lex.numbers]
 A number is decimal, or hexadecimal, octal or binary after `0x`, `0o` or
-`0b`, with at least one digit. `_` may stand between digits. A decimal
+`0b`, with at least one digit. `_` may follow any digit, as in Rust
+(`1_000`, `1_`). A decimal
 number with a fraction `.digits` or an exponent `e±digits` is a float. A
 suffix directly after the digits names the number's type, and must be one
 of `u8` .. `u128`, `usize`, `i8` .. `i128`, `isize`, `f32` and `f64`.
 
 r[syntax.lex.strings]
-A string `".."` takes the escapes `\n \r \t \\ \" \' \0 \xNN \u{..}`. A
-raw string `r".."` takes none; a byte string `b".."` holds bytes. A
+A string `".."` takes the escapes `\n \r \t \\ \" \' \0`, `\xNN` up to
+`\x7F`, and `\u{..}` of a scalar value. A raw string `r".."`, or
+`r#".."#` with any number of `#` on both sides, takes none; a byte string `b".."` holds bytes. A
 character is `'c'` or `b'c'`. A string ends on the line it starts on; a
 line break inside one is an error.
 
@@ -94,8 +103,9 @@ vis         = `pub` ( `(` ( `crate` | `self` | `super`
                           | `in` path ) `)` )?           -- mod.vis
 use         = `use` use-tree `;`                        -- mod.use.forms
             | `use` string `{` (item | `..`)* `}`       -- a C header, mod.use.c
-use-tree    = `::`? (name `::`)* ( name (`as` (name | `_`))?
+use-tree    = `::`? (part `::`)* ( part (`as` (name | `_`))?
                                  | `*` | `{` list(use-tree) `}` )
+part        = name | `self` | `crate` | `super`
 mod         = `mod` name ( `;` | `{` item* `}` )        -- mod.module, mod.path
 type        = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`
@@ -130,14 +140,14 @@ A function is:
 function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(attr* param) `)` (`->` result)?
               (where | needs | gives)* ( block | `;` )
-param       = `&` `mut`? `self` | `self` (`:` type)? | `mut`? pattern `:` type
+param       = `&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
 gives       = `gives` `(` list(contract) `)`
 contract    = `..` | (name `:`)? type (`if` expr)?
 ```
 
-Every parameter has a type. A parameter takes no default (`gen.param.default`).
+A parameter is a name, not a pattern, and has a type. A parameter takes no default (`gen.param.default`).
 `cfg` is not written on a single contract clause (`cfg.placement`).
 
 r[syntax.generics]
@@ -217,7 +227,9 @@ r[syntax.type.proof]
 proposition = `(` expr `)` | path-type | `true` | `false`
 ```
 
-*(change)* `@true` and `@false` are `@(true)` and `@(false)`. `@` with no
+*(change)* `@true` and `@false` are `@(true)` and `@(false)`, proofs of the
+Boolean literals read as propositions. `@True` and `@False` name the
+library's propositions, which are other types. `@` with no
 proposition after it is an error.
 
 ## Patterns
@@ -234,8 +246,12 @@ pattern1    = `_` | literal | `-` number | `mut`? name
             | path `{` list(attr* (`..` | name (`:` pattern)?)) `}`
 ```
 
-An expression that is not a literal is not a pattern. Chapter 31 adds
-or-patterns, ranges, slices and constant patterns to this grammar.
+`@` after a pattern names the proof of a proposition's arm
+(`logic.prop.match`); the pattern before it is a constructor of a
+proposition, which name resolution checks. An expression that is not a
+literal is not a pattern. Chapter 31 adds or-patterns, ranges, slices,
+constant patterns and Rust's value binding `name @ pattern`, told from a
+proof's name by what stands before the `@`.
 
 ## Statements
 
@@ -244,16 +260,25 @@ A block and its statements are:
 
 ```
 block       = `{` statement* expr? `}`
-statement   = `;` | item
-            | attr* `let` pattern (`:` type)? (`=` expr)? `;`
+statement   = `;` | local-item
+            | attr* `let` pattern receive? (`:` type)? (`=` expr)? `;`
+            | `using` pattern `=` expr `;`               -- ops.using
             | `rewrite` expr `=>` expr (`using` expr)? `;`
             | attr* expr `;`
             | attr* block-like
 block-like  = if | match | while | loop | for | using | block
+receive     = `#` ( name | `_` | `(` list(name | `_`) `)`
+                  | `{` list(name `:` (name | `_`)) `}` )   -- fn.contract.explicit.named
+local-item  = attr* vis? ( use | function | struct | enum | union
+                         | trait | impl | const | static )
 ```
 
-An expression that ends with its own block needs no `;` to be a
-statement; any other expression statement and every `let` end with `;`.
+A block declares functions, structs, enumerations, unions, traits, implementations, imports,
+constants and statics, but not `extern` functions; `mod`, `type`, `prop`
+and `perm` are declared only among a module's declarations. A `#` after a
+`let` pattern binds the contract entries the call on its right gives. An expression that ends with its own block
+needs no `;` to be a statement; any other expression statement and every
+`let` end with `;`.
 
 ## Expressions
 
@@ -273,7 +298,8 @@ postfix     = atom ( `(` list(expr) `)`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
                    | `?`
-                   | `#` `(` list(expr) `)`
+                   | `#` `(` list(expr) `)`                -- fn.contract.explicit.named
+                   | `#` `{` list(name `:` expr) `}`
                    | `@` ( name | `_` | `(` list(expr) `)` ) -- logic.prop.build
                    )*
 atom        = literal | `_` | path | format
@@ -285,6 +311,7 @@ atom        = literal | `_` | path | format
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | name `!` `(` .. `)`                        -- syntax.expr.builtin
 match       = `match` head `{` ( attr* (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
+                                             -- `name :` names the arm's proof; see RFC 0028, G1
 while       = `while` head block
 loop        = `loop` block
 for         = `for` pattern `in` head block
@@ -294,6 +321,12 @@ path        = `::`? (name | `self` | `Self` | `crate` | `super`) generic-args?
 ```
 
 A `return`, a `break` and a closure's body take everything to their right.
+The postfix `@` binds as a call does, tightest, and takes a name, `_`, or
+proofs in parentheses; `@ (h)` is the one proof `h`. So
+`Via(m) @ lemma(x)` is `(Via(m) @ lemma)(x)`: a proof built from a call is
+written `Via(m) @ (lemma(x))`. A cast's type is read whole, so `<` after
+it opens type arguments: `(x as u32) < 5` needs its parentheses, as in
+Rust.
 
 r[syntax.expr.generic-args]
 After a name in an expression, `<` begins type arguments when what follows
@@ -352,12 +385,15 @@ reported once, at the spelling.
 
 ## Revised rules
 
-`logic.facts.flow`, revised *(change)*: "A condition gives its fact to the
-branch it guards, and its negation to the `else` branch. A branch
-`else if d` knows `!c && d`, and the `else` after it knows `!c && !d`;
-so on along a chain. After the conditional ends, neither fact is known.
-The right operand of `&&` is checked knowing the left is true; the right
-operand of `||`, knowing it is false."
+`logic.facts.flow`, revised to say what an `else` branch knows, which
+the checker already gives it: "A condition gives its fact to the branch it
+guards, and its negation to the `else` branch. A branch `else if d` knows
+`!c && d`, and the `else` after it knows `!c && !d`, and so on along a
+chain. After the conditional, a fact is known if it holds at the end of
+every branch that can finish: when the branch for `c` returns, breaks,
+continues or aborts, `!c` is known after the conditional. The right
+operand of `&&` is checked knowing the left is true; the right operand of
+`||`, knowing it is false." `if let` and `let .. else` are chapter 31's.
 
 `text.search`: the example's quantifiers `forall j: Nat. ..` are written
 `forall |j: Nat| ..`, the only spelling of a quantifier.
