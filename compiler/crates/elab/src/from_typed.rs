@@ -2025,10 +2025,23 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
-            // `abort()` borrows the root permission `Abort`
-            // (`ops.abort.authority`), which a call finds among its
-            // `needs` once contracts are elaborated.
-            K::Abort => unsupported(e.node, "aborting"),
+            // `abort()` borrows the root permission `Abort` the function
+            // holds in its `needs` (`ops.abort.authority`,
+            // `core.check.abort`).
+            K::Abort => {
+                let held = self
+                    .perms
+                    .iter()
+                    .find(|(_, ty)| self.tys.root_of(*ty) == Some(c::RootPerm::Abort));
+                let Some((x, _)) = held else {
+                    return unsupported(e.node, "aborting without the `Abort` permission");
+                };
+                let k = self.names[x.0 as usize].clone();
+                if !self.ended() {
+                    self.end_with(c::Stmt::Abort { k }, vec![]);
+                }
+                Ok(())
+            }
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
