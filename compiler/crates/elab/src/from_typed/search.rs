@@ -229,6 +229,8 @@ pub(super) fn derive(
         .or_else(|| reflect(k, l, goal))
         .or_else(|| bool_branch(k, l, goal))
         .or_else(|| double_negation(k, l, goal))
+        .or_else(|| unfolded(k, l, goal))
+        .or_else(|| modus_ponens(k, l, goal))
         .or_else(|| rewrite(k, l, goal))
         .or_else(|| congruence(k, l, goal))
         .or_else(|| refine(k, l, goal))
@@ -271,6 +273,39 @@ pub(super) fn derive(
         }
         _ => None,
     }
+}
+
+/// The goal `q` from a fact `h : p -> q` and a proof of `p`, found without
+/// `h`, so a search never applies one implication through itself: `h(a)`.
+fn modus_ponens(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    l.iter().enumerate().rev().find_map(|(i, (x, b))| {
+        let c::LogicalTy::Ty {
+            r#type: c::Tm::Pi { domain, body },
+        } = b
+        else {
+            return None;
+        };
+        let q = super::holes::unshift(body, 1)?;
+        if !k.same(l, &q, goal) {
+            return None;
+        }
+        let rest: Vec<_> = l[..i].iter().chain(&l[i + 1..]).cloned().collect();
+        let a = derive(
+            k,
+            &rest,
+            &c::LogicalTy::Ty {
+                r#type: (**domain).clone(),
+            },
+        )?;
+        Some(c::Tm::App {
+            f: Box::new(c::Tm::Var { x: x.clone() }),
+            a: Box::new(a),
+        })
+    })
 }
 
 /// How many facts `order` chains through.
@@ -429,7 +464,7 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
         return None;
     };
     // A closed negation is the deciders' (`complete`).
-    if (**body == konst("False") && closed(goal)) || loose_bound(body, 0) {
+    if **body == konst("False") && closed(goal) {
         return None;
     }
     let h = format!("$intro{}", l.len());
@@ -440,13 +475,9 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
             r#type: (**domain).clone(),
         },
     ));
-    let proof = derive(
-        k,
-        &inner,
-        &c::LogicalTy::Ty {
-            r#type: (**body).clone(),
-        },
-    )?;
+    // The body may use the hypothesis (`a && b` with `b` needing `a`).
+    let body = super::holes::instantiate(body, &c::Tm::Var { x: h.clone() });
+    let proof = derive(k, &inner, &c::LogicalTy::Ty { r#type: body })?;
     Some(c::Tm::Lam {
         domain: domain.clone(),
         body: Box::new(abstract_var(&proof, &h, 0)?),
@@ -545,6 +576,60 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
         return Some(transport(ty, t, v, &h, body, p));
     }
     None
+}
+
+/// The goal from an equation of propositions in scope, `h : P = Q` with
+/// `P` the goal up to conversion, and a derivation of `Q`: what `unfold!`
+/// of a call of a logic fn to `Prop` states (`logic.unfold`).
+fn unfolded(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    for (h, b) in facts(l) {
+        let Some(("Eq", levels, args)) = spine(&b) else {
+            continue;
+        };
+        let [ty, p, q] = args.as_slice() else {
+            continue;
+        };
+        if levels != [1] || !matches!(ty, c::Tm::Sort { u: 0 }) || !k.same(l, p, goal) {
+            continue;
+        }
+        let q = beta_head((*q).clone());
+        // The equation is used once: its right side is derived without it.
+        let c::Tm::Var { x } = &h else {
+            continue;
+        };
+        let rest: Vec<_> = l.iter().filter(|(y, _)| y != x).cloned().collect();
+        let Some(proof) = derive(k, &rest, &c::LogicalTy::Ty { r#type: q.clone() }) else {
+            continue;
+        };
+        // The motive's body is the proposition itself.
+        let body = c::Tm::Bound { i: 1 };
+        return Some(transport(ty, p, &q, &h, body, proof));
+    }
+    None
+}
+
+/// `(fun x => b) a ..` with its head redexes reduced.
+fn beta_head(t: c::Tm) -> c::Tm {
+    let mut t = t;
+    loop {
+        let c::Tm::App { f, a } = &t else {
+            return t;
+        };
+        let f = beta_head((**f).clone());
+        match f {
+            c::Tm::Lam { body, .. } => t = super::holes::instantiate(&body, a),
+            f => {
+                return c::Tm::App {
+                    f: Box::new(f),
+                    a: a.clone(),
+                };
+            }
+        }
+    }
 }
 
 /// `t` occurs in `u`.
