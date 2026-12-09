@@ -1,10 +1,11 @@
 # 29. Proposed: defaults for generic parameters (RFC 0027)
 
-**Every rule in this chapter is proposed by
-[RFC 0027](../design/rfcs/0027-generic-parameter-defaults.md). None is
-accepted and none is implemented.** If the RFC is accepted, these rules
-move to chapter 7 after `gen.param.scope`, and `types.param.const` is
-revised as given at the end of this chapter.
+**Every rule in this chapter is from
+[RFC 0027](../design/rfcs/0027-generic-parameter-defaults.md), which the
+owner accepted on 2026-12-09. None is implemented yet.** These rules are to
+move to chapter 7 after `gen.param.scope`, and the rules listed at the end
+of this chapter are revised as given there; where a rule still shows its
+earlier text in its own chapter, the revision here governs.
 
 r[gen.param.default]
 A generic parameter of a struct, enum, union, type alias, trait or

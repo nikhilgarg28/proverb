@@ -1,6 +1,6 @@
 # RFC 0027: Defaults for generic parameters
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/generic-parameter-defaults.md
 - **Supersedes:** none
 

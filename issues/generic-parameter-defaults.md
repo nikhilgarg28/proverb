@@ -1,7 +1,8 @@
 # Defaults for generic parameters
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0027 on 2026-12-09, recorded on PR #131
 - **Blocks:** RFC 0027; defaults in the end-to-end subset
 - **Rules:** `types.param.const`, `types.param.logical`, `types.param.perm`, `mem.trusted`
 
@@ -86,3 +87,8 @@ Traits, implementation members and associated types were stated.
 
 The owner chose (b): defaults only on generic parameters, never on a
 function's ordinary inputs. The D1 case is now a rejection.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0027 (2026-12-09, 03:46 UTC) together with RFCs
+0025, 0026 and 0027, with no further decision.
