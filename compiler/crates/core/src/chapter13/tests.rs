@@ -462,10 +462,24 @@ fn models_of_struct_and_enum_values_reduce() {
         Ok(())
     );
     // On a variable, a term of the model type; at the wrong type, refused.
-    let l = vec![("o".to_string(), LogicalTy::Snap { s: pair })];
+    let l = vec![("o".to_string(), LogicalTy::Snap { s: pair.clone() })];
     let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());
     assert_eq!(
-        k.check(&l, &on_var, &LogicalTy::Ty { r#type: pair_nat }),
+        k.check(&l, &on_var, &LogicalTy::Ty { r#type: pair_nat.clone() }),
+        Ok(())
+    );
+    // Under a binder whose domain is the snapshot type.
+    let shape_ty = Tm::ShapeTy { s: pair.clone() };
+    let under = Tm::Lam {
+        domain: Box::new(shape_ty.clone()),
+        body: Box::new(model(Tm::Bound { i: 0 }, pair_nat.clone())),
+    };
+    let fun_ty = Tm::Pi {
+        domain: Box::new(shape_ty),
+        body: Box::new(pair_nat.clone()),
+    };
+    assert_eq!(
+        k.check(&[], &under, &LogicalTy::Ty { r#type: fun_ty }),
         Ok(())
     );
     let wrong = model(Tm::Var { x: "o".into() }, opt_nat.clone());
