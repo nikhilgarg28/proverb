@@ -287,6 +287,17 @@ def modelPending (t : Ty) : B Bool := do
 (`P0200`). An expression that does not return agrees with any. -/
 partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   let some e := exp | return
+  -- in logical code a runtime value is its model: where an unknown type is
+  -- expected, as a generic parameter's, it is the model's
+  -- (`types.logical.model.structural`)
+  let unknownVar ← match ← shallow e with
+    | .var i => pure ((← get).vkinds[i]! == .any)
+    | _ => pure false
+  let found ← if (← get).logic && unknownVar then
+      match ← shallow found with
+      | .int _ | .char => pure ((← number found).getD found)
+      | _ => pure found
+    else pure found
   if (← shallow found) == .never then return
   if byModel (← shallow found) (← shallow e) then return
   let logic := (← get).logic
