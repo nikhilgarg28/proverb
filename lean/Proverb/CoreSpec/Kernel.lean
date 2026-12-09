@@ -499,6 +499,9 @@ structure PermRecord where
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
+  /-- The logical inductive types (RFC 0031), admitted before the
+  definitions. -/
+  inductives : List ProofKernel.Inductive := []
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
   enums : List EnumDecl := []
@@ -861,7 +864,7 @@ def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except 
   let term ← lower L names 0 t
   let type ← lowerTy L names 0 A
   ProofKernel.check P.env
-    { definitions := P.definitions
+    { inductives := P.inductives, definitions := P.definitions
       term := types.foldr .lam term
       type := types.foldr .pi type }
 
@@ -870,7 +873,7 @@ its inferred type, and `Eq.refl a` is checked at `a = b`. -/
 def sameTerm (P : Program) (types : List KTerm) (a b : KTerm) : Except String Unit := do
   if a == b then return
   let under (t : KTerm) : Except String KTerm := do
-    let mut type ← ProofKernel.infer P.env P.definitions (types.foldr .lam t)
+    let mut type ← ProofKernel.infer P.env P.definitions (types.foldr .lam t) P.inductives
     for _ in types do
       let .pi _ body := type | throw "the inferred telescope differs"
       type := body
@@ -878,7 +881,7 @@ def sameTerm (P : Program) (types : List KTerm) (a b : KTerm) : Except String Un
   let A ← under a
   let .sort u ← under A | throw "the type of an index is not in a universe"
   ProofKernel.check P.env
-    { definitions := P.definitions
+    { inductives := P.inductives, definitions := P.definitions
       term := types.foldr .lam (kapps (kc "Eq.refl" [u]) [A, a])
       type := types.foldr .pi (kapps (kc "Eq" [u]) [A, a, b]) }
 
@@ -901,7 +904,7 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     let a ← lowerTy L names 0 A
     let b ← lowerTy L names 0 B
     ProofKernel.check P.env
-      { definitions := P.definitions
+      { inductives := P.inductives, definitions := P.definitions
         term := types.foldr .lam (.lam a (.bound 0))
         type := types.foldr .pi (.pi a (RuntimeModel.shift 1 b)) }
 
