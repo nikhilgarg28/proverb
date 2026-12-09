@@ -38,6 +38,7 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
+pub const DERIVE_ARGUMENT: Code = Code(240);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -71,4 +72,5 @@ pub const ALL: &[Code] = &[
     GENERIC_REQUIREMENT,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
+    DERIVE_ARGUMENT,
 ];

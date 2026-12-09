@@ -120,6 +120,9 @@ structure Logic (Tm LT : Type) where
   isPerm : LT → Bool
   /-- A permission that must be used exactly once (`core.ctx`). -/
   isLinear : LT → Bool
+  /-- The root permission type `Abort` (`perm.root`), which `abort`
+  borrows (`core.check.abort`). -/
+  isAbort : LT → Bool
   /-- The type of a permission's snapshot. -/
   permSnap : LT → LT
   subst : Inst Tm LT → LT → LT
@@ -157,6 +160,8 @@ structure Logic (Tm LT : Type) where
   /-- `@(t === V(y..))`, for a value of the enum or `bool` type: the fact an
   arm of a `case` starts with, its payload named (`core.check.case`). -/
   variantEq : CTy Tm LT → Tm → String → List Tm → LT
+  /-- `@False`, what `absurd` takes a proof of (`core.check.absurd`). -/
+  falseProp : LT
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/

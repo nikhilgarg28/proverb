@@ -168,6 +168,12 @@ pub fn logical_ty(a: &LogicalTy) -> String {
         LogicalTy::Perm { name, indices } => {
             format!("{name}({})", commas(indices.iter().map(term)))
         }
+        LogicalTy::Root { r } => match r {
+            crate::chapter13::RootPerm::Abort => "Abort",
+            crate::chapter13::RootPerm::Heap => "Heap",
+            crate::chapter13::RootPerm::Globals => "Globals",
+        }
+        .into(),
         LogicalTy::None => "none".into(),
     }
 }
@@ -651,8 +657,12 @@ pub fn stmt(out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, &format!("return places {text}"));
                 return;
             }
-            Stmt::Abort => {
-                line(out, d, "abort");
+            Stmt::Abort { k } => {
+                line(out, d, &format!("abort &{k}"));
+                return;
+            }
+            Stmt::Absurd { t } => {
+                line(out, d, &format!("absurd {}", term(t)));
                 return;
             }
             Stmt::EndE { x, rest } => (format!("end {x};"), rest),
@@ -750,9 +760,9 @@ fn result(r: &FnResult) -> String {
 
 fn op_mode(m: OpMode) -> &'static str {
     match m {
-        OpMode::Checked => "checked",
         OpMode::Proved => "proved",
         OpMode::Wrapping => "wrapping",
+        OpMode::Overflowing => "overflowing",
     }
 }
 
@@ -860,12 +870,19 @@ fn definition(x: &Definition) -> String {
     )
 }
 
+/// `#[drop(f)]`: the type's `Drop` implementation's `drop` is `f`.
+fn drop_attr(drop: &Option<String>) -> String {
+    drop.as_ref()
+        .map_or(String::new(), |f| format!("#[drop({f})]\n"))
+}
+
 fn struct_decl(s: &StructDecl) -> String {
     format!(
-        "{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
+        drop_attr(&s.drop),
         s.name,
         generics(
             s.type_params.iter().map(ty_param).collect(),
@@ -884,9 +901,10 @@ fn enum_decl(e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
+        drop_attr(&e.drop),
         e.name,
         generics(e.type_params.iter().map(ty_param).collect(), vec![]),
         commas(variants)
@@ -974,7 +992,6 @@ pub fn program(p: &Program) -> String {
             .map(|(n, l)| format!("{}perm {n};\n", if *l { "linear " } else { "" })),
     );
     decls.extend(p.records.iter().map(record));
-    decls.extend(p.roots.iter().map(|n| format!("root {n};\n")));
     decls.extend(p.structs.iter().map(struct_decl));
     decls.extend(p.enums.iter().map(enum_decl));
     decls.extend(p.traits.iter().map(trait_decl));

@@ -16,7 +16,8 @@ impl<'a> Emit<'a> {
     /// `@( P )`: the type of a proof of `P`, its proposition in the term
     /// table.
     pub(super) fn proof_ty(&mut self, pt: Node<'a>) -> R<t::TyId> {
-        let Some(p) = pt.child(K::ParenExpr) else {
+        // `@true` and `@false` are `@(true)` and `@(false)`
+        let Some(p) = pt.child(K::ParenExpr).or_else(|| pt.child(K::Lit)) else {
             return unsupported(pt, "a proposition named by its declaration");
         };
         let was = std::mem::replace(&mut self.logic, true);
@@ -87,6 +88,7 @@ impl<'a> Emit<'a> {
                 return self.term(inner);
             }
             K::BinExpr => self.logic_binary(n)?,
+            K::ChainExpr => self.logic_chain(n)?,
             K::PrefixExpr if self.negative_lit_at(n) => return self.lit_term(n),
             K::PrefixExpr => self.logic_prefix(n)?,
             K::QuantExpr => self.quant(n)?,
@@ -145,10 +147,20 @@ impl<'a> Emit<'a> {
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
-        if let Some(Def::Local(l)) = self.def_of_path(n)
-            && !self.local_index.contains_key(&l.decl)
-        {
-            return unsupported(n, "a name bound outside this declaration");
+        if let Some(Def::Local(l)) = self.def_of_path(n) {
+            let Some(&id) = self.local_index.get(&l.decl) else {
+                return unsupported(n, "a name bound outside this declaration");
+            };
+            // a proof local: its type, with its proposition, is declared
+            if self.view.kind(checked) == Kind::Proof {
+                let ty = self.locals[id.0 as usize].ty;
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty,
+                    role: t::Role::Proof,
+                    kind: t::ExprKind::Local(id),
+                });
+            }
         }
         let was = std::mem::replace(&mut self.logic, false);
         let e = self.expr(n);
@@ -274,6 +286,55 @@ impl<'a> Emit<'a> {
             vec![self.term(a)?, self.term(b)?]
         };
         Ok(t::ExprKind::LogicOp { op, args })
+    }
+
+    /// A comparison chain in logical code: the conjunction of its links
+    /// (`ops.compare.chain.eval`), each link the comparison it is alone.
+    fn logic_chain(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        use t::LogicOp as L;
+        let (operands, links) = crate::check::chain::parts(n, self.text);
+        if operands.len() != links.len() + 1 || links.is_empty() {
+            return unsupported(n, "a chain with a missing operand");
+        }
+        let terms = operands
+            .iter()
+            .map(|o| self.term(*o))
+            .collect::<R<Vec<_>>>()?;
+        let prop = self.intern(t::Ty::Prop);
+        let mut out: Option<t::Expr> = None;
+        for (i, link) in links.iter().enumerate() {
+            let op = match link.op.as_str() {
+                "==" => L::Eq,
+                "<" => L::Lt,
+                "<=" => L::Le,
+                ">" => L::Gt,
+                ">=" => L::Ge,
+                "===" => L::StrictEq,
+                other => return unsupported(n, format!("`{other}` in a chain")),
+            };
+            let e = t::Expr {
+                node: t::NodeId(n.index()),
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op,
+                    args: vec![terms[i].clone(), terms[i + 1].clone()],
+                },
+            };
+            out = Some(match out {
+                None => e,
+                Some(acc) => t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: prop,
+                    role: t::Role::Prop,
+                    kind: t::ExprKind::LogicOp {
+                        op: L::And,
+                        args: vec![acc, e],
+                    },
+                },
+            });
+        }
+        Ok(out.expect("a chain has a link").kind)
     }
 
     fn logic_prefix(&mut self, n: Node<'a>) -> R<t::ExprKind> {

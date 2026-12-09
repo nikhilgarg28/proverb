@@ -109,6 +109,11 @@ fn is_pattern(kind: Kind) -> bool {
             | Kind::StructPat
             | Kind::RestPat
             | Kind::WitnessPat
+            | Kind::BindPat
+            | Kind::OrPat
+            | Kind::RangePat
+            | Kind::SlicePat
+            | Kind::ParenPat
     )
 }
 
@@ -747,11 +752,23 @@ impl<'w> R<'w> {
     /// The namespaces of the arguments of `Self::Name<..>` inside a trait
     /// or `impl` block that declares the associated type `Name`: those of
     /// its own parameters, which may be logical (`Self::Bound<p>`).
-    fn own_member_namespaces(&self, path: Node<'w>, seg: Node<'w>, target: Def) -> Option<Vec<bool>> {
+    fn own_member_namespaces(
+        &self,
+        path: Node<'w>,
+        seg: Node<'w>,
+        target: Def,
+    ) -> Option<Vec<bool>> {
         let container = self.container?;
-        let segs: Vec<_> = path.children().filter(|c| c.kind() == Kind::PathSeg).collect();
+        let segs: Vec<_> = path
+            .children()
+            .filter(|c| c.kind() == Kind::PathSeg)
+            .collect();
         let first = segs.first()?.children().find(|c| is_name(c.kind()))?;
-        if target != Def::Member || segs.len() != 2 || segs[1].index() != seg.index() || first.kind() != Kind::SelfUpper {
+        if target != Def::Member
+            || segs.len() != 2
+            || segs[1].index() != seg.index()
+            || first.kind() != Kind::SelfUpper
+        {
             return None;
         }
         let name = self.text(seg.children().find(|c| is_name(c.kind()))?);
@@ -1759,64 +1776,102 @@ impl<'w> R<'w> {
                 let Some(name) = p.child(Kind::Ident) else {
                     return;
                 };
-                // a name that is a constant or a variant with no payload is
-                // matched against, not bound; a local of the name hides
-                // either (choice 1)
-                let text = self.text(name);
-                let outer = if self
-                    .locals
-                    .iter()
-                    .any(|(n, l)| *n == text && !l.type_namespace)
-                {
-                    None
-                } else {
-                    self.imports
-                        .iter()
-                        .find(|i| i.name == text && self.in_namespace(i.def, false))
-                        .map(|i| i.def)
-                        .or_else(|| {
-                            self.w
-                                .module(self.f.module)
-                                .names
-                                .get(text)
-                                .and_then(|ids| {
-                                    ids.iter().find(|id| {
-                                        self.w.visible(self.w.item(**id), self.id)
-                                            && self.in_namespace(Def::Item(**id), false)
-                                    })
-                                })
-                                .map(|id| Def::Item(*id))
-                        })
-                        .or_else(|| self.w.prelude.get(text).copied())
-                };
-                let invalid = match outer {
-                    Some(Def::Item(id)) => self.w.item(id).kind == ItemKind::Static,
-                    Some(Def::Variant(id, i)) => !self.w.unit_variant(id, i),
-                    _ => false,
-                };
-                if invalid {
-                    self.error(
-                        Diagnostic::new(
-                            codes::NOT_A_VALUE,
-                            format!("`{text}` cannot be matched as a bare pattern"),
-                            name.span(),
-                            "a static or a constructor with a payload",
-                        )
-                        .help("use a constant pattern, or write the constructor's payload pattern"),
-                    );
+                match self.matched_name(name) {
+                    Some(def) => self.used(name, def),
+                    None => self.bind_group(group, name, LocalKind::Let),
                 }
-                let matched = invalid
-                    || match outer {
-                        Some(Def::Item(id)) => {
-                            matches!(self.w.item(id).kind, ItemKind::Const | ItemKind::Static)
+            }
+            Kind::BindPat => {
+                // `x @ p` (`ops.pat.bind`), or a proof pattern `Arm @ h`
+                // when the name before `@` is a constructor
+                let mut parts = p.children().filter(|c| is_pattern(c.kind()));
+                let (Some(first), after) = (parts.next(), parts.next()) else {
+                    return;
+                };
+                let name = first.child(Kind::Ident);
+                match name.and_then(|n| self.matched_name(n).map(|d| (n, d))) {
+                    Some((n, def)) => {
+                        self.used(n, def);
+                        let proof = after
+                            .filter(|a| a.kind() == Kind::IdentPat)
+                            .and_then(|a| a.child(Kind::Ident));
+                        match proof {
+                            Some(h) => self.bind_group(group, h, LocalKind::Held),
+                            None => {
+                                if let Some(a) = after {
+                                    self.pattern(a, group);
+                                }
+                            }
                         }
-                        Some(Def::Variant(id, i)) => self.w.unit_variant(id, i),
-                        Some(Def::Planned(i)) => PLANNED[i as usize].2 == Standing::Value,
-                        _ => false,
-                    };
-                match (matched, outer) {
-                    (true, Some(def)) => self.used(name, def),
-                    _ => self.bind_group(group, name, LocalKind::Let),
+                    }
+                    None => {
+                        if let Some(n) = name {
+                            self.bind_group(group, n, LocalKind::Let);
+                        }
+                        let Some(a) = after else { return };
+                        if a.kind() == Kind::IdentPat
+                            && let Some(second) = a.child(Kind::Ident)
+                            && self.matched_name(second).is_none()
+                        {
+                            let x = name.map_or("", |n| self.text(n));
+                            self.error(
+                                Diagnostic::new(
+                                    codes::PATTERN_BINDINGS,
+                                    format!(
+                                        "`{x} @ {}` binds one value twice",
+                                        self.text(second)
+                                    ),
+                                    p.span(),
+                                    "two new names for one value",
+                                )
+                                .note("`x @ p` binds `x` to the value `p` matches; after `@` comes a pattern that tests the value")
+                                .help(format!("write `{x}` alone")),
+                            );
+                            return;
+                        }
+                        self.pattern(a, group);
+                    }
+                }
+            }
+            Kind::OrPat => self.alternatives(p, group),
+            Kind::RangePat => {
+                // each end is a literal or a constant (`ops.pat.range`)
+                for end in p.children().filter(|c| is_pattern(c.kind())) {
+                    match end.kind() {
+                        Kind::IdentPat => {
+                            let Some(name) = end.child(Kind::Ident) else {
+                                continue;
+                            };
+                            match self.matched_name(name) {
+                                Some(def) => self.used(name, def),
+                                None => {
+                                    let def = self.lookup(name);
+                                    self.used(name, def);
+                                    if matches!(def, Def::Local(_)) {
+                                        self.error(
+                                            Diagnostic::new(
+                                                codes::NOT_A_VALUE,
+                                                format!(
+                                                    "`{}` is not a constant, and the end of a range pattern is one",
+                                                    self.text(name)
+                                                ),
+                                                name.span(),
+                                                "a local",
+                                            )
+                                            .note("the ends of a range pattern are literals or constants, so what the arm matches is known when the program is compiled")
+                                            .help("test the value with a guard: `x if x <= n => ..`"),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        _ => self.pattern(end, group),
+                    }
+                }
+            }
+            Kind::SlicePat | Kind::ParenPat => {
+                for c in p.children().filter(|c| is_pattern(c.kind())) {
+                    self.pattern(c, group);
                 }
             }
             Kind::PathPat | Kind::TupleStructPat | Kind::StructPat => {
@@ -1860,6 +1915,142 @@ impl<'w> R<'w> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// What a single name in a pattern is matched against: a constant, a
+    /// unit variant or a constructor with no payload (`ops.pat.const`);
+    /// `None` when the name binds. A local of the name hides either
+    /// (choice 1).
+    fn matched_name(&mut self, name: Node<'w>) -> Option<Def> {
+        let text = self.text(name);
+        let outer = if self
+            .locals
+            .iter()
+            .any(|(n, l)| *n == text && !l.type_namespace)
+        {
+            None
+        } else {
+            self.imports
+                .iter()
+                .find(|i| i.name == text && self.in_namespace(i.def, false))
+                .map(|i| i.def)
+                .or_else(|| {
+                    self.w
+                        .module(self.f.module)
+                        .names
+                        .get(text)
+                        .and_then(|ids| {
+                            ids.iter().find(|id| {
+                                self.w.visible(self.w.item(**id), self.id)
+                                    && self.in_namespace(Def::Item(**id), false)
+                            })
+                        })
+                        .map(|id| Def::Item(*id))
+                })
+                .or_else(|| self.w.prelude.get(text).copied())
+        };
+        let invalid = match outer {
+            Some(Def::Item(id)) => self.w.item(id).kind == ItemKind::Static,
+            Some(Def::Variant(id, i)) => !self.w.unit_variant(id, i),
+            _ => false,
+        };
+        if invalid {
+            self.error(
+                Diagnostic::new(
+                    codes::NOT_A_VALUE,
+                    format!("`{text}` cannot be matched as a bare pattern"),
+                    name.span(),
+                    "a static or a constructor with a payload",
+                )
+                .help("use a constant pattern, or write the constructor's payload pattern"),
+            );
+        }
+        let matched = invalid
+            || match outer {
+                Some(Def::Item(id)) => {
+                    matches!(self.w.item(id).kind, ItemKind::Const | ItemKind::Static)
+                }
+                Some(Def::Variant(id, i)) => self.w.unit_variant(id, i),
+                Some(Def::Planned(i)) => PLANNED[i as usize].2 == Standing::Value,
+                _ => false,
+            };
+        match (matched, outer) {
+            (true, Some(def)) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// `if c { a } else { b }` and `while c { a }`. The `let` links of `c`
+    /// bind in the links after them and in `a`, not in `b`
+    /// (`ops.match.if-let`). `if h: c` binds the proof `h` in `a` and `b`,
+    /// not in `c` (`ops.match.named`).
+    fn conditional(&mut self, n: Node<'w>) {
+        let Some((cond, then, els)) = n.conditional_parts() else {
+            self.children(n);
+            return;
+        };
+        let name = n.child(Kind::Ident);
+        let scope = self.locals.len();
+        self.walk(cond);
+        if let Some(h) = name {
+            self.bind(h, LocalKind::Held);
+        }
+        self.walk(then);
+        self.leave(scope);
+        if let Some(e) = els {
+            if let Some(h) = name {
+                self.bind(h, LocalKind::Held);
+            }
+            self.walk(e);
+            self.leave(scope);
+        }
+    }
+
+    /// `p | q | ..` (`ops.pat.or`): every alternative binds the names of
+    /// the first, and its names are the first's locals.
+    fn alternatives(&mut self, p: Node<'w>, group: usize) {
+        let alts: Vec<Node<'w>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        let Some((&first, rest)) = alts.split_first() else {
+            return;
+        };
+        let start = self.locals.len();
+        self.pattern(first, group);
+        let names: Vec<(&'w str, Local)> = self.locals[start..].to_vec();
+        for &alt in rest {
+            let here = self.locals.len();
+            self.pattern(alt, here);
+            let bound: Vec<(&'w str, Local)> = self.locals.drain(here..).collect();
+            for (name, local) in &bound {
+                let at = self.f.parsed.tree.node(local.decl);
+                match names.iter().find(|(n, _)| n == name) {
+                    Some((_, same)) => self.used(at, Def::Local(*same)),
+                    None => self.error(
+                        Diagnostic::new(
+                            codes::PATTERN_BINDINGS,
+                            format!("`{name}` is bound by this alternative and not by the first"),
+                            at.span(),
+                            "not bound by the first alternative",
+                        )
+                        .note("every alternative of `p | q` binds the same names, so the arm sees them whichever matched")
+                        .also(first.span(), "the first alternative"),
+                    ),
+                }
+            }
+            for (name, _) in &names {
+                if !bound.iter().any(|(n, _)| n == name) {
+                    self.error(
+                        Diagnostic::new(
+                            codes::PATTERN_BINDINGS,
+                            format!("this alternative does not bind `{name}`"),
+                            alt.span(),
+                            format!("no `{name}` here"),
+                        )
+                        .note("every alternative of `p | q` binds the same names, so the arm sees them whichever matched")
+                        .also(first.span(), format!("`{name}` is bound here")),
+                    );
+                }
+            }
         }
     }
 
@@ -2163,7 +2354,12 @@ impl<'w> R<'w> {
             }
         }
         self.leave(scope);
-        (self.signature, self.in_container, self.trusted_body, self.container) = outer;
+        (
+            self.signature,
+            self.in_container,
+            self.trusted_body,
+            self.container,
+        ) = outer;
         self.member_visibility = inherited;
     }
 
@@ -3005,6 +3201,19 @@ impl<'w> R<'w> {
                     self.walk(body);
                 }
                 self.leave(scope);
+            }
+            Kind::IfExpr | Kind::WhileExpr => self.conditional(n),
+            Kind::LetExpr => {
+                // a `let` link: its value sees what the links before it
+                // bind; its pattern binds for those after it, which may
+                // hide its names
+                for c in n.children().filter(|c| !is_pattern(c.kind())) {
+                    self.walk(c);
+                }
+                let group = self.locals.len();
+                for c in n.children().filter(|c| is_pattern(c.kind())) {
+                    self.pattern(c, group);
+                }
             }
             Kind::MatchArm => {
                 let scope = self.locals.len();

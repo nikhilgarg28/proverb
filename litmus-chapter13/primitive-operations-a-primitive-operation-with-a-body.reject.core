@@ -29,7 +29,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-#[intrinsic(add checked)]
+#[intrinsic(add wrapping)]
 fn op(a0: u8, a1: u8) -> (result: val u8) {
     return (copy a0)
 }

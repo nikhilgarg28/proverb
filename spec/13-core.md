@@ -121,7 +121,8 @@ s ::= var x: T; s                             declare a place, uninitialized
     | continue L(t..) | break L(t..)
     | return (o..; t..)                       return an owned result
     | return places (p..; t..)                 yield accessor components without moving them
-    | abort
+    | abort &k                                end the process; k is a permission of type Abort
+    | absurd t                                t proves False; no run reaches this point
     | end x; s                                the local x leaves scope; it must be moved-out or plain
     | hold x = M p apart (t..); s             hold the place p by mode M; x names it until released
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
@@ -682,6 +683,18 @@ moved-out only after any explicit enclosing `!Discard` obligation has been
 consumed. After that consumption, plain remaining fields may be ended
 without runtime cleanup; nonplain fields retain their obligations.
 
+r[core.check.abort]
+`abort &k` requires a permission `k` in `L` of the root type `Abort`
+(`perm.root`, `ops.abort.authority`), not held by `&mut`. It borrows `k`
+and does not consume it.
+
+r[core.check.absurd]
+`absurd t` requires `t : @False` by the kernel. It ends the path as a
+result of type `!` does; nothing is compiled for it. A loop that no
+`break` leaves declares an exit parameter `@False`, which no `break` can
+supply, so the statement after it is `absurd` of that parameter. Source
+`unreachable(p)` (`logic.unreachable`) lowers to `absurd p`.
+
 r[core.check.end]
 `end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in
 force on `x` or a part of it. It also accepts an open place whose enclosing
@@ -689,10 +702,23 @@ obligation was explicitly consumed and whose remaining fields are plain
 or moved-out. An outstanding enclosing linear obligation always rejects.
 
 r[core.check.prim]
-Each primitive operation has a signature in `D` like a function. A proved
-operation has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`). A
-checked operation has none and may abort (`add(o1, o2)`); its result's
-content is the mathematical result.
+Each primitive operation has a signature in `D` like a function. No
+primitive tests at run time or aborts (`ops.no-test`). A proved operation
+has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`), and its
+result's content is the mathematical result. A wrapping operation has none
+and gives the result modulo `2^W`; an overflowing one has none and gives
+that result with a `bool` that says whether it differs from the
+mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
+mode; division and remainder are only proved, since a zero divisor has no
+wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
+exact.
+
+The type of a proved operation's proof parameter is the obligation the
+core states for the operation from its operand types, the proposition of
+`ops.by.prop` over the operands' models, up to the kernel's conversion: a
+proof of anything else is rejected. A `<` on `Nat` is stated as
+`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. A conversion that
+cannot fail owes nothing and is never proved.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
@@ -736,7 +762,16 @@ An abstract receiver uses its declared bound (including supertraits);
 a concrete receiver uses the independently checked unique implementation
 and must satisfy its bounds and logical-index constraints. The member's
 own generic arguments are checked too. Runtime members, logical members,
-laws and defaults share this selection. The kernel checks logical calls
+laws and defaults share this selection. An implementation `impl<a..>`
+applies to a receiver and arguments its head matches, with each of `a..`
+taking the type it matches and each of their bounds holding there; every
+`a` occurs in the head. Two implementations of one trait whose heads unify,
+with their parameters renamed apart, are rejected, so at most one applies.
+Each function an implementation names takes `a..` first, as declared, and
+then the member's own parameters. A trait's supertraits are implemented for every type
+that implements it: an implementation of `I` for `T` is accepted only where
+each supertrait of `I` holds for `T` under the implementation's own
+parameters and bounds, and no trait is its own supertrait. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 
@@ -804,8 +839,8 @@ The remaining forms step as follows.
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
-| A checked primitive | Compute; on overflow, go to the abort state |
-| `abort` | Go to the abort state |
+| A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs |
+| `abort &k` | Go to the abort state |
 
 r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the

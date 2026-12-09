@@ -15,3 +15,6 @@ fn place(xs: &mut [u32; 4], i: usize, h: @(i < 4)) { (xs[i] by h) = 0; }
 fn compound(x: u32, h: @(x + 1 < pow2(32))) -> u32 { let mut y = x; y += 1 by h; y }
 struct P { a: u32 }
 fn field(p: &mut P, h: @(p.a < 10)) { (p.a by h) = 0; }
+fn mid(lo: u32, hi: u32) -> u32 needs(@(lo <= hi)) { lo + (hi - lo) / 2 by linear }
+fn proved(x: u32, h: @(x < 10)) { let k = prove!(x < 11) by h; }
+logic fn next(n: Nat, h: @(n < 10)) -> Nat { n + 1 by h }

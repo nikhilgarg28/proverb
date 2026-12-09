@@ -2724,7 +2724,30 @@ impl<'k, 'p> Checker<'k, 'p> {
                 };
                 self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
-            Stmt::Abort => Ok(None),
+            Stmt::Abort { k: p } => {
+                let Some(pv) = lookup(&s.perms, p.as_str()) else {
+                    fail!(Rule::CheckAbort, "no permission {p} in L")
+                };
+                need!(
+                    k.is_abort(&pv.ty),
+                    Rule::CheckAbort,
+                    "the permission {p} is not Abort"
+                );
+                need!(
+                    !s.perm_held(p, true),
+                    Rule::CheckHold,
+                    "the permission {p} is held by &mut"
+                );
+                Ok(None)
+            }
+            Stmt::Absurd { t } => {
+                need!(
+                    k.has_type(&s.logic, t, &k.false_prop()),
+                    Rule::CheckAbsurd,
+                    "the term does not prove False"
+                );
+                Ok(None)
+            }
             Stmt::EndE { x, rest } => {
                 let Some(l) = s.lookup(x) else {
                     fail!(Rule::CheckEnd, "no local {x}")
@@ -3080,14 +3103,43 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// whose signature is the member's (`Kernel.Program.implsOk`).
 fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     let p = k.program;
+    for t in &p.traits {
+        for s in &t.supers {
+            if !p.traits.iter().any(|u| &u.name == s) {
+                fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
+            }
+            if k.bound_closure(s).contains(&t.name) {
+                fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
+            }
+        }
+    }
     for i in &p.impls {
         let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
+        let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
+        let mut head = vec![];
+        for t in std::iter::once(&i.ty).chain(&i.args) {
+            super::kernel::ty_params_of(t, &mut head);
+        }
+        if !vars.iter().all(|a| head.contains(a)) {
+            fail!(
+                Rule::CheckTrait,
+                "a parameter of an implementation of {} is not in its type or arguments",
+                i.r#trait
+            )
+        }
+        if !vars.is_empty() && i.witness.any_var(&|_| true) {
+            fail!(
+                Rule::CheckTrait,
+                "a generic implementation of {} gives a witness that mentions a variable",
+                i.r#trait
+            )
+        }
         let same = p
             .impls
             .iter()
-            .filter(|j| j.ty == i.ty && j.r#trait == i.r#trait && j.args == i.args)
+            .filter(|j| super::kernel::impls_overlap(j, i))
             .count();
         if same != 1 {
             fail!(
@@ -3095,6 +3147,21 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 "two implementations of {} for one type",
                 i.r#trait
             )
+        }
+        // Every supertrait is implemented for the type, under the
+        // implementation's own parameters and bounds.
+        if !t.supers.is_empty() {
+            let mut under = Kernel::new(p);
+            under.scope = i.type_params.clone();
+            for s in &t.supers {
+                if !under.implements(&i.ty, s) {
+                    fail!(
+                        Rule::CheckTrait,
+                        "the implementation of {} has no implementation of its supertrait {s}",
+                        i.r#trait
+                    )
+                }
+            }
         }
         if i.args.len() != t.params.len() {
             fail!(
@@ -3120,9 +3187,20 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     i.r#trait
                 )
             };
-            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+            let Some(mut fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
+            // The function takes the implementation's parameters first, as
+            // it declares them.
+            if fs.type_params.len() < vars.len()
+                || fs.type_params[..vars.len()] != i.type_params[..]
+            {
+                fail!(
+                    Rule::CheckTrait,
+                    "{f} does not take the parameters of its implementation first"
+                )
+            }
+            fs.type_params.drain(..vars.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             let exp = k.subst_sig(&types, msig);
@@ -3237,34 +3315,141 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         return false;
     }
     let logicals = sig.generic.len();
+    // An overflowing operation returns its wrapped result and a `bool`.
+    let result = |m: OpMode, a: &Ty, r: &Ty| match (m, r) {
+        (OpMode::Overflowing, Ty::Tuple { elems }) => {
+            matches!(elems.as_slice(), [v, Ty::Bool] if same_scalar(v, a))
+        }
+        (OpMode::Overflowing, _) => false,
+        _ => same_scalar(r, a),
+    };
     match (i, ins.as_slice()) {
         (I::Arith { op, mode }, [a, b]) => {
             int_of(a).is_some()
-                && same_scalar(r, a)
+                && result(mode, a, r)
                 && logicals == proofs(mode)
+                // A shift's amount is any unsigned integer type (RFC 0033).
                 && if matches!(op, A::Shl | A::Shr) {
-                    int_of(b).is_some()
+                    int_of(b).is_some_and(|x| !x.1)
                 } else {
                     same_scalar(a, b)
                 }
-                && (mode == OpMode::Checked
-                    || matches!(
-                        op,
-                        A::Add | A::Sub | A::Mul | A::Shl | A::Shr | A::Div | A::Rem
-                    ))
+                // Division has no wrapped result for a zero divisor, and the
+                // bitwise operations and `>>` never leave the type.
+                && match op {
+                    A::Add | A::Sub | A::Mul | A::Shl => true,
+                    A::Div | A::Rem => mode == OpMode::Proved,
+                    A::And | A::Or | A::Xor | A::Shr => mode == OpMode::Wrapping,
+                }
         }
         (I::Cmp { .. }, [a, b]) => *r == Ty::Bool && same_scalar(a, b) && logicals == 0,
         (I::Not, [a]) => {
             same_scalar(r, a) && (int_of(a).is_some() || **a == Ty::Bool) && logicals == 0
         }
         (I::Neg { mode }, [a]) => {
-            same_scalar(r, a) && int_of(a).map(|x| x.1) == Some(true) && logicals == proofs(mode)
+            result(mode, a, r) && int_of(a).map(|x| x.1) == Some(true) && logicals == proofs(mode)
         }
         (I::Convert { mode }, [a]) => {
-            int_of(a).is_some() && int_of(r).is_some() && logicals == proofs(mode)
+            let v = match (mode, r) {
+                (OpMode::Overflowing, Ty::Tuple { elems }) => match elems.as_slice() {
+                    [v, Ty::Bool] => Some(v),
+                    _ => None,
+                },
+                (OpMode::Overflowing, _) => None,
+                _ => Some(r),
+            };
+            int_of(a).is_some()
+                && v.is_some_and(|v| int_of(v).is_some())
+                && logicals == proofs(mode)
         }
         _ => false,
     }
+}
+
+/// The proposition a proved primitive owes, over its operands' models
+/// (`Kernel.primBound`, `ops.by.prop`, RFC 0036), or `None` when the core
+/// cannot state it: an obligation that needs `Int` order or arithmetic, or
+/// `pow2` of an operand, waits for those in the kernel's prelude, and a
+/// conversion that cannot fail owes nothing and so is not proved.
+pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<Tm> {
+    use super::kernel::{
+        and_prop, c, eq, int_lit, int_min, int_model, nat, nat_le, nat_lt, nat_op, not_prop, pow2,
+    };
+    use super::{ArithOp as A, Intrinsic as I, OpMode::Proved};
+    match (i, ins) {
+        (I::Arith { op, mode: Proved }, [(a, ta), (b, tb)]) => {
+            let (w, signed) = int_of(ta)?;
+            if int_of(tb)? != (w, signed) {
+                return None;
+            }
+            let (x, y) = (int_model(w, signed, a), int_model(w, signed, b));
+            match (op, signed) {
+                (A::Add, false) => Some(nat_lt(nat_op("Nat.add", x, y), pow2(w))),
+                (A::Sub, false) => Some(nat_le(y, x)),
+                (A::Mul, false) => Some(nat_lt(nat_op("Nat.mul", x, y), pow2(w))),
+                (A::Div | A::Rem, false) => Some(not_prop(eq(c("Nat", &[]), y, nat(0)))),
+                (A::Div | A::Rem, true) => Some(and_prop(
+                    not_prop(eq(c("Int", &[]), y.clone(), int_lit(0))),
+                    not_prop(and_prop(
+                        eq(c("Int", &[]), x, int_min(w)),
+                        eq(c("Int", &[]), y, int_lit(-1)),
+                    )),
+                )),
+                _ => None,
+            }
+        }
+        (I::Neg { mode: Proved }, [(a, ta)]) => match int_of(ta)? {
+            (w, true) => Some(not_prop(eq(
+                c("Int", &[]),
+                int_model(w, true, a),
+                int_min(w),
+            ))),
+            _ => None,
+        },
+        (I::Convert { mode: Proved }, [(a, ta)]) => {
+            let (ws, false) = int_of(ta)? else {
+                return None;
+            };
+            let x = int_model(ws, false, a);
+            match int_of(ret)? {
+                (wt, false) if wt < ws => Some(nat_lt(x, pow2(wt))),
+                (wt, true) if wt <= ws => Some(nat_lt(x, pow2(wt - 1))),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A proved primitive's proof parameter has exactly the obligation the core
+/// states for it, so the kernel checks what `ops.by.prop` owes.
+fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
+    let ins: Vec<(&str, &Ty)> = sig.params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
+    let bound = match &sig.ret {
+        FnResult::Owned { ty } => prim_bound(i, &ins, ty),
+        _ => None,
+    };
+    let Some(bound) = bound else {
+        return Err(CoreError::new(
+            Rule::CheckPrim,
+            "the core cannot state the obligation of this proved operation",
+        ));
+    };
+    let l: Vec<(String, LogicalTy)> = sig
+        .params
+        .iter()
+        .map(|q| (q.0.clone(), k.snap(&q.1.1)))
+        .collect();
+    let bound = LogicalTy::Ty { r#type: bound };
+    for (_, a) in &sig.generic {
+        if !k.conv(&l, a, &bound) {
+            return Err(CoreError::new(
+                Rule::CheckPrim,
+                "the proof parameter does not have the operation's obligation",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
@@ -3281,6 +3466,56 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
     for d in &p.enums {
         if d.copy && !d.plain {
             return cleanup(&d.name);
+        }
+    }
+    // A `Drop` implementation's `drop` (`core.check.drop-def`): a function
+    // written `fn drop(self: &mut T)` for the type at its own parameters,
+    // of a type declared with cleanup (`Kernel.Program.check`).
+    let drops = p
+        .structs
+        .iter()
+        .map(|d| (&d.name, &d.type_params, &d.drop, d.plain))
+        .chain(
+            p.enums
+                .iter()
+                .map(|d| (&d.name, &d.type_params, &d.drop, d.plain)),
+        );
+    for (name, ps, drop, plain) in drops {
+        let Some(f) = drop else { continue };
+        let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
+        if plain {
+            return bad("a type with a Drop implementation is declared with no cleanup");
+        }
+        let Some(sig) = lookup(&p.fns, f.as_str()) else {
+            return bad("its drop is not a function of the program");
+        };
+        let this = Ty::Named {
+            name: name.clone(),
+            args: ps
+                .iter()
+                .map(|q| Ty::Param {
+                    name: q.name.clone(),
+                })
+                .collect(),
+            indices: vec![],
+        };
+        let unit =
+            matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+        if !(sig.drop_def
+            && sig.intrinsic.is_none()
+            && !sig.erased
+            && sig
+                .type_params
+                .iter()
+                .map(|q| &q.name)
+                .eq(ps.iter().map(|q| &q.name))
+            && sig.params.len() == 1
+            && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
+            && sig.needs.is_empty()
+            && sig.gives.is_empty()
+            && unit)
+        {
+            return bad("its drop is not written `fn drop(self: &mut Self)`");
         }
     }
     // A permission record's functions have no type parameters.
@@ -3321,6 +3556,9 @@ pub fn check_program(p: &Program) -> Chk<()> {
                     CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
                         .in_decl(name),
                 );
+            }
+            if i.proved() {
+                prim_bound_ok(&k, i, sig).map_err(|e| e.in_decl(name))?;
             }
         }
     }

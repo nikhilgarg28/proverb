@@ -37,6 +37,18 @@ pub struct Unsupported {
 
 type R<T> = Result<T, Unsupported>;
 
+/// An operand of a comparison: written, or bound to a local before.
+#[derive(Clone, Copy)]
+enum Operand<'a> {
+    Node(Node<'a>),
+    Temp {
+        local: t::LocalId,
+        ty: Ty,
+        ty_id: t::TyId,
+        at: Node<'a>,
+    },
+}
+
 fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported {
         node: node.index(),
@@ -1380,7 +1392,9 @@ impl<'a> Emit<'a> {
                 t::ExprKind::Return(value)
             }
             K::AssignExpr => self.assign(n)?,
+            K::ByExpr => return self.by_expr(n),
             K::BinExpr => self.binary(n)?,
+            K::ChainExpr => self.chain(n)?,
             K::PrefixExpr => match self.negative_lit(n) {
                 Some(lit) => t::ExprKind::Lit(lit?),
                 None => self.prefix(n)?,
@@ -1442,6 +1456,31 @@ impl<'a> Emit<'a> {
             return unsupported(at, "`-` before a literal that is not a number");
         }
         Ok(lit)
+    }
+
+    /// `e by p` (RFC 0036): the operation with its proof; `by _` is the
+    /// same as no `by`.
+    fn by_expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let (Some(e), Some(p)) = (parts.next(), parts.next()) else {
+            return unsupported(n, "`by` with a missing part");
+        };
+        let mut target = self.expr(e)?;
+        match p.kind() {
+            K::Hole => return Ok(target),
+            K::ComputeProof => return unsupported(p, "a proof by a named procedure"),
+            _ => {}
+        }
+        // the operation `p` proves, through parentheses
+        let was = std::mem::replace(&mut self.logic, true);
+        let proof = self.term(p);
+        self.logic = was;
+        let proof = proof?;
+        match &mut target.kind {
+            t::ExprKind::Prim { proof: slot, .. } => *slot = Some(Box::new(proof)),
+            _ => return unsupported(n, "a proof given with `by` to this operation"),
+        }
+        Ok(target)
     }
 
     /// `-N`, a negative literal: checking types it as one value.
@@ -1508,6 +1547,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![lhs, rhs],
+            proof: None,
         })
     }
 
@@ -1545,42 +1585,238 @@ impl<'a> Emit<'a> {
                     els: Some(Box::new(els)),
                 })
             }
-            _ if self.body.calls.contains_key(&n.index()) => {
-                // `==` or `!=` of a type with its own `eq`
-                let (sig, callee) = self.callee(n)?;
-                let modes = Self::modes(sig);
-                if modes.len() != 2 {
-                    return unsupported(n, format!("`{op}` through a member with other arguments"));
-                }
-                let args = vec![self.argument(a, modes[0])?, self.argument(b, modes[1])?];
-                let call = t::ExprKind::Call {
-                    callee,
-                    args,
-                    needs: Vec::new(),
-                };
-                match (op, sig.name.as_str()) {
-                    ("==", "eq") | ("!=", "ne") => Ok(call),
-                    ("!=", "eq") => {
-                        let bool_ty = self.bool();
-                        let eq = self.node_expr(n, bool_ty, call);
-                        Ok(t::ExprKind::Prim {
-                            op: t::PrimOp::Not,
-                            args: vec![eq],
-                        })
-                    }
-                    _ => unsupported(n, format!("`{op}` through the member `{}`", sig.name)),
-                }
-            }
-            _ => {
-                let lhs_ty = match self.body.exprs.get(&a.index()) {
-                    Some(&ty) => ty,
-                    None => return unsupported(a, "an operand this stage did not type"),
-                };
-                let lhs = self.value(a)?;
-                let rhs = self.value(b)?;
-                self.operator_call(n, op, lhs, rhs, lhs_ty)
-            }
+            _ => self.comparison(n, n, op, Operand::Node(a), Operand::Node(b)),
         }
+    }
+
+    /// A comparison, alone or as a link of a chain keyed by `key`: a call
+    /// of the operand type's `eq` where checking found one, else the
+    /// primitive operator.
+    fn comparison(
+        &mut self,
+        at: Node<'a>,
+        key: Node<'a>,
+        op: &str,
+        a: Operand<'a>,
+        b: Operand<'a>,
+    ) -> R<t::ExprKind> {
+        if self.body.calls.contains_key(&key.index()) {
+            // `==` or `!=` of a type with its own `eq`
+            let (sig, callee) = self.callee(key)?;
+            let modes = Self::modes(sig);
+            if modes.len() != 2 {
+                return unsupported(at, format!("`{op}` through a member with other arguments"));
+            }
+            let args = vec![self.operand(a, modes[0])?, self.operand(b, modes[1])?];
+            let call = t::ExprKind::Call {
+                callee,
+                args,
+                needs: Vec::new(),
+            };
+            return match (op, sig.name.as_str()) {
+                ("==", "eq") | ("!=", "ne") => Ok(call),
+                ("!=", "eq") => {
+                    let bool_ty = self.bool();
+                    let eq = self.node_expr(at, bool_ty, call);
+                    Ok(t::ExprKind::Prim {
+                        op: t::PrimOp::Not,
+                        args: vec![eq],
+                        proof: None,
+                    })
+                }
+                _ => unsupported(at, format!("`{op}` through the member `{}`", sig.name)),
+            };
+        }
+        let lhs_ty = match a {
+            Operand::Node(a) => match self.body.exprs.get(&a.index()) {
+                Some(&ty) => ty,
+                None => return unsupported(a, "an operand this stage did not type"),
+            },
+            Operand::Temp { ty, .. } => ty,
+        };
+        let lhs = self.operand(a, Mode::Val)?;
+        let rhs = self.operand(b, Mode::Val)?;
+        self.operator_call(at, op, lhs, rhs, lhs_ty)
+    }
+
+    /// An operand passed in mode `m`, as [`Self::argument`] passes one.
+    fn operand(&mut self, o: Operand<'a>, m: Mode) -> R<t::Expr> {
+        let Operand::Temp {
+            local,
+            ty,
+            ty_id,
+            at,
+        } = o
+        else {
+            let Operand::Node(n) = o else { unreachable!() };
+            return self.argument(n, m);
+        };
+        let place = self.node_expr(at, ty_id, t::ExprKind::Local(local));
+        let kind = match m {
+            Mode::Val => t::ExprKind::Use {
+                mode: if self.is_copy(ty) {
+                    t::UseMode::Copy
+                } else {
+                    t::UseMode::Move
+                },
+                place: Box::new(place),
+            },
+            m => t::ExprKind::Borrow {
+                mode: mode(m),
+                place: Box::new(place),
+            },
+        };
+        Ok(self.node_expr(at, ty_id, kind))
+    }
+
+    /// Whether evaluating an operand twice is evaluating it once: a
+    /// literal, or a place reached by fields and built-in indexing with
+    /// such operands.
+    fn pure(&self, n: Node<'_>) -> bool {
+        fn inner(n: Node<'_>) -> Vec<Node<'_>> {
+            n.children().filter(|c| !c.is_token()).collect()
+        }
+        match n.kind() {
+            K::Lit => true,
+            K::PathExpr => matches!(self.def_of_path(n), Some(Def::Local(_))),
+            K::ParenExpr | K::FieldExpr => inner(n).first().is_some_and(|b| self.pure(*b)),
+            K::IndexExpr => {
+                let parts = inner(n);
+                !self.body.calls.contains_key(&n.index())
+                    && parts.len() == 2
+                    && parts[1].kind() != K::RangeExpr
+                    && parts.iter().all(|p| self.pure(*p))
+            }
+            _ => false,
+        }
+    }
+
+    /// A comparison chain (`ops.compare.chain.eval`), written out: each
+    /// link is the comparison it is alone, joined as `&&` joins them, and
+    /// each operand is evaluated at most once and in order. An operand
+    /// that a later link reads again, and that evaluating twice would not
+    /// leave the same, is first bound to a local, which is dropped where
+    /// the chain ends.
+    fn chain(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (operands, links) = crate::check::chain::parts(n, self.text);
+        if operands.len() != links.len() + 1 || links.is_empty() {
+            return unsupported(n, "a chain with a missing operand");
+        }
+        let keys: Vec<Node<'a>> = links
+            .iter()
+            .map(|l| {
+                n.children()
+                    .find(|c| c.index() == l.key)
+                    .expect("a link's key is a token of its chain")
+            })
+            .collect();
+        let ops: Vec<String> = links.into_iter().map(|l| l.op).collect();
+        let mut stmts = Vec::new();
+        let first = if !self.pure(operands[0]) && !self.pure(operands[1]) {
+            self.bind_operand(operands[0], &mut stmts)?
+        } else {
+            Operand::Node(operands[0])
+        };
+        let e = self.links(n, &operands, &keys, &ops, 0, first, stmts)?;
+        Ok(e.kind)
+    }
+
+    /// The links from `i` on, with operand `i` evaluated as `lhs`, after
+    /// the statements `stmts`.
+    #[allow(clippy::too_many_arguments)]
+    fn links(
+        &mut self,
+        n: Node<'a>,
+        operands: &[Node<'a>],
+        keys: &[Node<'a>],
+        ops: &[String],
+        i: usize,
+        lhs: Operand<'a>,
+        mut stmts: Vec<t::Stmt>,
+    ) -> R<t::Expr> {
+        let bool_ty = self.bool();
+        let last = i + 1 == ops.len();
+        let rhs = if last || self.pure(operands[i + 1]) {
+            Operand::Node(operands[i + 1])
+        } else {
+            self.bind_operand(operands[i + 1], &mut stmts)?
+        };
+        let link = self.comparison(n, keys[i], &ops[i], lhs, rhs)?;
+        let mut e = self.node_expr(n, bool_ty, link);
+        if !last {
+            let rest = self.links(n, operands, keys, ops, i + 1, rhs, Vec::new())?;
+            let block = |e: t::Expr| t::Block {
+                node: e.node,
+                ty: e.ty,
+                stmts: Vec::new(),
+                tail: Some(Box::new(e)),
+            };
+            let no = self.node_expr(n, bool_ty, t::ExprKind::Lit(t::Lit::Bool(false)));
+            e = self.node_expr(
+                n,
+                bool_ty,
+                t::ExprKind::If {
+                    cond: Box::new(e),
+                    then: block(rest),
+                    els: Some(Box::new(no)),
+                },
+            );
+        }
+        if stmts.is_empty() {
+            return Ok(e);
+        }
+        Ok(self.node_expr(
+            n,
+            bool_ty,
+            t::ExprKind::Block(t::Block {
+                node: t::NodeId(n.index()),
+                ty: bool_ty,
+                stmts,
+                tail: Some(Box::new(e)),
+            }),
+        ))
+    }
+
+    /// Binds an operand's value to a new local, read in place of it.
+    fn bind_operand(&mut self, o: Node<'a>, stmts: &mut Vec<t::Stmt>) -> R<Operand<'a>> {
+        let Some(&ty) = self.body.exprs.get(&o.index()) else {
+            return unsupported(o, "an operand this stage did not type");
+        };
+        if self.place_expr(o) && !self.is_copy(ty) {
+            // a place is borrowed by its links, never moved out
+            return unsupported(
+                o,
+                "a chain operand that is a place reached through a call or an index computed in place",
+            );
+        }
+        let ty_id = self.ty(o, ty)?;
+        let init = self.value(o)?;
+        let local = t::LocalId(self.locals.len() as u32);
+        self.locals.push(t::LocalDecl {
+            name: "$chain".to_string(),
+            ty: ty_id,
+            mutable: false,
+            node: t::NodeId(o.index()),
+        });
+        stmts.push(t::Stmt::Let {
+            pat: t::Pat {
+                node: t::NodeId(o.index()),
+                ty: ty_id,
+                kind: t::PatKind::Bind {
+                    local,
+                    mode: t::BindMode::ByValue,
+                    sub: None,
+                },
+            },
+            init: Some(init),
+            els: None,
+        });
+        Ok(Operand::Temp {
+            local,
+            ty,
+            ty_id,
+            at: o,
+        })
     }
 
     fn prefix(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -1605,6 +1841,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![value],
+            proof: None,
         })
     }
 

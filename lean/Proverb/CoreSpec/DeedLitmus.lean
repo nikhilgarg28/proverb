@@ -790,7 +790,7 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
         (on [validate "loan", constant]),
        release "loan"]
     | .abortLoan =>
-      [output, hold "loan", choose .abort (on [validate "loan", constant]), release "loan"]
+      [output, hold "loan", choose (.abort "ab") (on [validate "loan", constant]), release "loan"]
     | .matchedRelease | .asymmetricRelease =>
       [output, constant, hold "loan", choose (on [release "loan"])
         (on (if test == .matchedRelease then [release "loan"] else []))]
@@ -808,7 +808,10 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
     structs := [{ name := "WrappedCarrier", typeParams := charterParam, fields := [("value", u32)] },
                 { name := "Fields", indices := ["x"], plain := true
                   fields := [("permission", .logical (deed c.C c.W (v "x") star))] }]
-    fns := [("main", mainSig), ("inspect", inspect)]
+    -- The abort borrows the root permission `Abort` (`core.check.abort`).
+    fns := [("main", if test == .abortLoan then
+                { mainSig with needs := [{ name := "ab", mode := .shr, ty := .root .abort, perm := true }] }
+              else mainSig), ("inspect", inspect)]
     bodies := [("main", (start ++ readRecord ++ finish).foldr (· ·) (.ret (.copy (.loc "output")) [])),
                ("inspect", inspectBody)] }
 
