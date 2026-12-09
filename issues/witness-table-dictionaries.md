@@ -341,3 +341,5 @@ through a pointer or aborts.
   here and in a generic body` (also through a concrete type's record).
   Still unsupported: an array of a dynamic type in a shared body, which
   needs dynamic array layouts first.
+- 2026-12-09 16:44Z: the owner chose R1 (type records, like Swift's
+  value witness tables) on the drop-glue card. R1a-R1h stand.
