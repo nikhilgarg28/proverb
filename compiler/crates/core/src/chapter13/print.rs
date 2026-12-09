@@ -870,12 +870,19 @@ fn definition(x: &Definition) -> String {
     )
 }
 
+/// `#[drop(f)]`: the type's `Drop` implementation's `drop` is `f`.
+fn drop_attr(drop: &Option<String>) -> String {
+    drop.as_ref()
+        .map_or(String::new(), |f| format!("#[drop({f})]\n"))
+}
+
 fn struct_decl(s: &StructDecl) -> String {
     format!(
-        "{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
+        drop_attr(&s.drop),
         s.name,
         generics(
             s.type_params.iter().map(ty_param).collect(),
@@ -894,9 +901,10 @@ fn enum_decl(e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
+        drop_attr(&e.drop),
         e.name,
         generics(e.type_params.iter().map(ty_param).collect(), vec![]),
         commas(variants)

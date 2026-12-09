@@ -339,15 +339,20 @@ def definition (x : ProofKernel.Definition) : String :=
   (if x.opaqueBody then "opaque def " else "def ") ++ x.name ++ ": " ++ kterm x.type ++ " := "
     ++ kterm x.value ++ "\n"
 
+/-- `#[drop(f)]`: the type's `Drop` implementation's `drop` is `f`. -/
+def dropAttr : Option String → String
+  | some f => "#[drop(" ++ f ++ ")]\n"
+  | none => ""
+
 def structDecl (s : Kernel.StructDecl) : String :=
   (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
-    ++ (if s.copy then "#[copy]\n" else "")
+    ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
     ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) s.indices ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"

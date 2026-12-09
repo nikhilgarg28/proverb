@@ -710,6 +710,10 @@ pub struct EnumDecl {
     /// holds and every payload is Copy.
     #[serde(default)]
     pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop: Option<String>,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -731,6 +735,10 @@ pub struct StructDecl {
     /// holds and every field is Copy.
     #[serde(default)]
     pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop: Option<String>,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
