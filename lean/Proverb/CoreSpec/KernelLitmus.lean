@@ -418,6 +418,7 @@ structure TraitCase where
   statics : List StaticDecl := []
   /-- Declarations that replace the base program's of the same name. -/
   enums : List EnumDecl := []
+  structs : List StructDecl := []
   sig : Sig
   body : S
   expect : String
@@ -469,7 +470,8 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
-    enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums }
+    enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
+    structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
 /-- `static LIMIT: u8 = 5`. -/
 def limit (init : Const := .int 5 8 false) (mutable := false) : StaticDecl :=
@@ -643,6 +645,36 @@ def consumeCases : List TraitCase :=
       { params := [("o", .val, held)], ret := .owned (.tuple []) }
       (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl] ]
 
+/-- Copy (`core.check.copy`, `core.check.generic`, `types.class.copy`):
+`fn twice(x: T) -> (T, T) { (x, x) }` at several `T`. -/
+def copyCases : List TraitCase :=
+  let two (decl : Bool) (plain := true) (linear := false) : StructDecl :=
+    { name := "Two", typeParams := [{ name := "T" }], fields := [("a", .param "T"), ("b", .param "T")],
+      plain, linear, copy := decl }
+  let twice (T : Ty) (ps : List TyParam := []) : Sig :=
+    { typeParams := ps, params := [("x", .val, T)], ret := .owned (.tuple [T, T]) }
+  let body (T : Ty) : S :=
+    .var "r" (.tuple [T, T]) (.assign (.loc "r") (.tuple [.copy (loc "x"), .copy (loc "x")])
+      (.ret (.copy (loc "r")) []))
+  let case_ (name : String) (T : Ty) (ps : List TyParam) (expect : String) (structs : List StructDecl := []) :
+      TraitCase :=
+    { name, sig := twice T ps, body := body T, expect, structs }
+  let T : Ty := .param "T"
+  let twoOf (u : Ty) : Ty := .named "Two" [u] []
+  [ case_ "a type parameter bounded Copy" T [{ name := "T", copy := true }] "ok",
+    case_ "a type parameter not bounded Copy" T [{ name := "T" }] "core.check.copy",
+    case_ "a tuple of Copy types" (.tuple [.bool, u8]) [] "ok",
+    case_ "a struct declared Copy at a Copy argument" (twoOf u8) [] "ok" [two true],
+    case_ "a struct declared Copy at a Copy type parameter" (twoOf T) [{ name := "T", copy := true }] "ok"
+      [two true],
+    case_ "a struct declared Copy at a type parameter not bounded Copy" (twoOf T) [{ name := "T" }]
+      "core.check.copy" [two true],
+    case_ "a struct not declared Copy" (twoOf u8) [] "core.check.copy" [two false],
+    case_ "a struct declared Copy and with cleanup" (twoOf u8) [] "core.check.copy" [two true (plain := false)],
+    case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
+    case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
+      "core.check.copy" ]
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -810,6 +842,7 @@ def programs (base : Program) : List (String × Program) :=
   joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
-  consumeCases.map fun t => (s!"consuming arms, {t.name}", traitProgram P t)
+  consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
+  copyCases.map fun t => (s!"copies, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus

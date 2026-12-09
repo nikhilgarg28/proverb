@@ -1,5 +1,4 @@
 // A generic struct built and taken apart by generic functions.
-//~ pending: moving out of a field is not elaborated yet
 struct Two<T> { first: T, second: T }
 
 fn make<T>(a: T, b: T) -> Two<T> { Two { first: a, second: b } }

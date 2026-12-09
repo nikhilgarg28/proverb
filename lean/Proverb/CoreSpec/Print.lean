@@ -276,7 +276,8 @@ where
     indent (d + 1) ++ head ++ " => {\n" ++ stmt (d + 2) s ++ indent (d + 1) ++ "}\n"
 
 def tyParam (p : CoreSpec.TyParam) : String :=
-  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ p.bounds
+  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
+    ++ p.bounds
   match bounds with
   | [] => p.name
   | _ => p.name ++ ": " ++ " + ".intercalate bounds
@@ -336,11 +337,12 @@ def definition (x : ProofKernel.Definition) : String :=
 
 def structDecl (s : Kernel.StructDecl) : String :=
   (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
+    ++ (if s.copy then "#[copy]\n" else "")
     ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) s.indices ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
-  (if e.plain then "#[plain]\n" else "")
+  (if e.plain then "#[plain]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
     ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v

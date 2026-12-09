@@ -412,14 +412,6 @@ impl Ty {
     }
 
     /// A value of the type is copied by a read (`core.check.copy`).
-    pub fn is_copy(&self) -> bool {
-        match self {
-            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
-            _ => false,
-        }
-    }
-
     pub fn is_logical(&self) -> bool {
         matches!(self, Ty::Logical { .. })
     }
@@ -449,31 +441,94 @@ pub struct Kernel<'p> {
     pub scope: Vec<TyParam>,
 }
 
-/// *Plain* (chapter 13): a primitive, a pointer, a function pointer, or a
-/// struct, enum, tuple or array of plain types declared with no cleanup and
-/// holding no permission (`Kernel.isPlain`). A type parameter is never
-/// plain. `norm` replaces associated types where it can.
-pub fn is_plain(
-    structs: &[StructDecl],
-    enums: &[EnumDecl],
-    norm: &dyn Fn(&Ty) -> Ty,
-    t: &Ty,
-) -> bool {
-    plain_fuel(structs, enums, norm, 64, t)
+/// What deciding a type's classes needs: the declarations, the type
+/// parameters in scope, and a normalizer that replaces associated types
+/// where it can.
+#[derive(Clone, Copy)]
+pub struct Classes<'a> {
+    pub structs: &'a [StructDecl],
+    pub enums: &'a [EnumDecl],
+    pub scope: &'a [TyParam],
+    pub norm: &'a dyn Fn(&Ty) -> Ty,
 }
 
-fn plain_fuel(
-    structs: &[StructDecl],
-    enums: &[EnumDecl],
-    norm: &dyn Fn(&Ty) -> Ty,
-    fuel: u32,
-    t: &Ty,
-) -> bool {
+impl Classes<'_> {
+    /// *Plain* (chapter 13): a primitive, a pointer, a function pointer, a
+    /// type parameter bounded `Copy`, or a struct, enum, tuple or array of
+    /// plain types declared with no cleanup and holding no permission
+    /// (`Kernel.isPlain`).
+    pub fn plain(&self, t: &Ty) -> bool {
+        plain_fuel(self, 64, t)
+    }
+
+    /// *Copy* (`core.check.copy`): a primitive, a pointer or a function
+    /// pointer; a tuple or array of Copy types; a type parameter bounded
+    /// `Copy`; or a struct or enum declared `Copy` whose fields or payloads,
+    /// at its arguments, are Copy (`Kernel.isCopy`).
+    pub fn copy(&self, t: &Ty) -> bool {
+        copy_fuel(self, 64, t)
+    }
+
+    fn param_copy(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name && q.copy)
+    }
+
+    /// The fields of a struct, or the payloads of an enum, at `args`,
+    /// with whether it is declared plain and Copy.
+    fn parts(&self, name: &str, args: &[Ty]) -> Option<(Vec<Ty>, bool, bool)> {
+        let sigma = |ps: &[TyParam]| {
+            ps.iter()
+                .map(|q| q.name.clone())
+                .zip(args.iter().cloned())
+                .collect::<Vec<_>>()
+        };
+        if let Some(d) = self.structs.iter().find(|d| d.name == name) {
+            let s = sigma(&d.type_params);
+            let us = d.fields.iter().map(|f| f.1.subst(&s, &[])).collect();
+            Some((us, d.plain, d.copy))
+        } else if let Some(d) = self.enums.iter().find(|d| d.name == name) {
+            let s = sigma(&d.type_params);
+            let us = d
+                .variants
+                .iter()
+                .flat_map(|v| v.1.iter().map(|u| u.subst(&s, &[])))
+                .collect();
+            Some((us, d.plain, d.copy))
+        } else {
+            None
+        }
+    }
+}
+
+fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     let Some(n) = fuel.checked_sub(1) else {
         return false;
     };
-    let plain = |u: &Ty| plain_fuel(structs, enums, norm, n, u);
-    match norm(t) {
+    let copy = |u: &Ty| copy_fuel(c, n, u);
+    match (c.norm)(t) {
+        Ty::Bool
+        | Ty::Int { .. }
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Ptr { .. }
+        | Ty::FnPtr { .. }
+        | Ty::ExternFn { .. } => true,
+        Ty::Tuple { elems } => elems.iter().all(copy),
+        Ty::Array { elem, .. } => copy(&elem),
+        Ty::Param { name } => c.param_copy(&name),
+        Ty::Named { name, args, .. } => c
+            .parts(&name, &args)
+            .is_some_and(|(us, _, declared)| declared && us.iter().all(copy)),
+        _ => false,
+    }
+}
+
+fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    let plain = |u: &Ty| plain_fuel(c, n, u);
+    match (c.norm)(t) {
         Ty::Bool
         | Ty::Int { .. }
         | Ty::Char
@@ -488,26 +543,10 @@ fn plain_fuel(
             ty: LogicalTy::Perm { .. },
         } => false,
         Ty::Logical { .. } => true,
-        Ty::Named { name, args, .. } => {
-            let sigma = |ps: &[TyParam]| {
-                ps.iter()
-                    .map(|q| q.name.clone())
-                    .zip(args.iter().cloned())
-                    .collect::<Vec<_>>()
-            };
-            if let Some(d) = structs.iter().find(|d| d.name == name) {
-                let s = sigma(&d.type_params);
-                d.plain && d.fields.iter().all(|f| plain(&f.1.subst(&s, &[])))
-            } else if let Some(d) = enums.iter().find(|d| d.name == name) {
-                let s = sigma(&d.type_params);
-                d.plain
-                    && d.variants
-                        .iter()
-                        .all(|v| v.1.iter().all(|u| plain(&u.subst(&s, &[]))))
-            } else {
-                false
-            }
-        }
+        Ty::Param { name } => c.param_copy(&name),
+        Ty::Named { name, args, .. } => c
+            .parts(&name, &args)
+            .is_some_and(|(us, declared, _)| declared && us.iter().all(plain)),
         _ => false,
     }
 }
@@ -1350,20 +1389,23 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// `Classes::copy` under the type parameters in scope.
     pub fn copy(&self, t: &Ty) -> bool {
-        t.is_copy()
+        self.classes(&|t| self.norm_ty(t)).copy(t)
     }
 
-    /// A primitive, a pointer, a function pointer, or a struct, enum, tuple
-    /// or array of plain types declared with no cleanup and holding no
-    /// permission (`Kernel.isPlain`). A type parameter is never plain.
+    /// `Classes::plain` under the type parameters in scope.
     pub fn plain(&self, t: &Ty) -> bool {
-        is_plain(
-            &self.program.structs,
-            &self.program.enums,
-            &|t| self.norm_ty(t),
-            t,
-        )
+        self.classes(&|t| self.norm_ty(t)).plain(t)
+    }
+
+    fn classes<'a>(&'a self, norm: &'a dyn Fn(&Ty) -> Ty) -> Classes<'a> {
+        Classes {
+            structs: &self.program.structs,
+            enums: &self.program.enums,
+            scope: &self.scope,
+            norm,
+        }
     }
 
     /// `core.ctx.drop`: a `drop` exists for the type. Today that is a type
