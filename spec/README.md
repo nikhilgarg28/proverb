@@ -37,9 +37,11 @@ predate numbered RFCs without changing their status.
 | [17-generic-declarations](17-generic-declarations.md) | Accepted generic checking and compilation boundaries (RFC 0007) |
 | [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008) |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
-| [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Proposed contract determination, permissions and capabilities (RFC 0003) |
+| [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
+| [37-proposed-proof-slots](37-proposed-proof-slots.md) | Accepted by RFC 0036, not yet implemented: proof slots on proved operations, `e by p` |
+| [38-proposed-operator-traits](38-proposed-operator-traits.md) | Proposed operator traits: operators on non-primitive types call `std::ops` and `std::cmp` members with an assurance (RFC 0037) |
 
 ## Conventions
 

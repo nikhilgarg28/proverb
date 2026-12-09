@@ -1,0 +1,15 @@
+{
+  "question": "Can `by` name the procedure `linear`?",
+  "spec": [
+    "ops.by"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn mid(lo: u32, hi: u32) -> u32 needs(@(lo <= hi)) {\n    lo + (hi - lo) / 2 by linear\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

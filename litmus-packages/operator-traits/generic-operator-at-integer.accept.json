@@ -1,0 +1,15 @@
+{
+  "question": "Does `std`'s `Add` for `u32` state the primitive's bound, so a caller rewrites with `add_ok_eq` and proves `a + b < pow2(32)`?",
+  "spec": [
+    "ops.trait.prim"
+  ],
+  "rfc": "0037",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::ops::Add;\nuse std::logical::pow2;\n\nfn sum<T: Add<Output = T>>(a: T, b: T) -> T needs(@(T::add_ok(a, b))) { a + b }\n\nfn small(a: u32, b: u32) -> u32 needs(@(a < 1000 && b < 1000)) {\n    rewrite <u32 as Add>::add_ok(a, b) => a + b < pow2(32) using u32::add_ok_eq(a, b);\n    sum(a, b)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a binding of an associated type in a bound, `Add<Output = T>` (gen.assoc), awaits the parser"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is `+` on two `u32`s the primitive, so `by` gives its proof (no trait member is called)?",
+  "spec": [
+    "ops.trait",
+    "ops.trait.prim"
+  ],
+  "rfc": "0037",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::pow2;\n\nfn sum(a: u32, b: u32, h: @(a + b < pow2(32))) -> u32 {\n    a + b by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

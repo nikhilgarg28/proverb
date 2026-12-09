@@ -1,0 +1,15 @@
+{
+  "question": "Is the same operation accepted once the call's result is bound to a local?",
+  "spec": [
+    "ops.by.operands"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn seven() -> (r: u32) gives(@(r === 7)) { 7 }\nfn f() -> u32 {\n    let s = seven();\n    let h = prove!(s + 1 < pow2(32)) by linear;\n    s + 1 by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
