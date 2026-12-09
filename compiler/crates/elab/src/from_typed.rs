@@ -4305,13 +4305,23 @@ impl<'a> Body<'a> {
             };
         };
         match link {
-            t::Link::Named { test, .. } => unsupported(test.node, "a named link of a condition"),
-            t::Link::Test(cond) => {
+            // `(h: c)` (`logic.facts.flow.named`): a test whose passing
+            // path knows `h`, for the links after it
+            t::Link::Test(cond) | t::Link::Named { test: cond, .. } => {
+                let name = match link {
+                    t::Link::Named { local, .. } => Some(*local),
+                    _ => None,
+                };
                 let o = self.operand(cond)?;
                 if self.ended() {
                     return Ok(());
                 }
-                let pass = self.path(|fx| fx.chain(rest, ce, arrivals))?;
+                let pass = self.path(|fx| {
+                    if let Some(h) = name {
+                        fx.named_fact(h, cond.node, true)?;
+                    }
+                    fx.chain(rest, ce, arrivals)
+                })?;
                 let fail = self.path(|fx| fx.chain_fail(ce, arrivals))?;
                 let h = self.fresh("h");
                 let at = mem::replace(&mut self.at, cond.node);
