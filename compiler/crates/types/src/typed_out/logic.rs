@@ -62,7 +62,10 @@ impl<'a> Emit<'a> {
             node: t::NodeId(path.index()),
             ty: model,
             role: t::Role::Term,
-            kind: t::ExprKind::Model(Box::new(local)),
+            kind: t::ExprKind::Model(Box::new(t::Expr {
+                role: t::Role::Runtime,
+                ..local
+            })),
         };
         Ok(self.as_expected(path, read))
     }

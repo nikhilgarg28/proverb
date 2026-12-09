@@ -1,4 +1,4 @@
-type std::lifetime::Lifetime	typed trees: a struct with logical, proof or permission fields
+type std::lifetime::Lifetime	uses: it uses `std::perm::Asset`, which is not covered
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
