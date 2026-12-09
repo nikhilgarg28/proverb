@@ -31,3 +31,8 @@ test: a smaller change, and slower code.
 ### 2026-12-09, PR #132
 Raised by the erasure thread when chapter 13 Core gained primitive-operation
 kinds.
+
+### 2026-12-09, PR #132
+The owner chose A: each IR primitive operation carries checked, proved or
+wrapping, and proved emits the machine operation with no test. The issue
+stays open until the IR, the backends and the Lean models implement it.
