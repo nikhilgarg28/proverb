@@ -31,9 +31,9 @@ evaluation. Where `d` depends on the proof, the proposition is
 
 ```
 fn f(v: &[u32], i: usize) -> u32 {
-    if g: (h: i < v.len()) && pick(v, i)#(h) > 0 {   // accept: h is @(i < v.len()), in the later link
+    if g: (h: i < v.len()) && pick(&v, i)#(h) > 0 {   // accept: h is @(i < v.len()), in the later link
         let a = prove!(i < v.len());              // a part of g, named in the branch
-        pick(v, i)#(a) + both(v, i)#(g)           // h is not in scope here
+        pick(&v, i)#(a) + both(&v, i)#(g)           // h is not in scope here
     } else {
         0
     }
