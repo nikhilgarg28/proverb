@@ -12,6 +12,14 @@ This is the plan for building them, with the questions it must answer
 before code. Release builds keep specializing; both profiles share the
 chapter 13 erasure up to the point where a generic function is compiled.
 
+Whether an instance is compiled through the shared body or specialized is
+a policy that erasure asks once per instance (generic function and type
+arguments), not a property of the build. Today's policy is "dictionaries
+in development builds, specialization in release builds"; a later policy
+can mix them, for example specializing hot or small instances in a
+development build, without changing the shared bodies, the adapters or
+the IR.
+
 ## Plan
 
 1. **One shared body per generic function.** A runtime function with type
@@ -55,6 +63,12 @@ chapter 13 erasure up to the point where a generic function is compiled.
    bodies and adapters; `lean-compare erase` compares them, and
    `diff-run --core` runs every generic program in both profiles on Lean
    and all three backends.
+9. **The policy.** Erasure takes a function from an instance to
+   `Shared` or `Specialized`. The adapter of a `Shared` instance and the
+   body of a `Specialized` one have the same name and the same concrete
+   ABI, so callers, function addresses and the backends never see which
+   was chosen. The Lean model takes the same policy as a parameter, and
+   `lean-compare erase` runs both of today's policies.
 
 ## Questions
 
@@ -72,3 +86,12 @@ chapter 13 erasure up to the point where a generic function is compiled.
 
 ### 2026-12-09, PR #132
 Written by the erasure thread after the owner chose witness tables.
+
+### 2026-12-09, owner review
+The owner took all three recommendations: W1 (pass witnesses for every
+type parameter), W2 (no specializing of single-instance functions in
+development builds), and W3 (one slot per local for now; reusing slots is
+[stack-slot-reuse](stack-slot-reuse.md)). The owner expects to want freer
+mixes of dictionaries and specialization than one rule per profile, so the
+choice is built as a per-instance policy (plan step 9), and changing it
+later is a change of policy only.
