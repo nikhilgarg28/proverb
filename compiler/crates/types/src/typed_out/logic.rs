@@ -6,7 +6,7 @@
 //! where a proposition is expected is `b === true`; a proof type carries
 //! its proposition as a term of the declaration's term table.
 
-use super::{Emit, R, unsupported};
+use super::{Emit, R, fn_path, unsupported};
 use crate::ty::Kind;
 use proverb_resolve::Def;
 use proverb_syntax::{Kind as K, Node};
@@ -183,6 +183,9 @@ impl<'a> Emit<'a> {
 
     /// `e` with the coercion the type checker found at `n`, if any.
     fn as_expected(&mut self, n: Node<'a>, mut e: t::Expr) -> t::Expr {
+        if self.body.to_nat.binary_search(&n.index()).is_ok() {
+            return self.convert_to_nat(n, e);
+        }
         if self.body.props.binary_search(&n.index()).is_err() {
             return e;
         }
@@ -198,6 +201,77 @@ impl<'a> Emit<'a> {
             }
             _ => self.as_prop(n, e),
         }
+    }
+
+    /// An `Int` where a `Nat` is expected: a call of std's `to_nat`, whose
+    /// proof of `0 <= e` is a hole for search to fill
+    /// (issues/narrowing-conversions.md).
+    fn convert_to_nat(&mut self, n: Node<'a>, e: t::Expr) -> t::Expr {
+        let world = &self.resolved.world;
+        let function = world
+            .lang_item("int.to_nat")
+            .and_then(|item| self.sigs.fn_of_item.get(&item).copied())
+            .expect("the type checker converts only when std declares `to_nat`");
+        let item = self.path(fn_path(self.resolved, self.sigs, function));
+        let ty = self.intern(t::Ty::Nat);
+        t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Call {
+                callee: t::Callee {
+                    item,
+                    types: Vec::new(),
+                    logical: Vec::new(),
+                    impls: Vec::new(),
+                },
+                args: vec![e],
+                needs: vec![t::Entry::Hole],
+            },
+        }
+    }
+
+    /// `a[i]` in logical code: a call of std's `List::get` on the list `a`
+    /// is, or an array's or slice's model, at a `Nat`, its proof that `i`
+    /// is within the list to be found (`logic.index`).
+    fn logic_index(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let parts: Vec<Node<'a>> = n.children().filter(|c| super::is_expr(c.kind())).collect();
+        let [base, idx] = parts[..] else {
+            return unsupported(n, "an index with no base or no index");
+        };
+        if idx.kind() == K::RangeExpr {
+            return unsupported(n, "a range of a list in logical code");
+        }
+        let Some(function) = self
+            .resolved
+            .world
+            .lang_item("list.get")
+            .and_then(|item| self.sigs.fn_of_item.get(&item).copied())
+        else {
+            return unsupported(n, "an index in logical code without std's `List`");
+        };
+        let list = self.term(base)?;
+        let elem = match &self.tys[list.ty.0 as usize] {
+            t::Ty::Adt { args, .. } if args.len() == 1 => args[0],
+            _ => return unsupported(base, "an index of something other than a list"),
+        };
+        let index = self.term(idx)?;
+        let item = self.path(fn_path(self.resolved, self.sigs, function));
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: elem,
+            role: self.role(elem),
+            kind: t::ExprKind::Call {
+                callee: t::Callee {
+                    item,
+                    types: vec![elem],
+                    logical: Vec::new(),
+                    impls: Vec::new(),
+                },
+                args: vec![list, index],
+                needs: vec![t::Entry::Hole],
+            },
+        })
     }
 
     fn term_as_written(&mut self, n: Node<'a>) -> R<t::Expr> {
@@ -224,6 +298,7 @@ impl<'a> Emit<'a> {
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
             K::Hole => return self.hole(n),
+            K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
@@ -537,12 +612,10 @@ impl<'a> Emit<'a> {
         let e = self.expr(n);
         self.logic = was;
         let mut e = e?;
-        if self.view.kind(checked).logical() {
+        // a logical value, of a built-in or a declared logical type
+        let Some(model) = self.model_ty(n, checked)? else {
             e.role = self.role(e.ty);
             return Ok(e);
-        }
-        let Some(model) = self.model_ty(n, checked)? else {
-            return unsupported(n, "a value whose model is not computed yet");
         };
         Ok(t::Expr {
             node: t::NodeId(n.index()),
@@ -561,6 +634,25 @@ impl<'a> Emit<'a> {
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
+            Kind::Adt(id, _) if self.sigs.adts.get(&id).is_some_and(|a| a.logical) => {
+                return Ok(None);
+            }
+            // array and slice contents: std's `List` of the elements'
+            // models (`types.logical.model.structural`)
+            Kind::Array(e, _) | Kind::Slice(e) => {
+                let Some(list) = self.resolved.world.lang_item("list") else {
+                    return unsupported(at, "a value whose model is not computed yet");
+                };
+                let elem = match self.model_ty(at, e)? {
+                    Some(m) => m,
+                    None => self.ty(at, e)?,
+                };
+                t::Ty::Adt {
+                    path: self.path(super::item_path(self.resolved, list)),
+                    args: vec![elem],
+                    indices: Vec::new(),
+                }
+            }
             // a struct or enum's structural model: the same declaration
             // over its arguments' models (`types.logical.model.structural`)
             Kind::Adt(item, l) => {
@@ -624,6 +716,8 @@ impl<'a> Emit<'a> {
                 Kind::Param(i) => instance
                     .and_then(|ts| ts.get(i as usize))
                     .is_some_and(|t| self.view.kind(*t).logical()),
+                // a model, `ModelOf<T>`, is a logical value
+                Kind::Associated(id, ..) => Some(id) == self.sigs.model_trait,
                 k => k.logical(),
             };
             args.push(if logical {

@@ -25,6 +25,7 @@ use std::mem;
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
+mod holes;
 mod logic;
 mod ranges;
 mod search;
@@ -82,7 +83,9 @@ pub struct Env {
     /// Each logic fn's type and value as Core terms, by path, lowered once:
     /// its definition, and what `unfold!` of a call of it unfolds to
     /// (`logic.unfold`).
-    pub logic_fns: BTreeMap<String, (c::Tm, c::Tm)>,
+    pub logic_fns: BTreeMap<String, LogicDef>,
+    /// Each logic fn's type, lowered before any body.
+    pub logic_types: BTreeMap<String, c::Tm>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: BTreeMap<String, usize>,
@@ -205,6 +208,7 @@ impl Env {
             models: BTreeMap::new(),
             model_inductives: vec![],
             logic_fns: BTreeMap::new(),
+            logic_types: BTreeMap::new(),
             gives: BTreeMap::new(),
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
@@ -401,6 +405,16 @@ impl Env {
         env.adts = adts;
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why.
+        let mut logic_types = BTreeMap::new();
+        for d in decls {
+            if let t::DeclKind::LogicFn(f) = &d.kind {
+                let tys = Types { env: &env, d };
+                if let Ok(ty) = tys.logic_fn_type(f, &local_names(f)) {
+                    logic_types.insert(d.path_of(d.path).to_string(), ty);
+                }
+            }
+        }
+        env.logic_types = logic_types;
         let mut logic_fns = BTreeMap::new();
         for d in decls {
             if let t::DeclKind::LogicFn(f) = &d.kind {
@@ -438,24 +452,63 @@ impl Env {
     }
 }
 
+/// A logic fn's definition in Core terms: its type, its value, and the
+/// holes its value leaves to the search (`elab.hole`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogicDef {
+    pub ty: c::Tm,
+    pub value: c::Tm,
+    pub holes: Vec<holes::Hole>,
+}
+
 /// A form of the source this stage does not elaborate yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported {
     pub node: t::NodeId,
     /// The construct, in the words of the language reference.
     pub construct: &'static str,
+    /// Not a form left for later but a proof the search does not find
+    /// (`elab.hole`), in a logic fn of this file.
+    pub unproved: Option<Unproved>,
+}
+
+/// A proof of a logic fn's `needs` that no fact in scope gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unproved {
+    pub file: u32,
+    /// The fn whose `needs` it is.
+    pub callee: String,
+}
+
+impl Unproved {
+    pub const MESSAGE: &'static str = "no fact in scope proves what this needs";
+
+    /// How the user can give the proof themselves.
+    pub fn help(&self) -> String {
+        format!(
+            "Establish the fact with `needs` or an `if` around the call, or pass its proof: `{}(..) # (h)`.",
+            self.callee
+        )
+    }
 }
 
 impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} is not supported yet", self.construct)
+        match &self.unproved {
+            Some(_) => write!(f, "{}", Unproved::MESSAGE),
+            None => write!(f, "{} is not supported yet", self.construct),
+        }
     }
 }
 
 type R<T> = Result<T, Unsupported>;
 
 fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
-    Err(Unsupported { node, construct })
+    Err(Unsupported {
+        node,
+        construct,
+        unproved: None,
+    })
 }
 
 /// One elaborated declaration.
@@ -471,12 +524,23 @@ pub enum Elaborated {
     Impl(c::Impl),
     /// A `logic fn`: a definition of the kernel (`logic.fn`).
     Definition(proverb_core::proof_kernel::Definition),
+    /// A `logic fn` whose body leaves proofs to the search: a definition
+    /// once they are found, after the definitions it uses.
+    Pending(Box<Pending>),
     /// A logical struct or enum: an inductive type of the kernel
     /// (`core.decl.inductive`).
     Inductive(proverb_core::proof_kernel::Inductive),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
+}
+
+/// A logic fn's definition with holes, of the file `file`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub name: String,
+    pub file: u32,
+    pub def: LogicDef,
 }
 
 /// An elaborated function: its Core signature and body, and where each
@@ -528,10 +592,18 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             Ok(Elaborated::Nothing)
         }
         t::DeclKind::LogicFn(f) => {
-            let (ty, value) = match env.logic_fns.get(&name) {
+            let def = match env.logic_fns.get(&name) {
                 Some(v) => v.clone(),
                 None => tys.logic_fn(f, &local_names(f))?,
             };
+            if !def.holes.is_empty() {
+                return Ok(Elaborated::Pending(Box::new(Pending {
+                    name,
+                    file: d.file,
+                    def,
+                })));
+            }
+            let LogicDef { ty, value, .. } = def;
             let lower = |t: &c::Tm| {
                 c::kernel::lower_closed(t)
                     .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
@@ -736,6 +808,7 @@ pub fn elaborate_program_with_origins(
     // A member with a body: that body is the trait's default, a function
     // over `Self` and the trait's parameters (`core.check.trait`).
     let mut defaults: BTreeSet<String> = BTreeSet::new();
+    let mut pending: Vec<Pending> = vec![];
     for d in decls {
         let path = d.path_of(d.path).to_string();
         let elaborated = elaborate(env, d)?;
@@ -785,13 +858,17 @@ pub fn elaborate_program_with_origins(
             }
             Elaborated::Impl(i) => p.impls.push(i),
             Elaborated::Definition(def) => p.definitions.push(def),
+            Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Nothing => {}
         }
     }
-    p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    if !pending.is_empty() {
+        fill_definitions(&mut p, pending, true)?;
+    }
+    p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -874,6 +951,161 @@ fn inductives_in_order(
         done.push(rest.remove(ready));
     }
     done
+}
+
+/// The logic fns whose bodies leave proofs to the search, as definitions
+/// (`elab.hole`): with every definition in dependency order, each found
+/// where its holes stand, read with a kernel that has admitted those
+/// before it. The checker admits the program again on its own.
+///
+/// `strict`, the first logic fn whose proofs are not found stops; else
+/// each is left out, with those that use it, and listed with why.
+pub(crate) fn fill_definitions(
+    p: &mut c::Program,
+    pending: Vec<Pending>,
+    strict: bool,
+) -> R<Vec<(String, Unsupported)>> {
+    let mut failed: Vec<(String, Unsupported)> = vec![];
+    let mut search = c::Program {
+        definitions: vec![],
+        ..p.clone()
+    }
+    .after(c::prelude());
+    search.fns.clear();
+    search.bodies.clear();
+    let k = c::kernel::Kernel::new(&search);
+    let names: BTreeSet<String> = p
+        .definitions
+        .iter()
+        .map(|d| d.name.clone())
+        .chain(pending.iter().map(|d| d.name.clone()))
+        .collect();
+    let mut ready: Vec<proverb_core::proof_kernel::Definition> = mem::take(&mut p.definitions);
+    let mut pending = pending;
+    let mut admitted = true;
+    while !ready.is_empty() || !pending.is_empty() {
+        let failed_names: BTreeSet<String> = failed.iter().map(|(n, _)| n.clone()).collect();
+        let blocks = |used: &BTreeSet<&str>, me: &str| {
+            used.iter().any(|n| {
+                *n != me && names.contains(*n) && !done_name(p, n) && !failed_names.contains(*n)
+            })
+        };
+        let uses_failed = |used: &BTreeSet<&str>| used.iter().any(|n| failed_names.contains(*n));
+        if let Some(i) = ready.iter().position(|d| {
+            let mut used = constants(&d.r#type);
+            used.extend(constants(&d.value));
+            !blocks(&used, &d.name)
+        }) {
+            let d = ready.remove(i);
+            let mut used = constants(&d.r#type);
+            used.extend(constants(&d.value));
+            if uses_failed(&used) {
+                failed.push((
+                    d.name.clone(),
+                    Unsupported {
+                        node: t::NodeId(0),
+                        construct: "a logic fn using one whose proofs are not found",
+                        unproved: None,
+                    },
+                ));
+                continue;
+            }
+            admitted = admitted && k.admit_definition(d.clone()).is_ok();
+            p.definitions.push(d);
+            continue;
+        }
+        let i = pending
+            .iter()
+            .position(|d| {
+                let mut used = holes::constants(&d.def.ty);
+                used.extend(holes::constants(&d.def.value));
+                !blocks(&used, &d.name)
+            })
+            .unwrap_or(0);
+        let Pending { name, file, def } = pending.remove(i);
+        let node = def.holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
+        let mut used = holes::constants(&def.ty);
+        used.extend(holes::constants(&def.value));
+        let outcome = if !admitted {
+            unsupported(node, "a logic fn after one the kernel does not admit")
+        } else if uses_failed(&used) {
+            unsupported(node, "a logic fn using one whose proofs are not found")
+        } else {
+            match holes::fill(&k, &def.value) {
+                Ok(v) => Ok(v),
+                Err(holes::Unfilled::Unproved(id)) => {
+                    let h = def.holes.iter().find(|h| h.id == id);
+                    Err(Unsupported {
+                        node: h.map(|h| h.node).unwrap_or(node),
+                        construct: "a proof",
+                        unproved: Some(Unproved {
+                            file,
+                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                        }),
+                    })
+                }
+                Err(holes::Unfilled::Form) => {
+                    unsupported(node, "a logic fn whose proofs stand under this form")
+                }
+            }
+        };
+        let value = match outcome {
+            Ok(v) => v,
+            Err(e) if strict => return Err(e),
+            Err(e) => {
+                failed.push((name, e));
+                continue;
+            }
+        };
+        let lower = |t: &c::Tm| {
+            c::kernel::lower_closed(t)
+                .or_else(|_| unsupported(node, "a logic fn the kernel does not represent"))
+        };
+        let d = proverb_core::proof_kernel::Definition {
+            r#type: lower(&def.ty)?,
+            value: lower(&value)?,
+            name,
+            opaque_body: false,
+        };
+        admitted = admitted && k.admit_definition(d.clone()).is_ok();
+        p.definitions.push(d);
+    }
+    Ok(failed)
+}
+
+/// The logic fns among `items` whose proofs the search does not find,
+/// by path, and why: what a program of these declarations would leave
+/// out (`elab.hole`).
+pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
+    let mut p = c::Program::default();
+    let mut pending = vec![];
+    for e in items {
+        match e {
+            Elaborated::Struct(s) => p.structs.push(s),
+            Elaborated::Enum(e) => p.enums.push(e),
+            Elaborated::Trait(_, i) => p.inductives.extend(i),
+            Elaborated::Definition(d) => p.definitions.push(d),
+            Elaborated::Pending(d) => pending.push(*d),
+            Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Fn(_) | Elaborated::Impl(_) | Elaborated::Nothing => {}
+        }
+    }
+    if pending.is_empty() {
+        return vec![];
+    }
+    p.inductives.extend(env.model_inductives.iter().cloned());
+    p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    match fill_definitions(&mut p, pending, false) {
+        Ok(failed) => failed
+            .into_iter()
+            .map(|(n, e)| (n, e.to_string()))
+            .collect(),
+        Err(_) => vec![],
+    }
+}
+
+fn done_name(p: &c::Program, n: &str) -> bool {
+    p.definitions.iter().any(|d| d.name == n)
 }
 
 fn in_dependency_order(
@@ -1175,9 +1407,32 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
         let node = self.d.node;
-        if f.attrs.trusted || f.attrs.lang.is_some() {
-            return unsupported(node, "a trusted or language item");
+        if f.attrs.trusted {
+            return unsupported(node, "a trusted item");
         }
+        // A function of `std` that is a primitive of the core carries its
+        // language item and has no body (`core.check.intrinsic`).
+        let intrinsic = match &f.attrs.lang {
+            None => None,
+            Some(item) => match intrinsic_of_lang_item(item) {
+                Some((i, ty))
+                    if f.body.is_none()
+                        && matches!(
+                            self.d.ty(f.params.first().map_or(f.ret, |p| p.ty)),
+                            t::Ty::Int(x) if *x == ty
+                        ) =>
+                {
+                    Some(i)
+                }
+                Some(_) => {
+                    return unsupported(
+                        node,
+                        "a primitive operation with a body or of another type",
+                    );
+                }
+                None => return unsupported(node, "a language item this stage does not bind"),
+            },
+        };
         let params = f
             .params
             .iter()
@@ -1249,6 +1504,11 @@ impl Types<'_> {
                 self.entry_type(node, g.ty, &mut s)?.0,
             ));
         }
+        if intrinsic.is_some() && !gives.is_empty() {
+            // the core does not yet check a primitive's `gives` against
+            // what the operation computes, so it is not taken on trust
+            return unsupported(node, "a `gives` on a primitive operation");
+        }
         Ok(c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
             generic,
@@ -1264,9 +1524,80 @@ impl Types<'_> {
             c_abi: f.attrs.c_abi,
             drop_def: false,
             erased: f.attrs.erased,
-            intrinsic: None,
+            intrinsic,
         })
     }
+}
+
+/// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
+/// (`mod.std.lang`, RFC 0018), with the integer type it is at; an
+/// operation with no mode leaves `<mode>` out.
+fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
+    use c::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode as M};
+    let parts: Vec<&str> = item.strip_prefix("intrinsic.")?.split('.').collect();
+    let mode = |m: &str| match m {
+        "proved" => Some(M::Proved),
+        "wrapping" => Some(M::Wrapping),
+        "overflowing" => Some(M::Overflowing),
+        _ => None,
+    };
+    let (i, ty) = match parts.as_slice() {
+        [op, m, ty] => {
+            let mode = mode(m)?;
+            let i = match *op {
+                "neg" => I::Neg { mode },
+                "convert" => I::Convert { mode },
+                _ => I::Arith {
+                    op: match *op {
+                        "add" => A::Add,
+                        "sub" => A::Sub,
+                        "mul" => A::Mul,
+                        "div" => A::Div,
+                        "rem" => A::Rem,
+                        "shl" => A::Shl,
+                        "shr" => A::Shr,
+                        "and" => A::And,
+                        "or" => A::Or,
+                        "xor" => A::Xor,
+                        _ => return None,
+                    },
+                    mode,
+                },
+            };
+            (i, *ty)
+        }
+        [op, ty] => (
+            match *op {
+                "not" => I::Not,
+                "eq" => I::Cmp { op: C::Eq },
+                "ne" => I::Cmp { op: C::Ne },
+                "lt" => I::Cmp { op: C::Lt },
+                "le" => I::Cmp { op: C::Le },
+                "gt" => I::Cmp { op: C::Gt },
+                "ge" => I::Cmp { op: C::Ge },
+                _ => return None,
+            },
+            *ty,
+        ),
+        _ => return None,
+    };
+    use t::IntTy::*;
+    let ty = match ty {
+        "i8" => I8,
+        "i16" => I16,
+        "i32" => I32,
+        "i64" => I64,
+        "i128" => I128,
+        "isize" => Isize,
+        "u8" => U8,
+        "u16" => U16,
+        "u32" => U32,
+        "u64" => U64,
+        "u128" => U128,
+        "usize" => Usize,
+        _ => return None,
+    };
+    Some((i, ty))
 }
 
 /// The locals of a function's logic: its generic group and the names of

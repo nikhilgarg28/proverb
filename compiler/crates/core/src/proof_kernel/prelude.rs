@@ -11,9 +11,10 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         "Int.rec" | "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit"
         | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
-        | "Nat.div" | "Nat.mod" | "Nat.land" | "Nat.lor" | "Nat.xor" | "Nat.beq" | "Nat.ble"
-        | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False" | "And"
-        | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
+        | "Nat.div" | "Nat.mod" | "Nat.pow" | "Nat.land" | "Nat.lor" | "Nat.xor" | "Nat.beq"
+        | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False"
+        | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
+        | "Or.elim" => 0,
         _ => return None,
     })
 }
@@ -226,8 +227,8 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         "True" | "False" => prop.clone(),
         "Nat.zero" => nat.clone(),
         "Nat.succ" | "Nat.pred" => arrow(nat.clone(), nat.clone()),
-        "Nat.add" | "Nat.mul" | "Nat.sub" | "Nat.div" | "Nat.mod" | "Nat.land" | "Nat.lor"
-        | "Nat.xor" => arrow(nat.clone(), arrow(nat.clone(), nat.clone())),
+        "Nat.add" | "Nat.mul" | "Nat.sub" | "Nat.div" | "Nat.mod" | "Nat.pow" | "Nat.land"
+        | "Nat.lor" | "Nat.xor" => arrow(nat.clone(), arrow(nat.clone(), nat.clone())),
         "Nat.beq" | "Nat.ble" => arrow(nat.clone(), arrow(nat.clone(), bool_.clone())),
         "Bool.false" | "Bool.true" => bool_.clone(),
         "True.intro" => c("True"),

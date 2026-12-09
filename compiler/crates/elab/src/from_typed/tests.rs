@@ -2566,10 +2566,23 @@ fn a_logic_if_on_a_proposition_tests_its_decider() {
         .iter()
         .find(|d| d.name == "app::double")
         .expect("defined");
-    let x = c::Tm::Bound { i: 0 };
+    // Each branch under the fact of what the decider returned.
+    let x = |i| c::Tm::Bound { i };
+    let decided = |i| k::nat_op("Nat.beq", x(i), k::nat(0));
+    let bool_ty = || k::c("Bool", &[]);
     let motive = c::Tm::Lam {
-        domain: Box::new(k::c("Bool", &[])),
-        body: Box::new(k::c("Nat", &[])),
+        domain: Box::new(bool_ty()),
+        body: Box::new(c::Tm::Pi {
+            domain: Box::new(k::eq(bool_ty(), decided(1), x(0))),
+            body: Box::new(k::c("Nat", &[])),
+        }),
+    };
+    let arm = |value, body| c::Tm::Lam {
+        domain: Box::new(c::Tm::IsBool {
+            t: Box::new(decided(0)),
+            value,
+        }),
+        body: Box::new(body),
     };
     let value = c::Tm::Lam {
         domain: Box::new(k::c("Nat", &[])),
@@ -2577,9 +2590,10 @@ fn a_logic_if_on_a_proposition_tests_its_decider() {
             k::c("Bool.rec", &[1]),
             [
                 motive,
-                k::nat_op("Nat.add", x.clone(), x.clone()),
-                k::nat(8),
-                k::nat_op("Nat.beq", x, k::nat(0)),
+                arm(false, k::nat_op("Nat.add", x(1), x(1))),
+                arm(true, k::nat(8)),
+                decided(0),
+                k::apps(k::c("Eq.refl", &[1]), [bool_ty(), decided(0)]),
             ],
         )),
     };
@@ -2913,13 +2927,13 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
             t::DeclKind::Struct(t::StructDecl {
                 type_params: vec![],
                 indices: vec![],
+                locals: vec![],
                 fields: vec![t::FieldDecl {
                     name: "n".into(),
                     ty: nat,
                     public: true,
                 }],
                 tuple: false,
-                locals: vec![],
                 logical: true,
                 copy: true,
                 linear: false,
@@ -3274,6 +3288,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         kind: t::DeclKind::Struct(t::StructDecl {
             type_params: vec![],
             indices: vec![],
+            locals: vec![],
             fields: vec![
                 t::FieldDecl {
                     name: "bal".into(),
@@ -3287,7 +3302,6 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
                 },
             ],
             tuple: false,
-            locals: vec![],
             logical: false,
             copy: false,
             linear: false,
@@ -3595,4 +3609,48 @@ fn int_bit_operations_are_the_preludes() {
     let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `#[attr(Lang { item: "intrinsic.add.wrapping.u32" })] fn wrapping_add(a: u32, b: u32) -> u32;`
+/// is the core's wrapping addition, with no body (`core.check.intrinsic`);
+/// an item at another type, or a `gives`, is refused.
+#[test]
+fn a_language_item_binds_a_primitive() {
+    let make = |item: &str| {
+        let mut b = B::default();
+        let u32 = b.u32();
+        let (x, y) = (b.local("a", u32), b.local("b", u32));
+        let tail = b.copy(x);
+        let body = b.block(u32, vec![], Some(tail));
+        let mut d = b.func(
+            "std::wrapping_add",
+            vec![(x, t::Mode::Val), (y, t::Mode::Val)],
+            u32,
+            body,
+        );
+        let t::DeclKind::Fn(f) = &mut d.kind else {
+            unreachable!()
+        };
+        f.body = None;
+        f.attrs.lang = Some(item.into());
+        d
+    };
+    let p = checks(&[make("intrinsic.add.wrapping.u32")]);
+    let sig = &p.fns.iter().find(|f| f.0 == "std::wrapping_add").unwrap().1;
+    assert_eq!(
+        sig.intrinsic,
+        Some(c::Intrinsic::Arith {
+            op: c::ArithOp::Add,
+            mode: c::OpMode::Wrapping
+        })
+    );
+    for item in [
+        "intrinsic.add.wrapping.i32",
+        "intrinsic.add.sideways.u32",
+        "pow2",
+    ] {
+        let d = make(item);
+        let ds = std::slice::from_ref(&d);
+        assert!(elaborate_program(&env(ds), ds).is_err(), "{item}");
+    }
 }

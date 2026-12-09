@@ -368,6 +368,10 @@ pub struct World {
     pub std: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
     pub prelude: HashMap<&'static str, Def>,
+    /// The language items (`mod.std.lang`, RFC 0018): each declaration of
+    /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
+    /// marked twice keeps its first declaration here.
+    pub lang: HashMap<String, ItemId>,
 }
 
 impl World {
@@ -565,7 +569,34 @@ impl World {
             }
         }
         world.prelude = world.find_prelude();
+        world.lang = world.find_lang_items();
         world
+    }
+
+    /// The declarations of `std` marked as language items, by name.
+    fn find_lang_items(&self) -> HashMap<String, ItemId> {
+        let mut lang = HashMap::new();
+        for (i, item) in self.items.iter().enumerate() {
+            if !self.in_std(item.module) {
+                continue;
+            }
+            let file = self.file(item.file);
+            let decl = file.parsed.tree.node(item.node);
+            if let Some(name) = lang_attr(decl, &file.text) {
+                lang.entry(name).or_insert(ItemId(i as u32));
+            }
+        }
+        lang
+    }
+
+    /// The declaration of `std` that is the language item `name`.
+    pub fn lang_item(&self, name: &str) -> Option<ItemId> {
+        self.lang.get(name).copied()
+    }
+
+    /// Whether an item is the language item `name` (`mod.std.lang`).
+    pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
+        self.lang_item(name) == Some(id)
     }
 
     /// Whether a file is of the standard library, loaded beside the
@@ -892,4 +923,38 @@ fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {
             collect(list, text, out);
         }
     }
+}
+
+/// `#[attr(Lang { item: "name" })]` among a declaration's attributes: the
+/// language item it marks (RFC 0018), whatever file it is in.
+pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
+    use proverb_syntax::Kind as K;
+    decl.children()
+        .filter(|c| c.kind() == K::Attr)
+        .find_map(|attr| {
+            // `#[` and `]` may or may not be children of the attribute
+            let toks: Vec<proverb_syntax::Node<'_>> = attr
+                .children()
+                .filter(|t| !matches!(t.kind(), K::Hash | K::LBracket | K::RBracket))
+                .collect();
+            let words = [
+                (0, K::Ident, Some("attr")),
+                (1, K::LParen, None),
+                (2, K::Ident, Some("Lang")),
+                (3, K::LBrace, None),
+                (4, K::Ident, Some("item")),
+                (5, K::Colon, None),
+                (7, K::RBrace, None),
+                (8, K::RParen, None),
+            ];
+            if toks.len() != 9
+                || !words.iter().all(|&(i, k, word)| {
+                    toks[i].kind() == k && word.is_none_or(|w| toks[i].text(text) == w)
+                })
+                || toks[6].kind() != K::Str
+            {
+                return None;
+            }
+            proverb_syntax::lex::string_value(toks[6].text(text))
+        })
 }

@@ -628,9 +628,6 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        if !f.unit_needs.is_empty() {
-            return unsupported(decl, "a `()` entry in `needs`");
-        }
         let type_params = self.type_params(decl, &f.generics, &f.bounds)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         let mut params = Vec::new();
@@ -722,32 +719,7 @@ impl<'a> Emit<'a> {
         if !world.in_std(world.file(self.file).module) {
             return None;
         }
-        decl.children()
-            .filter(|c| c.kind() == K::Attr)
-            .find_map(|attr| {
-                let toks: Vec<Node<'_>> = attr.children().collect();
-                let words = [
-                    (1, K::LBracket, None),
-                    (2, K::Ident, Some("attr")),
-                    (3, K::LParen, None),
-                    (4, K::Ident, Some("Lang")),
-                    (5, K::LBrace, None),
-                    (6, K::Ident, Some("item")),
-                    (7, K::Colon, None),
-                    (9, K::RBrace, None),
-                    (10, K::RParen, None),
-                    (11, K::RBracket, None),
-                ];
-                if toks.len() != 12
-                    || !words.iter().all(|&(i, k, text)| {
-                        toks[i].kind() == k && text.is_none_or(|w| toks[i].text(self.text) == w)
-                    })
-                    || toks[8].kind() != K::Str
-                {
-                    return None;
-                }
-                proverb_syntax::lex::string_value(toks[8].text(self.text))
-            })
+        proverb_resolve::lang_attr(decl, self.text)
     }
 
     /// The entries of `needs`, each a local: a proof of a proposition, or
@@ -943,10 +915,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if !sig.unit_needs.is_empty()
-            || !sig.record_needs.is_empty()
-            || !sig.record_gives.is_empty()
-        {
+        if !sig.record_needs.is_empty() || !sig.record_gives.is_empty() {
             return unsupported(n, "a call of a function with `needs` or `gives`");
         }
         let Some(found) = &call.impls else {

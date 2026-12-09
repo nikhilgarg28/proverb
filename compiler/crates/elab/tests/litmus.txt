@@ -40,11 +40,11 @@ fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-assoc/known-at-the-instance.accept.prvb: core accepts
 gen-assoc/linear-item-declared.accept.prvb: core accepts
 gen-assoc/one-type-two-arguments.accept.prvb: core accepts
-gen-impl/identity-differs.reject.prvb: 7 left out
-gen-impl/identity-matches.accept.prvb: 7 left out
+gen-impl/identity-differs.reject.prvb: 5 left out
+gen-impl/identity-matches.accept.prvb: 5 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts
-gen-instance/index-tied-to-logical-parameter.accept.prvb: 7 left out
+gen-instance/index-tied-to-logical-parameter.accept.prvb: 5 left out
 gen-instance/same-key-meets-bound.accept.prvb: core accepts
 gen-instance/two-keys-one-instance.accept.prvb: 1 left out
 gen-param/checked-once.accept.prvb: core accepts
@@ -214,7 +214,7 @@ types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
-values-alias/alias-as-accessor-result.accept.prvb: 2 left out
+values-alias/alias-as-accessor-result.accept.prvb: 3 left out
 values-alias/alias-index-frozen.accept.prvb: core accepts
 values-alias/alias-left-moved-out.reject.prvb: P0309
 values-alias/alias-read-keeps-root-readable.accept.prvb: 1 left out

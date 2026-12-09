@@ -49,12 +49,8 @@ gen-impl/identity-differs.reject.prvb:11 P0300 [word: core] the compiler cannot 
 gen-impl/identity-differs.reject.prvb:11 P0300 [word: core] the compiler cannot translate an unsupported implementation requirement to the core yet
 gen-impl/identity-differs.reject.prvb:11 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
 gen-impl/identity-differs.reject.prvb:11 P0300 [word: elaboration] the compiler cannot translate an unsupported implementation requirement to the core yet
-gen-impl/identity-differs.reject.prvb:13 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:13 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:15 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:15 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:7 P0300 [word: core] the compiler cannot translate a struct or enum with unsupported value parameters to the core yet
-gen-impl/identity-differs.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a struct or enum with unsupported value parameters to the core yet
+gen-impl/identity-differs.reject.prvb:13 P0300 [word: core] the compiler cannot translate a trait call with incomplete arguments to the core yet
+gen-impl/identity-differs.reject.prvb:13 P0300 [word: elaboration] the compiler cannot translate a trait call with incomplete arguments to the core yet
 gen-impl/identity-differs.reject.prvb:9 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
 gen-impl/identity-differs.reject.prvb:9 P0300 [word: core] the compiler cannot translate an unsupported trait declaration requirement to the core yet
 gen-impl/identity-differs.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
@@ -74,12 +70,12 @@ mem-alloc/free-interior.reject.prvb:6 P0300 [word: core] the compiler cannot tra
 mem-alloc/free-interior.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 mem-alloc/free-with-empty-block.reject.prvb:9 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 mem-alloc/free-with-empty-block.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
-mem-alloc/free-with-wrong-allocator.reject.prvb:7 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
-mem-alloc/free-with-wrong-allocator.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
-mem-containers/container-not-released.reject.prvb:7 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
-mem-containers/container-not-released.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
-mem-containers/deinit-nonempty.reject.prvb:10 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
-mem-containers/deinit-nonempty.reject.prvb:10 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
+mem-alloc/free-with-wrong-allocator.reject.prvb:7 P0300 [word: core] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
+mem-alloc/free-with-wrong-allocator.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
+mem-containers/container-not-released.reject.prvb:7 P0300 [word: core] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
+mem-containers/container-not-released.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
+mem-containers/deinit-nonempty.reject.prvb:10 P0300 [word: core] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
+mem-containers/deinit-nonempty.reject.prvb:10 P0300 [word: elaboration] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
 mem-frac/write-with-half.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 mem-frac/write-with-half.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-for/for-lend-holds.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
@@ -179,8 +175,7 @@ values-exclusive/two-mut-one-place.reject.prvb:4 P0300 [word: core] the compiler
 values-exclusive/two-mut-one-place.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 values-exclusive/two-mut-one-place.reject.prvb:7 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 values-exclusive/two-mut-one-place.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
-values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0300 [word: core] the compiler cannot translate a call of something other than a function of the program to the core yet
-values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate a call of something other than a function of the program to the core yet
+values-exclusive/two-mut-slice-same-element.reject.prvb:6 P0301 [word: core] the core checker rejects this program: swap_any: call of $checked generic 0: a place passed by &mut overlaps another argument
 values-exclusive/two-mut-vec-elements.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 values-exclusive/two-mut-vec-elements.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 values-hold/nested-alias-outer-used.reject.prvb:10 P0300 [word: core] the compiler cannot translate a field of a field to the core yet

@@ -59,6 +59,9 @@ pub(super) struct Scope<'s> {
     /// of a local is its content where the term stands, which the
     /// checker's fill pass writes in.
     pub next_id: Option<u32>,
+    /// In a logic fn's body, the holes its calls leave to the search
+    /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
+    pub holes: Option<Vec<super::holes::Hole>>,
 }
 
 impl<'s> Scope<'s> {
@@ -76,6 +79,7 @@ impl<'s> Scope<'s> {
             this: None,
             ih: vec![],
             next_id: None,
+            holes: None,
         }
     }
 
@@ -766,6 +770,13 @@ impl Types<'_> {
                     _ => self.snapshot(place, s),
                 }
             }
+            // A read of a logical local is the local.
+            K::Use { place, .. }
+                if matches!(&place.kind, K::Local(x)
+                    if s.binders.contains(&Some(*x)) || s.logical.contains(x)) =>
+            {
+                self.term(place, s)
+            }
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -820,7 +831,7 @@ impl Types<'_> {
             return unsupported(call.node, "`unfold!` of something other than a call");
         };
         let path = self.d.path_of(callee.item);
-        let Some((_, value)) = self.env.logic_fns.get(path) else {
+        let Some(super::LogicDef { value, holes, .. }) = self.env.logic_fns.get(path) else {
             return unsupported(
                 call.node,
                 "`unfold!` of a logic fn whose definition does not lower",
@@ -828,6 +839,12 @@ impl Types<'_> {
         };
         if !matches!(value, c::Tm::Lam { .. }) {
             return unsupported(call.node, "`unfold!` of a logic fn without a body");
+        }
+        if !holes.is_empty() {
+            return unsupported(
+                call.node,
+                "`unfold!` of a logic fn whose body has proofs to find",
+            );
         }
         let _ = args;
         let lhs = self.term(call, s)?;
@@ -933,13 +950,13 @@ impl Types<'_> {
         if !callee.logical.is_empty() {
             return unsupported(e.node, "a call of a logic fn with logical arguments");
         }
-        if !needs.is_empty() {
-            return unsupported(e.node, "a call of a logic fn with `needs`");
-        }
         let path = self.d.path_of(callee.item);
         if let Some((this, params, _)) = &s.this
             && this == path
         {
+            if !needs.is_empty() {
+                return unsupported(e.node, "a recursive call of a logic fn with `needs`");
+            }
             if !callee.types.is_empty() {
                 return unsupported(e.node, "a recursive call of a generic logic fn");
             }
@@ -947,11 +964,89 @@ impl Types<'_> {
         }
         let generic = self.generic_args(e.node, path, callee)?;
         let f = k::c(path, &[]);
-        let args = args
-            .iter()
-            .map(|a| self.term(a, s))
-            .collect::<R<Vec<_>>>()?;
-        Ok(k::apps(f, generic.into_iter().chain(args)))
+        let mut lowered = generic;
+        let mut ty = self.env.logic_types.get(path).cloned();
+        for _ in 0..lowered.len() {
+            ty = match ty {
+                Some(c::Tm::Pi { body, .. }) => Some(*body),
+                _ => None,
+            };
+        }
+        for a in args {
+            let mut t = self.term(a, s)?;
+            // A `Nat` where the callee takes an `Int` is that `Int`.
+            if let Some(c::Tm::Pi { domain, body }) = ty {
+                if *domain == k::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
+                    t = k::int_of_nat(t);
+                }
+                ty = Some(*body);
+            } else {
+                ty = None;
+            }
+            lowered.push(t);
+        }
+        let args = lowered;
+        if needs.is_empty() {
+            return Ok(k::apps(f, args));
+        }
+        let proofs = self.needs_at(e, path, &args, needs, s)?;
+        Ok(k::apps(f, args.into_iter().chain(proofs)))
+    }
+
+    /// The proofs a call passes for its callee's `needs` (`fn.contract`):
+    /// each written one, or a hole for the search, at the callee's
+    /// proposition at the call's arguments and the proofs before it.
+    fn needs_at(
+        &self,
+        e: &t::Expr,
+        path: &str,
+        args: &[c::Tm],
+        needs: &[t::Entry],
+        s: &mut Scope,
+    ) -> R<Vec<c::Tm>> {
+        let Some(ty) = self.env.logic_types.get(path) else {
+            return unsupported(
+                e.node,
+                "a call of a logic fn whose definition does not lower",
+            );
+        };
+        let mut ty = ty.clone();
+        for a in args {
+            let c::Tm::Pi { body, .. } = ty else {
+                return unsupported(e.node, "a call of a logic fn with this many arguments");
+            };
+            ty = super::holes::instantiate(&body, a);
+        }
+        let mut proofs = vec![];
+        for n in needs {
+            let c::Tm::Pi { domain, body } = ty else {
+                return unsupported(e.node, "a call of a logic fn with this many proofs");
+            };
+            let proof = match n {
+                t::Entry::Given(p) => self.term(p, s)?,
+                t::Entry::Hole => {
+                    let Some(holes) = &mut s.holes else {
+                        return unsupported(
+                            e.node,
+                            "a proof left to find for a logic fn's `needs` outside a logic fn",
+                        );
+                    };
+                    let id = holes.len() as u32;
+                    holes.push(super::holes::Hole {
+                        id,
+                        node: e.node,
+                        callee: path.rsplit("::").next().unwrap_or(path).to_string(),
+                    });
+                    super::holes::written(*domain, id)
+                }
+                t::Entry::Perm { .. } => {
+                    return unsupported(e.node, "a permission passed to a logic fn");
+                }
+            };
+            ty = super::holes::instantiate(&body, &proof);
+            proofs.push(proof);
+        }
+        Ok(proofs)
     }
 
     /// What a call of the generic logic fn `path` passes before its
@@ -1110,19 +1205,39 @@ impl Types<'_> {
         let Some(els) = els else {
             return unsupported(e.node, "an `if` without `else` in logic");
         };
-        // The branches are values of a type, never proofs, so the motive
-        // is into `Type` (`Prop` itself is a type in `Sort 1`).
+        // Each branch is under the fact of what the condition's decider
+        // returned (`logic.if`): `Bool.rec` into `c = b -> T` at `c`, then
+        // `Eq.refl c`. The branches are values of a type, never proofs, so
+        // the motive is into `Type` (`Prop` itself is a type in `Sort 1`).
+        let ty = self.logical_type(e.node, e.ty)?;
+        let decided = |s: &mut Scope| match self.sort(cond.node, cond.ty)? {
+            Sort::Bool => self.term(cond, s),
+            _ => self.decide(cond, s),
+        };
+        let c = decided(s)?;
+        let under_c = s.under(None, decided)?;
         let motive = c::Tm::Lam {
             domain: Box::new(k::c("Bool", &[])),
-            body: Box::new(self.logical_type(e.node, e.ty)?),
+            body: Box::new(pi(
+                k::eq(k::c("Bool", &[]), under_c, c::Tm::Bound { i: 0 }),
+                super::holes::shift(&ty, 2),
+            )),
         };
-        let c = match self.sort(cond.node, cond.ty)? {
-            Sort::Bool => self.term(cond, s)?,
-            _ => self.decide(cond, s)?,
+        let fact = |value: bool| c::Tm::IsBool {
+            t: Box::new(c.clone()),
+            value,
         };
-        let a = self.logic_block(then, s)?;
-        let b = self.term(els, s)?;
-        Ok(k::apps(k::c("Bool.rec", &[1]), [motive, b, a, c]))
+        let a = s.under(None, |s| self.logic_block(then, s))?;
+        let b = s.under(None, |s| self.term(els, s))?;
+        let arm = |fact: c::Tm, body: c::Tm| c::Tm::Lam {
+            domain: Box::new(fact),
+            body: Box::new(body),
+        };
+        let refl = k::apps(k::c("Eq.refl", &[1]), [k::c("Bool", &[]), c.clone()]);
+        Ok(k::apps(
+            k::c("Bool.rec", &[1]),
+            [motive, arm(fact(false), b), arm(fact(true), a), c, refl],
+        ))
     }
 
     /// The decider of a condition `if` tests (`logic.if`): comparisons are
@@ -1206,25 +1321,57 @@ impl Types<'_> {
     /// abstraction of its body. A body elided (`..`) is the prelude's
     /// definition of the language item it declares (`attr(Lang)`); a
     /// recursive body needs the recursors of RFC 0031, not built yet.
-    pub(super) fn logic_fn(&self, f: &t::FnDecl, names: &[String]) -> R<(c::Tm, c::Tm)> {
+    pub(super) fn logic_fn(&self, f: &t::FnDecl, names: &[String]) -> R<super::LogicDef> {
+        self.logic_fn_parts(f, names, true)
+    }
+
+    /// A logic fn's type alone, which its callers' proofs are read at.
+    pub(super) fn logic_fn_type(&self, f: &t::FnDecl, names: &[String]) -> R<c::Tm> {
+        Ok(self.logic_fn_parts(f, names, false)?.ty)
+    }
+
+    fn logic_fn_parts(
+        &self,
+        f: &t::FnDecl,
+        names: &[String],
+        with_body: bool,
+    ) -> R<super::LogicDef> {
         let node = self.d.node;
         if !f.generic.is_empty() {
             return unsupported(node, "a logic fn with logical parameters");
         }
         let binders = self.generic_binders(node, &f.type_params)?;
-        if !f.needs.is_empty() || !f.gives.is_empty() {
-            return unsupported(node, "a logic fn with `needs` or `gives`");
+        if !f.gives.is_empty() {
+            return unsupported(node, "a logic fn with `gives`");
         }
-        let domains = f
+        let mut domains = f
             .params
             .iter()
             .map(|q| self.logical_type(node, q.ty))
             .collect::<R<Vec<_>>>()?;
+        // Each `needs` a proof binder after the parameters, its
+        // proposition over them and the proofs before it (`fn.contract`).
+        let mut locals: Vec<t::LocalId> = f.params.iter().map(|q| q.local).collect();
+        for n in &f.needs {
+            let mut scope = Scope::new(&[], &[], names);
+            let (a, perm) =
+                self.under_all(&locals, &mut scope, |s| self.entry_type(node, n.ty, s))?;
+            let c::LogicalTy::Ty { r#type } = a else {
+                return unsupported(node, "a logic fn that needs a permission");
+            };
+            if perm {
+                return unsupported(node, "a logic fn that needs a permission");
+            }
+            domains.push(r#type);
+            locals.push(n.local);
+        }
         let ty = domains
             .iter()
             .rev()
             .fold(self.logical_type(node, f.ret)?, |r, d| pi(d.clone(), r));
+        let mut holes = vec![];
         let value = match (&f.body, &f.attrs.lang) {
+            _ if !with_body => k::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
                 Some(name) => k::c(name, &[]),
                 None => return unsupported(node, "this language item in logic"),
@@ -1235,10 +1382,19 @@ impl Types<'_> {
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
                 scope.this = Some((
                     self.d.path_of(self.d.path).to_string(),
-                    params.clone(),
+                    params,
                     self.logical_type(node, f.ret)?,
                 ));
-                let body = self.under_all(&params, &mut scope, |s| self.logic_block(b, s))?;
+                scope.holes = Some(vec![]);
+                let mut body = self.under_all(&locals, &mut scope, |s| self.logic_block(b, s))?;
+                // A `Nat` body of a fn returning `Int` is that `Int`.
+                let body_ty = b.tail.as_ref().map(|t| t.ty).unwrap_or(b.ty);
+                if self.sort(node, f.ret).ok() == Some(Sort::Int)
+                    && self.sort(node, body_ty).ok() == Some(Sort::Nat)
+                {
+                    body = k::int_of_nat(body);
+                }
+                holes = scope.holes.take().unwrap_or_default();
                 domains.iter().rev().fold(body, |b, d| c::Tm::Lam {
                     domain: Box::new(d.clone()),
                     body: Box::new(b),
@@ -1261,7 +1417,7 @@ impl Types<'_> {
                 body: Box::new(v),
             };
         }
-        Ok((ty, value))
+        Ok(super::LogicDef { ty, value, holes })
     }
 
     fn under_all<T>(
@@ -1393,8 +1549,26 @@ impl Types<'_> {
                 k::nat_op(if op == O::And { "Bool.and" } else { "Bool.or" }, a, b)
             }
             O::And | O::Or => {
+                // The left side, or its negation for `||`, is a fact for
+                // the proofs the right side leaves (`logic.and.fact`):
+                // `a && b` is `And a (a -> b)` and `a || b` is
+                // `Or a (!a -> b)` when `b` has holes, else plain.
+                let holes = s.holes.as_ref().map(Vec::len);
                 let (a, b) = two(s, Sort::Prop)?;
-                k::apps(k::c(if op == O::And { "And" } else { "Or" }, &[]), [a, b])
+                let name = if op == O::And { "And" } else { "Or" };
+                if s.holes.as_ref().map(Vec::len) == holes {
+                    k::apps(k::c(name, &[]), [a, b])
+                } else {
+                    if let (Some(hs), Some(n)) = (&mut s.holes, holes) {
+                        hs.truncate(n);
+                    }
+                    let b = s.under(None, |s| at(s, 1, Sort::Prop))?;
+                    let fact = match op {
+                        O::And => a.clone(),
+                        _ => pi(a.clone(), k::c("False", &[])),
+                    };
+                    k::apps(k::c(name, &[]), [a, pi(fact, b)])
+                }
             }
             O::Not if result == Sort::Bool => {
                 if args.len() != 1 {
@@ -1474,6 +1648,7 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "pow2" => "pow2",
         "shl" => "shl",
         "shr" => "shr",
+        "int.to_nat" => "Int.toNat",
         _ => return None,
     })
 }

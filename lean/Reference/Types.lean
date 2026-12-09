@@ -297,6 +297,9 @@ structure World where
   trait names retained for existing method-lookup coverage. -/
   comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
   intMethods : Std.HashMap String (Array Nat) := {}
+  /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
+  (`mod.std.lang`), by item name -/
+  lang : Std.HashMap String String := {}
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
   values : Std.HashMap String Ty
@@ -383,16 +386,12 @@ structure TyScope where
 A declared logical type says so with `#[derive(Logical)]`. -/
 def logicalBuiltins : List String := ["Nat", "Int", "Set", "Prop", "Snap", "Held"]
 
-/-- Provisional: names `std` is still to declare as logical types. -/
-def logicalPlanned : List String := ["AllocId"]
-
 /-- Whether a name of `std` with no source is a logical type. -/
 def logicalStdDef : RDef → Bool
   | .builtin "logical" name => logicalBuiltins.contains name
-  | .planned _ name => logicalPlanned.contains name
   | _ => false
 
-def logicalStd : List String := logicalBuiltins ++ logicalPlanned
+def logicalStd : List String := logicalBuiltins
 
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/
@@ -467,7 +466,7 @@ def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
   (name == "Logical" && f.isPermRecord n) ||
   ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
     !(f.has b "Bang") && !(f.has b "Question") &&
-    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
+    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "marker" name)).getD false
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
   match fuel, d with
@@ -635,6 +634,14 @@ private def logicalStructIndices (w : World) (declaration : RDef) : Option Nat :
     let params ← f.child node "Params"
     return ((f.nodes params).filter (fun p => f.kind p == "Param")).size
 
+/-- The associated type of std's `Model` (`M`), by the trait's key. -/
+def modelMember (w : World) (key : String) : Option String := do
+  let (fi, decl) ← w.locate key
+  let f := w.files[fi]!.src
+  let items ← f.child decl "ItemList"
+  let m ← (f.nodes items).find? fun m => f.kind m == "TypeItem"
+  return f.text (← f.child m "Ident")
+
 /-- Read a written type with exact declaration-reading cycle keys. -/
 partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
   let tf := w.files[sc.file]!
@@ -745,6 +752,12 @@ where
       -- the root permissions (`perm.root`), by their bare names
       | .builtin "perm" name => .adt name []
       | .builtin _ _ => .unknown
+      -- `ModelOf<T>`, which std is still to declare as `<T as Model>::M`
+      | .planned "logical" "ModelOf" => match args, w.lang.get? "model" with
+        | [a], some key => match modelMember w key with
+          | some m => .assoc key m [a]
+          | none => .unknown
+        | _, _ => .unknown
       | .planned _ _ => .unknown
       | .loc _ "associated" | .member =>
         let query := s!"short:{sc.file}:{n}"
@@ -916,7 +929,7 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
     match (segments f n).1.back? with
     | some last => match tf.names[last]?.getD .unresolved with
       | .builtin "logical" _ => true
-      | .builtin "class" _ => true
+      | .builtin "marker" _ => true
       | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" ||
         (w.locate key).any (fun (file,decl) =>
           ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
@@ -938,7 +951,7 @@ private def linearLogicalResult (w : World) (fi n : Nat) : Bool := Id.run do
   return (owner.src.nodes bounds).any fun b =>
     owner.src.has b "Bang" && (owner.src.nodes b).any fun p =>
       ((segments owner.src p).1.back?.bind (fun tok => owner.names[tok]?)) ==
-        some (.builtin "class" "Discard")
+        some (.builtin "marker" "Discard")
 
 private partial def opaqueLogicalResult (w : World) (fi n : Nat)
     (seen : List String := []) : Bool := Id.run do
@@ -1066,11 +1079,28 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
 
+/-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
+def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
+  for a in f.nodes n do
+    if f.kind a != "Attr" then continue
+    let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
+    let pre := "#[attr(Lang{item:\""
+    let post := "\"})]"
+    if t.startsWith pre && t.endsWith post then
+      return some ((t.drop pre.length).dropEnd post.length).toString
+  return none
+
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
   for fi in [0:files.size] do
     w := { w with byPath := w.byPath.insert s!"{files[fi]!.pkg}/{files[fi]!.path}" fi }
+  -- the language items std marks
+  for tf in files do
+    if !tf.standard then continue
+    for n in tf.src.nodes 0 do
+      if let some item := langAttr tf.src n then
+        w := { w with lang := w.lang.insert item (keyOf tf n) }
   -- the kinds of declarations first, for reading types
   for fi in [0:files.size] do
     let tf := files[fi]!

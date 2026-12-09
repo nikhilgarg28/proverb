@@ -163,7 +163,7 @@ def run : IO Unit := do
   for marker in ["Copy", "Logical"] do
     let declaration := node "StructItem" [deriveBounds marker, tok "Struct" "struct", tok "Ident" "Sample",
       node "FieldList" [field "value" (ty (if marker == "Logical" then "Nat" else "u32"))]]
-    let f := named (sourceFile [declaration]) marker (.builtin "class" marker)
+    let f := named (sourceFile [declaration]) marker (.builtin "marker" marker)
     let w := build #[f]
     let declarationNode := (f.src.nodes 0)[0]!
     assertThat s!"derived {marker} class from Bounds" (hasClass w 0 declarationNode marker)
@@ -180,7 +180,7 @@ def run : IO Unit := do
       node "FieldList" [node "Field" (vis ++ [tok "Ident" "value", ty "Nat"])]]
     let issue := node "FnItem" [tok "Logic" "logic", tok "Ident" "issue", node "Params" [],
       node "Ret" [node "NamedRet" [node "Param" [tok "Ident" "key", ty "Key"]]]]
-    let f := named (sourceFile [declaration, issue]) "Logical" (.builtin "class" "Logical")
+    let f := named (sourceFile [declaration, issue]) "Logical" (.builtin "marker" "Logical")
     let w := build #[f]
     let nodes := f.src.nodes 0
     let sig := collectFn w 0 nodes[1]! #[] none

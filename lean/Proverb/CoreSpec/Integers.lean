@@ -153,6 +153,14 @@ def pow2 : ProofKernel.Definition :=
   defn "pow2" (.pi "_" nat nat) <|
     .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
 
+/-- An `Int` known not to be negative as a `Nat` (std `to_nat`, language
+item `int.to_nat`): the proof of `0 <= i` is taken, not used, as the
+negative case it rules out is given `0`. -/
+def toNat : ProofKernel.Definition :=
+  defn "Int.toNat" (.pi "i" int (.pi "_" (ap (.c "Int.le") [ofNat (.nat 0), .v "i"]) nat)) <|
+    .lam "i" int <| .lam "_" (ap (.c "Int.le") [ofNat (.nat 0), .v "i"]) <|
+      casesInt nat (.v "i") "m" (.v "m") (.nat 0)
+
 /-- `a << n` on `Nat`, `a * 2^n` (`ops.int.bits`). -/
 def shl : ProofKernel.Definition :=
   defn "shl" (.pi "_" nat (.pi "_" nat nat)) <|
@@ -497,7 +505,7 @@ def eqNe (v : Bool) : ProofKernel.Definition :=
 
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr,
+  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
