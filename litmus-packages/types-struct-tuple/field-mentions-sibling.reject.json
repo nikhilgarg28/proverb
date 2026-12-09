@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "P0100: nothing named self here; a struct whose field mentions another names its fields"
+    "contains": "`self` means nothing here"
   }
 }

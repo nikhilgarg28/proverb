@@ -1,0 +1,18 @@
+{
+  "question": "Is a tuple struct with no fields rejected?",
+  "spec": [
+    "types.struct.tuple"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Empty();\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a tuple struct has at least one field; write `struct Empty {}`"
+  }
+}

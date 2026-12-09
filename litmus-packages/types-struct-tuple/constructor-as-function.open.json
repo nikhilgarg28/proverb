@@ -10,5 +10,6 @@
   },
   "unparsed": {
     "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
-  }
+  },
+  "issue": "tuple-structs"
 }
