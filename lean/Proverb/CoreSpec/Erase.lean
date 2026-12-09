@@ -226,8 +226,17 @@ def IOp.name : IOp → String
 operation are always `checked`, which for them tests nothing. -/
 abbrev IOverflow := Prim.Mode
 
+/-- A count of the bits of an unsigned integer (`ops.int.bit-methods`): its
+one bits, or the zero bits above its highest or below its lowest one bit
+(the width, for zero). -/
+inductive ICountOp where
+  | ones | leadingZeros | trailingZeros
+  deriving BEq, Inhabited, Repr
+
 inductive IValue where
   | use (o : IOperand)
+  /-- A count of the bits of an unsigned integer operand, a `u32`. -/
+  | count (op : ICountOp) (o : IOperand)
   | prim (op : IOp) (mode : IOverflow) (a b : IOperand)
   | not (o : IOperand)
   | neg (mode : IOverflow) (o : IOperand)
@@ -1431,15 +1440,96 @@ def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy))
     out := out ++ (← arg P m t a)
   pure out
 
+/-- A total operation on an integer's bits or bytes (`ops.int.bit-methods`,
+`ops.int.rotate`, `ops.int.bytes`), on the unsigned value of the same bits:
+a count is the machine's; a rotation is two shifts joined by `|`; bytes are
+shifts and conversions to and from `u8` (the compiler's `bits_value`). -/
+def bitsValue (i : Intrinsic) (ins : List Kernel.Ty) (ret : Kernel.Ty) (os : List IOperand) : LM IValue := do
+  let int ← match i, ins with
+    | .bytes .fromLe, _ | .bytes .fromBe, _ => pure ret
+    | _, a :: _ => pure a
+    | _, _ => throwE (unsupported "a primitive operation with the wrong operands")
+  let .int w signed := int | throwE (unsupported "a primitive operation with the wrong operands")
+  let unsigned : RTy := .int w false
+  let ity (w : Nat) (s : Bool) : IType := if w == 32 && !s then .u32 else .int w s
+  let tmp (rt : RTy) (v : IValue) : LM IOperand := do
+    let t ← liftM (temp rt)
+    emit (.assign ⟨t, []⟩ v)
+    pure (.read ⟨t, []⟩)
+  -- `o` as the unsigned integer of its bits.
+  let bitsOf (o : IOperand) : LM IOperand :=
+    if !signed then pure o else tmp unsigned (.convert .wrapping o (ity w false))
+  -- The unsigned value `v` as the integer of the operation's type.
+  let ofBits (v : IValue) : LM IValue := do
+    if !signed then return v
+    let t ← tmp unsigned v
+    pure (.convert .wrapping t (ity w signed))
+  -- The bytes of the unsigned `u`, least significant first.
+  let toBytes (u : IOperand) : LM (List IOperand) :=
+    (List.range (w / 8)).mapM fun k => do
+      let sh ← tmp unsigned (.prim .shr .wrapping u (.u32 (8 * k)))
+      tmp (.int 8 false) (.convert .wrapping sh (ity 8 false))
+  -- The unsigned value whose bytes, least significant first, are `bs`.
+  let fromBytes (bs : List IOperand) : LM IValue := do
+    let mut acc : Option IOperand := none
+    for (b, k) in bs.zipIdx do
+      let t ← tmp unsigned (.convert .wrapping b (ity w false))
+      let sh ← tmp unsigned (.prim .shl .wrapping t (.u32 (8 * k)))
+      acc ← match acc with
+        | none => pure (some sh)
+        | some a => pure (some (← tmp unsigned (.prim .or .checked a sh)))
+    let some a := acc | throwE (unsupported "an integer with no byte")
+    pure (.use a)
+  let a :: rest := os | throwE (unsupported "a primitive operation with the wrong operands")
+  match i with
+  | .bits op => do
+    let u ← bitsOf a
+    match op with
+    | .countOnes => pure (.count .ones u)
+    | .countZeros => do
+      let n ← tmp (.int 32 false) (.count .ones u)
+      pure (.prim .sub .proved (.u32 w) n)
+    | .leadingZeros => pure (.count .leadingZeros u)
+    | .trailingZeros => pure (.count .trailingZeros u)
+    | .rotateLeft | .rotateRight => do
+      let [n] := rest | throwE (unsupported "a rotation with no count")
+      -- `k = n % W` and `W - k`; shifts are exact, so a shift by `W` gives
+      -- zero.
+      let k ← tmp (.int 32 false) (.prim .mod .wrapping n (.u32 w))
+      let j ← tmp (.int 32 false) (.prim .sub .proved (.u32 w) k)
+      let (first, second) : IOp × IOp := if op == .rotateLeft then (.shl, .shr) else (.shr, .shl)
+      let x ← tmp unsigned (.prim first .wrapping u k)
+      let y ← tmp unsigned (.prim second .wrapping u j)
+      ofBits (.prim .or .checked x y)
+    | .swapBytes => do
+      let bs ← toBytes u
+      ofBits (← fromBytes bs.reverse)
+  | .bytes op =>
+    match op with
+    | .toLe | .toBe => do
+      let u ← bitsOf a
+      let bs ← toBytes u
+      pure (.array (if op == .toBe then bs.reverse else bs))
+    | .fromLe | .fromBe => do
+      -- The array in a temporary, read byte by byte.
+      let t ← liftM (temp (.array (.int 8 false) (w / 8)))
+      emit (.assign ⟨t, []⟩ (.use a))
+      let bs := (List.range (w / 8)).map fun k => IOperand.read ⟨t, [.element (.literal k)]⟩
+      ofBits (← fromBytes (if op == .fromBe then bs.reverse else bs))
+  | _ => throwE (unsupported "a primitive operation with the wrong operands")
+
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing
 operation gives the pair of its wrapped result and whether the exact one
 did not fit: two machine operations, `wrapping` and `flag`, into
 temporaries. -/
-def intrinsic (i : Intrinsic) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
+def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
+  if i matches .bits _ | .bytes _ then
+    let .owned r := ret | throwE (unsupported "a primitive operation that returns places")
+    return ← bitsValue i ins r os
   let overflowing := match i with
     | .arith _ .overflowing | .neg .overflowing | .convert .overflowing => true
     | _ => false
@@ -1742,7 +1832,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
     let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
     return some (.call (← liftM (glue P t)) [.mutable path.ir])
   let as ← args P params as
-  if let some i := i then return some (← intrinsic P i ret as)
+  if let some i := i then return some (← intrinsic P i (params.map (·.2.2)) ret as)
   pure (some (.call (← liftM (callee P g types)) as))
 
 /-- The one value of a type whose values exist only in checking. -/
@@ -2519,7 +2609,7 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
   let s := [("Self", selfTy)]
   let (closed, closedRet) := closeSig P sig s
   let go : LM (List (Nat × IMode) × RTy) := do
-    let some (g, types, _, implRet, intr) ← target P { callee := .member I [selfTy] m }
+    let some (g, types, implParams, implRet, intr) ← target P { callee := .member I [selfTy] m }
       | throwE (unsupported "a runtime member implemented by a logical function")
     let mut params := []
     let mut args := []
@@ -2539,7 +2629,7 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
         | .mut => .mutable p]
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
     let value ← match intr with
-      | some i => intrinsic P i implRet args
+      | some i => intrinsic P i (implParams.map (·.2.2)) implRet args
       | none => do pure (IValue.call (← liftM (callee P g types)) args)
     let retRt ← liftE (resultRty P closedRet)
     if mentionsParam ret then
@@ -2774,6 +2864,9 @@ def IValue.json : IValue → Json
   | .len p b => tagged "len" (arr [p.json, toJson b])
   | .prim op m a b => tagged "prim" (arr [toJson op.name, toJson m.name, a.json, b.json])
   | .not o => tagged "not" o.json
+  | .count op o =>
+    let op := match op with | .ones => "ones" | .leadingZeros => "leadingZeros" | .trailingZeros => "trailingZeros"
+    tagged "count" (arr [toJson op, o.json])
   | .neg m o => tagged "neg" (arr [toJson m.name, o.json])
   | .convert m o t => tagged "convert" (arr [toJson m.name, o.json, t.json])
   | .offset a b => tagged "offset" (arr [a.json, b.json])

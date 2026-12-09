@@ -1603,7 +1603,10 @@ pub(crate) fn lower_thunk(
         ));
     };
     let value = match impl_sig.intrinsic {
-        Some(i) => fx.intrinsic(i, &impl_sig.ret, args)?,
+        Some(i) => {
+            let ins: Vec<Ty> = impl_sig.params.iter().map(|q| q.1.1.clone()).collect();
+            fx.intrinsic(i, &ins, &impl_sig.ret, args)?
+        }
         None => Value::Call(fx.callee(&g, types)?, args),
     };
     let ret_rt = result_rty(cx, &closed.ret)?;

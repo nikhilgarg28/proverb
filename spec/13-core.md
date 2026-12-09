@@ -731,6 +731,17 @@ owes `Int.le 0 x` to an unsigned type at least as wide, that and
 `Wt` to a narrower signed one. A conversion that cannot fail owes nothing
 and is never proved.
 
+The bit and byte operations of [ops.int.bit-methods](06-operations.md),
+[ops.int.rotate](06-operations.md) and [ops.int.bytes](06-operations.md)
+are total, have no mode and no proof parameter, and act on the `W` bits
+of their integer operand, signed or not. `count_ones`, `count_zeros`,
+`leading_zeros` and `trailing_zeros` take one integer and give a `u32`;
+`rotate_left` and `rotate_right` take an integer and a `u32` count and give
+the integer's type; `swap_bytes` gives its operand's type. `to_le_bytes`
+and `to_be_bytes` take an integer of width `W` and give `[u8; W/8]`, and
+`from_le_bytes` and `from_be_bytes` take `[u8; W/8]` and give an integer
+of width `W`.
+
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
 conservative entry rules before erasure, including functions never called
