@@ -159,3 +159,106 @@ fn a_slot_past_the_slot_stack_aborts() {
         assert!(c.contains("abort"), "{c}");
     }
 }
+
+/// A static struct holding a function address and a constant, as a member
+/// table does: `main` calls through the address and adds the constant.
+#[test]
+fn a_static_table_of_function_addresses() {
+    let u64_ = TypeId(0);
+    let ten_ty = TypeId(4);
+    let table = TypeId(5);
+    let int = |value| Operand::Integer {
+        bits: 64,
+        signed: false,
+        value: IntegerValue::Unsigned(value),
+    };
+    let types = vec![
+        Type::Integer {
+            bits: 64,
+            signed: false,
+        },
+        Type::Unit,
+        Type::U32,
+        Type::Bool,
+        Type::FnPtr(vec![], u64_),
+        Type::Struct(0),
+    ];
+    let structs = vec![Struct {
+        name: "Table".into(),
+        linkage: Linkage::Internal,
+        copy: true,
+        discard: true,
+        has_erased_fields: false,
+        fields: vec![
+            Field {
+                name: "f".into(),
+                ty: ten_ty,
+            },
+            Field {
+                name: "n".into(),
+                ty: u64_,
+            },
+        ],
+    }];
+    let local = |i| Place::local(LocalId(i));
+    let table_field = |f| Place::static_(0).field(f);
+    let main = Function {
+        name: "main".into(),
+        linkage: Linkage::Internal,
+        params: vec![],
+        result: u64_,
+        locals: vec![
+            Local {
+                name: "a".into(),
+                ty: u64_,
+            },
+            Local {
+                name: "r".into(),
+                ty: u64_,
+            },
+        ],
+        body: Some(StmtId(3)),
+        statements: vec![
+            Stmt::Assign(
+                local(0),
+                Value::CallPtr(Operand::Read(table_field(0)), vec![]),
+            ),
+            Stmt::Assign(
+                local(1),
+                Value::Prim(
+                    Op::Add,
+                    Overflow::Checked,
+                    Operand::Read(local(0)),
+                    Operand::Read(table_field(1)),
+                ),
+            ),
+            Stmt::Return(Operand::Read(local(1))),
+            Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+        ],
+    };
+    let ten = Function {
+        name: "ten".into(),
+        linkage: Linkage::Internal,
+        params: vec![],
+        result: u64_,
+        locals: vec![],
+        body: Some(StmtId(1)),
+        statements: vec![Stmt::Return(int(10)), Stmt::Block(vec![StmtId(0)])],
+    };
+    let p = Program {
+        types,
+        structs,
+        statics: vec![Static {
+            name: "table".into(),
+            ty: table,
+            init: vec![Operand::Function(1), int(5)],
+        }],
+        functions: vec![main, ten],
+        ..Program::default()
+    };
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, false).unwrap(), "returns 15");
+        assert_eq!(run_ir_native(&p, optimized, false).unwrap(), "returns 15");
+        assert_eq!(run_ir_native(&p, optimized, true).unwrap(), "returns 15");
+    }
+}
