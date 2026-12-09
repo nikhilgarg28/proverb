@@ -1,8 +1,8 @@
 # 31. Proposed: patterns and matching (RFC 0029)
 
-**Every rule in this chapter is proposed by
-[RFC 0029](../design/rfcs/0029-patterns-and-matching.md). None is
-accepted and none is implemented.** If the RFC is accepted, these rules
+**Every rule in this chapter is from
+[RFC 0029](../design/rfcs/0029-patterns-and-matching.md), which the owner
+accepted on 2026-12-09. None is implemented yet.** When it is built, these rules
 move to chapter 6 after `ops.for.facts`, `values.match.*` stays where it
 is, and `logic.match.refine` is revised as given at the end of this
 chapter.
