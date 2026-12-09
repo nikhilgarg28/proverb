@@ -1,0 +1,19 @@
+{
+  "question": "Is the head's place held shared for the body?",
+  "spec": [
+    "ops.with"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad(set: &mut Set<u32>) {\n    with set.lend() as r {\n        set.insert(3);\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `with` grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "set is held shared for the block"
+  }
+}
