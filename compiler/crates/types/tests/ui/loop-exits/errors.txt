@@ -4,10 +4,43 @@ error[P0201]: this loop gives 2 entries, and this `break` passes 1
 23 |         if j == 3 { break # (_); }
    |                             ^^^ expected 2 entries
 
-error[P0201]: this loop has no `gives`, so a `break` passes it nothing
+error[P0201]: this loop has no `gives`, so this `break` passes it nothing
   --> app/main.prvb:27:15
    |
 27 |         break # (_);
    |               ^^^^^ entries passed here
 help: state what the loop gives: `while c gives(h: @P) { .. }`
+
+error[P0201]: this loop gives no entry named `zz`
+  --> app/main.prvb:37:14
+   |
+37 |     let _ # {zz: e} = loop gives(p: @(n > 0)) {
+   |              ^^ not a name in the loop's `gives`
+help: the loop's `gives` names `p`
+
+error[P0201]: this loop gives no entry named `q`
+  --> app/main.prvb:38:18
+   |
+38 |         break # {q: _};
+   |                  ^ not a name in the loop's `gives`
+help: the loop's `gives` names `p`
+
+error[P0201]: this loop gives 1 entry, and this `else` block passes 2
+  --> app/main.prvb:40:66
+   |
+40 |     let r = while i < n gives(@(n > 0)) { i = n; } else { 3u32 # (_, _) };
+   |                                                                  ^^^^^^ expected 1 entry
+
+error[P0201]: this loop has no `gives`, so this `else` block passes it nothing
+  --> app/main.prvb:41:43
+   |
+41 |     let s = while i < n { i = n; } else { 3u32 # (_) };
+   |                                           ^^^^^^^^^^ entries passed here
+help: state what the loop gives: `while c gives(h: @P) { .. }`
+
+error[P0201]: the entry `p` is named twice
+  --> app/main.prvb:42:73
+   |
+42 |     let w = loop gives(p: @(n > 0), p2: @(n > 1)) { break 1u32 # {p: _, p: _}; };
+   |                                                                         ^ named again here
 
