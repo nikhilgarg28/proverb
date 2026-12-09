@@ -1517,21 +1517,6 @@ impl Types<'_> {
         {
             return Ok(c::Tm::Bound { i: i as u32 });
         }
-        // a field of a model is the model's field: a logic fn's parameter
-        // of a run-time struct type is that struct's model
-        if let t::ExprKind::Field { base, field } = &place.kind
-            && self.rooted_in_binder(base, s)
-        {
-            let (path, adt, args) = self.adt_at(base.node, base.ty)?;
-            let [(_, fields)] = &adt.ctors[..] else {
-                return unsupported(e.node, "a field of a logical enum");
-            };
-            let Some(at) = fields.iter().position(|(f, _)| f == field) else {
-                return unsupported(e.node, "this field in logic");
-            };
-            let b = self.model(base, s)?;
-            return Ok(project_field(path, &adt.params, fields, &[], &args, at, b));
-        }
         let at = self.snapshot(e, s)?;
         self.model_of(e.node, e.ty, at)
     }
