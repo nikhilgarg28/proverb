@@ -150,7 +150,15 @@ pub(crate) enum Kind {
     /// `types[0]` for its `member`th runtime member: the member's
     /// implementation, called through the shared ABI.
     Thunk { r#trait: String, member: usize },
+    /// The drop glue of the concrete type `types[0]`: a function of one
+    /// `&mut` parameter that ends the value it points to
+    /// (`core.ctx.drop`).
+    Glue,
 }
+
+/// The name of every drop glue instance; `$` keeps it apart from source
+/// names, and its type argument tells the instances apart.
+pub(crate) const GLUE: &str = "$drop";
 
 pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitDecl> {
     cx.p.traits

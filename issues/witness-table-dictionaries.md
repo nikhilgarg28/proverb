@@ -215,3 +215,33 @@ or in an implicit table of its own. Nikhil chose the witness: a value
 witness is size, alignment and a pointer to the type's drop glue, which
 does nothing for a type with no cleanup. `drop<T>` in a shared body calls
 that pointer.
+
+### 2026-12-09, ql41c5: drop glue for concrete types (for owner review)
+
+Built on the agent's own recommendation under the owner's overnight rule
+(reversible; logged for review):
+
+- G1. Drop glue is one IR function per runtime type, `$drop<T>(x: &mut T)`,
+  made on demand like any instance. `drop<T>(move p)` at a concrete `T`
+  calls it on `p`'s place, or does nothing when `T` has no run-time
+  content or is plain. The glue takes a pointer so that the same function
+  can be the drop-glue entry of a parameter's witness (the 09:11Z
+  decision) without an adapter.
+- G2. The glue of a type with a `Drop` implementation is a call of that
+  implementation's `drop` and nothing more: by `core.check.drop-def`,
+  elaboration ends the fields still whole at each return of `drop`
+  itself. The glue of any other struct or tuple calls the glue of each
+  field or element that has cleanup, in declaration order; that of an
+  enum is a `casePlace` on its tag whose arm calls the glue of each
+  payload field that has cleanup.
+- G3. An array of a type with cleanup has no glue yet (unsupported), and a
+  drop at a type parameter in a shared body still does nothing until the
+  witness carries its glue.
+- G4. Elaboration rejects a `Drop` implementation for an enum for now:
+  Core ends a drop's `self` only whole or open, so a payload cannot be
+  moved apart inside `drop`.
+
+The Lean model mirrors it in `Erase.lowerGlue`/`glueBody` and in the Core
+run (`Run.dropAt` runs the `drop` function or ends the parts). Two generic
+runs cover a struct whose field implements `Drop` and an enum whose payload
+does.

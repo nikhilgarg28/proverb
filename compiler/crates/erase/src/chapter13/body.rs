@@ -519,11 +519,119 @@ impl Fx<'_, '_> {
         let Some((g, types, sig)) = self.target(f)? else {
             return Ok(None);
         };
+        if sig.intrinsic == Some(c::Intrinsic::Drop) {
+            return self.drop_call(&types, args).map(Some);
+        }
         let args = self.args(&sig.params, args)?;
         if let Some(i) = sig.intrinsic {
             return self.intrinsic(i, &sig.ret, args).map(Some);
         }
         Ok(Some(Value::Call(self.callee(&g, types)?, args)))
+    }
+
+    /// `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of
+    /// `T`'s drop glue on `p`, or nothing for a type with no cleanup.
+    fn drop_call(&mut self, types: &[Ty], args: &[CArg]) -> Result<Value> {
+        let ([t], [CArg::Val { o: c::Operand::Move { p } }]) = (types, args) else {
+            return Err(unsupported("a drop of something other than a moved place"));
+        };
+        if !self.cleanup(t)? {
+            return Ok(Value::Use(Operand::Unit));
+        }
+        let PlaceL::Whole(place, _) = self.place(p)? else {
+            return Err(unsupported("a drop of a place that is not whole"));
+        };
+        let glue = self.glue(t)?;
+        Ok(Value::Call(glue, vec![Arg::Mutable(place)]))
+    }
+
+    /// A value of the closed type `t` has something to do at its end: it
+    /// has run-time content and is not plain (`core.ctx.drop`).
+    fn cleanup(&self, t: &Ty) -> Result<bool> {
+        Ok(self.rty(t)?.is_runtime() && !self.cx.classes().plain(t))
+    }
+
+    /// The instance of the drop glue of the closed type `t`.
+    fn glue(&mut self, t: &Ty) -> Result<usize> {
+        let key = (crate::chapter13::GLUE.to_string(), vec![self.rty(t)?]);
+        if let Some(id) = self.callee_ids.get(&key) {
+            return Ok(*id);
+        }
+        self.callees.push(Instance {
+            name: crate::chapter13::GLUE.to_string(),
+            types: vec![t.clone()],
+            key: key.clone(),
+            kind: Kind::Glue,
+        });
+        self.callee_ids.insert(key, self.callees.len() - 1);
+        Ok(self.callees.len() - 1)
+    }
+
+    /// The glue's work on the value at `p`, of the closed type `t` that has
+    /// cleanup: its `Drop` implementation's function, which ends what of the
+    /// value is left (`core.check.drop-def`); else the glue of each field or
+    /// element that has cleanup, in order; for an enum, that of the fields of
+    /// the variant it holds.
+    fn glue_body(&mut self, p: Place, t: &Ty) -> Result<StmtId> {
+        let unit = self.type_id(RTy::Tuple(vec![]));
+        let call = |fx: &mut Self, f: usize, q: Place| {
+            let u = fx.new_local(&format!("$u{}", fx.locals.len()), fx.types[unit.0].clone());
+            fx.emit(Stmt::Assign(Place::local(u), Value::Call(f, vec![Arg::Mutable(q)])))
+        };
+        let parts = |fx: &mut Self, p: &Place, ts: &[Ty], proj: &dyn Fn(usize) -> Proj| {
+            let rts = ts.iter().map(|u| fx.rty(u)).collect::<Result<Vec<_>>>()?;
+            let mut out = vec![];
+            for (i, u) in ts.iter().enumerate() {
+                if fx.cleanup(u)? {
+                    let mut q = p.clone();
+                    q.path.push(proj(runtime_position(&rts, i)));
+                    let g = fx.glue(u)?;
+                    out.push((g, q));
+                }
+            }
+            Ok::<_, crate::Error>(out)
+        };
+        let decl_drop = match t {
+            Ty::Named { name, args, .. } => self
+                .cx
+                .p
+                .structs
+                .iter()
+                .find(|d| d.name == *name)
+                .map(|d| &d.drop)
+                .or_else(|| self.cx.p.enums.iter().find(|d| d.name == *name).map(|d| &d.drop))
+                .and_then(|d| d.clone())
+                .map(|f| (f, args.clone())),
+            _ => None,
+        };
+        if let Some((f, args)) = decl_drop {
+            let id = self.callee(&f, args)?;
+            return Ok(call(self, id, p));
+        }
+        let calls = match t {
+            Ty::Tuple { elems } => parts(self, &p, elems, &Proj::Field)?,
+            Ty::Named { .. } if self.cx.structs.contains_key(named(t)) => {
+                let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
+                parts(self, &p, &fs, &Proj::Field)?
+            }
+            Ty::Named { .. } => {
+                let mut arms = vec![];
+                for (vi, (_, ts)) in self.cx.enum_variants(t)?.into_iter().enumerate() {
+                    let inner = parts(self, &p, &ts, &|field| Proj::Payload { variant: vi, field })?;
+                    let stmts = inner.into_iter().map(|(g, q)| call(self, g, q)).collect();
+                    let body = self.emit(Stmt::Block(stmts));
+                    arms.push(Arm {
+                        variant: vi,
+                        binds: vec![],
+                        body,
+                    });
+                }
+                return Ok(self.emit(Stmt::CasePlace(p, arms)));
+            }
+            _ => return Err(unsupported("the drop of a value of this type")),
+        };
+        let stmts = calls.into_iter().map(|(g, q)| call(self, g, q)).collect();
+        Ok(self.emit(Stmt::Block(stmts)))
     }
 
     /// A primitive operation: its runtime arguments are its operands, and
@@ -1426,6 +1534,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     match &inst.kind {
         Kind::Shared => return shared::lower_shared(cx, inst),
         Kind::Thunk { r#trait, member } => return shared::lower_thunk(cx, inst, r#trait, *member),
+        Kind::Glue => return lower_glue(cx, inst),
         Kind::Instance if shared && !inst.types.is_empty() => {
             return shared::lower_adapter(cx, inst);
         }
@@ -1455,6 +1564,26 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         crate::Linkage::Internal
     };
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
+}
+
+/// The drop glue of a concrete type: `fn(x: &mut T)`, its body
+/// [`Fx::glue_body`] followed by a return.
+fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let [t] = inst.types.as_slice() else {
+        return Err(unsupported("drop glue of other than one type"));
+    };
+    let mut fx = Fx::new(cx, vec![]);
+    let rt = fx.rty(t)?;
+    let x = fx.new_local("x", rt);
+    let params = vec![Param {
+        local: x,
+        mode: super::link::mode(CMode::Mut),
+    }];
+    let result = fx.type_id(RTy::Tuple(vec![]));
+    let work = fx.glue_body(Place::local(x), t)?;
+    let ret = fx.emit(Stmt::Return(Operand::Unit));
+    let body = fx.emit(Stmt::Block(vec![work, ret]));
+    Ok(fx.finish(instance_name(inst), crate::Linkage::Internal, params, result, Some(body)))
 }
 
 /// The IR operand of a runtime constant.
