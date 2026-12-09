@@ -1,0 +1,20 @@
+{
+  "question": "Is a proof of a weaker proposition rejected after `by`, though `linear` could finish it?",
+  "spec": [
+    "ops.by",
+    "ops.by.prop"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn sum(a: u32, b: u32, small: @(a + b < 100)) -> u32 {\n    a + b by small\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "does not prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

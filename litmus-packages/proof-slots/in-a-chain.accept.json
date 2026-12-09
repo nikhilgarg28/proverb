@@ -1,0 +1,15 @@
+{
+  "question": "In a comparison chain, does `by` in parentheses prove an operand's operation?",
+  "spec": [
+    "ops.by.group"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn inside(lo: u32, i: u32, n: u32, h: @(i + 1 < pow2(32))) -> bool {\n    lo <= (i + 1 by h) < n\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
