@@ -275,21 +275,77 @@ impl P<'_> {
                 Class::Assign | Class::Other => {}
             }
             ranged = None;
+            let plain_assign = op.class == Class::Assign && self.at(Eq);
             self.bump_n(op.tokens);
             self.link = link && and;
-            if self.expr_bp(op.right).is_none() {
-                // the right side is missing; it has been reported
-            }
+            let rhs = self.expr_bp(op.right);
             has_let |= and && self.had_let;
-            let kind = if op.class == Class::Assign {
-                AssignExpr
-            } else {
-                BinExpr
-            };
-            lhs = self.close(m, kind);
+            if op.class == Class::Assign {
+                // `x = e by p` proves `e`; `x += e by p` proves the `+=`
+                // (`ops.by.target`)
+                if plain_assign
+                    && let Some(rhs) = rhs
+                    && self.at_word(0, "by")
+                {
+                    self.by_suffix(rhs, true);
+                }
+                lhs = self.close(m, AssignExpr);
+                if self.at_word(0, "by") {
+                    lhs = self.by_suffix(lhs, true);
+                }
+                continue;
+            }
+            lhs = self.close(m, BinExpr);
+        }
+        // `e by p` where an expression ends (`ops.by.where`)
+        if min == 0 && self.at_word(0, "by") {
+            let head = self.no_struct;
+            if head {
+                let span = self.tok(0).span();
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::PROOF_ENDS,
+                        "in the head of `if`, `while`, `for` or `match`, `e by p` is in parentheses",
+                        span,
+                        "a proof in the head",
+                    )
+                    .help("write `(e by p)`")
+                });
+            }
+            // in a head, the body's `{` comes next
+            lhs = self.by_suffix(lhs, !head);
         }
         self.had_let = has_let;
         Some(lhs)
+    }
+
+    /// `by p` after `target`, the proof of its outermost operation
+    /// (`ops.by`): `p` is a postfix expression, `_`, `compute` or `linear`.
+    /// Nothing but `;`, `,` or a closing bracket follows it, where `ends`.
+    fn by_suffix(&mut self, target: Closed, ends: bool) -> Closed {
+        let m = self.open_before(target);
+        self.bump(); // by
+        if self.at_any(&[Minus, Bang, Star, Amp, DotDot, DotDotEq, Move, Pipe]) {
+            self.expected("a proof after `by`: a name, a call, or a proof in parentheses");
+        } else {
+            self.postfix_expr();
+        }
+        let done = self.close(m, ByExpr);
+        if ends && !self.at_any(&[Semi, Comma, RParen, RBracket, RBrace, Eof]) {
+            let span = self.tok(0).span();
+            let found = self.found();
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::PROOF_ENDS,
+                    format!("`e by p` ends the expression, but {found} follows it"),
+                    span,
+                    "after the proof",
+                )
+                .note("`by p` proves the outermost operation of the expression before it")
+                .help("put `e by p` in parentheses to use its value: `(a + b by h) > c`")
+            });
+        }
+        done
     }
 
     /// The span of the operator of `tokens` tokens at the current token.
