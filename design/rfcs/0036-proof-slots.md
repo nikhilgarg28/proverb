@@ -100,7 +100,7 @@ Every other obligation belongs to a trait or library member and is stated
 by its `needs`: indexing a `Vec` or any other type through `Index`
 (`ops.index`), slicing a `str`, and an operator on a type that is not
 built in. The operator form searches, and the explicit form is the method
-call with `#`, as for any call (`v.at(i) # (h)`). `by` on such an
+call with `#`, as for any call (`v.index(i) # (h)`, the `Index` member of RFC 0037). `by` on such an
 operation is an error, P0323, that gives the method form. The same error
 covers `by` on an operation that owes nothing: a comparison, a bitwise
 operator, `>>` (which never fails, RFC 0033), logical arithmetic on `Nat`
