@@ -1016,6 +1016,8 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         name: "T".into(),
         bounds: vec![],
         default: None,
+        maybe_linear: false,
+        copy: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
@@ -1040,6 +1042,8 @@ fn generic_opt() -> t::TypedDecl {
                 name: "T".into(),
                 bounds: vec![],
                 default: None,
+                maybe_linear: false,
+                copy: false,
             }],
             variants: vec![
                 ("None".into(), vec![]),
@@ -1053,6 +1057,7 @@ fn generic_opt() -> t::TypedDecl {
                 ),
             ],
             logical: false,
+            copy: false,
         }),
     }
 }
@@ -1082,6 +1087,8 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         name: "T".into(),
         bounds: vec![],
         default: None,
+        maybe_linear: false,
+        copy: false,
     }];
     let p = checks(&[e, d]);
     let text = body_of(&p, "app::ignore").to_string();
@@ -1110,6 +1117,8 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         name: "T".into(),
         bounds: vec![],
         default: None,
+        maybe_linear: false,
+        copy: false,
     };
     let st = t::TypedDecl {
         path: slot,
@@ -1135,6 +1144,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
             ],
             tuple: false,
             logical: false,
+            copy: false,
         }),
     };
     let mut b = B::default();
@@ -1177,6 +1187,8 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         name: "T".into(),
         bounds: vec![],
         default: None,
+        maybe_linear: false,
+        copy: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
@@ -1191,6 +1203,8 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         name: "T".into(),
         bounds: vec![],
         default: None,
+        maybe_linear: false,
+        copy: false,
     }];
     d
 }
@@ -1299,6 +1313,8 @@ fn moving_a_struct_field_out_drops_the_others() {
         name: "T".into(),
         bounds: vec![],
         default: None,
+        maybe_linear: false,
+        copy: false,
     };
     let st = t::TypedDecl {
         path: two,
@@ -1319,6 +1335,7 @@ fn moving_a_struct_field_out_drops_the_others() {
                 .to_vec(),
             tuple: false,
             logical: false,
+            copy: false,
         }),
     };
     let mut b = B::default();
