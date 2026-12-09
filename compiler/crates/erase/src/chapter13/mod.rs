@@ -56,8 +56,8 @@ impl<'p> Checked13<'p> {
     pub fn new(program: &'p c::Program) -> Result<Self> {
         c::check::check_program(program).map_err(|e| Error {
             kind: ErrorKind::Rejected,
-            function: None,
-            message: e,
+            function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+            message: e.to_string(),
         })?;
         Ok(Checked13 { program })
     }
@@ -76,11 +76,22 @@ pub(crate) struct Cx<'p> {
     /// The runtime functions: those of `fns` not marked erased.
     pub(crate) fns: FxMap<&'p str, &'p c::FnSig>,
     pub(crate) bodies: FxMap<&'p str, &'p c::Stmt>,
+    /// The runtime statics, in declaration order: an IR static's index is
+    /// its position here.
+    pub(crate) statics: Vec<RuntimeStatic<'p>>,
+    pub(crate) static_ids: FxMap<&'p str, usize>,
+}
+
+/// A static that has a runtime value, and the type of its storage.
+pub(crate) struct RuntimeStatic<'p> {
+    pub(crate) decl: &'p c::StaticDecl,
+    /// For a `str`, the bytes of its text: `[u8; n]`.
+    pub(crate) storage: ty::RTy,
 }
 
 impl<'p> Cx<'p> {
-    fn new(p: &'p c::Program) -> Cx<'p> {
-        Cx {
+    fn new(p: &'p c::Program) -> Result<Cx<'p>> {
+        let mut cx = Cx {
             p,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
@@ -91,7 +102,26 @@ impl<'p> Cx<'p> {
                 .map(|(n, s)| (n.as_str(), s))
                 .collect(),
             bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
+            statics: vec![],
+            static_ids: FxMap::default(),
+        };
+        for decl in &p.statics {
+            let storage = match &decl.init {
+                c::Const::Str { value } => ty::RTy::Array(
+                    Box::new(ty::RTy::Int {
+                        bits: 8,
+                        signed: false,
+                    }),
+                    value.len() as u64,
+                ),
+                _ => cx.rty(&decl.ty)?,
+            };
+            if storage.is_runtime() {
+                cx.static_ids.insert(decl.name.as_str(), cx.statics.len());
+                cx.statics.push(RuntimeStatic { decl, storage });
+            }
         }
+        Ok(cx)
     }
 }
 
@@ -109,6 +139,6 @@ pub(crate) struct Instance {
 /// threads (0: as many as the machine has). The output is the same for
 /// every thread count.
 pub fn erase(checked: &Checked13<'_>, threads: usize) -> Result<Program> {
-    let cx = Cx::new(checked.program);
+    let cx = Cx::new(checked.program)?;
     link::link(&cx, threads)
 }
