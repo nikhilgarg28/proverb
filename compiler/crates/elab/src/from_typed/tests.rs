@@ -268,8 +268,10 @@ fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
     elaborate_program(&env(decls), decls).expect("the declarations elaborate")
 }
 
+/// The program elaborated from `decls`, after the prelude,
+/// filled and checked.
 fn checks(decls: &[t::TypedDecl]) -> c::Program {
-    let mut p = elaborated(decls);
+    let mut p = elaborated(decls).after(c::prelude());
     if let Err(e) = fill_holes(&mut p) {
         panic!("{e}\n{p}");
     }
@@ -1756,9 +1758,11 @@ fn a_trait_and_its_implementation_reach_core() {
     let body = b.block(i32, vec![], Some(call));
     decls.push(b.func("app::use_it", vec![(p, t::Mode::Val)], i32, body));
     let prog = checks(&decls);
-    assert_eq!(prog.traits.len(), 1);
-    assert_eq!(prog.traits[0].members[0].0, "size");
-    assert!(prog.traits[0].members[0].1.type_params.is_empty());
+    let size = prog.traits.iter().filter(|t| t.name.starts_with("app::"));
+    let size: Vec<_> = size.collect();
+    assert_eq!(size.len(), 1);
+    assert_eq!(size[0].members[0].0, "size");
+    assert!(size[0].members[0].1.type_params.is_empty());
     assert_eq!(
         prog.impls[0].members,
         vec![("size".to_string(), "app::impl#1::size".to_string())]
@@ -3426,4 +3430,56 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         ),
     );
     assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `fn k() -> i32 { prove!(<goal>); 0 }`, the goal built over literals.
+fn proving_closed(goal: impl FnOnce(&mut B) -> Expr) -> t::TypedDecl {
+    let mut b = B::default();
+    let i32 = b.i32();
+    let goal = goal(&mut b);
+    let p_ty = b.proof_of(goal.clone());
+    let prove = b.logic(p_ty, Role::Proof, K::Prove(Box::new(goal)));
+    let zero = b.int(0);
+    let body = b.block(i32, vec![t::Stmt::Expr(prove)], Some(zero));
+    b.func("app::k", vec![], i32, body)
+}
+
+/// A closed condition with no fact for it is computed: its decider's
+/// reflection lemma at `Eq.refl true` (`elab.hole`).
+#[test]
+fn a_closed_condition_is_proved_by_computation() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (two, three) = (b.nat_lit(2), b.nat_lit(3));
+        let lt = b.op(prop, t::LogicOp::Lt, vec![two, three]);
+        let (four, four2) = (b.nat_lit(4), b.nat_lit(4));
+        let eq = b.op(prop, t::LogicOp::Eq, vec![four, four2]);
+        b.op(prop, t::LogicOp::And, vec![lt, eq])
+    });
+    let p = checks(&[d]);
+    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+        panic!("a fact")
+    };
+    let c::Tm::App { a, .. } = value else {
+        panic!("And.intro of two lemmas")
+    };
+    let mut f = &**a;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    assert_eq!(f, &c::kernel::c("Nat.beq.sound", &[]));
+}
+
+/// A closed condition that is false is computed too, and the checker
+/// rejects it.
+#[test]
+fn a_false_closed_condition_is_reported() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (three, two) = (b.nat_lit(3), b.nat_lit(2));
+        b.op(prop, t::LogicOp::Lt, vec![three, two])
+    });
+    let mut p = elaborated(&[d]).after(c::prelude());
+    let e = fill_holes(&mut p).expect_err("false");
+    assert_eq!(e.rule, c::error::Rule::ElabHole);
 }

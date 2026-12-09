@@ -1194,7 +1194,25 @@ def arithCases : List Case := [
   ⟨"Int.beq tells the constructors apart", nowSig,
     factBody (eq boolTy (apps (c "Int.beq") [intNum (-1), intNum 0]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩,
   ⟨"Bool.and of the deciders", nowSig,
-    factBody (eq boolTy (apps (c "Bool.and") [apps (c "Nat.beq") [.nat 4, .nat 4], apps (c "Nat.ble") [.nat 9, .nat 2]]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩]
+    factBody (eq boolTy (apps (c "Bool.and") [apps (c "Nat.beq") [.nat 4, .nat 4], apps (c "Nat.ble") [.nat 9, .nat 2]]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩,
+  ⟨"a negative Int below a positive one, by its decider", nowSig,
+    factBody (apps (c "Int.lt") [intNum (-3), intNum 2])
+      (apps (c "Int.blt.sound") [intNum (-3), intNum 2, refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"two negatives ordered by their decider", nowSig,
+    factBody (apps (c "Int.le") [intNum (-9), intNum (-4)])
+      (apps (c "Int.ble.sound") [intNum (-9), intNum (-4), refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"a strict order its decider refutes", nowSig,
+    factBody (apps (c "Int.lt") [intNum 5, intNum 5])
+      (apps (c "Int.blt.sound") [intNum 5, intNum 5, refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩,
+  ⟨"Nat order by its decider", nowSig,
+    factBody (apps (c "Nat.le") [.nat 3, .nat 9])
+      (apps (c "Nat.ble.sound") [.nat 3, .nat 9, refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"Int equality by its decider", nowSig,
+    factBody (eq (c "Int") (intNum (-7)) (intNum (-7)))
+      (apps (c "Int.beq.sound") [intNum (-7), intNum (-7), refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"an Int equality its decider refutes", nowSig,
+    factBody (eq (c "Int") (intNum 7) (intNum (-7)))
+      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`

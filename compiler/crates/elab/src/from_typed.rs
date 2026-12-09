@@ -27,7 +27,10 @@ use proverb_typed as t;
 
 mod logic;
 mod ranges;
+mod search;
+
 use ranges::Values;
+pub use search::FactSearch;
 #[cfg(test)]
 mod tests;
 
@@ -479,7 +482,6 @@ pub struct FnOrigins {
     pub origins: Origins,
 }
 
-/// Elaborate a set of declarations into one program, in their order.
 /// Check a program, filling each body's holes and current values by
 /// elaboration's search in the same pass, and write what each resolved to
 /// in (`elab.hole`): the program it leaves is the one that pass checked.
@@ -489,25 +491,7 @@ pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
     Ok(())
 }
 
-/// Elaboration's search for a hole's proof (`elab.hole`): the newest fact
-/// in scope whose type converts to the proposition. The checker checks
-/// what it returns where the hole stands.
-pub struct FactSearch;
-
-impl c::check::Search for FactSearch {
-    fn solve(
-        &self,
-        k: &c::kernel::Kernel<'_>,
-        l: &[(String, c::LogicalTy)],
-        a: &c::LogicalTy,
-    ) -> Option<c::Tm> {
-        l.iter()
-            .rev()
-            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
-            .map(|(x, _)| c::Tm::Var { x: x.clone() })
-    }
-}
-
+/// Elaborate a set of declarations into one program, in their order.
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     elaborate_program_with_origins(env, decls).map(|(p, _)| p)
 }
