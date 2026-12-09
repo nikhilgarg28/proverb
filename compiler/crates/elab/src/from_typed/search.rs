@@ -2,8 +2,8 @@
 //! asks it at each hole and checks what it returns where the hole stands,
 //! so the search proposes terms and never decides validity itself.
 //!
-//! Three procedures, in order, then the forms below, reflexivity and `And`
-//! by its parts:
+//! Three procedures, in order, then the forms below, reflexivity, the
+//! order on `Nat` (`order`) and `And` by its parts:
 //!
 //! * facts: the newest fact in scope whose type converts to the goal;
 //! * reflect: a comparison, or its negation, from a fact that its decider
@@ -78,14 +78,7 @@ fn derive(
             k.conv(l, a, &refl)
                 .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
         }
-        // `x <= x`, up to conversion.
-        ("Nat.le", [x, _]) => {
-            let refl = c::LogicalTy::Ty {
-                r#type: apps(konst("Nat.le"), [(*x).clone(), (*x).clone()]),
-            };
-            k.conv(l, a, &refl)
-                .then(|| apps(konst("Nat.le.refl"), [(*x).clone()]))
-        }
+        ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH),
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
             Some(apps(
@@ -95,6 +88,89 @@ fn derive(
         }
         _ => None,
     }
+}
+
+/// How many facts `order` chains through.
+const ORDER_DEPTH: u32 = 3;
+
+fn nat_le(x: &c::Tm, y: &c::Tm) -> c::LogicalTy {
+    c::LogicalTy::Ty {
+        r#type: apps(konst("Nat.le"), [x.clone(), y.clone()]),
+    }
+}
+
+/// `x <= y` on `Nat` from the prelude's order lemmas (`Nat.lt_le`,
+/// `Nat.le_trans`, `Nat.sub_le`, `Nat.le_add`) and the facts in scope:
+/// reflexivity, `x - b <= x`, `x <= x + b`, a fact `x <= y` or `x < y`,
+/// or a fact `x <= m` (or `x < m`) followed by `m <= y`, through at most
+/// `depth` facts. Each candidate's type is converted to the goal before it
+/// is proposed; the checker checks the term again where the hole stands.
+fn order(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    x: &c::Tm,
+    y: &c::Tm,
+    depth: u32,
+) -> Option<c::Tm> {
+    let goal = nat_le(x, y);
+    let fits = |t: &c::LogicalTy| k.conv(l, t, &goal);
+    if fits(&nat_le(x, x)) {
+        return Some(apps(konst("Nat.le.refl"), [x.clone()]));
+    }
+    if let Some(("Nat.sub", _, args)) = spine(x)
+        && let [a, b] = args.as_slice()
+        && fits(&nat_le(x, a))
+    {
+        return Some(apps(konst("Nat.sub_le"), [(*a).clone(), (*b).clone()]));
+    }
+    if let Some(("Nat.add", _, args)) = spine(y)
+        && let [a, b] = args.as_slice()
+        && fits(&nat_le(a, y))
+    {
+        return Some(apps(konst("Nat.le_add"), [(*a).clone(), (*b).clone()]));
+    }
+    // Facts `x <= m` and `x < m`, newest first, as a proof of `x <= m`.
+    let mut steps = vec![];
+    for (h, t) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = t else {
+            continue;
+        };
+        let Some(("Nat.le", _, args)) = spine(r#type) else {
+            continue;
+        };
+        let [lo, m] = args.as_slice() else {
+            continue;
+        };
+        let h = c::Tm::Var { x: h.clone() };
+        if k.conv(l, t, &nat_le(x, m)) {
+            steps.push(((*m).clone(), h));
+        } else if let Some(("Nat.succ", _, s)) = spine(lo)
+            && let [lo] = s.as_slice()
+            && k.conv(l, &nat_le(lo, m), &nat_le(x, m))
+        {
+            steps.push((
+                (*m).clone(),
+                apps(konst("Nat.lt_le"), [x.clone(), (*m).clone(), h]),
+            ));
+        }
+    }
+    for (m, h) in &steps {
+        if fits(&nat_le(x, m)) {
+            return Some(h.clone());
+        }
+    }
+    if depth == 0 {
+        return None;
+    }
+    for (m, h) in steps {
+        if let Some(rest) = order(k, l, &m, y, depth - 1) {
+            return Some(apps(
+                konst("Nat.le_trans"),
+                [x.clone(), m, y.clone(), h, rest],
+            ));
+        }
+    }
+    None
 }
 
 /// A comparison `goal`, or its negation, from a fact about its decider:
