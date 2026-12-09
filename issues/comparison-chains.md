@@ -1,7 +1,8 @@
 # Comparison chains
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0035 on 2026-12-09, recorded on PR #141
 - **Blocks:** RFC 0035; chains in the parser, type checking, elaboration and their Lean models
 - **Rules:** `ops.precedence.chain`, `ops.compare.chain`, `ops.compare.chain.eval`
 
@@ -45,3 +46,7 @@ The owner took the recommendation for each: C2 (a) `===` chains as `==`
 does and `!==` does not; C3 (a) a chain stops at its first false link;
 C4 (a) a middle place is borrowed shared until its second link. Every
 question is decided; the issue closes when RFC 0035 is accepted.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0035 (2026-12-09, 08:09 UTC) with every decision recorded above.

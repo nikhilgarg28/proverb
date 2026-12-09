@@ -36,7 +36,7 @@ predate numbered RFCs without changing their status.
 | [17-packages](17-packages.md) | Manifests, registry-free packages and crate dependency visibility (RFC 0006) |
 | [17-generic-declarations](17-generic-declarations.md) | Accepted generic checking and compilation boundaries (RFC 0007) |
 | [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008) |
-| [36-proposed-comparison-chains](36-proposed-comparison-chains.md) | Proposed comparison chains such as `0 <= i < n` (RFC 0035) |
+| [36-proposed-comparison-chains](36-proposed-comparison-chains.md) | Comparison chains such as `0 <= i < n` (RFC 0035, accepted, not built) |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Proposed contract determination, permissions and capabilities (RFC 0003) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
