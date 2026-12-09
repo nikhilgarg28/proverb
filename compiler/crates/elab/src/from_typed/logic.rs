@@ -171,6 +171,12 @@ impl Types<'_> {
                 args,
                 ..
             } => match args.first().map(|a| self.d.ty(*a)) {
+                // `ModelOf<a>`: in logic a type parameter stands for its
+                // model, as the kernel's model of it does
+                // (`core.check.trait`).
+                Some(t::Ty::Param(a)) if self.d.path_of(*r#trait) == super::MODEL => {
+                    Ok(c::Tm::Var { x: a.clone() })
+                }
                 Some(t::Ty::Param(a)) => Ok(c::Tm::Var {
                     x: k::assoc_name(a, self.d.path_of(*r#trait), name),
                 }),
@@ -479,15 +485,15 @@ impl Types<'_> {
         }
     }
 
-    /// The snapshot type of a type argument, as a term: a logical type's
-    /// own, or a type parameter's variable.
+    /// The model type of a type argument, as a term (`core.check.trait`):
+    /// a logical type's own, a run-time type's model, or a type
+    /// parameter's variable.
     pub(super) fn image(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
         match self.d.ty(ty) {
             t::Ty::Param(n) => Ok(c::Tm::Var { x: n.clone() }),
-            _ => match self.sort(node, ty) {
-                Ok(_) => self.logical_type(node, ty),
-                Err(_) => unsupported(node, "a logical member at a run-time type"),
-            },
+            _ => self
+                .model_type(node, ty)
+                .or_else(|_| unsupported(node, "a logical member at a type without a model")),
         }
     }
 
@@ -825,6 +831,17 @@ impl Types<'_> {
             return unsupported(call.node, "`unfold!` of something other than a call");
         };
         let path = self.d.path_of(callee.item);
+        // A logical member at a known implementation unfolds the logic fn
+        // that implements it.
+        let path = match (self.env.members.get(path), callee.impls.first()) {
+            (Some(m), Some(t::ImplRef::Impl { path: i, args, .. })) if args.is_empty() => self
+                .env
+                .impl_members
+                .get(self.d.path_of(*i))
+                .and_then(|ms| ms.get(&m.name))
+                .map_or(path, |f| f.as_str()),
+            _ => path,
+        };
         let Some(super::LogicDef { value, holes, .. }) = self.env.logic_fns.get(path) else {
             return unsupported(
                 call.node,
@@ -1359,10 +1376,19 @@ impl Types<'_> {
             domains.push(r#type);
             locals.push(n.local);
         }
-        let ty = domains
-            .iter()
-            .rev()
-            .fold(self.logical_type(node, f.ret)?, |r, d| pi(d.clone(), r));
+        // The result's type, over the parameters and proofs: a proof's
+        // proposition (a lemma), or a logical type.
+        let ret = match self.d.ty(f.ret) {
+            t::Ty::Proof(_) => {
+                let mut scope = Scope::new(&[], &[], names);
+                match self.under_all(&locals, &mut scope, |s| self.entry_type(node, f.ret, s))? {
+                    (c::LogicalTy::Ty { r#type }, false) => r#type,
+                    _ => return unsupported(node, "a logic fn returning a permission"),
+                }
+            }
+            _ => self.logical_type(node, f.ret)?,
+        };
+        let ty = domains.iter().rev().fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => k::c("True", &[]),
@@ -1374,11 +1400,7 @@ impl Types<'_> {
             (Some(b), _) => {
                 let mut scope = Scope::new(&[], &[], names);
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
-                scope.this = Some((
-                    self.d.path_of(self.d.path).to_string(),
-                    params,
-                    self.logical_type(node, f.ret)?,
-                ));
+                scope.this = Some((self.d.path_of(self.d.path).to_string(), params, ret));
                 scope.holes = Some(vec![]);
                 let mut body = self.under_all(&locals, &mut scope, |s| self.logic_block(b, s))?;
                 // A `Nat` body of a fn returning `Int` is that `Int`.

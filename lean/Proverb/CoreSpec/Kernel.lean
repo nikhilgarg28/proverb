@@ -478,6 +478,10 @@ structure EnumDecl where
   copy : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
+  /-- The inductive type elaboration declares as its structural model
+  (`core.syntax.terms`), over the models of its type arguments: what its
+  values are in a trait's logical members (`core.check.trait`). -/
+  model : Option String := none
 
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
@@ -497,6 +501,10 @@ structure StructDecl where
   copy : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
+  /-- The inductive type elaboration declares as its structural model
+  (`core.syntax.terms`), over the models of its type arguments: what its
+  values are in a trait's logical members (`core.check.trait`). -/
+  model : Option String := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -536,7 +544,7 @@ def TraitDecl.lead (t : TraitDecl) : List TyParam :=
     t.params.map ({ name := · })
 
 /-- An implementation: the closed term it gives for the trait's family at
-the type's snapshot type. -/
+the type's model type. -/
 structure Impl where
   /-- `impl<a..>`: the parameters its receiver and arguments are written
   in (`core.syntax.decls`). Each occurs in the receiver or an argument, and
@@ -553,8 +561,8 @@ structure Impl where
   members : List (String × String) := []
 
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
-interface applied to the receiver's snapshot type `self`, then the
-snapshot types of the trait's arguments `args` and of its associated types
+interface applied to the receiver's model type `self`, then the model
+types of the trait's arguments `args` and of its associated types
 `assocs`, in declaration order. -/
 def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm) : KTm :=
   apps t.interface (self :: args ++ assocs)
@@ -814,6 +822,35 @@ def fuel : Nat := 64
 /-- The snapshot type of a type argument, as a term. -/
 def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
 
+/-- The model type of a runtime type (`types.logical.model.structural`),
+where it is represented: an integer's is `Nat` or `Int`, any other scalar
+and a logical type are their own, a struct or enum's is the inductive type
+its declaration names as its model at its type arguments' models. A type
+parameter, and an associated type of one, stands for itself: a run-time
+parameter's model is not yet a variable of its own. -/
+def modelOfTy (P : Program) : Nat → Ty → Option KTm
+  | _, .bool => some boolTy
+  | _, .tuple [] => some unitTy
+  | _, .int _ s => some (c (if s then "Int" else "Nat"))
+  | _, .logical (.ty A) => some A
+  | _, .param a => some (.var a)
+  | fuel + 1, .named n ts _ => do
+    let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
+      ((P.enums.find? (·.name == n)).bind (·.model))
+    let args ← ts.mapM (modelOfTy P fuel)
+    some (apps (c m) args)
+  | fuel + 1, .assoc I N ts is =>
+    match normTy P (.assoc I N ts is) with
+    | .assoc I N (.param a :: args) _ =>
+      if implementsTy P (.param a) I args then some (.var (assocName a I N)) else none
+    | .assoc .. => none
+    | T => modelOfTy P fuel T
+  | _, _ => none
+
+/-- The model type of a type argument, as a term. -/
+def modelImage (P : Program) (T : Ty) : KTm :=
+  (modelOfTy P fuel T).getD (.unrepresented "the model type of this type")
+
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
@@ -831,7 +868,7 @@ def scopeContext (P : Program) : List (String × KTy) :=
         let assocs := t.assocs.map (assocName a.name b.trait)
         assocs.map (·, .ty (.sort 1)) ++
           [(dictName a.name b.trait,
-            .ty (t.dictTy (.var a.name) (b.args.map (image P)) (assocs.map .var)))]
+            .ty (t.dictTy (.var a.name) (b.args.map (modelImage P)) (assocs.map .var)))]
       | none => []
 
 /-- The type of a permission record at the given indices. -/
@@ -1478,8 +1515,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
     -- The witness has the trait's interface type at the implementation's
     -- receiver, arguments and associated types, under its parameters.
-    let A := t.dictTy (image P i.ty) (i.args.map (image P))
-      (t.assocs.map fun N => image P ((i.assocTys.lookup N).getD .never))
+    let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))
+      (t.assocs.map fun N => modelImage P ((i.assocTys.lookup N).getD .never))
     unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
       throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
     for (m, msig) in t.members do

@@ -49,8 +49,8 @@ impl Inst {
 /// `Self`, bounded by the trait at its own parameters, then those
 /// parameters (`Kernel.TraitDecl.lead`).
 /// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
-/// interface applied to the receiver's snapshot type, then the snapshot
-/// types of the trait's arguments and of its associated types.
+/// interface applied to the receiver's model type, then the model types
+/// of the trait's arguments and of its associated types.
 pub fn dict_ty(t: &super::TraitDecl, me: Tm, args: Vec<Tm>, assocs: Vec<Tm>) -> Tm {
     apps(
         t.interface.clone(),
@@ -1640,6 +1640,75 @@ impl<'p> Kernel<'p> {
         Shape::as_type(self.shape_of_ty(t))
     }
 
+    /// The model type of a runtime type (`types.logical.model.structural`),
+    /// where it is represented: an integer's is `Nat` or `Int`, any other
+    /// scalar and a logical type are their own, a struct or enum's is the
+    /// inductive type its declaration names as its model at its type
+    /// arguments' models. A type parameter, and an associated type of one,
+    /// stands for itself: a run-time parameter's model is not yet a
+    /// variable of its own.
+    pub fn model_of_ty(&self, t: &Ty) -> Option<Tm> {
+        self.model_of_ty_fuel(FUEL, t)
+    }
+
+    fn model_of_ty_fuel(&self, fuel: u32, t: &Ty) -> Option<Tm> {
+        match t {
+            Ty::Bool => Some(bool_ty()),
+            Ty::Tuple { elems } if elems.is_empty() => Some(unit_ty()),
+            Ty::Int { signed, .. } => Some(c(if *signed { "Int" } else { "Nat" }, &[])),
+            Ty::Logical {
+                ty: LogicalTy::Ty { r#type },
+            } => Some(r#type.clone()),
+            Ty::Param { name } => Some(Tm::Var { x: name.clone() }),
+            Ty::Named { name, args, .. } if fuel > 0 => {
+                let m = self
+                    .program
+                    .structs
+                    .iter()
+                    .find(|d| &d.name == name)
+                    .and_then(|d| d.model.clone())
+                    .or_else(|| {
+                        self.program
+                            .enums
+                            .iter()
+                            .find(|d| &d.name == name)
+                            .and_then(|d| d.model.clone())
+                    })?;
+                let args = args
+                    .iter()
+                    .map(|u| self.model_of_ty_fuel(fuel - 1, u))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(apps(c(&m, &[]), args))
+            }
+            Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(t) {
+                Ty::Assoc {
+                    r#trait,
+                    name,
+                    args,
+                    ..
+                } => match args.first() {
+                    Some(recv @ Ty::Param { name: a })
+                        if self.implements(recv, &r#trait, &args[1..]) =>
+                    {
+                        Some(Tm::Var {
+                            x: assoc_name(a, &r#trait, &name),
+                        })
+                    }
+                    _ => None,
+                },
+                u => self.model_of_ty_fuel(fuel - 1, &u),
+            },
+            _ => None,
+        }
+    }
+
+    /// The model type of a type argument, as a term.
+    pub(crate) fn model_image(&self, t: &Ty) -> Tm {
+        self.model_of_ty(t).unwrap_or_else(|| Tm::Unrepresented {
+            what: "the model type of this type".into(),
+        })
+    }
+
     /// The fields of a struct type.
     pub fn fields_of_named(&self, t: &Ty) -> Option<Vec<(String, Ty)>> {
         match t {
@@ -1681,7 +1750,7 @@ impl<'p> Kernel<'p> {
                             },
                         ));
                     }
-                    let args = b.args.iter().map(|u| self.image(u)).collect();
+                    let args = b.args.iter().map(|u| self.model_image(u)).collect();
                     let assocs = assocs.into_iter().map(|x| Tm::Var { x }).collect();
                     out.push((
                         dict_name(&a.name, i),
