@@ -9,6 +9,7 @@ trees: 450
 4: a type of the standard library's permissions
 3: an accessor
 2: a call of a runtime function in logical code
+2: a struct with logical, proof or permission fields
 2: a type parameter out of place
 2: this logical expression (SnapExpr)
 1: a declaration with bounds on its parameters
