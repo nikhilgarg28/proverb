@@ -59,13 +59,13 @@ private def At.rule (c : At) (name : String) (rest : List KTm) : Target KTm KTy 
 private def At.declared (_ : At) (name : String) (indices : List KTm) : Target KTm KTy :=
   { callee := .fn name, indices }
 private def At.create (c : At) (value proof : KTm) (asset deed : String) : S → S :=
-  .step [asset, deed] (c.rule "create" [value]) [.term proof]
+  .erasedCall [asset, deed] (c.rule "create" [value]) [.term proof]
 private def At.split (c : At) (asset : String) (a b : KTm) (deed first second : String) : S → S :=
-  .step [first, second] (c.rule "split" [v asset, a, b]) [own deed]
+  .erasedCall [first, second] (c.rule "split" [v asset, a, b]) [own deed]
 private def At.join (c : At) (asset : String) (a b : KTm) (first second deed : String) : S → S :=
-  .step [deed] (c.rule "join" [v asset, a, b]) [own first, own second]
+  .erasedCall [deed] (c.rule "join" [v asset, a, b]) [own first, own second]
 private def At.validate (c : At) (asset : String) (a : KTm) (deed proof : String) : S → S :=
-  .step [proof] (c.rule "validate" [v asset, a]) [borrow deed]
+  .erasedCall [proof] (c.rule "validate" [v asset, a]) [borrow deed]
 
 /-- `GenericLitmus.deedStepProgram`, over the one-point charter. -/
 def stepProgram (test : DeedStepCase) : S :=
@@ -107,11 +107,11 @@ def pairProgram (test : DeedPairCase) : S :=
       (if test == .wrongOld then eq boolTy yes yes else eq boolTy (.bound 0) (.bound 0))
       (if test == .wrongNew then .bound 0 else refl boolTy yes))
   let update : S → S :=
-    .step ["updated"]
+    .erasedCall ["updated"]
       (c.rule "update" [v "asset", no, if test == .wrongCarrier then Kernel.c "PUnit.unit" [1] else yes])
       [own "left", .term frame]
   let pair : S → S :=
-    .step ["combined"]
+    .erasedCall ["combined"]
       (c.rule "validate_two" [v "asset", leftStake, if test == .alias then leftStake else yes])
       [borrow "left", borrow (if test == .alias then "left" else "right"),
        .term (if test == .wrongProof then Kernel.c "True.intro" else embed GenericLitmus.falseNotTrue)]
@@ -152,17 +152,18 @@ def callProgram (base : Program) (which : DeedCallCase) : Program :=
   let ret (names : List String) : S := .ret (.const .unit) (names.map own)
   let workerBody : S := match which with
     | .forward | .cycle =>
-      .step ["output"] (c.declared (if which == .cycle then "worker" else "relay") [v "x", v "s"])
+      .erasedCall ["output"] (c.declared (if which == .cycle then "worker" else "relay") [v "x", v "s"])
         [own "input"] (ret ["output"])
     | .borrow | .borrowedAlias => c.validate "x" (v "s") "input" "valid" (ret [])
     | .borrowedSplit => c.split "x" no yes "input" "left" "right" (ret [])
     | .duplicateReturn => ret ["input", "input"]
     | .sharedThenOwned => ret ["other"]
     | _ => ret ["input"]
-  let sig : StepSig KTy :=
+  let sig : FnSig KTm KTy :=
     { generic := [("x", .ty (asset c.C)), ("s", .ty c.C)] ++
         (if proofArg then [("p", .ty (eq boolTy (v "s") yes))] else [])
-      args := needs, gives }
+      erased := true
+      needs := needs, gives }
   let worker := ("worker", sig, if which == .bodyless then none else some workerBody)
   let relay := ("relay", sig, some (ret ["input"]))
   let create (asset deed : String) := c.create yes (refl boolTy yes) asset deed
@@ -174,11 +175,11 @@ def callProgram (base : Program) (which : DeedCallCase) : Program :=
     (if which == .dependent then [refl boolTy yes]
      else if which == .wrongProof then [Kernel.c "True.intro"] else [])
   let invoke : S → S :=
-    if which == .bypass then .step [] { callee := .fn "worker" } []
+    if which == .bypass then .erasedCall [] { callee := .fn "worker" } []
     else if which == .address then fun rest =>
       .var "address" (.fnPtr [] [] (.tuple []))
         (.assign (.loc "address") (.use (.fnAddr "worker" [] [])) rest)
-    else .step returned { callee := .fn "worker", indices := args }
+    else .erasedCall returned { callee := .fn "worker", indices := args }
       (operand :: if which == .sharedThenOwned then [own "whole"]
         else if twice then [operand] else [])
   let validated := if borrowed || which == .useAfterMove then "whole" else "out"
@@ -194,7 +195,7 @@ def callProgram (base : Program) (which : DeedCallCase) : Program :=
   { base with
     fns := [("main", mainSig)]
     bodies := [("main", mainBody)]
-    stepDefs := (if which == .forward then [relay] else []) ++ [worker] }
+    erasedFns := (if which == .forward then [relay] else []) ++ [worker] }
 
 /-- `GenericLitmus.runtimeDeedProgram`: `main` calls the runtime function
 `forward(number: u32; owned: Deed(x, ())) -> (u32; Deed(x, ()))`. The
@@ -227,7 +228,7 @@ def runtimeProgram (base : Program) (test : RuntimeDeedCase) : Program :=
   let call : S → S := match test with
     | .address => .assign (.loc "answer") (.use (.fnAddr "forward" [] []))
     | .untyped => .assign (.loc "answer") (.call { callee := .fn "forward" } [input] [] [] [])
-    | .erased => .step ["forwarded"] target [own "deed"]
+    | .erased => .erasedCall ["forwarded"] target [own "deed"]
     | _ => .assign (.loc "answer") (.call target [input] [own "deed"] ["forwarded"] [])
   let inspect := match test with
     | .correct => [c.validate "asset" star "forwarded" "valid"]
@@ -260,18 +261,20 @@ def resultProgram (base : Program) (which : DeedResultCase) : Program :=
     [DeedResultCase.validate, .wrongProof, .missingProof, .malformedDomain].contains which
   let wrong := which == .wrongAsset
   -- `make<; s, h: @valid(s)>() -> (at: Asset, out: Deed(at, s))`
-  let make : StepSig KTy :=
+  let make : FnSig KTm KTy :=
     { generic := [("s", .ty boolTy), ("h", .ty (eq boolTy (v "s") (v "s")))]
-      args := []
+      erased := true
+      needs := []
       gives := [("at", .ty (asset c.C)), ("out", deed c.C c.W (v "at") (v "s"))] }
   let makeBody : S :=
     c.create (v "s") (v "h") "asset" "deed"
       ((if wrong then c.create (v "s") (v "h") "other asset" "other deed" else id)
         (ret [.term (v (if wrong then "other asset" else "asset")), own "deed"]))
   -- `validate<; x, s>(&borrowed: Deed(x, s)) -> (value: bool, proof: @valid(value))`
-  let validate : StepSig KTy :=
+  let validate : FnSig KTm KTy :=
     { generic := [("x", .ty (asset c.C)), ("s", .ty boolTy)]
-      args := [{ name := "borrowed", mode := .shr, ty := deed c.C c.W (v "x") (v "s"), perm := true }]
+      erased := true
+      needs := [{ name := "borrowed", mode := .shr, ty := deed c.C c.W (v "x") (v "s"), perm := true }]
       gives := [("value", .ty boolTy),
         ("proof", .ty (if which == .malformedDomain then .bound 100
                        else eq boolTy (v "value") (v "value")))] }
@@ -280,12 +283,12 @@ def resultProgram (base : Program) (which : DeedResultCase) : Program :=
       (if which == .missingProof then ret []
        else ret [.term (if which == .wrongProof then no else v "s"), .term (v "valid")])
   let callMake (asset deed : String) : S → S :=
-    .step [asset, deed] (c.declared "make" [yes, refl boolTy yes]) []
+    .erasedCall [asset, deed] (c.declared "make" [yes, refl boolTy yes]) []
   let makeFirst := callMake "first asset" (if which == .reusedName then "first asset" else "first")
   let run : List (S → S) :=
     if createsProof then
       [makeFirst,
-       .step ["value", "its proof"] (c.declared "validate" [v "first asset", yes]) [borrow "first"],
+       .erasedCall ["value", "its proof"] (c.declared "validate" [v "first asset", yes]) [borrow "first"],
        c.create (v "value") (v "its proof") "second asset" "second",
        c.validate "first asset" yes "first" "still live"]
     else if which == .separateAssets then
@@ -295,7 +298,7 @@ def resultProgram (base : Program) (which : DeedResultCase) : Program :=
   { base with
     fns := [("main", mainSig)]
     bodies := [("main", seq run)]
-    stepDefs := [("make", make, some makeBody)] ++
+    erasedFns := [("make", make, some makeBody)] ++
       if createsProof then [("validate", validate, some validateBody)] else [] }
 
 def resultCases : List (String × DeedResultCase) :=
@@ -314,13 +317,14 @@ def transferProgram (base : Program) (which : DeedTransferCase) : Program :=
   let loc := asset c.C
   let borrowed := which == .borrowed
   let cast (x a y b : KTm) (deed : String) (pa ps : KTm) (out : String) : S → S :=
-    .step [out] (c.rule "cast" [x, a, y, b]) [own deed, .term pa, .term ps]
+    .erasedCall [out] (c.rule "cast" [x, a, y, b]) [own deed, .term pa, .term ps]
   -- `transfer<; x1, x2, e: @(x1 === x2), s1, s2, es: @(s1 === s2)>(input: Deed(x1, s1)) -> Deed(x2, s2)`
-  let helper : StepSig KTy :=
+  let helper : FnSig KTm KTy :=
     { generic := [("x1", .ty loc), ("x2", .ty loc), ("e", .ty (eq loc (v "x1") (v "x2"))),
         ("s1", .ty boolTy), ("s2", .ty boolTy), ("es", .ty (eq boolTy (v "s1") (v "s2")))]
-      args := [{ name := "input", mode := if borrowed then .shr else .val
-                 ty := deed c.C c.W (v "x1") (v "s1"), perm := true }]
+      erased := true
+      needs := [{ name := "input", mode := if borrowed then .shr else .val
+                  ty := deed c.C c.W (v "x1") (v "s1"), perm := true }]
       gives := [("out", deed c.C c.W (v "x2") (v "s2"))] }
   let helperBody : S :=
     cast (v "x1") (v "s1") (v "x2") (v "s2") "input"
@@ -331,14 +335,14 @@ def transferProgram (base : Program) (which : DeedTransferCase) : Program :=
   let a := v "asset"
   let run : List (S → S) :=
     [c.create yes (refl boolTy yes) "asset" "deed",
-     .step ["output"] (c.declared "transfer" [a, a, refl loc a, yes, yes, refl boolTy yes])
+     .erasedCall ["output"] (c.declared "transfer" [a, a, refl loc a, yes, yes, refl boolTy yes])
        [if borrowed then borrow "deed" else own "deed"],
      cast a yes a yes "output" (refl loc a) (refl boolTy yes) "renamed",
      c.validate "asset" yes "renamed" "valid"]
   { base with
     fns := [("main", mainSig)]
     bodies := [("main", seq run)]
-    stepDefs := [("transfer", helper, some helperBody)] }
+    erasedFns := [("transfer", helper, some helperBody)] }
 
 def transferCases : List (String × DeedTransferCase) :=
   [("correct", .correct), ("missingAssetEquality", .missingAssetEquality),
@@ -456,9 +460,10 @@ def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Prog
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
   let u32 : Ty := .int 32 false
-  let make : StepSig KTy :=
+  let make : FnSig KTm KTy :=
     { generic := [("s", .ty boolTy), ("h", .ty (eq boolTy (v "s") (v "s")))]
-      args := []
+      erased := true
+      needs := []
       gives := [("at", .ty (asset c.C)), ("out", deed c.C c.W (v "at") (v "s"))] }
   let makeBody : S :=
     c.create (v "s") (v "h") "asset" "deed" (.ret (.const .unit) [.term (v "asset"), own "deed"])
@@ -477,7 +482,7 @@ def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Prog
        else .ret data [.term (v "s"),
          .term (if which == .wrongProof then refl boolTy no else v "valid"), own "borrowed"])
   let run : List (S → S) :=
-    [.step ["loc", "first"] (c.declared "make" [yes, refl boolTy yes]) [],
+    [.erasedCall ["loc", "first"] (c.declared "make" [yes, refl boolTy yes]) [],
      .var "answer" u32,
      .assign (.loc "answer")
        (.call { callee := .fn "forward", indices := [v "loc", yes] }
@@ -487,7 +492,7 @@ def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Prog
   { base with
     fns := [("main", mainSig), ("forward", forward)]
     bodies := [("main", run.foldr (· ·) (.ret (.copy (.loc "answer")) [])), ("forward", forwardBody)]
-    stepDefs := [("make", make, some makeBody)] }
+    erasedFns := [("make", make, some makeBody)] }
 
 def runtimeResultCases : List (String × RuntimeDeedResultCase) :=
   [("correct", .correct), ("wrongProof", .wrongProof), ("missingProof", .missingProof),
@@ -516,9 +521,10 @@ def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload 
   let permission (record : String) : Place KTm KTy := .field (.loc record) "permission"
   let declare (record : String) (x s : KTm) : S → S := fun rest =>
     .var record (fieldsTy x s) (.unpack (.loc record) rest)
-  let make : StepSig KTy :=
+  let make : FnSig KTm KTy :=
     { generic := [("s", .ty boolTy), ("h", .ty (eq boolTy (v "s") (v "s")))]
-      args := []
+      erased := true
+      needs := []
       gives := [("at", .ty (asset c.C)), ("out", deed c.C c.W (v "at") (v "s"))] }
   let makeBody : S :=
     c.create (v "s") (v "h") "asset" "deed" (.ret (.const .unit) [.term (v "asset"), own "deed"])
@@ -531,7 +537,7 @@ def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload 
       gives := [("r", .ty (asset c.C)), ("out", deed c.C c.W (v "r") (v "s"))] }
   let forwardBody : S := .ret (.move (.loc "value")) [.term (v "x"), own "borrowed"]
   let run : List (S → S) :=
-    [.step ["asset", "first"] (c.declared "make" [yes, refl boolTy yes]) [],
+    [.erasedCall ["asset", "first"] (c.declared "make" [yes, refl boolTy yes]) [],
      .var "initial" wrapped, .unpack (.loc "initial"),
      .assign (.field (.loc "initial") "number") (.use (.const (.int 42 32 false))),
      .pack (.loc "initial") [],
@@ -559,7 +565,7 @@ def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload 
                  (.ret (if which == .wrongPayload then .const (.int 42 32 false)
                         else .copy (.field (.loc "result") "number")) [])),
                ("forward", forwardBody)]
-    stepDefs := [("make", make, some makeBody)] }
+    erasedFns := [("make", make, some makeBody)] }
 
 def recordCallCases : List (String × RecordCallCase × Bool) :=
   [("correct", .correct, false), ("omittedDeed", .omittedDeed, false),
@@ -602,7 +608,7 @@ def instanceProgram (base : Program) (test : RuntimeDeedInstanceCase) : Program 
   let input : List (Arg KTm KTy) := [.val (.const (.int 42 32 false))]
   let call : S → S := match test with
     | .untyped => .assign (.loc "answer") (.call { target with indices := [] } input [] [] [])
-    | .erased => .step ["forwarded"] target [own "deed"]
+    | .erased => .erasedCall ["forwarded"] target [own "deed"]
     | _ => .assign (.loc "answer") (.call target input [own "deed"] ["forwarded"] [])
   let inspect : List (S → S) := match test with
     | .correct => [c.validate "asset" star "forwarded" "valid"]
@@ -716,7 +722,7 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
       ret := .owned u32 }
   let inspectBody : S :=
     (if test == .badCallee then
-        .step ["stolen"] (atR.rule "cast" [v "x", v "s", v "x", v "s"])
+        .erasedCall ["stolen"] (atR.rule "cast" [v "x", v "s", v "x", v "s"])
           [own "owned", .term (refl (asset atR.C) (v "x")), .term (refl atR.C (v "s"))]
       else atR.validate "x" (v "s") "owned" "valid")
       (.ret (.copy (.field (.loc "record") "value")) [])
@@ -735,7 +741,7 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
   let hold (name : String) : S → S := .hold name false permission []
   let release (name : String) : S → S := .release name []
   let validate (name : String) : S → S :=
-    .step [name ++ " validity"] (c.rule "validate" [v "asset", star]) [loan name]
+    .erasedCall [name ++ " validity"] (c.rule "validate" [v "asset", star]) [loan name]
   let output : S → S := .var "output" u32
   let constant : S → S := .assign (.loc "output") (.use number)
   let arms (yes no : S) : S :=
@@ -765,7 +771,7 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
        .unpack (.loc "fields"), .pack (.loc "fields") [], release "second"]
     | .consumeLoan =>
       [output, hold "loan", read (loan "loan"),
-       .step ["stolen"] (c.rule "cast" [v "asset", star, v "asset", star])
+       .erasedCall ["stolen"] (c.rule "cast" [v "asset", star, v "asset", star])
          [own "loan", .term (refl (asset c.C) (v "asset")), .term (refl c.C star)],
        release "loan"]
     | .named | .heldMove =>
@@ -816,16 +822,17 @@ its own type parameter. `main` calls one of them at `bool`. -/
 def genericCallProgram (base : Program) (which : GenericDeedCallCase) : Program :=
   let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
-  let sig : StepSig KTy :=
+  let sig : FnSig KTm KTy :=
     { typeParams := charterParam
       generic := [("s", .ty atR.C), ("h", .ty (Deeds.valid atR.C atR.W (v "s")))]
-      args := []
+      erased := true
+      needs := []
       gives := [("at", .ty (asset atR.C)), ("out", deed atR.C atR.W (v "at") (v "s"))] }
   let give : S := .ret (.const .unit) [.term (v "asset"), own "deed"]
   let makeBody : S := atR.create (v "s") (v "h") "asset" "deed" give
   let useRelay := which == .forward || which == .cycle
   let relayBody : S :=
-    .step ["asset", "deed"]
+    .erasedCall ["asset", "deed"]
       { callee := .fn (if which == .cycle then "relay" else "make"), types := [.param "R"]
         indices := [v "s", v "h"] } [] give
   let target : Target KTm KTy :=
@@ -834,14 +841,14 @@ def genericCallProgram (base : Program) (which : GenericDeedCallCase) : Program 
         else [.bool]
       indices := if which == .untypedCall then []
         else [yes, if which == .incorrectProof then Kernel.c "True.intro" else refl boolTy yes] }
-  let call : S → S := .step (if which == .untypedCall then [] else ["asset", "deed"]) target []
+  let call : S → S := .erasedCall (if which == .untypedCall then [] else ["asset", "deed"]) target []
   let body : S :=
     call ((if which == .untypedCall then id else c.validate "asset" yes "deed" "valid") finish)
   { base with
     impls := [{ ty := .bool, trait := "Charter", witness := c.W }]
     fns := [("main", mainSig)]
     bodies := [("main", body)]
-    stepDefs := [("make", sig, some makeBody)] ++
+    erasedFns := [("make", sig, some makeBody)] ++
       if useRelay then [("relay", sig, some relayBody)] else [] }
 
 def genericCallCases : List (String × GenericDeedCallCase) :=

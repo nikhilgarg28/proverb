@@ -28,6 +28,8 @@ def oracle : Oracle String LTy where
   dependedOn _ _ := false
   destructible _ := true
   complete _ := true
+  erasable _ := false
+  root _ := false
 
 /-- The rule that rejects, or `"ok"`. -/
 def verdict (sig : FnSig String LTy) (body : Stmt String LTy) : String :=
@@ -40,7 +42,7 @@ def verdict (sig : FnSig String LTy) (body : Stmt String LTy) : String :=
 accepted, the `callBoth []` guard fails. -/
 
 #guard verdict mainSig useOnce == "ok"
-#guard verdict mainSig useTwice == "core.check.step"
+#guard verdict mainSig useTwice == "core.check.call"
 #guard verdict mainSig leak == "core.check.return"
 #guard verdict cellSig roundTrip == "ok"
 #guard verdict cellSig packWithoutPut == "core.check.pack"
