@@ -1,6 +1,8 @@
 //! `proverb run --chapter13` on the source programs of
 //! `testkit/tests/source-runs/`: each program the chapter 13 path covers
 //! runs, on each backend, with the exit status and output of the old path.
+//! A program the old path does not cover says its exit status in a
+//! `//~ exit: n` line, and runs with that status and no output.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -39,24 +41,17 @@ fn source_programs_run_the_same_through_chapter_13() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.prvb"), &text).unwrap();
         // Dev builds go through shared bodies, release builds specialize.
+        let expected = text.lines().find_map(|l| {
+            l.trim()
+                .strip_prefix("//~ exit:")
+                .map(|n| n.trim().parse::<i32>().expect("an exit status"))
+        });
         for (backend, profile) in [
             ("c", "dev"),
             ("cranelift", "dev"),
             ("c", "release"),
             ("cranelift", "release"),
         ] {
-            let old = proverb(
-                &dir,
-                &[
-                    "run",
-                    "--profile",
-                    profile,
-                    "--loose",
-                    "--backend",
-                    backend,
-                    ".",
-                ],
-            );
             let new = proverb(
                 &dir,
                 &[
@@ -75,12 +70,33 @@ fn source_programs_run_the_same_through_chapter_13() {
                 "{name} ({backend} {profile}): {}",
                 String::from_utf8_lossy(&new.stderr)
             );
-            assert_eq!(
-                (old.status.code(), &old.stdout),
-                (new.status.code(), &new.stdout),
-                "{name} ({backend} {profile}): the old path and the chapter 13 path differ\n{}",
-                String::from_utf8_lossy(&new.stderr)
-            );
+            if let Some(code) = expected {
+                assert_eq!(
+                    (new.status.code(), new.stdout.as_slice()),
+                    (Some(code), &[][..]),
+                    "{name} ({backend} {profile}): the chapter 13 path does not exit as marked\n{}",
+                    String::from_utf8_lossy(&new.stderr)
+                );
+            } else {
+                let old = proverb(
+                    &dir,
+                    &[
+                        "run",
+                        "--profile",
+                        profile,
+                        "--loose",
+                        "--backend",
+                        backend,
+                        ".",
+                    ],
+                );
+                assert_eq!(
+                    (old.status.code(), &old.stdout),
+                    (new.status.code(), &new.stdout),
+                    "{name} ({backend} {profile}): the old path and the chapter 13 path differ\n{}",
+                    String::from_utf8_lossy(&new.stderr)
+                );
+            }
             assert!(
                 !String::from_utf8_lossy(&new.stderr).contains("error"),
                 "{name} ({backend} {profile}): {}",
