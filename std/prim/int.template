@@ -265,7 +265,7 @@ impl AddAssign<{T}> for {T} {
     logic fn add_assign_ok(a: {M}, b: {M}) -> Prop { a + b < pow2({W}) }
     fn add_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
-        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final(self)) === self + rhs))
+        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
         let ok = unfold!(Self::add_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Add<{T}>>::add_ok(*self, rhs));
@@ -286,7 +286,7 @@ impl SubAssign<{T}> for {T} {
     logic fn sub_assign_ok(a: {M}, b: {M}) -> Prop { b <= a }
     fn sub_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
-        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final(self)) === self - rhs))
+        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
         let ok = unfold!(Self::sub_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Sub<{T}>>::sub_ok(*self, rhs));
@@ -307,7 +307,7 @@ impl MulAssign<{T}> for {T} {
     logic fn mul_assign_ok(a: {M}, b: {M}) -> Prop { a * b < pow2({W}) }
     fn mul_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
-        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final(self)) === self * rhs))
+        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
         let ok = unfold!(Self::mul_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Mul<{T}>>::mul_ok(*self, rhs));
@@ -328,7 +328,7 @@ impl DivAssign<{T}> for {T} {
     logic fn div_assign_ok(a: {M}, b: {M}) -> Prop { b != 0 }
     fn div_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
-        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final(self)) === self / rhs))
+        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
         let ok = unfold!(Self::div_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Div<{T}>>::div_ok(*self, rhs));
@@ -349,7 +349,7 @@ impl RemAssign<{T}> for {T} {
     logic fn rem_assign_ok(a: {M}, b: {M}) -> Prop { b != 0 }
     fn rem_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
-        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final(self)) === self % rhs))
+        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
         let ok = unfold!(Self::rem_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Rem<{T}>>::rem_ok(*self, rhs));
@@ -370,7 +370,7 @@ impl ShlAssign<u32> for {T} {
     logic fn shl_assign_ok(a: {M}, b: Nat) -> Prop { a * pow2(b) < pow2({W}) }
     fn shl_assign<A: Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
-        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final(self)) === self << rhs))
+        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
         let ok = unfold!(Self::shl_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Shl<u32>>::shl_ok(*self, rhs));
@@ -394,7 +394,7 @@ impl ShrAssign<u32> for {T} {
     logic fn shr_assign_ok(a: {M}, b: Nat) -> Prop { true }
     fn shr_assign<A: Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: A::Bound<{Self::shr_assign_ok(self, rhs)}>)
-        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final(self)) === self >> rhs))
+        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
         *self = self >> rhs;
@@ -417,7 +417,7 @@ impl BitAndAssign<{T}> for {T} {
     logic fn bitand_assign_ok(a: {M}, b: {M}) -> Prop { true }
     fn bitand_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::bitand_assign_ok(self, rhs)}>)
-        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final(self)) === self & rhs))
+        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
         *self = self & rhs;
@@ -440,7 +440,7 @@ impl BitOrAssign<{T}> for {T} {
     logic fn bitor_assign_ok(a: {M}, b: {M}) -> Prop { true }
     fn bitor_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::bitor_assign_ok(self, rhs)}>)
-        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final(self)) === self | rhs))
+        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
         *self = self | rhs;
@@ -463,7 +463,7 @@ impl BitXorAssign<{T}> for {T} {
     logic fn bitxor_assign_ok(a: {M}, b: {M}) -> Prop { true }
     fn bitxor_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::bitxor_assign_ok(self, rhs)}>)
-        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final(self)) === self ^ rhs))
+        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
         *self = self ^ rhs;
@@ -498,7 +498,7 @@ impl AddAssign<{T}> for {T} {
     logic fn add_assign_ok(a: {M}, b: {M}) -> Prop { 0 - pow2({W1}) <= a + b && a + b < pow2({W1}) }
     fn add_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
-        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final(self)) === self + rhs))
+        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
         let ok = unfold!(Self::add_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Add<{T}>>::add_ok(*self, rhs));
@@ -519,7 +519,7 @@ impl SubAssign<{T}> for {T} {
     logic fn sub_assign_ok(a: {M}, b: {M}) -> Prop { 0 - pow2({W1}) <= a - b && a - b < pow2({W1}) }
     fn sub_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
-        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final(self)) === self - rhs))
+        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
         let ok = unfold!(Self::sub_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Sub<{T}>>::sub_ok(*self, rhs));
@@ -540,7 +540,7 @@ impl MulAssign<{T}> for {T} {
     logic fn mul_assign_ok(a: {M}, b: {M}) -> Prop { 0 - pow2({W1}) <= a * b && a * b < pow2({W1}) }
     fn mul_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
-        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final(self)) === self * rhs))
+        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
         let ok = unfold!(Self::mul_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Mul<{T}>>::mul_ok(*self, rhs));
@@ -561,7 +561,7 @@ impl DivAssign<{T}> for {T} {
     logic fn div_assign_ok(a: {M}, b: {M}) -> Prop { b != 0 && !(a == 0 - pow2({W1}) && b == 0 - 1) }
     fn div_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
-        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final(self)) === self / rhs))
+        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
         let ok = unfold!(Self::div_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Div<{T}>>::div_ok(*self, rhs));
@@ -582,7 +582,7 @@ impl RemAssign<{T}> for {T} {
     logic fn rem_assign_ok(a: {M}, b: {M}) -> Prop { b != 0 && !(a == 0 - pow2({W1}) && b == 0 - 1) }
     fn rem_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
-        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final(self)) === self % rhs))
+        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
         let ok = unfold!(Self::rem_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Rem<{T}>>::rem_ok(*self, rhs));
@@ -603,7 +603,7 @@ impl ShlAssign<u32> for {T} {
     logic fn shl_assign_ok(a: {M}, b: Nat) -> Prop { 0 - pow2({W1}) <= a * pow2(b) && a * pow2(b) < pow2({W1}) }
     fn shl_assign<A: Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
-        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final(self)) === self << rhs))
+        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
         let ok = unfold!(Self::shl_assign_ok(*self, rhs));
         let op = unfold!(<{T} as Shl<u32>>::shl_ok(*self, rhs));
@@ -627,7 +627,7 @@ impl ShrAssign<u32> for {T} {
     logic fn shr_assign_ok(a: {M}, b: Nat) -> Prop { true }
     fn shr_assign<A: Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: A::Bound<{Self::shr_assign_ok(self, rhs)}>)
-        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final(self)) === self >> rhs))
+        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
         *self = self >> rhs;
@@ -650,7 +650,7 @@ impl BitAndAssign<{T}> for {T} {
     logic fn bitand_assign_ok(a: {M}, b: {M}) -> Prop { true }
     fn bitand_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::bitand_assign_ok(self, rhs)}>)
-        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final(self)) === self & rhs))
+        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
         *self = self & rhs;
@@ -673,7 +673,7 @@ impl BitOrAssign<{T}> for {T} {
     logic fn bitor_assign_ok(a: {M}, b: {M}) -> Prop { true }
     fn bitor_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::bitor_assign_ok(self, rhs)}>)
-        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final(self)) === self | rhs))
+        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
         *self = self | rhs;
@@ -696,7 +696,7 @@ impl BitXorAssign<{T}> for {T} {
     logic fn bitxor_assign_ok(a: {M}, b: {M}) -> Prop { true }
     fn bitxor_assign<A: Assurance>(&mut self, rhs: {T})
         needs(&A::Token, bound: A::Bound<{Self::bitxor_assign_ok(self, rhs)}>)
-        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final(self)) === self ^ rhs))
+        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
         *self = self ^ rhs;
