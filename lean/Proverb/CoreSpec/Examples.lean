@@ -60,6 +60,7 @@ def toy : Logic String LTy where
   array ts := "[" ++ ", ".intercalate ts ++ "]"
   repeated t n := "[" ++ t ++ "; " ++ toString n ++ "]"
   isVariant t v := .prop (t ++ " is " ++ v)
+  variantEq _ t v _ := .prop (t ++ " is " ++ v)
   inBounds i n := .prop (i ++ " < " ++ n)
   rangeIn lo hi n := .prop (lo ++ " <= " ++ hi ++ " <= " ++ n)
   ne i j := .prop (i ++ " != " ++ j)

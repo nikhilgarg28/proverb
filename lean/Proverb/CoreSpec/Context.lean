@@ -139,6 +139,9 @@ structure Logic (Tm LT : Type) where
   repeated : Tm → Nat → Tm
   /-- `@(t === V(..))` -/
   isVariant : Tm → String → LT
+  /-- `@(t === V(y..))`, for a value of the enum or `bool` type: the fact an
+  arm of a `case` starts with, its payload named (`core.check.case`). -/
+  variantEq : CTy Tm LT → Tm → String → List Tm → LT
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/

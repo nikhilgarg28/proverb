@@ -553,18 +553,31 @@ def DropSelf (S : State Tm LT) : Prop :=
       ∃ fs ob, l.content = .opened fs ob ∧
         ∀ e ∈ fs, e.2.2 = .moved ∨ ((∃ t, e.2.2 = .whole t) ∧ (D.plain e.2.1 ∨ D.droppable e.2.1)))
 
+/-- The names an arm gives the components of its variant's payload: `h.0`,
+`h.1`, .. after the arm's fact `h`. -/
+def payloadNames (h : String) (n : Nat) : List String :=
+  (List.range n).map fun i => h ++ "." ++ toString i
+
+/-- What an arm of a `case` knows (`core.check.case`; reading of the owner,
+2026-12-09): each component of the payload as a new logical variable, and
+`h : @(t === V(y..))`. -/
+def armFacts (T : CTy Tm LT) (t : Tm) (h v : String) (Us : List (CTy Tm LT)) :
+    List (String × LT) :=
+  let ys := payloadNames h Us.length
+  (ys.zip Us).map (fun e => (e.1, K.snap e.2)) ++ [(h, K.variantEq T t v (ys.map K.var))]
+
 /-- The state an arm of a `case` by value starts in (`core.check.case`). The
-operand is moved only in an arm that binds a payload field; the fields are
-new locals. -/
-def armState (S S1 : State Tm LT) (t : Tm) (h v : String) (binds : List String)
-    (payload : List (CTy Tm LT)) : State Tm LT :=
-  if binds = [] then S.addLogic [(h, K.isVariant t v)]
+operand is moved only in an arm that binds a payload field; the runtime
+fields are new locals whose contents are the payload's names. -/
+def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
+    (binds : List String) (Us : List (CTy Tm LT)) : State Tm LT :=
+  if binds = [] then S.addLogic (armFacts K T t h v Us)
   else
+    let runtime := ((payloadNames h Us.length).zip Us).filter fun e => !e.2.isLogical
     { S1 with
-      locals := S1.locals ++ (binds.zip payload).mapIdx fun i e =>
-        (e.1, { ty := e.2
-                content := .whole (K.part (K.part t (.payload v)) (.field (toString i))) })
-      logic := S1.logic ++ [(h, K.isVariant t v)] }
+      locals := S1.locals ++ (binds.zip runtime).map fun e =>
+        (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
+      logic := S1.logic ++ armFacts K T t h v Us }
 
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
@@ -664,7 +677,9 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         a.2.1 = [] ∨ (a.2.1.length = (Us.filter fun U => !U.isLogical).length ∧ a.2.1.Nodup ∧
           h ∉ a.2.1 ∧ ∀ x ∈ a.2.1, S1.fresh x)) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        Checks J (armState K S S1 t h a.1 a.2.1 (Us.filter fun U => !U.isLogical)) a.2.2) →
+        ∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ a.2.1) →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
+        Checks J (armState K S S1 T t h a.1 a.2.1 Us) a.2.2) →
       Checks J S (.case o h arms)
   /-- `core.check.case`, on the tag of a place: the payload is `p@V` in each
   arm. -/
@@ -672,9 +687,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       PlaceOk K D S p rp T (.whole t) → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
       (if ex then S.canWrite K rp else S.canRead K rp) →
-      (∀ a ∈ arms,
-        Checks J { S with known := (rp, a.1) :: S.known
-                          logic := S.logic ++ [(h, K.isVariant t a.1)] } a.2) →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
+        (∀ y ∈ payloadNames h Us.length, S.fresh y) ∧
+        ∃ S2, Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
+            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2) →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ S2,
+        Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
+            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2 →
+          Checks J { S2 with known := (rp, a.1) :: S2.known } a.2) →
       Checks J S (.casePlace ex p h arms)
   /-- `core.check.select`: there is no `case` on a union. -/
   | select {J S p rp T t vs v pr s} :
