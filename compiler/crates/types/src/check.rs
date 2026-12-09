@@ -5871,6 +5871,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let bty = self.check(base, None);
+        // in logical code an array, a slice or std's `List` is indexed by
+        // a `Nat`, as `List`'s `get` (`logic.index`)
+        if self.logic && idx.kind() != K::RangeExpr {
+            let elem = match self.kind(bty) {
+                Kind::Array(e, _) | Kind::Slice(e) => Some(e),
+                Kind::Adt(id, l) if self.cx.reader.resolved.world.is_lang(id, "list") => {
+                    match self.tys.list(l) {
+                        [e] => Some(*e),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some(e) = elem
+                && self
+                    .cx
+                    .reader
+                    .resolved
+                    .world
+                    .lang_item("list.get")
+                    .is_some()
+            {
+                let nat = self.mk(Kind::Nat);
+                let exp = Exp {
+                    ty: nat,
+                    why: self.why(
+                        base.span(),
+                        Reason::Said("an index in logical code is a `Nat`"),
+                    ),
+                };
+                self.check(idx, Some(&exp));
+                return e;
+            }
+        }
         match self.kind(bty) {
             Kind::Array(e, _) | Kind::Slice(e) => {
                 if idx.kind() == K::RangeExpr {

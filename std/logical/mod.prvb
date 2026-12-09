@@ -155,7 +155,8 @@ impl SymmetricDifference for Int { type Output = Int; logic fn symmetric_differe
 impl ShiftLeft<Nat> for Int { type Output = Int; logic fn shift_left(a: Int, n: Nat) -> Int { a << n } }
 impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n: Nat) -> Int { a >> n } }
 // `-a - 1`
-impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { !a } }
+impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { .. } }
+
 
 // The logical model of array and slice contents (RFC 0031): an ordinary
 // inductive list. The core snapshots an array or a slice to it, so it and

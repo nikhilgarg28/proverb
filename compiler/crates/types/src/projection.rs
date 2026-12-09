@@ -103,8 +103,9 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
 /// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
 /// `char`, `Int` for a signed integer, the type itself for `bool` and a
 /// logical type, part by part for a tuple, and a runtime struct or enum
-/// over its arguments' models. `None` where it is not known here: a
-/// parameter, a projection, an array or a slice.
+/// over its arguments' models, and std's `List` of the elements' models
+/// for an array or a slice. `None` where it is not known here: a
+/// parameter or a projection.
 fn structural_model(
     sigs: &Sigs,
     store: &mut impl Store,
@@ -130,6 +131,12 @@ fn structural_model(
         Kind::Tuple(l) => {
             let l = models(store, l)?;
             Some(store.mk(Kind::Tuple(l)))
+        }
+        Kind::Array(e, _) | Kind::Slice(e) => {
+            let list = sigs.list_adt?;
+            let e = model_of(sigs, store, own, depth, member, e)?;
+            let l = Store::mk_list(store, &[e]);
+            Some(store.mk(Kind::Adt(list, l)))
         }
         Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.logical) => Some(t),
         Kind::Adt(id, l) if sigs.adts.contains_key(&id) => {
