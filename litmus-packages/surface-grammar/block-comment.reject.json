@@ -1,0 +1,17 @@
+{
+  "question": "Is `/* .. */` rejected, since a comment runs only to the end of its line?",
+  "spec": [
+    "syntax.lex.tokens"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {} /* not a comment */\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected a declaration, found `/`",
+    "stage": "syntax"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Is Rust's `unsafe` rejected with its own message?",
+  "spec": [
+    "syntax.rust"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "unsafe fn f() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Proverb has no `unsafe`",
+    "stage": "syntax"
+  }
+}
