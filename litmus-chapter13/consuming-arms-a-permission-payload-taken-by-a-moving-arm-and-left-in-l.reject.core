@@ -10,7 +10,7 @@ enum Opt { None, Some(bool) }
 enum Held { Full(Token) }
 
 trait Flag {
-    interface := fun _: Sort 1 => Bool;
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Out;
     fn get(x: &Self) -> (result: val bool);
 }
