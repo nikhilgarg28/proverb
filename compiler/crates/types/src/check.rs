@@ -352,6 +352,8 @@ struct Fcx<'c, 'r> {
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// checking the call of `f(..) # (..)`, which records its target
+    contract_call: bool,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
     lending_blocks: FastMap<u32, Span>,
@@ -515,6 +517,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         exprs: Vec::new(),
         pats: Vec::new(),
         calls: Vec::new(),
+        contract_call: false,
         call_input_indices: FastMap::default(),
         lends: FastMap::default(),
         lending_blocks: FastMap::default(),
@@ -872,6 +875,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     format!("{name}<{}>", args.join(", "))
                 }
             }
+            Kind::Std(s, l) if list(self, l).is_empty() => s.name().to_string(),
             Kind::Std(s, l) => format!("{}<{}>", s.name(), list(self, l).join(", ")),
             Kind::Nat => "Nat".to_string(),
             Kind::LogicInt => "Int".to_string(),
@@ -3078,13 +3082,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::WithPerms | K::WitnessExpr | K::TryExpr => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
+                    let was = std::mem::replace(&mut self.contract_call, n.kind() == K::WithPerms);
                     let t = self.check(e, None);
+                    self.contract_call = was;
                     if n.kind() == K::WithPerms
                         && let Some((_, target, types)) =
                             self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
-                        if !signature.unit_needs.is_empty() || !signature.record_needs.is_empty() {
+                        let tree = self.cx.reader.tree(signature.file);
+                        if crate::items::contract_entries(tree.node(signature.node), K::Needs)
+                            .next()
+                            .is_some()
+                        {
                             let types = types.clone();
                             self.check_contract_arguments(n, *target, &types);
                         }
@@ -4302,6 +4312,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || !f.record_gives.is_empty()
         {
             self.calls.push((n.index(), fid, targs.clone()));
+        } else if self.contract_call {
+            // `f(..) # (..)`: its contract arguments are checked against it
+            self.calls.push((n.index(), fid, targs.clone()));
         }
         self.tys.subst(f.ret, &targs)
     }
@@ -4354,6 +4367,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             return;
         };
+        // a proof entry takes a proof; which proposition it proves is the
+        // kernel's to check (`fn.contract`)
+        for (entry, arg) in
+            crate::items::contract_entries(tree.node(f.node), K::Needs).zip(&arguments)
+        {
+            let Some(arg) = *arg else { continue };
+            if entry.child(K::ProofType).is_none() {
+                continue;
+            }
+            let label = entry
+                .child(K::Ident)
+                .map(|n| n.text(declaration_text))
+                .unwrap_or("proof");
+            let proof = self.mk(Kind::Proof);
+            self.check_parameter_argument(
+                arg,
+                &f.name,
+                (label, Mode::Val, proof, entry.span(), f.file),
+            );
+        }
         for need in &f.unit_needs {
             let Some(arg) = arguments[need.position] else {
                 continue;
@@ -5463,7 +5496,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Std(Std::Alive | Std::Deed, _) => false,
+            Kind::Std(_, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;

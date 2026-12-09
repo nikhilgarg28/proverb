@@ -96,6 +96,8 @@ impl<'a> Emit<'a> {
             K::PathExpr | K::FieldExpr => return self.read(n),
             K::CallExpr | K::MethodCall => self.logic_call(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
+            K::ProveExpr | K::AssumeExpr => return self.prove(n),
+            K::Hole => return self.hole(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
@@ -103,6 +105,67 @@ impl<'a> Emit<'a> {
             node: t::NodeId(n.index()),
             ty,
             role: self.role(ty),
+            kind,
+        })
+    }
+
+    /// `_` where a proof is expected: a proof found later, of a
+    /// proposition found with it (its own hole in the term table). Where
+    /// the hole is an argument, elaboration reads the proposition from the
+    /// callee's signature.
+    pub(super) fn hole(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if !self
+            .body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+        {
+            return unsupported(n, "`_` where no proof is expected");
+        }
+        let prop = self.intern(t::Ty::Prop);
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Hole,
+        });
+        let ty = self.intern(t::Ty::Proof(id));
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
+            kind: t::ExprKind::Hole,
+        })
+    }
+
+    /// `prove!(P)` and `assume!(P)`: a proof of `P`, its type `@(P)`.
+    /// The proof `prove!` stands for is found later, as for `_`.
+    pub(super) fn prove(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let Some(p) = parts.next() else {
+            return unsupported(n, "a proof form with no proposition");
+        };
+        if let Some(by) = parts.next()
+            && by.kind() != K::Hole
+        {
+            return unsupported(by, "a proof given to `prove!`");
+        }
+        let was = std::mem::replace(&mut self.logic, true);
+        let prop = self.prop(p);
+        self.logic = was;
+        let prop = prop?;
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(prop.clone());
+        let ty = self.intern(t::Ty::Proof(id));
+        let kind = match n.kind() {
+            K::ProveExpr => t::ExprKind::Prove(Box::new(prop)),
+            _ => t::ExprKind::Assume(Box::new(prop)),
+        };
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
             kind,
         })
     }
@@ -240,7 +303,7 @@ impl<'a> Emit<'a> {
                 e?
             });
         }
-        let needs = self.call_needs(n, sig)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,

@@ -18,6 +18,8 @@ inductive Dependency where
   | data (key : String)
   | tuple (arity : Nat)
   | atom (name : String)
+  /-- a root permission: neither `Copy` nor `Discard` (`perm.root`) -/
+  | root (name : String)
   deriving BEq, Inhabited
 
 structure BuildState where
@@ -45,6 +47,11 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .param i => return .param (parameter traitScope i)
+  | .adt key [] =>
+    if ["Abort", "Heap", "Globals"].contains key then
+      require (.root key); return .named s!"source root {key}"
+    require (.data key)
+    return .apply (dataName key) [] []
   | .adt key args =>
     require (.data key)
     return .apply (dataName key) (← args.mapM (encode traitScope)) []
@@ -256,6 +263,8 @@ private partial def finish (w : World) : Build Unit := do
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
         s.program.structs ++ [{name := atomName name,fields := [],copy := true,plain := true}]}}
+    | .root name => modify fun s => {s with program := {s.program with structs :=
+        s.program.structs ++ [{name := s!"source root {name}",fields := [],linear := true}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
