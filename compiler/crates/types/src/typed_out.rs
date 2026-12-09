@@ -493,6 +493,7 @@ impl<'a> Emit<'a> {
                     r#trait: self.path(item_path(self.resolved, item)),
                     name,
                     args: self.ty_list_in(at, &parts, args)?,
+                    indices: Vec::new(),
                 }
             }
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
@@ -765,16 +766,29 @@ impl<'a> Emit<'a> {
         &mut self,
         at: Node<'_>,
         f: &FnSig,
-        entry: Node<'_>,
+        entry: Node<'a>,
         args: Option<&[t::TyId]>,
     ) -> R<(t::Mode, t::TyId)> {
         let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
             return unsupported(at, "a permission this stage did not type");
         };
-        match self.view.kind(e.ty) {
-            Kind::Unknown | Kind::Error => unsupported(at, "a permission this stage did not type"),
-            _ => Ok((mode(e.mode), self.ty_in(at, e.ty, args)?)),
+        if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
+            return unsupported(at, "a permission this stage did not type");
         }
+        let ty = self.ty_in(at, e.ty, args)?;
+        if args.is_some() {
+            // at a call, an index term is the callee's
+            return Ok((mode(e.mode), ty));
+        }
+        let written = entry
+            .child(K::RefType)
+            .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())))
+            .or_else(|| entry.child(K::PathType));
+        let ty = match written {
+            Some(w) => self.with_indices(w, ty)?,
+            None => ty,
+        };
+        Ok((mode(e.mode), ty))
     }
 
     /// The type parameters in scope, each with the bounds whose receiver

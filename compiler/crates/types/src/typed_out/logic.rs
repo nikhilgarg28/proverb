@@ -38,7 +38,53 @@ impl<'a> Emit<'a> {
         if self.view.kind(ty) == Kind::Proof {
             return unsupported(syntax, "a proof type inside another type");
         }
-        self.ty(syntax, ty)
+        let id = self.ty(syntax, ty)?;
+        self.with_indices(syntax, id)
+    }
+
+    /// An associated type written with index terms, `A::Bound<{P}>`: the
+    /// type with them, each in the term table.
+    pub(super) fn with_indices(&mut self, syntax: Node<'a>, id: t::TyId) -> R<t::TyId> {
+        let Some(blocks) = crate::check::index_terms(syntax) else {
+            return Ok(id);
+        };
+        let t::Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            ..
+        } = self.tys[id.0 as usize].clone()
+        else {
+            return Ok(id);
+        };
+        let mut indices = Vec::new();
+        for block in blocks {
+            let was = std::mem::replace(&mut self.logic, true);
+            let term = self.index_term(block);
+            self.logic = was;
+            let term = term?;
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(term);
+        }
+        Ok(self.intern(t::Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        }))
+    }
+
+    /// `{e}`: the term `e`.
+    fn index_term(&mut self, block: Node<'a>) -> R<t::Expr> {
+        let inner: Vec<Node<'a>> = block.children().filter(|c| !c.is_token()).collect();
+        match inner[..] {
+            [only] if only.kind() == K::ExprStmt => match only.children().find(|c| !c.is_token()) {
+                Some(e) => self.term(e),
+                None => unsupported(block, "an empty index term"),
+            },
+            [only] if only.kind() != K::LetStmt => self.term(only),
+            _ => self.term(block),
+        }
     }
 
     /// A proposition: a `bool` there is `b === true`.

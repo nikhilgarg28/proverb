@@ -1,0 +1,27 @@
+error[P0200]: expected `Prop`, found `u32`
+  --> app/main.prvb:17:63
+   |
+ 3 |     type Bound<p: Prop>;
+   |                - the parameter `p` is `Prop`
+...
+17 | fn number<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x}>) { x }
+   |                                                               ^ this is `u32`
+
+error[P0201]: `Token` takes 0 generic arguments, and 1 is given
+  --> app/main.prvb:20:54
+   |
+20 | fn token<A: Assurance>(x: u32) -> u32 needs(&A::Token<{x < 10}>) { x }
+   |                                                      ^^^^^^^^^^ 1 here
+
+error[P0201]: `Bound` takes 1 generic argument, and 2 are given
+  --> app/main.prvb:23:58
+   |
+23 | fn two<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x < 10}, {x < 5}>) { x }
+   |                                                          ^^^^^^^^^^^^^^^^^^^ 2 here
+
+error[P0201]: `Token` takes 0 generic arguments, and 1 is given
+  --> app/main.prvb:26:36
+   |
+26 | fn param<A: Assurance>(t: &A::Token<{true}>) {}
+   |                                    ^^^^^^^^ 1 here
+

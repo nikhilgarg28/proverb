@@ -543,15 +543,38 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
 }
 
 /// The propositions (`@( .. )`) written in a node, outermost ones only, in
-/// order.
+/// order, and the index terms of associated types (`A::Bound<{P}>`).
 fn propositions_in<'t>(n: Node<'t>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
         if c.kind() == K::ProofType {
+            out.push(c);
+        } else if index_terms(c).is_some() {
             out.push(c);
         } else {
             propositions_in(c, out);
         }
     }
+}
+
+/// `T::Name<{e}, ..>`: the terms that index an associated type with
+/// logical parameters, each written as a block.
+pub(crate) fn index_terms(n: Node<'_>) -> Option<Vec<Node<'_>>> {
+    if n.kind() != K::PathType || n.child(K::ValueArgs).is_some() {
+        return None;
+    }
+    let segs: Vec<Node<'_>> = n.children().filter(|c| c.kind() == K::PathSeg).collect();
+    let [first, last] = segs[..] else {
+        return None;
+    };
+    if first.child(K::GenericArgs).is_some() || first.child(K::ValueArgs).is_some() {
+        return None;
+    }
+    let terms: Vec<Node<'_>> = last
+        .child(K::GenericArgs)?
+        .children()
+        .filter(|c| c.kind() == K::Block)
+        .collect();
+    (!terms.is_empty()).then_some(terms)
 }
 
 /// The propositions of a declaration outside its body, in order.
@@ -1258,7 +1281,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `@( P )`: `P` is a proposition (`logic.prop`). A proposition named
     /// by a path, `@Name(..)`, is a declared `prop`, checked with proofs.
+    /// An associated type written with index terms, `A::Bound<{e}>`: each
+    /// term is logical code, of its parameter's type.
     fn proposition(&mut self, n: Node<'r>) {
+        if let Some(terms) = index_terms(n) {
+            self.index_terms(n, &terms);
+            return;
+        }
         // `@true` and `@false` are `@(true)` and `@(false)`
         // (`syntax.type.proof`)
         let Some(p) = n.child(K::ParenExpr).or_else(|| n.child(K::Lit)) else {
@@ -1272,6 +1301,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.logical(|s| {
             s.check(p, Some(&exp));
         });
+    }
+
+    fn index_terms(&mut self, path: Node<'r>, terms: &[Node<'r>]) {
+        // the type's own errors are reported where it is lowered
+        let mut scratch = Vec::new();
+        let params = {
+            let mut lower = self.type_lowerer();
+            lower.diags = &mut scratch;
+            let ty = lower.ty(path);
+            match lower.interner.kind(ty) {
+                Kind::Associated(interface, member, _) => {
+                    crate::items::index_parameters(&mut lower, interface, member)
+                }
+                _ => Vec::new(),
+            }
+        };
+        for (i, &term) in terms.iter().enumerate() {
+            let exp = params.get(i).filter(|_| params.len() == terms.len()).map(
+                |&(file, span, ty)| Exp {
+                    ty,
+                    why: Some(Why {
+                        file,
+                        span,
+                        reason: Reason::Param(
+                            &self.cx.reader.text(file)[span.start as usize..span.end as usize],
+                        ),
+                    }),
+                },
+            );
+            self.logical(|s| s.check(term, exp.as_ref()));
+        }
     }
 
     /// The propositions written in a type in a body.
