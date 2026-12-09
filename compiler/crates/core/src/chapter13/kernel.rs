@@ -1240,14 +1240,14 @@ impl<'p> Kernel<'p> {
     /// stays independent of this one.
     pub fn admit_definition(&self, d: Definition) -> Result<(), String> {
         let mut env = self.env.borrow_mut();
-        let taken = std::mem::replace(&mut *env, Err(String::new()));
+        let taken = std::mem::replace(&mut *env, Err((String::new(), String::new())));
         *env = match taken {
             Ok(e) => e
                 .with_definition(d.clone())
-                .map_err(|e| format!("`{}` is not admitted: {e}", d.name)),
+                .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name))),
             Err(e) => Err(e),
         };
-        env.as_ref().map(|_| ()).map_err(|e| e.clone())
+        env.as_ref().map(|_| ()).map_err(|(_, why)| why.clone())
     }
 
     /// Why the program's logical declarations are not admitted, and the

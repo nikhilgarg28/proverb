@@ -90,18 +90,78 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/logical/mod.prvb:
-  39:27 a: Int
-  39:35 w: Nat
-  123:36 a: A
-  125:42 a: Nat
-  126:42 a: Int
-  127:42 a: Nat
+  26:22 a: Nat
+  26:30 b: Nat
+  27:21 a: Nat
+  27:29 b: Nat
+  28:22 a: Nat
+  28:30 b: Nat
+  31:18 a: Nat
+  31:26 n: Nat
+  32:18 a: Nat
+  32:26 n: Nat
+  40:27 a: Int
+  40:35 w: Nat
+  124:36 a: A
+  126:42 a: Nat
+  127:42 a: Int
+  128:42 a: Nat
+  132:52 a: Nat
+  132:60 b: Nat
+  133:66 a: Nat
+  133:74 b: Nat
+  134:60 a: Nat
+  134:68 b: Nat
+  135:62 a: Nat
+  135:70 b: Nat
+  136:64 a: Nat
+  136:72 b: Nat
+  137:70 a: Nat
+  137:78 b: Nat
+  138:56 a: Nat
+  138:64 b: Nat
+  139:85 a: Nat
+  139:93 b: Nat
+  141:65 a: Nat
+  141:73 n: Nat
+  143:67 a: Nat
+  143:75 n: Nat
+  146:52 a: Int
+  146:60 b: Int
+  147:66 a: Int
+  147:74 b: Int
+  148:60 a: Int
+  148:68 b: Int
+  149:62 a: Int
+  149:70 b: Int
+  150:64 a: Int
+  150:72 b: Int
+  151:62 a: Int
+  152:70 a: Int
+  152:78 b: Int
+  153:56 a: Int
+  153:64 b: Int
+  154:85 a: Int
+  154:93 b: Int
+  155:70 a: Int
+  155:78 n: Nat
+  156:72 a: Int
+  156:80 n: Nat
+  158:66 a: Int
   172:21 l: List<T>
   175:23 rest: List<T>
   181:21 l: List<T>
   181:33 i: Nat
   186:20 x: T
   186:23 rest: List<T>
+std/mem/mem.prvb:
+  19:29 dest: T, held by `&mut`
+  19:43 value: T
+  19:57 old: T
+  22:9 old: T
+  28:26 a: T, held by `&mut`
+  28:37 b: T, held by `&mut`
+  31:9 x: T
 std/ops/ops.prvb:
   8:20 p: @(..)
   38:20 p: Prop
@@ -120,87 +180,109 @@ std/ops/range.prvb:
   27:64 a: <Range<u8> as Model>::M
   34:18 self: Range<u8>, held by `&mut`
   34:28 item: Option<u8>
+  38:12 h: @(..)
   39:17 i: u8
   54:19 b: <Range<u16> as Model>::M
   54:37 item: <Option<u16> as Model>::M
   54:65 a: <Range<u16> as Model>::M
   61:18 self: Range<u16>, held by `&mut`
   61:28 item: Option<u16>
+  65:12 h: @(..)
   66:17 i: u16
   81:19 b: <Range<u32> as Model>::M
   81:37 item: <Option<u32> as Model>::M
   81:65 a: <Range<u32> as Model>::M
   88:18 self: Range<u32>, held by `&mut`
   88:28 item: Option<u32>
+  92:12 h: @(..)
   93:17 i: u32
   108:19 b: <Range<u64> as Model>::M
   108:37 item: <Option<u64> as Model>::M
   108:65 a: <Range<u64> as Model>::M
   115:18 self: Range<u64>, held by `&mut`
   115:28 item: Option<u64>
+  119:12 h: @(..)
   120:17 i: u64
   135:19 b: <Range<u128> as Model>::M
   135:37 item: <Option<u128> as Model>::M
   135:66 a: <Range<u128> as Model>::M
   142:18 self: Range<u128>, held by `&mut`
   142:28 item: Option<u128>
+  146:12 h: @(..)
   147:17 i: u128
   162:19 b: <Range<usize> as Model>::M
   162:37 item: <Option<usize> as Model>::M
   162:67 a: <Range<usize> as Model>::M
   169:18 self: Range<usize>, held by `&mut`
   169:28 item: Option<usize>
+  173:12 h: @(..)
   174:17 i: usize
   189:19 b: <Range<i8> as Model>::M
   189:37 item: <Option<i8> as Model>::M
   189:64 a: <Range<i8> as Model>::M
   196:18 self: Range<i8>, held by `&mut`
   196:28 item: Option<i8>
+  200:12 h: @(..)
   201:17 i: i8
   216:19 b: <Range<i16> as Model>::M
   216:37 item: <Option<i16> as Model>::M
   216:65 a: <Range<i16> as Model>::M
   223:18 self: Range<i16>, held by `&mut`
   223:28 item: Option<i16>
+  227:12 h: @(..)
   228:17 i: i16
   243:19 b: <Range<i32> as Model>::M
   243:37 item: <Option<i32> as Model>::M
   243:65 a: <Range<i32> as Model>::M
   250:18 self: Range<i32>, held by `&mut`
   250:28 item: Option<i32>
+  254:12 h: @(..)
   255:17 i: i32
   270:19 b: <Range<i64> as Model>::M
   270:37 item: <Option<i64> as Model>::M
   270:65 a: <Range<i64> as Model>::M
   277:18 self: Range<i64>, held by `&mut`
   277:28 item: Option<i64>
+  281:12 h: @(..)
   282:17 i: i64
   297:19 b: <Range<i128> as Model>::M
   297:37 item: <Option<i128> as Model>::M
   297:66 a: <Range<i128> as Model>::M
   304:18 self: Range<i128>, held by `&mut`
   304:28 item: Option<i128>
+  308:12 h: @(..)
   309:17 i: i128
   324:19 b: <Range<isize> as Model>::M
   324:37 item: <Option<isize> as Model>::M
   324:67 a: <Range<isize> as Model>::M
   331:18 self: Range<isize>, held by `&mut`
   331:28 item: Option<isize>
+  335:12 h: @(..)
   336:17 i: isize
 std/option/option.prvb:
-  33:12 self: Option<T>, held by `&`
-  33:18 other: Option<T>, held by `&`
-  33:36 r: bool
-  38:18 a: T, held by `&`
-  38:59 b: T, held by `&`
-  47:21 self: Option<T>, held by `&`
-  47:27 other: Option<T>, held by `&`
-  51:18 a: T, held by `&`
-  51:77 b: T, held by `&`
-  57:13 self: Option<T>, held by `&`
-  57:19 other: Option<T>, held by `&`
-  61:18 a: T, held by `&`
-  61:71 b: T, held by `&`
+  11:21 self: Option<T>, held by `&`
+  11:31 r: bool
+  15:21 self: Option<T>, held by `&`
+  15:31 r: bool
+  20:19 self: Option<T>
+  20:29 x: T
+  24:27 x: T
+  28:17 self: Option<T>, held by `&`
+  28:27 r: T
+  32:28 x: T, held by `&`
+  37:12 self: Option<T>, held by `&`
+  37:18 other: Option<T>, held by `&`
+  37:36 r: bool
+  42:18 a: T, held by `&`
+  42:59 b: T, held by `&`
+  51:21 self: Option<T>, held by `&`
+  51:27 other: Option<T>, held by `&`
+  55:18 a: T, held by `&`
+  55:77 b: T, held by `&`
+  61:13 self: Option<T>, held by `&`
+  61:19 other: Option<T>, held by `&`
+  65:18 a: T, held by `&`
+  65:71 b: T, held by `&`
 std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`
@@ -2161,25 +2243,32 @@ std/prim/usize.prvb:
   472:46 b: Nat
   475:31 a: Nat
 std/result/result.prvb:
-  33:12 self: Result<T, E>, held by `&`
-  33:18 other: Result<T, E>, held by `&`
-  33:36 r: bool
-  37:16 a: T, held by `&`
-  37:40 b: T, held by `&`
-  38:17 a: E, held by `&`
-  38:58 b: E, held by `&`
-  47:21 self: Result<T, E>, held by `&`
-  47:27 other: Result<T, E>, held by `&`
-  50:16 a: T, held by `&`
-  50:40 b: T, held by `&`
-  51:17 a: E, held by `&`
-  51:76 b: E, held by `&`
-  57:13 self: Result<T, E>, held by `&`
-  57:19 other: Result<T, E>, held by `&`
-  60:16 a: T, held by `&`
-  60:40 b: T, held by `&`
-  61:17 a: E, held by `&`
-  61:70 b: E, held by `&`
+  11:19 self: Result<T, E>, held by `&`
+  11:29 r: bool
+  15:20 self: Result<T, E>, held by `&`
+  15:30 r: bool
+  20:19 self: Result<T, E>
+  20:29 x: T
+  24:25 x: T
+  35:12 self: Result<T, E>, held by `&`
+  35:18 other: Result<T, E>, held by `&`
+  35:36 r: bool
+  39:16 a: T, held by `&`
+  39:40 b: T, held by `&`
+  40:17 a: E, held by `&`
+  40:58 b: E, held by `&`
+  49:21 self: Result<T, E>, held by `&`
+  49:27 other: Result<T, E>, held by `&`
+  52:16 a: T, held by `&`
+  52:40 b: T, held by `&`
+  53:17 a: E, held by `&`
+  53:76 b: E, held by `&`
+  59:13 self: Result<T, E>, held by `&`
+  59:19 other: Result<T, E>, held by `&`
+  62:16 a: T, held by `&`
+  62:40 b: T, held by `&`
+  63:17 a: E, held by `&`
+  63:70 b: E, held by `&`
 std/test/test.prvb:
   21:15 self: ()
   25:26 self: TestFailure
