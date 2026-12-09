@@ -106,9 +106,18 @@ pub(super) enum Unfilled {
 /// The value `t` of a definition with its holes filled by the search,
 /// each proposition read with the binders around it as named locals.
 pub(super) fn fill(k: &c::kernel::Kernel<'_>, t: &c::Tm) -> Result<c::Tm, Unfilled> {
+    fill_in(k, &[], t)
+}
+
+/// [`fill`] in the logical context `l`.
+pub(super) fn fill_in(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+) -> Result<c::Tm, Unfilled> {
     Walk {
         k,
-        l: vec![],
+        l: l.to_vec(),
         fresh: 0,
     }
     .term(t)
