@@ -1,0 +1,12 @@
+pub trait Assurance {
+    type Token: ?Discard;
+    logic fn bound(p: Prop) -> Prop;
+}
+pub struct Proved {}
+impl Assurance for Proved {
+    type Token = ();
+    logic fn bound(p: Prop) -> Prop { p }
+}
+fn add<A: Assurance>(a: u32, b: u32) -> u32 needs(bound: @(A::bound(a < 10))) { a }
+fn call(a: u32, h: @(a < 10)) -> u32 { add<Proved>(a, 1) # {bound: h} }
+fn hole(a: u32) -> u32 { add<Proved>(a, 1) }
