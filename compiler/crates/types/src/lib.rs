@@ -279,7 +279,7 @@ impl Checked {
 
 /// Whether values of a type may be used by value any number of times.
 /// `None`: not known here.
-fn copy(sigs: &Sigs, adt: &AdtSig, t: Ty) -> Option<bool> {
+fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
@@ -288,11 +288,11 @@ fn copy(sigs: &Sigs, adt: &AdtSig, t: Ty) -> Option<bool> {
         Kind::Tuple(l) => i
             .global_list(l)
             .iter()
-            .map(|t| copy(sigs, adt, *t))
+            .map(|t| copy(sigs, generics, *t))
             .try_fold(true, |all, c| c.map(|c| all && c)),
-        Kind::Array(e, _) => copy(sigs, adt, e),
+        Kind::Array(e, _) => copy(sigs, generics, e),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.copy),
-        Kind::Param(p) => adt.generics.get(p as usize).map(|g| g.copy),
+        Kind::Param(p) => generics.get(p as usize).map(|g| g.copy),
         _ => None,
     }
 }
@@ -402,12 +402,12 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     .map(move |t| (v.name.as_str(), v.span, *t, false))
             }))
             .collect();
-        let shown = |t: Ty| show(reader, sigs, adt, t);
+        let shown = |t: Ty| show(reader, sigs, &adt.generics, t);
         if adt.copy {
             for (name, span, ty, logical) in &parts {
                 let bad = if *logical {
                     Some("holds a non-copyable logical value or permission".to_string())
-                } else if copy(sigs, adt, *ty) == Some(false) {
+                } else if copy(sigs, &adt.generics, *ty) == Some(false) {
                     Some(format!("is `{}`, which is not `Copy`", shown(*ty)))
                 } else {
                     None
@@ -536,6 +536,71 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             _ => {}
         }
     }
+    out.extend(associated_classes(reader, sigs));
+    out
+}
+
+/// An implementation's associated value has the classes its trait declares
+/// (`gen.assoc.discard`): it is `Copy` where the trait asks for `Copy`, and
+/// discardable unless the trait declares it `?Discard`.
+fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = vec![];
+    for imp in &sigs.impls {
+        let Some((proverb_resolve::Def::Item(interface), _)) = &imp.interface else {
+            continue;
+        };
+        let Some(tr) = sigs.traits.get(interface) else {
+            continue;
+        };
+        for a in &imp.associated {
+            let Some(value) = a.value else { continue };
+            let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
+                continue;
+            };
+            let missing = queries::associated_value_classes(
+                reader,
+                sigs,
+                &sigs.interner,
+                (imp.file, &imp.generics, &imp.bounds),
+                value,
+                declared.copy,
+                declared.discard,
+            );
+            // what the trait solver cannot represent is left to the core
+            let failure = match missing {
+                Ok(Some(queries::Class::Copy)) => {
+                    Some(("is not `Copy`", format!("`{}` is declared `Copy`", a.name)))
+                }
+                Ok(Some(queries::Class::Discard)) => Some((
+                    "is linear",
+                    format!("`{}` is not declared `?Discard`", a.name),
+                )),
+                Ok(None) | Err(_) => None,
+            };
+            let Some((what, why)) = failure else { continue };
+            let tree = reader.tree(imp.file);
+            let member = tree.node(a.node);
+            let span = member
+                .children()
+                .find(|c| items::is_type_node(c.kind()))
+                .map_or(member.span(), |t| t.span());
+            let shown = show(reader, sigs, &imp.generics, value);
+            let d = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{shown}` {what}, and {why}"),
+                span,
+                format!("`{shown}` {what}"),
+            );
+            let at = reader.tree(tr.file).node(declared.node).span();
+            let d = if tr.file == imp.file {
+                d.also(at, "declared here")
+            } else {
+                let f = reader.resolved.world.file(tr.file);
+                d.related(&Source::new(&f.path, &f.text), at, "declared here")
+            };
+            out.push((imp.file, d));
+        }
+    }
     out
 }
 
@@ -608,12 +673,12 @@ fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
         .map_or(item.name_span.end, |g| g.span().end)
 }
 
-fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
+fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> String {
     let i = &sigs.interner;
     let list = |l| -> Vec<String> {
         i.global_list(l)
             .iter()
-            .map(|t| show(reader, sigs, adt, *t))
+            .map(|t| show(reader, sigs, generics, *t))
             .collect()
     };
     match i.global_kind(t) {
@@ -623,9 +688,9 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show(reader, sigs, adt, e)),
-        Kind::Array(e, None) => format!("[{}; _]", show(reader, sigs, adt, e)),
-        Kind::Slice(e) => format!("[{}]", show(reader, sigs, adt, e)),
+        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show(reader, sigs, generics, e)),
+        Kind::Array(e, None) => format!("[{}; _]", show(reader, sigs, generics, e)),
+        Kind::Slice(e) => format!("[{}]", show(reader, sigs, generics, e)),
         Kind::Adt(id, l) => {
             let name = &reader.resolved.world.item(id).name;
             let args = list(l);
@@ -643,11 +708,10 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
         Kind::Proof => "@(..)".to_string(),
         Kind::Arrow(a, b) => format!(
             "{} -> {}",
-            show(reader, sigs, adt, a),
-            show(reader, sigs, adt, b)
+            show(reader, sigs, generics, a),
+            show(reader, sigs, generics, b)
         ),
-        Kind::Param(p) => adt
-            .generics
+        Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
         _ => "_".to_string(),
