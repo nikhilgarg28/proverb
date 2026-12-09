@@ -29,7 +29,10 @@ becomes:
 > binder list, `V(x..) => s`, which names each runtime payload field of
 > `V` once. For a variant with no runtime payload the list is empty,
 > `V() => s`, and the arm still moves the operand. An arm written
-> `V => s` binds nothing and leaves the operand as it was.
+> `V => s` binds nothing and leaves the operand as it was. A moving arm
+> also adds each permission field of the payload to `L` as a permission
+> variable named by its payload name. An arm on a `bool` has no list; a
+> list on a `copy` operand moves nothing.
 
 ## `elab.table`, revised
 
@@ -38,5 +41,12 @@ of type `T`" ends "otherwise the drops of its fields". That becomes:
 
 > otherwise, for a struct or tuple, the drops of its fields in order, and
 > for an enum, a `case` on the moved value whose every arm has a binder
-> list, with the drops of the bound payload fields in order in each arm,
-> and a join point after it where the block goes on.
+> list naming every runtime payload field; in each arm, the drops of the
+> bound fields and of the permissions the arm takes, in order, the `end`
+> of each bound local, and a jump to a join point after the `case` where
+> the block goes on.
+
+and in the `Drop` clause of the same row, "then the drops of its fields
+in order" reads, for an enum, "then the `case` above". `elab.drop-order`
+and `core.check.drop-def` are unchanged for structs; for an enum `self`
+the fields still initialized are those of the variant the `case` binds.

@@ -1,0 +1,10 @@
+//~ question: Is the old value of a generic enum local dropped when it is overwritten?
+//~ spec: elab.table
+//~ rfc: 0034
+
+enum Maybe<T> { Nothing, Just(T) }
+
+fn swap_in<T>(a: T, b: T) {
+    let mut m: Maybe<T> = Maybe::Just(a);
+    m = Maybe::Just(b);
+}
