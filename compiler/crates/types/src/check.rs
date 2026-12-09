@@ -411,7 +411,7 @@ fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// A body written as `{ .. }`: elided, not checked.
-fn elided(block: Node<'_>) -> bool {
+pub(crate) fn elided(block: Node<'_>) -> bool {
     let stmts: Vec<Node<'_>> = block.children().filter(|c| !c.is_token()).collect();
     match stmts.as_slice() {
         [s] => {
