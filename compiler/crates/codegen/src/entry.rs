@@ -53,16 +53,15 @@ impl<'a, 'p> EntrySource<'a, 'p> {
         })
     }
 }
-impl Executable {
-    /// The executable of a checked chapter 13 program whose entry is the
-    /// function named `main`, erased under `policy`. The entry is selected
-    /// from the checked signature, never from the erased one.
-    pub fn chapter13(
-        checked: &Checked13<'_>,
-        main: &str,
-        policy: Specialization,
-        threads: usize,
-    ) -> Result<Self> {
+/// The entry of a checked chapter 13 program, selected from its checked
+/// signature, never from the erased one.
+pub struct EntrySource13<'a, 'p> {
+    checked: &'a Checked13<'p>,
+    main: String,
+}
+impl<'a, 'p> EntrySource13<'a, 'p> {
+    /// The function named `main` as the entry of `checked`.
+    pub fn new(checked: &'a Checked13<'p>, main: &str) -> Result<Self> {
         let p = checked.program();
         let mut found = p.fns.iter().filter(|(n, _)| n == main).map(|(_, s)| s);
         let sig = found
@@ -102,15 +101,27 @@ impl Executable {
         if !unit_or_u32 {
             return Err("executable main must return unit or u32".into());
         }
-        let program = erase_with(checked, policy, threads).map_err(|e| e.to_string())?;
+        Ok(Self {
+            checked,
+            main: main.to_string(),
+        })
+    }
+    /// The program erased under `policy`, with its entry.
+    pub fn erase(
+        self,
+        policy: Specialization,
+        threads: usize,
+    ) -> std::result::Result<Executable, proverb_erase::Error> {
+        let program = erase_with(self.checked, policy, threads)?;
         let id = program
             .functions
             .iter()
-            .position(|f| f.name == main)
-            .ok_or("compiler bug: the entry function was not compiled")?;
-        Ok(Self { program, id })
+            .position(|f| f.name == self.main)
+            .expect("erasure compiles every runtime function with no type parameters");
+        Ok(Executable { program, id })
     }
-
+}
+impl Executable {
     pub fn program(&self) -> &Program {
         &self.program
     }

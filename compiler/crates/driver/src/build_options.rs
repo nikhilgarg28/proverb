@@ -130,6 +130,10 @@ pub struct Options {
     /// Where default artifacts go; `target` in the working directory when unset.
     pub output_root: Option<PathBuf>,
     pub core: bool,
+    /// Compile through the chapter 13 path (typed trees, chapter 13 Core,
+    /// its erasure) instead of the old one. A developer flag until that
+    /// path covers the corpus.
+    pub chapter13: bool,
     pub standard: Option<PathBuf>,
     pub threads: usize,
     pub executable_check: bool,
@@ -179,6 +183,7 @@ impl Options {
             output: None,
             output_root: None,
             core: false,
+            chapter13: false,
             standard: None,
             threads: 0,
             executable_check: false,
@@ -286,6 +291,7 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
+                "--chapter13" => result.chapter13 = true,
                 "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
@@ -345,6 +351,11 @@ impl Options {
             result.paths.push(".".into());
             result.default_source_path = true;
         }
+        if result.chapter13 && (result.core || result.types) {
+            return Err(
+                "--chapter13 compiles source and cannot be combined with --core or --types".into(),
+            );
+        }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());
         }
@@ -389,6 +400,16 @@ impl Options {
     }
     pub fn profile(&self) -> &'static str {
         if self.release { "release" } else { "dev" }
+    }
+    /// How generic functions are compiled: through shared bodies in dev
+    /// builds, specialized in release builds (owner default, 2026-12-09).
+    pub fn specialization(&self) -> proverb_erase::chapter13::Specialization {
+        use proverb_erase::chapter13::Specialization;
+        if self.release {
+            Specialization::AlwaysSpecialize
+        } else {
+            Specialization::AlwaysShare
+        }
     }
     pub fn needs_entry(&self) -> bool {
         self.mode == Mode::Run
