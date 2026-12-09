@@ -1,4 +1,4 @@
-trees: 258
+trees: 260
 28: a declaration with a logical or const parameter
 26: a type this stage does not check yet
 12: a call this stage did not resolve to a function
@@ -9,16 +9,15 @@ trees: 258
 4: this expression (RefExpr)
 3: a field of a value that is not a place
 3: an accessor
-3: the body of a logic function
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
+2: a proof type, whose proposition is not typed yet
 2: this expression (ArrayExpr)
 2: this name as a value
 1: `#` after something that is not a call
 1: a `match` with nothing to match
 1: a constant in a pattern
 1: a declaration with bounds on its parameters
-1: a function whose body was not checked
 1: a permission this stage did not type
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place

@@ -1092,11 +1092,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         if self.short_queries.contains(&(self.file, path.index())) {
             return self.unknown();
         }
+        // only an associated type with logical parameters takes arguments,
+        // its index terms, outside its identity (`A::Bound<{P}>`)
+        let segs: Vec<Node<'r>> = path.children().filter(|n| n.kind() == K::PathSeg).collect();
+        let indexed = segs.len() == 2 && segs[1].child(K::GenericArgs).is_some();
         if path.child(K::ValueArgs).is_some()
-            || path
-                .children()
-                .filter(|n| n.kind() == K::PathSeg)
-                .any(|s| s.child(K::GenericArgs).is_some() || s.child(K::ValueArgs).is_some())
+            || segs.iter().enumerate().any(|(i, s)| {
+                s.child(K::ValueArgs).is_some()
+                    || (s.child(K::GenericArgs).is_some() && !(indexed && i == 1))
+            })
         {
             return self.unknown();
         }
@@ -1208,9 +1212,35 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         .is_some_and(|t| t.text(self.reader.text(item.file)) == name)
                 });
             let Some(member) = member else { continue };
-            if member.child(K::Generics).is_some() || member.child(K::Params).is_some() {
+            let logical_parameters = logical_parameters_only(self.reader, item.file, member);
+            if indexed && member.child(K::Generics).is_none() && member.child(K::Params).is_none() {
+                // a member with no parameters takes no index terms
+                self.short_queries.pop();
+                let given = segs[1]
+                    .child(K::GenericArgs)
+                    .map_or(0, |a| a.children().filter(|c| !c.is_token()).count());
+                let at = segs[1]
+                    .child(K::GenericArgs)
+                    .map_or(last.span(), |a| a.span());
+                self.wrong_count(name, &[], given, at);
+                return self.mk(Kind::Error);
+            }
+            if (member.child(K::Generics).is_some() || member.child(K::Params).is_some())
+                && !(logical_parameters && indexed)
+                || indexed && !logical_parameters
+            {
                 self.short_queries.pop();
                 return self.unknown();
+            }
+            if indexed {
+                let declared = read_generics(self.reader, item.file, member, &[]);
+                let args = segs[1].child(K::GenericArgs).unwrap();
+                let given = args.children().filter(|c| !c.is_token()).count();
+                if given != declared.len() {
+                    self.short_queries.pop();
+                    self.wrong_count(name, &declared, given, args.span());
+                    return self.mk(Kind::Error);
+                }
             }
             let parts = std::iter::once(app.receiver)
                 .chain(app.arguments)
@@ -1563,6 +1593,79 @@ pub(crate) fn generic_default(p: Node<'_>) -> Option<Node<'_>> {
     p.children()
         .skip_while(|c| c.kind() != K::Eq)
         .find(|c| !c.is_token())
+}
+
+/// The logical parameters of an associated type member, `type Bound<p:
+/// Prop>`, for the index terms a projection of it is written with: each
+/// with its file, the span of its name and its type.
+pub(crate) fn index_parameters<S: Store>(
+    lower: &mut Lower<'_, '_, S>,
+    interface: ItemId,
+    member_token: u32,
+) -> Vec<(FileId, Span, Ty)> {
+    let item = lower.reader.resolved.world.item(interface);
+    let file = item.file;
+    let tree = lower.reader.tree(file);
+    let Some(member) = tree
+        .node(item.node)
+        .child(K::ItemList)
+        .into_iter()
+        .flat_map(|l| l.children())
+        .find(|m| {
+            m.kind() == K::TypeItem && m.child(K::Ident).is_some_and(|t| t.index() == member_token)
+        })
+    else {
+        return Vec::new();
+    };
+    let Some(generics) = member.child(K::Generics) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // a parameter's errors are reported at its declaration
+    let mut scratch = Vec::new();
+    let mut inner = Lower {
+        heads: lower.heads,
+        reader: lower.reader,
+        interner: &mut *lower.interner,
+        file,
+        generics: &[],
+        scoped_indices: None,
+        self_ty: None,
+        diags: &mut scratch,
+        aliases: lower.aliases,
+        expanding: Vec::new(),
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+    };
+    for p in generics.children().filter(|c| !c.is_token()) {
+        let Some(name) = p.child(K::Ident) else {
+            continue;
+        };
+        let ty = match p
+            .child(K::Bounds)
+            .into_iter()
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound)
+            .find_map(|b| b.child(K::PathType))
+        {
+            Some(bound) => inner.ty(bound),
+            None => inner.unknown(),
+        };
+        out.push((file, name.span(), ty));
+    }
+    out
+}
+
+/// Whether an associated type member declares only logical parameters,
+/// `type Bound<p: Prop>`: its arguments are index terms, outside its
+/// identity.
+pub(crate) fn logical_parameters_only(reader: &Reader<'_>, file: FileId, member: Node<'_>) -> bool {
+    member.child(K::Params).is_none()
+        && member.child(K::Generics).is_some()
+        && read_generics(reader, file, member, &[])
+            .iter()
+            .all(|g| g.kind == GenericKind::Logical)
 }
 
 pub(crate) fn read_generics(
@@ -3007,12 +3110,7 @@ fn function(
                 .or_else(|| entry.child(K::PathType))?;
             let (mode, path) = mode_of(annotation);
             let path = path?;
-            let marks = (lower.diags.len(), lower.filled.as_ref().map(|f| f.len()));
             let ty = lower.ty(path);
-            lower.diags.truncate(marks.0);
-            if let (Some(filled), Some(mark)) = (lower.filled.as_mut(), marks.1) {
-                filled.truncate(mark);
-            }
             Some(RecordEntry {
                 position,
                 node: entry.index(),
