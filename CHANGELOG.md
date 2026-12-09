@@ -3,6 +3,18 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Proof slots on proved operations ([RFC 0036](design/rfcs/0036-proof-slots.md))
+
+- Accepted, not yet in force: every Core primitive operation that has an
+  obligation (integer arithmetic, negation, shifts, division, narrowing
+  `as`, array and slice indexing and ranges) and `prove!` can be given its
+  proof explicitly with `e by p`. Without `by` the obligation is found in
+  scope, as before. `by` ends an expression; anything after it is P0021.
+  `by` where nothing is owed, or on a library member, is P0323; a proof
+  whose operands are calls is P0324.
+
 ## 2026-12-08
 
 ### Contracts, fungibility and capabilities ([RFC 0003](design/rfcs/0003-fungible-contracts.md))

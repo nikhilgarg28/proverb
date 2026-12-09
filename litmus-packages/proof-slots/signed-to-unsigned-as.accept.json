@@ -1,0 +1,15 @@
+{
+  "question": "Does a signed-to-wider-unsigned conversion owe only that the value is not negative?",
+  "spec": [
+    "ops.by.prop"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn widen(x: i8, h: @(0 <= x)) -> u32 {\n    x as u32 by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

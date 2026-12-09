@@ -1,0 +1,16 @@
+{
+  "question": "Does `by` give a division its nonzero divisor?",
+  "spec": [
+    "ops.by.ops",
+    "ops.by.prop"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn ratio(n: u32, d: u32, nz: @(d != 0)) -> u32 {\n    n / d by nz\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
