@@ -104,6 +104,9 @@ pub fn std_declarations(
     out
 }
 
+/// A standard declaration's typed tree, or the stage and reason it stopped.
+type StdOutcome = Result<proverb_typed::TypedDecl, (&'static str, String)>;
+
 /// The standard library reaches the core as one program, so a declaration
 /// is covered only when everything it uses is: an implementation whose
 /// member stops, or a function that calls one that stops, stops too, with
@@ -111,12 +114,7 @@ pub fn std_declarations(
 /// Functions, types and traits are what a use can name; an inherent
 /// implementation is not a declaration of the core, and shares its type's
 /// path.
-fn uses_only_covered(
-    decls: &mut [(
-        String,
-        Result<proverb_typed::TypedDecl, (&'static str, String)>,
-    )],
-) {
+fn uses_only_covered(decls: &mut [(String, StdOutcome)]) {
     let target = |key: &str| {
         ["fn ", "type ", "trait "]
             .iter()
