@@ -1179,6 +1179,10 @@ def arithCases : List Case := [
     factBody (eq (c "Int") w (intNum (2^128 - 1))) (refl (c "Int") (intNum (2^128 - 1))), "ok"⟩,
   ⟨"Nat division on numerals", nowSig,
     factBody (eq (c "Nat") (apps (c "Nat.div") [.nat 17, .nat 5]) (.nat 3)) (refl (c "Nat") (.nat 3)), "ok"⟩,
+  ⟨"a shift right on Nat divides by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shr") [.nat 1000, .nat 3]) (.nat 125)) (refl (c "Nat") (.nat 125)), "ok"⟩,
+  ⟨"a shift left on Nat multiplies by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shl") [.nat 3, .nat 4]) (.nat 48)) (refl (c "Nat") (.nat 48)), "ok"⟩,
   ⟨"Nat remainder by zero leaves the dividend", nowSig,
     factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩]
 
