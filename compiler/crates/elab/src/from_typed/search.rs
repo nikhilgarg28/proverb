@@ -409,7 +409,7 @@ fn order(
         let Some(("Nat.le", _, args)) = spine(&r#type) else {
             continue;
         };
-        let [lo, m] = args.as_slice() else {
+        let [_, m] = args.as_slice() else {
             continue;
         };
         let t = c::LogicalTy::Ty {
@@ -417,10 +417,9 @@ fn order(
         };
         if k.conv(l, &t, &nat_le(x, m)) {
             steps.push(((*m).clone(), h));
-        } else if let Some(("Nat.succ", _, s)) = spine(lo)
-            && let [lo] = s.as_slice()
-            && k.conv(l, &nat_le(lo, m), &nat_le(x, m))
-        {
+        } else if k.conv(l, &t, &nat_le(&apps(konst("Nat.succ"), [x.clone()]), m)) {
+            // `x < m`, written so or by computation (`len(Cons(_, r))`
+            // is `len(r) + 1`)
             steps.push((
                 (*m).clone(),
                 apps(konst("Nat.lt_le"), [x.clone(), (*m).clone(), h]),

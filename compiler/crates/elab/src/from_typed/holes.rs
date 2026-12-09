@@ -29,7 +29,7 @@ pub(super) fn written(goal: c::Tm, id: u32) -> c::Tm {
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
 /// by `f(i - d, d)`.
-fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::Tm {
+pub(super) fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::Tm {
     let go = |t: &c::Tm| Box::new(map_free(t, d, f));
     let under = |t: &c::Tm| Box::new(map_free(t, d + 1, f));
     let all = |ts: &[c::Tm]| ts.iter().map(|t| map_free(t, d, f)).collect();
