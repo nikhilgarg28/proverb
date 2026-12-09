@@ -345,6 +345,11 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   if let some (f, ts) := dropFnOf P T then
     let _ ← callFn P f ts [b]
     return
+  if let .array U (.lit n) := T then
+    let w ← sizeM P U
+    for i in [0:n] do
+      dropAt P (.at ⟨l.block, l.off + i * w⟩ U none)
+    return
   if let some fs := fieldsOf P T then
     for (f, _) in fs do
       let (off, U) ← component P T f

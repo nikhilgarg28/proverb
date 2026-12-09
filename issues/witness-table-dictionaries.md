@@ -333,3 +333,11 @@ through a pointer or aborts.
   still unsupported (as for calls).
 - Fixture: `generic runs, a generic struct whose Drop implementation is
   bounded, dropped in a generic body` (its `drop` calls `Val::val`).
+- G3 done (concrete arrays): the glue of `[T; n]` with `T` having cleanup
+  is a loop over a `u64` index calling `T`'s glue on each element, first
+  to last (Rust `glue_body`, Lean `glueBody`; the Lean Core run's `dropAt`
+  ends each element too). The index step is a proved add (`i < n`).
+  Fixture `generic runs, an array of a type that implements Drop, dropped
+  here and in a generic body` (also through a concrete type's record).
+  Still unsupported: an array of a dynamic type in a shared body, which
+  needs dynamic array layouts first.
