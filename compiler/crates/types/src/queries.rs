@@ -352,7 +352,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .ok_or("unrepresented source bound")?;
         let last = last_segment(path).ok_or("unnamed source bound")?;
         let def = self.reader.def(file, last.index());
-        let class = matches!(std_name(def), Some(("Copy" | "Discard", _, _)));
+        let class = matches!(std_name(def), Some(("Copy" | "Discard" | "Proof", _, _)));
         if class {
             if path
                 .children()
@@ -560,7 +560,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| std_name(self.reader.def(a.file, n.index())));
-            if !matches!(class, Some(("Copy" | "Discard", _, _))) {
+            if !matches!(class, Some(("Copy" | "Discard" | "Proof", _, _))) {
                 return Err("unrepresented data class requirement".into());
             }
         }

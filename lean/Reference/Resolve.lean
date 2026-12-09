@@ -35,7 +35,8 @@ def builtin : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
-   ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm")]
+   ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
+   ("Proof", "class")]
 
 /-- `mod.prelude`: a name, and the module of `std` that declares it. -/
 def prelude : List (String × String) :=

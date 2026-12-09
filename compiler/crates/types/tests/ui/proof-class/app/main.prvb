@@ -1,0 +1,32 @@
+// The class of proof types (`types.class.proof`): `@P`, or a parameter or
+// associated type declared `Proof`. It is never derived or implemented.
+use std::class::Proof;
+
+trait Assurance {
+    type Bound<p: Prop>: Proof;
+}
+
+struct Proved {}
+impl Assurance for Proved {
+    type Bound<p: Prop> = @p;
+}
+
+struct Counted {}
+impl Assurance for Counted {
+    // not a proof type
+    type Bound<p: Prop> = u32;
+}
+
+fn keep<T: Proof>(x: T) -> T { x }
+fn pass<T: Proof>(x: T) -> T { keep(x) }
+
+fn wrong() -> u32 {
+    // `u32` is not a proof type
+    keep(3u32)
+}
+
+#[derive(Proof)]
+struct Derived {}
+
+struct Implemented {}
+impl Proof for Implemented {}
