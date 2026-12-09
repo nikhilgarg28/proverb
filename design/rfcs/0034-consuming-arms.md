@@ -101,7 +101,7 @@ destructuring. Its drop is still an error (the drop row).
 
 ### Why a binder list
 
-This is K1 (a) of issue `core-case-consume.md`, recommended over two
+The owner chose this, K1 (a) of issue `core-case-consume.md`, over two
 alternatives:
 
 - **`end` accepts a known payloadless variant.** `end x` would also accept
@@ -167,7 +167,7 @@ Proverb has none (`values.open.join`), which is why that stays rejected.
 
 ## Unresolved questions
 
-K1 is open (issue `core-case-consume.md`). K2, a by-value `match` that
+K1 is decided (a) (issue `core-case-consume.md`). K2, a by-value `match` that
 moves a non-plain scrutinee on some paths only, is recorded there and left
 open: it is a surface question that needs its own proposal.
 
