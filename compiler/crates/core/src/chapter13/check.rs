@@ -213,10 +213,20 @@ pub struct Checker<'k, 'p> {
     /// from the join point's, and the locals moved-out there.
     diffs: Vec<(String, Jump)>,
     /// Filling (`elab.hole`): holes and current values are resolved where
-    /// they stand, and what each resolved to is listed by id. Otherwise a
-    /// program holding one is rejected.
-    filling: bool,
+    /// they stand, each hole by elaboration's search and the proof it
+    /// returns checked there, and what each resolved to is listed by id.
+    /// With no search a program holding one is rejected.
+    search: Option<&'k dyn Search>,
     fills: Vec<(u32, Tm)>,
+}
+
+/// Elaboration's search for the proofs it leaves as holes (`elab.hole`):
+/// asked where a hole stands, with the facts in scope there and the
+/// proposition to prove. The checker checks the proof it returns as it
+/// checks a written one, so a search can make a program fail, never pass
+/// wrongly.
+pub trait Search {
+    fn solve(&self, k: &Kernel<'_>, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm>;
 }
 
 impl<'k, 'p> Checker<'k, 'p> {
@@ -225,7 +235,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             k,
             next: 0,
             diffs: vec![],
-            filling: false,
+            search: None,
             fills: vec![],
         }
     }
@@ -237,7 +247,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     /// (`logic.capture`). They are listed by id.
     fn nows_here(&mut self, s: &State, hs: Vec<(u32, Option<String>)>) -> Chk<Vec<(u32, Tm)>> {
         need!(
-            hs.is_empty() || self.filling,
+            hs.is_empty() || self.search.is_some(),
             Rule::SyntaxTerms,
             "a proof or a value is left for elaboration to fill in"
         );
@@ -276,12 +286,19 @@ impl<'k, 'p> Checker<'k, 'p> {
         if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
             return Ok(p.clone());
         }
-        let Some(p) = self.solve(&s.logic, a) else {
+        let found = self.search.and_then(|f| f.solve(self.k, &s.logic, a));
+        let Some(p) = found else {
             fail!(
                 Rule::ElabHole,
                 "no fact in scope proves what the hole needs"
             );
         };
+        if let Err(e) = self.k.check(&s.logic, &p, a) {
+            fail!(
+                Rule::ElabHole,
+                "the proof found for the hole does not prove it: {e}"
+            );
+        }
         self.fills.push((id, p.clone()));
         Ok(p)
     }
@@ -315,15 +332,6 @@ impl<'k, 'p> Checker<'k, 'p> {
             indices,
             ..f.clone()
         })
-    }
-
-    /// A hole's first step (`logic.hole`): the newest fact in `l` whose
-    /// type is the one wanted, up to evaluation.
-    fn solve(&self, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm> {
-        l.iter()
-            .rev()
-            .find(|(_, b)| matches!(b, LogicalTy::Ty { .. }) && self.k.conv(l, b, a))
-            .map(|(x, _)| var(x))
     }
 
     // -- Places apart -------------------------------------------------------
@@ -3147,13 +3155,27 @@ impl<'k, 'p> Checker<'k, 'p> {
 
 /// `FnChecks`.
 pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
+    check_fn_with(k, sig, body, None).map(|_| ())
+}
+
+/// `check_fn`, filling the body's holes and current values where they
+/// stand when elaboration's `search` is given (`elab.hole`): what each id
+/// resolved to, in the one pass that checks the body.
+pub fn check_fn_with<'k>(
+    k: &'k Kernel<'_>,
+    sig: &FnSig,
+    body: &Stmt,
+    search: Option<&'k dyn Search>,
+) -> Chk<Vec<(u32, Tm)>> {
     if sig.erased {
         erase::erased_sig(k, sig)?;
         erase::erased_body(k, body)?;
     }
-    Checker::new(k)
-        .check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
-        .map_err(CoreError::here)
+    let mut c = Checker::new(k);
+    c.search = search;
+    c.check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
+        .map_err(CoreError::here)?;
+    Ok(c.fills)
 }
 
 /// The state a function body is checked from (`FnChecks`).
@@ -3213,36 +3235,6 @@ fn entry_state(k: &Kernel<'_>, sig: &FnSig) -> State {
         known: vec![],
         payloads: vec![],
     }
-}
-
-/// Fill in the holes and current values of a body (`elab.hole`): check it
-/// as `check_fn` does, resolving each where it stands, and list what each
-/// id resolved to. Elaboration writes these in, and the program it then
-/// gives is checked with none left.
-pub fn fill_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<Vec<(u32, Tm)>> {
-    let mut c = Checker::new(k);
-    c.filling = true;
-    c.check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
-        .map_err(CoreError::here)?;
-    Ok(c.fills)
-}
-
-/// What each hole and current value of each body resolves to, by function
-/// and id: elaboration writes these in before the program is checked.
-pub fn fill_program(p: &Program) -> Chk<super::Fills> {
-    let mut k = Kernel::new(p);
-    let mut out = vec![];
-    for (name, body) in &p.bodies {
-        let Some(sig) = lookup(&p.fns, name.as_str()) else {
-            continue;
-        };
-        k.scope = sig.type_params.clone();
-        let fs = fill_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
-        if !fs.is_empty() {
-            out.push((name.clone(), fs));
-        }
-    }
-    Ok(out)
 }
 
 /// The message for a callee with no signature (`Exec.noSig`).
@@ -3790,6 +3782,15 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
 }
 
 pub fn check_program(p: &Program) -> Chk<()> {
+    check_program_with(p, None).map(|_| ())
+}
+
+/// `check_program`, filling each body's holes and current values in the
+/// same pass when elaboration's `search` is given (`elab.hole`): what each
+/// resolved to, by function and id, for elaboration to write in. The
+/// program with them written in is the one this pass checked.
+pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super::Fills> {
+    let mut out = vec![];
     let mut k = Kernel::new(p);
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
@@ -3837,7 +3838,10 @@ pub fn check_program(p: &Program) -> Chk<()> {
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {
             k.scope = sig.type_params.clone();
-            check_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
+            let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
+            if !fs.is_empty() {
+                out.push((name.clone(), fs));
+            }
         }
     }
     for (name, body) in &p.bodies {
@@ -3847,7 +3851,10 @@ pub fn check_program(p: &Program) -> Chk<()> {
             );
         };
         k.scope = sig.type_params.clone();
-        check_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
+        let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
+        if !fs.is_empty() {
+            out.push((name.clone(), fs));
+        }
     }
-    Ok(())
+    Ok(out)
 }
