@@ -149,3 +149,33 @@ impl ShiftLeft<Nat> for Int { type Output = Int; logic fn shift_left(a: Int, n: 
 impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n: Nat) -> Int { a >> n } }
 // `-a - 1`
 impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { !a } }
+
+// The logical model of array and slice contents (RFC 0031): an ordinary
+// inductive list. The core snapshots an array or a slice to it, so it and
+// its two functions are language items.
+#[attr(Lang { item: "list" })]
+#[derive(Logical)]
+pub enum List<T> {
+    Nil,
+    Cons(T, List<T>),
+}
+
+// the number of elements
+#[attr(Lang { item: "list.len" })]
+pub logic fn len<T>(l: List<T>) -> Nat {
+    match l {
+        List::Nil => 0,
+        List::Cons(_, rest) => len(rest) + 1,
+    }
+}
+
+// the element at `i`, which must be within the list
+#[attr(Lang { item: "list.get" })]
+pub logic fn get<T>(l: List<T>, i: Nat) -> T
+    needs(@(i < len(l)))
+{
+    match l {
+        List::Nil => unreachable!(),
+        List::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+    }
+}

@@ -136,6 +136,12 @@ std/logical/mod.prvb:
   149:72 a: Int
   149:80 n: Nat
   151:66 a: Int
+  165:21 l: List<T>
+  168:23 rest: List<T>
+  174:21 l: List<T>
+  174:33 i: Nat
+  179:20 x: T
+  179:23 rest: List<T>
 std/mem/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T

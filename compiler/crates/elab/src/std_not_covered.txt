@@ -447,6 +447,8 @@ fn std::logical::count_finite	elaboration: a recursive call that is not structur
 fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
+fn std::logical::len	typed trees: a value whose model is not computed yet
+fn std::logical::get	typed trees: a type this stage does not check yet
 fn std::mem::replace	typed trees: a value whose model is not computed yet
 fn std::mem::swap	typed trees: a value whose model is not computed yet
 fn std::ops::Assurance::bound	elaboration: a logic fn without a body is not supported yet
