@@ -1,0 +1,12 @@
+{
+  "question": "Does a named arm give a proof that the scrutinee equals its pattern?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>, x: u32) -> u32 needs(h: @(m == Some(x))) { x }\nfn f(m: Option<u32>) -> u32 {\n    match m {\n        h: Some(x) => get(m, x)#(h),\n        None => 0,\n    }\n}\n"
+  }
+}

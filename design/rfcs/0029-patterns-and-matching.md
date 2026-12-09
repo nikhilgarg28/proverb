@@ -151,6 +151,26 @@ compiler.
   that arm, so a match of `n` arms adds O(n²) hypotheses in the worst
   case. Its cost is measured when it is built (`cargo xtask bench`).
 
+- **`ops.match.named`** (M11). A branch may be named, to make a proof of
+  its test a local, as Lean's `if h : c` and `match h : e` do.
+  - `if h: c` gives `h: @c` in its branch and `h: @(!c)` in every later
+    branch of the chain; `else if g: d` likewise; a plain `else` takes
+    no name.
+  - `h: p =>` gives `h: @(s == p)` in that arm, for a scrutinee that is a
+    place `s`. It names only the pattern's test, not the guard, and gives
+    later arms nothing: they already know, unnamed, that earlier arms
+    failed (`ops.match.facts`).
+  - A name is an ordinary local: it may be reused and shadowed, and a
+    later branch's name is never in scope earlier.
+  - A name on an arm that cannot fail, on alternatives or a range, or on
+    a scrutinee that is not a place, is an error: it would name nothing
+    that can be stated as `s == p`.
+
+  In Lean, `if h : c then t else e` is `dite c (fun h : c => t)
+  (fun h : ¬c => e)`: two binders that share a name, so `h` has one type
+  in each branch. `std/lifetime` already writes `arm: State::Empty =>`
+  with `rewrite a => State::Empty using arm`; this gives that form a rule.
+
 ### Conditional and looping matches
 
 - **`if let p = e { a } else { b }`** is `match e { p => a, _ => b }`.
@@ -205,6 +225,7 @@ the ones that keep replacement.
 | `ops.match.exhaustive` | `litmus-packages/match-forms/guard-not-covering.reject.json`, `litmus-packages/match-forms/u8-covered.accept.json`, `litmus-packages/match-forms/u8-gap.reject.json` |
 | `ops.match.unreachable` | `litmus-packages/match-forms/arm-after-catch-all.reject.json`, `litmus-packages/match-forms/arm-reached.accept.json` |
 | `ops.match.facts` | `litmus-packages/match-forms/earlier-arm-false.accept.json`, `litmus-packages/match-forms/guard-not-known.reject.json` |
+| `ops.match.named` | `litmus-packages/match-forms/named-arm.accept.json`, `litmus-packages/match-forms/named-catch-all.reject.json`, `litmus-packages/match-forms/named-if.accept.json`, `litmus-packages/match-forms/named-later-branch.reject.json` |
 | `ops.match.if-let` | `litmus-packages/match-forms/if-let-else-binding.reject.json`, `litmus-packages/match-forms/if-let-else.accept.json`, `litmus-packages/match-forms/let-chain.accept.json`, `litmus-packages/match-forms/let-chain-or.reject.json` |
 | `ops.match.let-else` | `litmus-packages/match-forms/let-else-falls-through.reject.json`, `litmus-packages/match-forms/let-else-returns.accept.json` |
 | `ops.match.while-let` | `litmus-packages/match-forms/while-let-break.reject.json`, `litmus-packages/match-forms/while-let-drains.accept.json` |
@@ -244,6 +265,11 @@ the ones that keep replacement.
 - **A rest binding spelled `..rest` (M1 b)** and **`pattern as n`** for
   bindings. Both avoid `@`, but `@`'s two uses never meet except in
   `x @ y`, and Rust's spelling is what readers know.
+- **Branch names only on their own branch, with `~h` for the negation
+  (M11).** `h` would exist only where its test held, and a later branch
+  would write `~h` for `@(!c)`. That gives the same proofs with a visible
+  marker, at the cost of a new proof operator and a meaning for `~` on
+  match arms. It can be added later if the shared name reads badly.
 - **No let chains (M4 a).** Simpler, but `if let Some(x) = m && x > 0`
   would need a nested `if` and a duplicated `else`.
 
@@ -258,6 +284,7 @@ Rust's patterns are the model:
 - default binding modes (RFC 2005);
 - `@` bindings, with bindings after `@` (stable in 1.56);
 - let chains (RFC 2497, stable in the 2024 edition);
+- Lean's `if h : c` and `match h : e`, for named branches (Rust has none);
 - its exhaustiveness and usefulness checking, including its treatment of
   `usize` and `isize`.
 
@@ -270,7 +297,7 @@ Proverb differs from Rust in three ways:
 
 ## Unresolved questions
 
-None. M1 to M10 are decided in
+None. M1 to M11 are decided in
 [issues/match-forms.md](../../issues/match-forms.md).
 
 Implementation order, once the RFC is accepted:
