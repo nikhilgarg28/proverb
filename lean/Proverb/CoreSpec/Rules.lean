@@ -809,7 +809,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         gives sig.gives S3 →
       NoLinear K S3 →
       Checks J S (.retPlaces ps gives)
-  | abort {J S} : Checks J S .abort
+  /-- `core.check.abort`: `abort &k` borrows a permission of type `Abort`. -/
+  | abort {J S k pv} :
+      S.perms.lookup k = some pv → K.isAbort pv.ty = true → ¬ S.permHeld k true →
+      Checks J S (.abort k)
+  /-- `core.check.absurd`: a path that ends in a proof of `False`. -/
+  | absurd {J S t} : K.hasType S.logic t K.falseProp → Checks J S (.absurd t)
   /-- `core.check.end`. -/
   | endE {J S x l s} :
       S.lookup x = some l → l.access = .owned → Discardable D l.ty l.content →

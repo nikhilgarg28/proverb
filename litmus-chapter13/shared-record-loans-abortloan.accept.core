@@ -7,7 +7,7 @@ impl Charter for PUnit.{1} {
     witness := Charter.unit;
 }
 
-fn main() -> (result: val u32) {
+fn main(; perm ab: &Abort) -> (result: val u32) {
     var unit: ();
     unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (asset, deed);
     end unit;
@@ -33,7 +33,7 @@ fn main() -> (result: val u32) {
     } in
     case true as which of {
         true => {
-            abort
+            abort &ab
         }
         false => {
             var unit: ();
