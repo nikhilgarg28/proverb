@@ -24,40 +24,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use proverb_elab::{check_core, codes, elaborate};
-use proverb_resolve::{PackageSource, resolve};
-use proverb_syntax::{Diagnostic, Source};
-use proverb_types::check_with_locals;
+use proverb_elab::codes;
+use proverb_testkit::litmus::{Error, Report, file_starts, rejected, report};
 
 fn here() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn litmus_root() -> PathBuf {
-    here().join("../../../litmus")
-}
-
-fn rejected() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for topic in fs::read_dir(litmus_root()).unwrap() {
-        let topic = topic.unwrap().path();
-        if !topic.is_dir() {
-            continue;
-        }
-        for file in fs::read_dir(&topic).unwrap() {
-            let file = file.unwrap().path();
-            if file.to_string_lossy().ends_with(".reject.prvb") {
-                out.push(file);
-            }
-        }
-    }
-    out.sort();
-    assert!(
-        out.len() >= 100,
-        "found only {} rejected programs",
-        out.len()
-    );
-    out
 }
 
 fn recorded(path: &Path, produced: &str) -> Option<String> {
@@ -99,91 +70,6 @@ fn marks(text: &str) -> Vec<(String, usize)> {
         if let Some(code) = rest.strip_prefix("error[").and_then(|r| r.split_once(']')) {
             out.push((code.0.to_string(), i + 1 - up));
         }
-    }
-    out
-}
-
-/// Where each file of a program starts: the program's line just before its
-/// first line. A program's text before its first `// file:` line is the
-/// file `example/main.prvb`, as `PackageSource::from_example` makes it.
-fn file_starts(text: &str) -> Vec<(String, usize)> {
-    let mut out = vec![("example/main.prvb".to_string(), 0)];
-    for (i, line) in text.lines().enumerate() {
-        if let Some(path) = line.strip_prefix("// file: ") {
-            let path = path.split(',').next().unwrap_or("").trim();
-            let path = if path.contains('/') {
-                path.to_string()
-            } else {
-                format!("example/{path}")
-            };
-            out.push((path, i + 1));
-        }
-    }
-    out
-}
-
-/// An error a stage reports: its code, its line in the program (none in
-/// the standard library), and its message.
-struct Error {
-    code: String,
-    line: Option<usize>,
-    message: String,
-}
-
-/// What the stages make of a program, run as the compiler runs them.
-#[derive(Default)]
-struct Report {
-    /// The errors of resolution, which include the parser's, and of type
-    /// checking.
-    front_end: Vec<Error>,
-    /// Elaboration's errors, if the front end accepts the program.
-    elaboration: Vec<Error>,
-    /// The core checker's error, if elaboration reports none.
-    core: Option<Error>,
-}
-
-fn report(text: &str) -> Report {
-    let starts = file_starts(text);
-    let resolved = resolve(PackageSource::from_example(text));
-    let error = |file: usize, d: &Diagnostic| {
-        let f = &resolved.world.files[file];
-        let line = starts
-            .iter()
-            .rev()
-            .find(|(p, _)| *p == f.path)
-            .map(|(_, start)| {
-                start
-                    + Source::new(&f.path, &f.text)
-                        .line_col(d.primary.span.start)
-                        .0
-            });
-        Error {
-            code: d.code.to_string(),
-            line,
-            message: d.message.clone(),
-        }
-    };
-    let mut out = Report::default();
-    for (i, names) in resolved.files.iter().enumerate() {
-        out.front_end
-            .extend(names.diags.iter().map(|d| error(i, d)));
-    }
-    let checked = check_with_locals(&resolved, 1);
-    for (i, types) in checked.files.iter().enumerate() {
-        out.front_end
-            .extend(types.diags.iter().map(|d| error(i, d)));
-    }
-    if resolved.errors() + checked.errors() > 0 {
-        return out;
-    }
-    let elaborated = elaborate(&resolved, &checked, 1);
-    out.elaboration = elaborated
-        .diags
-        .iter()
-        .map(|(file, d)| error(file.0 as usize, d))
-        .collect();
-    if out.elaboration.is_empty() {
-        out.core = check_core(&resolved, &elaborated).map(|(file, d)| error(file.0 as usize, &d));
     }
     out
 }
@@ -253,15 +139,17 @@ fn status(code: &str, line: usize, r: &Report) -> String {
 fn the_marks_are_as_recorded() {
     let mut out = String::new();
     let mut count = 0;
-    for path in rejected() {
+    let rejected = rejected();
+    assert!(
+        rejected.len() >= 100,
+        "found only {} rejected programs",
+        rejected.len()
+    );
+    for path in rejected {
         let text = fs::read_to_string(&path).unwrap();
         let marks = marks(&text);
         let r = report(&text);
-        let name = path
-            .strip_prefix(litmus_root())
-            .unwrap()
-            .display()
-            .to_string();
+        let name = proverb_testkit::litmus::name(&path);
         for (code, line) in marks {
             count += 1;
             out.push_str(&format!(
@@ -308,6 +196,8 @@ fn a_status_names_what_stops_the_mark() {
         code: code.into(),
         line: Some(line),
         message: "the compiler cannot translate generic functions to the core yet".into(),
+        prose: String::new(),
+        rendered: String::new(),
     };
     let front = Report {
         front_end: vec![at("P0100", 3), at("P0200", 5)],

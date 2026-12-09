@@ -1,0 +1,264 @@
+//! The rejected litmus programs, run through the stages as the compiler
+//! runs them, with every diagnostic each stage reports.
+//!
+//! Shared by the test of litmus error marks (`tests/litmus_marks.rs`) and
+//! by `cargo xtask messages`, which reads every rendered diagnostic for
+//! words of the compiler's own vocabulary.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use proverb_elab::{check_core, elaborate};
+use proverb_resolve::{PackageSource, resolve};
+use proverb_syntax::{Diagnostic, Source, render_text};
+use proverb_types::check_with_locals;
+
+/// The `litmus/` directory of the repository.
+pub fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus")
+}
+
+/// Every `*.reject.prvb` program under `litmus/`, in path order.
+pub fn rejected() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for topic in fs::read_dir(root()).unwrap() {
+        let topic = topic.unwrap().path();
+        if !topic.is_dir() {
+            continue;
+        }
+        for file in fs::read_dir(&topic).unwrap() {
+            let file = file.unwrap().path();
+            if file.to_string_lossy().ends_with(".reject.prvb") {
+                out.push(file);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A program's path relative to `litmus/`.
+pub fn name(path: &Path) -> String {
+    path.strip_prefix(root())
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// Where each file of a program starts: the program's line just before its
+/// first line. A program's text before its first `// file:` line is the
+/// file `example/main.prvb`, as `PackageSource::from_example` makes it.
+pub fn file_starts(text: &str) -> Vec<(String, usize)> {
+    let mut out = vec![("example/main.prvb".to_string(), 0)];
+    for (i, line) in text.lines().enumerate() {
+        if let Some(path) = line.strip_prefix("// file: ") {
+            let path = path.split(',').next().unwrap_or("").trim();
+            let path = if path.contains('/') {
+                path.to_string()
+            } else {
+                format!("example/{path}")
+            };
+            out.push((path, i + 1));
+        }
+    }
+    out
+}
+
+/// An error a stage reports: its code, its line in the program (none in
+/// the standard library), its message, the text the compiler wrote for it
+/// and the whole diagnostic as a programmer sees it.
+pub struct Error {
+    pub code: String,
+    pub line: Option<usize>,
+    pub message: String,
+    /// The message, labels, notes and help, one a line: everything but the
+    /// program's own text.
+    pub prose: String,
+    pub rendered: String,
+}
+
+/// What the compiler wrote in a diagnostic, without the source it shows.
+pub fn prose(d: &Diagnostic) -> String {
+    let mut out = vec![d.message.as_str(), d.primary.text.as_str()];
+    out.extend(d.secondary.iter().map(|l| l.text.as_str()));
+    out.extend(d.related.iter().map(|r| r.label.as_str()));
+    out.extend(d.notes.iter().map(String::as_str));
+    out.extend(d.help.iter().map(|h| h.text.as_str()));
+    out.retain(|t| !t.is_empty());
+    out.join("\n")
+}
+
+/// What the stages make of a program, run as the compiler runs them.
+#[derive(Default)]
+pub struct Report {
+    /// The errors of resolution, which include the parser's, and of type
+    /// checking.
+    pub front_end: Vec<Error>,
+    /// Elaboration's errors, if the front end accepts the program.
+    pub elaboration: Vec<Error>,
+    /// The core checker's error, if elaboration reports none.
+    pub core: Option<Error>,
+}
+
+impl Report {
+    /// Every error, in the order the stages report them.
+    pub fn all(&self) -> impl Iterator<Item = &Error> {
+        self.front_end
+            .iter()
+            .chain(&self.elaboration)
+            .chain(&self.core)
+    }
+}
+
+pub fn report(text: &str) -> Report {
+    let starts = file_starts(text);
+    let resolved = resolve(PackageSource::from_example(text));
+    let error = |file: usize, d: &Diagnostic| {
+        let f = &resolved.world.files[file];
+        let source = Source::new(&f.path, &f.text);
+        let line = starts
+            .iter()
+            .rev()
+            .find(|(p, _)| *p == f.path)
+            .map(|(_, start)| start + source.line_col(d.primary.span.start).0);
+        Error {
+            code: d.code.to_string(),
+            line,
+            message: d.message.clone(),
+            prose: prose(d),
+            rendered: render_text(&source, d),
+        }
+    };
+    let mut out = Report::default();
+    for (i, names) in resolved.files.iter().enumerate() {
+        out.front_end
+            .extend(names.diags.iter().map(|d| error(i, d)));
+    }
+    let checked = check_with_locals(&resolved, 1);
+    for (i, types) in checked.files.iter().enumerate() {
+        out.front_end
+            .extend(types.diags.iter().map(|d| error(i, d)));
+    }
+    if resolved.errors() + checked.errors() > 0 {
+        return out;
+    }
+    let elaborated = elaborate(&resolved, &checked, 1);
+    out.elaboration = elaborated
+        .diags
+        .iter()
+        .map(|(file, d)| error(file.0 as usize, d))
+        .collect();
+    if out.elaboration.is_empty() {
+        out.core = check_core(&resolved, &elaborated).map(|(file, d)| error(file.0 as usize, &d));
+    }
+    out
+}
+
+/// A word of the compiler's own vocabulary that a message must not use,
+/// from `diagnostics/banned-words.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Banned {
+    /// Matched as a whole word, ignoring case.
+    Word(String),
+    /// Matched anywhere, as written.
+    Text(String),
+    /// A dotted rule identifier with this first part, such as `core.`
+    /// followed by more parts.
+    RulePrefix(String),
+    /// A sigil followed by a digit: a name the compiler invents, such as
+    /// `%3`.
+    Fresh(char),
+}
+
+/// Reads the list: one entry a line, `word:`, `text:`, `rule:` or `fresh:`
+/// and the entry; `#` starts a comment.
+pub fn banned_words(text: &str) -> Result<Vec<Banned>, String> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.split_once('#').map_or(line, |(l, _)| l).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (kind, entry) = line
+            .split_once(':')
+            .ok_or_else(|| format!("line {}: no `kind:`", i + 1))?;
+        let entry = entry.trim().to_string();
+        if entry.is_empty() {
+            return Err(format!("line {}: empty entry", i + 1));
+        }
+        out.push(match kind.trim() {
+            "word" => Banned::Word(entry),
+            "text" => Banned::Text(entry),
+            "rule" => Banned::RulePrefix(entry),
+            "fresh" => {
+                let mut cs = entry.chars();
+                match (cs.next(), cs.next()) {
+                    (Some(c), None) => Banned::Fresh(c),
+                    _ => return Err(format!("line {}: a fresh sigil is one character", i + 1)),
+                }
+            }
+            k => return Err(format!("line {}: unknown kind `{k}`", i + 1)),
+        });
+    }
+    Ok(out)
+}
+
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The entries of `banned` that `text` uses.
+pub fn leaks<'b>(text: &str, banned: &'b [Banned]) -> Vec<&'b Banned> {
+    banned
+        .iter()
+        .filter(|b| match b {
+            Banned::Text(t) => text.contains(t.as_str()),
+            Banned::Word(w) => {
+                let lower = text.to_lowercase();
+                let w = w.to_lowercase();
+                lower.match_indices(&w).any(|(at, _)| {
+                    let before = lower[..at].chars().next_back();
+                    let after = lower[at + w.len()..].chars().next();
+                    !before.is_some_and(word_char) && !after.is_some_and(word_char)
+                })
+            }
+            Banned::Fresh(c) => text
+                .match_indices(*c)
+                .any(|(at, m)| text[at + m.len()..].starts_with(|d: char| d.is_ascii_digit())),
+            Banned::RulePrefix(p) => text.match_indices(&format!("{p}.")).any(|(at, m)| {
+                let before = text[..at].chars().next_back();
+                let rest = &text[at + m.len()..];
+                !before.is_some_and(|c| word_char(c) || c == '.')
+                    && rest.starts_with(|c: char| c.is_ascii_lowercase())
+            }),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_matches_whole_words_only() {
+        let b = banned_words("word: core\ntext: %\nrule: fn # comment\nfresh: $\n").unwrap();
+        let hit = |t: &str| leaks(t, &b).len();
+        assert_eq!(hit("the Core rejected it"), 1);
+        assert_eq!(hit("a score of three"), 0);
+        assert_eq!(hit("cannot prove %3 = x"), 1);
+        assert_eq!(hit("fn.erase.body: a loop"), 1);
+        assert_eq!(hit("the fn. ends"), 0);
+        assert_eq!(hit("std::fn.x"), 1);
+        assert_eq!(hit("self.fn.call"), 0);
+        assert_eq!(hit("cannot prove $1 > 0"), 1);
+        assert_eq!(hit("costs $ x"), 0);
+    }
+
+    #[test]
+    fn a_bad_line_is_an_error() {
+        assert!(banned_words("core").is_err());
+        assert!(banned_words("odd: x").is_err());
+        assert!(banned_words("word:").is_err());
+        assert!(banned_words("fresh: ab").is_err());
+    }
+}
