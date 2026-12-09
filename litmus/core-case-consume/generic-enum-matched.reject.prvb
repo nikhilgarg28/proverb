@@ -1,0 +1,12 @@
+//~ question: Is a generic enum matched by value, moved in one arm only, still rejected at the merge?
+//~ spec: values.open.join, core.check.case
+//~ rfc: 0034
+
+enum Maybe<T> { Nothing, Just(T) }
+
+fn forget<T>(m: Maybe<T>) {
+    match m { //~ error[P0305]: m is moved on one path only
+        Maybe::Just(x) => {}
+        Maybe::Nothing => {}
+    }
+}

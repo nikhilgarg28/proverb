@@ -1,0 +1,7 @@
+//~ question: Is a value of a generic enum nested in another dropped when it goes out of scope unmoved?
+//~ spec: core.check.case, elab.table
+//~ rfc: 0034
+
+enum Maybe<T> { Nothing, Just(T) }
+
+fn ignore<T>(m: Maybe<Maybe<T>>) {}

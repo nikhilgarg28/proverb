@@ -1,0 +1,13 @@
+//~ question: Is a value of a generic enum declared in a loop body dropped on each iteration?
+//~ spec: elab.table
+//~ rfc: 0034
+
+enum Maybe<T> { Nothing, Just(T) }
+
+fn spin<T>(n: u32) {
+    let mut i: u32 = 0u32;
+    while i < n {
+        let w: Maybe<T> = Maybe::Nothing;
+        i = i + 1u32;
+    }
+}
