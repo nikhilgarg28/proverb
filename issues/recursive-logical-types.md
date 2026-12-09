@@ -1,7 +1,8 @@
 # Recursive and nested logical types
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner accepts RFC 0031 with recommendations R1 to R6, 2026-12-09
 - **Blocks:** RFC 0031; recursive logical enums in the end-to-end subset (type checking, elaboration, the kernels); RFC 0020 if `Seq`'s representation is recursive
 - **Rules:** `types.logical.recursive`, `types.logical.recursive.nested`, `types.logical.recursive.uniform`, `types.logical.recursive.mutual`, `types.logical.recursive.contents`, `types.logical.size`, `logic.fn.total.nested`, `core.decl.inductive`, `types.class.logical`, `logic.fn.total`, `core.syntax.decls`, `core.syntax.terms`
 
@@ -52,3 +53,10 @@ family in `Prop`); prelude constants and recursors may have universe
 parameters; the core program format gains the inductive list
 (`core.syntax.programs`); snapshots of runtime types keep their encoding;
 the kernels are compared on types, constructors and recursors only.
+
+### 2026-12-09, owner accepts
+
+Nikhil accepted RFC 0031 as proposed ("RFC 31 is good"), which takes the
+recommended option of every open question: R1 (a), R2 (a), R3 (a), R4 (a),
+R5 (a), R6 (a). The rules of chapter 33 are accepted and not yet
+implemented.
