@@ -48,6 +48,14 @@ pub struct Generic {
     /// `T: Copy`
     pub copy: bool,
     pub bound_nodes: Vec<u32>,
+    /// The default written after `=` (`gen.param.default`), a node of the
+    /// declaring file.
+    #[serde(default)]
+    pub default: Option<u32>,
+    /// A function's parameter that a `needs` or `gives` entry mentions: a
+    /// call's inference does not fix it (`gen.param.default.call`).
+    #[serde(default)]
+    pub in_contract: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1358,6 +1366,16 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
 }
 
 /// The generic parameters of a declaration, after those of `outer`.
+/// The default a generic parameter declares after `=`.
+pub(crate) fn generic_default(p: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(p.kind(), K::GenericParam | K::ConstParam) {
+        return None;
+    }
+    p.children()
+        .skip_while(|c| c.kind() != K::Eq)
+        .find(|c| !c.is_token())
+}
+
 pub(crate) fn read_generics(
     reader: &Reader<'_>,
     file: FileId,
@@ -1391,6 +1409,8 @@ pub(crate) fn read_generics(
                 .filter(|b| b.kind() == K::Bound)
                 .map(|b| b.index())
                 .collect(),
+            default: generic_default(p).map(|d| d.index()),
+            in_contract: false,
         };
         if p.kind() == K::GenericParam
             && let Some(bounds) = p.child(K::Bounds)
@@ -1885,6 +1905,8 @@ fn collect_file(
             maybe_linear: true,
             copy: false,
             bound_nodes: vec![],
+            default: None,
+            in_contract: false,
         }];
         outer.extend(generics.clone());
         let self_ty = sigs.interner.mk(Kind::Param(0));
@@ -2448,6 +2470,8 @@ fn function(
                     maybe_linear: false,
                     copy: true,
                     bound_nodes: Vec::new(),
+                    default: None,
+                    in_contract: false,
                 });
             }
         }

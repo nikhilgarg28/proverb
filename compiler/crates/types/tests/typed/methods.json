@@ -165,7 +165,8 @@
               "args": []
             }
           ],
-          "default": null
+          "default": null,
+          "maybe_linear": true
         }
       ],
       "generic": [],

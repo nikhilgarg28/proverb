@@ -90,6 +90,9 @@ pub struct TyParam {
     pub name: String,
     pub bounds: Vec<TraitRef>,
     pub default: Option<TyId>,
+    /// `T: ?Discard`: a value of the parameter may have no drop.
+    #[serde(default)]
+    pub maybe_linear: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.

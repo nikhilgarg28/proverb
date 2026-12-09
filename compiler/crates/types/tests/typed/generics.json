@@ -46,7 +46,8 @@
         {
           "name": "T",
           "bounds": [],
-          "default": null
+          "default": null,
+          "maybe_linear": false
         }
       ],
       "indices": [],
@@ -160,7 +161,8 @@
               "args": []
             }
           ],
-          "default": null
+          "default": null,
+          "maybe_linear": false
         }
       ],
       "trait": {
@@ -206,7 +208,8 @@
               "args": []
             }
           ],
-          "default": null
+          "default": null,
+          "maybe_linear": true
         }
       ],
       "generic": [],
@@ -366,7 +369,8 @@
               "args": []
             }
           ],
-          "default": null
+          "default": null,
+          "maybe_linear": false
         }
       ],
       "generic": [],
@@ -526,7 +530,8 @@
               "args": []
             }
           ],
-          "default": null
+          "default": null,
+          "maybe_linear": false
         }
       ],
       "generic": [],
@@ -641,7 +646,8 @@
               "args": []
             }
           ],
-          "default": null
+          "default": null,
+          "maybe_linear": false
         }
       ],
       "generic": [],
