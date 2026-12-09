@@ -21,10 +21,6 @@ only the current rules; the history lives here.
   accepted examples use them with no import. `perm.root` said they are
   declared by the specification but named no module.
 
-  `std::perm`, beside `Deed`, and are imported from there. `perm.root`
-  said they are declared by the specification but named no module. Whether
-  they join the prelude is left to RFC 0019.
-
 ### Copy in the core (owner decision)
 
 - Define *Copy* in chapter 13: primitives, pointers, function pointers,

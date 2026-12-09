@@ -1,0 +1,50 @@
+{
+  "path": 0,
+  "paths": [
+    "zz::Proved"
+  ],
+  "file": 0,
+  "node": 35,
+  "tys": [],
+  "terms": [],
+  "kind": {
+    "struct": {
+      "type_params": [],
+      "indices": [],
+      "fields": [],
+      "tuple": false,
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
+no tree: node 1: an associated type with bounds or indices
+{
+  "path": 0,
+  "paths": [
+    "zz::Twice",
+    "zz::Twice::twice"
+  ],
+  "file": 0,
+  "node": 84,
+  "tys": [],
+  "terms": [],
+  "kind": {
+    "trait": {
+      "type_params": [],
+      "supertraits": [],
+      "assocs": [],
+      "members": [
+        [
+          "twice",
+          1
+        ]
+      ]
+    }
+  }
+}
+no tree: node 43: an associated type with indices
+no tree: node 131: a permission this stage did not type

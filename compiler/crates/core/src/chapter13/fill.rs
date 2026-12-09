@@ -1,4 +1,4 @@
-//! Writing what the checker's fill pass found (`check::fill_program`,
+//! Writing what the checking pass filled in (`check::check_program_with`,
 //! `elab.hole`) into a body: each `hole i` and `now i x` whose id has an
 //! entry becomes its term. The fill pass resolves them at the logical
 //! arguments and indices of calls, the proofs of element and range places

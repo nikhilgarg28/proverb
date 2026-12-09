@@ -146,6 +146,7 @@ deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Imp
 
 /-- A program without the kernel's environment. -/
 structure Exported where
+  inductives : List ProofKernel.Inductive := []
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
   enums : List EnumDecl := []
@@ -161,12 +162,12 @@ structure Exported where
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
-  { definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
+  { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
+  { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics }
 
@@ -180,6 +181,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     then pure (xs.drop ys.length)
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
+    inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
     structs := ← rest "structs" E.structs prelude.structs
     enums := ← rest "enums" E.enums prelude.enums
@@ -195,7 +197,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
-  { definitions := prelude.definitions ++ E.definitions
+  { inductives := prelude.inductives ++ E.inductives
+    definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs
     enums := prelude.enums ++ E.enums
     traits := prelude.traits ++ E.traits

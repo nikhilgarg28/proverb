@@ -67,7 +67,21 @@ pub struct Env {
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: BTreeSet<String>,
+    /// The logical structs and enums, by path (`core.decl.inductive`).
+    pub logical_adts: BTreeMap<String, LogicalAdt>,
 }
+
+/// A logical struct or enum (`core.decl.inductive`): its type parameters
+/// and, per constructor (`mk` for a struct, else each variant), its fields
+/// in order with their types, which name the parameters as variables.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogicalAdt {
+    pub params: Vec<String>,
+    pub ctors: Vec<LogicalCtor>,
+}
+
+/// A constructor's name and its fields with their types.
+pub type LogicalCtor = (String, Vec<(String, c::Tm)>);
 
 /// The trait `Model` (`types.logical.model`). Every type has a model,
 /// its structural one unless it implements `Model`, so a `Model` bound or
@@ -121,10 +135,38 @@ impl Env {
             enums: BTreeMap::new(),
             adts: (vec![], vec![]),
             drop_fns: BTreeSet::new(),
+            logical_adts: BTreeMap::new(),
         };
         for d in decls {
-            if let t::DeclKind::Perm(_) = d.kind {
-                env.perms.insert(d.path_of(d.path).to_string());
+            let path = d.path_of(d.path).to_string();
+            match &d.kind {
+                t::DeclKind::Perm(_) => {
+                    env.perms.insert(path);
+                }
+                t::DeclKind::Struct(s) if s.logical => {
+                    env.logical_adts
+                        .insert(path, LogicalAdt::of(&s.type_params));
+                }
+                t::DeclKind::Enum(e) if e.logical => {
+                    env.logical_adts
+                        .insert(path, LogicalAdt::of(&e.type_params));
+                }
+                _ => {}
+            }
+        }
+        // The fields' types name other logical types, so all are known
+        // first; a declaration whose fields do not lower keeps none, and
+        // its own elaboration reports why.
+        let mut ctors = vec![];
+        for d in decls {
+            let tys = Types { env: &env, d };
+            if let Some(Ok(cs)) = tys.logical_ctors() {
+                ctors.push((d.path_of(d.path).to_string(), cs));
+            }
+        }
+        for (path, cs) in ctors {
+            if let Some(a) = env.logical_adts.get_mut(&path) {
+                a.ctors = cs;
             }
         }
         for d in decls {
@@ -197,7 +239,10 @@ impl Env {
     fn logical(&self, d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Proof(_) => true,
-            t::Ty::Adt { path, .. } => self.perms.contains(d.path_of(*path)),
+            t::Ty::Adt { path, .. } => {
+                let path = d.path_of(*path);
+                self.perms.contains(path) || self.logical_adts.contains_key(path)
+            }
             _ => false,
         }
     }
@@ -236,6 +281,9 @@ pub enum Elaborated {
     Impl(c::Impl),
     /// A `logic fn`: a definition of the kernel (`logic.fn`).
     Definition(proverb_core::proof_kernel::Definition),
+    /// A logical struct or enum: an inductive type of the kernel
+    /// (`core.decl.inductive`).
+    Inductive(proverb_core::proof_kernel::Inductive),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -302,6 +350,13 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 },
             ))
         }
+        t::DeclKind::Struct(s) if s.logical => {
+            if !s.indices.is_empty() {
+                return unsupported(d.node, "a logical struct with indices");
+            }
+            Ok(Elaborated::Inductive(tys.inductive(&name)?))
+        }
+        t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
             if !s.indices.is_empty() {
                 return unsupported(d.node, "a struct with indices");
@@ -425,13 +480,32 @@ pub struct FnOrigins {
 }
 
 /// Elaborate a set of declarations into one program, in their order.
-/// Write in what the checker's fill pass finds for each body's holes and
-/// current values (`elab.hole`): run after a program is elaborated with
-/// the declarations it calls, and before it is checked.
+/// Check a program, filling each body's holes and current values by
+/// elaboration's search in the same pass, and write what each resolved to
+/// in (`elab.hole`): the program it leaves is the one that pass checked.
 pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
-    let fs = c::check::fill_program(p)?;
+    let fs = c::check::check_program_with(p, Some(&FactSearch))?;
     *p = mem::take(p).filled(&fs);
     Ok(())
+}
+
+/// Elaboration's search for a hole's proof (`elab.hole`): the newest fact
+/// in scope whose type converts to the proposition. The checker checks
+/// what it returns where the hole stands.
+pub struct FactSearch;
+
+impl c::check::Search for FactSearch {
+    fn solve(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Option<c::Tm> {
+        l.iter()
+            .rev()
+            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
+            .map(|(x, _)| c::Tm::Var { x: x.clone() })
+    }
 }
 
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
@@ -497,10 +571,12 @@ pub fn elaborate_program_with_origins(
             Elaborated::Trait(t) => p.traits.push(t),
             Elaborated::Impl(i) => p.impls.push(i),
             Elaborated::Definition(def) => p.definitions.push(def),
+            Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Nothing => {}
         }
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
+    p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -563,6 +639,28 @@ fn constants(t: &proverb_core::proof_kernel::Term) -> BTreeSet<&str> {
 /// Definitions each after those it names (the kernel admits them in
 /// order); among those free to go, in the order given. Recursive ones
 /// are refused before this, so the order exists.
+/// Inductive types, each after the others its constructors name.
+fn inductives_in_order(
+    mut rest: Vec<proverb_core::proof_kernel::Inductive>,
+) -> Vec<proverb_core::proof_kernel::Inductive> {
+    let mut done = Vec::new();
+    while !rest.is_empty() {
+        let names: BTreeSet<String> = rest.iter().map(|i| i.name.clone()).collect();
+        let ready = rest
+            .iter()
+            .position(|i| {
+                i.ctors.iter().all(|c| {
+                    constants(&c.r#type)
+                        .iter()
+                        .all(|n| *n == i.name || !names.contains(*n))
+                })
+            })
+            .unwrap_or(0);
+        done.push(rest.remove(ready));
+    }
+    done
+}
+
 fn in_dependency_order(
     mut rest: Vec<proverb_core::proof_kernel::Definition>,
 ) -> Vec<proverb_core::proof_kernel::Definition> {
@@ -591,6 +689,25 @@ fn in_dependency_order(
 /// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
+    let (key, i) = prim_op(op);
+    intrinsic_sig(key, i, ins, ret)
+}
+
+/// `x as T` between integers (`ops.int.convert`): exact when every value
+/// of the source fits `T`, and otherwise proved, taking a proof that `x`
+/// fits (RFC 0003, `ops.by.prop`).
+fn convert_sig(from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
+    let mode = |mode| c::Intrinsic::Convert { mode };
+    let from = std::slice::from_ref(from);
+    let (name, sig) = intrinsic_sig("convert.proved", mode(c::OpMode::Proved), from, to)
+        .or_else(|| intrinsic_sig("convert", mode(c::OpMode::Wrapping), from, to))?;
+    // Named by the destination too: `$convert.u32.to.u8`.
+    Some((format!("{name}.to.{}", c::print::ty(to)), sig))
+}
+
+/// The intrinsic an operator on primitive operands is, and the key its
+/// name starts with.
+fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
     use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
     use t::PrimOp as P;
     let arith = |op| I::Arith {
@@ -628,6 +745,17 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         P::Ge => ("ge", I::Cmp { op: C::Ge }),
         P::Not => ("not", I::Not),
     };
+    (key, i)
+}
+
+/// The primitive operation `i` on operands of types `ins`, named by `key`
+/// and the operand types, when Core admits it (`core.check.prim`).
+fn intrinsic_sig(
+    key: &str,
+    i: c::Intrinsic,
+    ins: &[c::Ty],
+    ret: &c::Ty,
+) -> Option<(String, c::FnSig)> {
     let mut name = format!("${key}");
     for u in ins {
         name.push('.');
@@ -828,9 +956,6 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
-        if !f.result_parts.is_empty() {
-            return unsupported(node, "a result with names for its parts");
-        }
         let logical = contract_locals(f);
         let mut modeled: Vec<t::LocalId> = f.params.iter().map(|p| p.local).collect();
         let result = match f.result {
@@ -873,6 +998,20 @@ impl Types<'_> {
         let mut gives = vec![];
         for g in &f.gives {
             let mut s = logic::Scope::new(&logical, &modeled, names);
+            s.parts = f
+                .result_parts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        *p,
+                        c::Tm::Field {
+                            t: Box::new(c::Tm::Var { x: result.clone() }),
+                            f: i.to_string(),
+                        },
+                    )
+                })
+                .collect();
             gives.push((
                 names[g.local.0 as usize].clone(),
                 self.entry_type(node, g.ty, &mut s)?.0,
@@ -2013,10 +2152,23 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
-            // `abort()` borrows the root permission `Abort`
-            // (`ops.abort.authority`), which a call finds among its
-            // `needs` once contracts are elaborated.
-            K::Abort => unsupported(e.node, "aborting"),
+            // `abort()` borrows the root permission `Abort` the function
+            // holds in its `needs` (`ops.abort.authority`,
+            // `core.check.abort`).
+            K::Abort => {
+                let held = self
+                    .perms
+                    .iter()
+                    .find(|(_, ty)| self.tys.root_of(*ty) == Some(c::RootPerm::Abort));
+                let Some((x, _)) = held else {
+                    return unsupported(e.node, "aborting without the `Abort` permission");
+                };
+                let k = self.names[x.0 as usize].clone();
+                if !self.ended() {
+                    self.end_with(c::Stmt::Abort { k }, vec![]);
+                }
+                Ok(())
+            }
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
@@ -2380,7 +2532,29 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            K::Index { .. } => unsupported(e.node, "an index expression"),
+            // `a[i]` of a built-in array: the element place, its bound a
+            // hole the checker fills from the facts in scope
+            // (`core.check.element`). A slice's length waits on the model
+            // of sequences.
+            K::Index {
+                base,
+                index,
+                via: None,
+            } => {
+                if !matches!(self.tys.d.ty(base.ty), t::Ty::Array { .. }) {
+                    return unsupported(e.node, "an index into a slice");
+                }
+                let p = self.place(base)?;
+                let index = self.operand(index)?;
+                let id = self.next_id;
+                self.next_id += 1;
+                Ok(c::Place::Elem {
+                    p: Box::new(p),
+                    index: Box::new(index),
+                    proof: c::Tm::Hole { id },
+                })
+            }
+            K::Index { .. } => unsupported(e.node, "an overloaded index"),
             _ => {
                 let x = self.temp(self.ty(e)?);
                 let p = c::Place::Loc { x };
@@ -2426,6 +2600,48 @@ impl<'a> Body<'a> {
                 types,
                 indices,
             },
+        })
+    }
+
+    /// A call of the primitive operation `prim` on `args`; a proved one
+    /// passes the proof written with `by`, or a hole the checker fills.
+    fn prim_call(
+        &mut self,
+        (g, sig): (String, c::FnSig),
+        args: &[t::Expr],
+        proof: Option<&t::Expr>,
+    ) -> R<c::RVal> {
+        let proved = !sig.needs.is_empty();
+        self.prims.insert(g.clone(), sig);
+        let args = self
+            .operands(args)?
+            .into_iter()
+            .map(|o| c::Arg::Val { o })
+            .collect();
+        // `(e by p)` passes `p`; with no `by` the proof is a hole.
+        let largs = match (proved, proof) {
+            (false, _) => vec![],
+            (true, Some(p)) => vec![c::LArg::Term {
+                t: self.logic_term(p)?,
+            }],
+            (true, None) => {
+                let id = self.next_id;
+                self.next_id += 1;
+                vec![c::LArg::Term {
+                    t: c::Tm::Hole { id },
+                }]
+            }
+        };
+        Ok(c::RVal::Call {
+            f: c::Target {
+                callee: c::Callee::Fn { g },
+                types: vec![],
+                indices: vec![],
+            },
+            args,
+            largs,
+            binds: vec![],
+            apart: vec![],
         })
     }
 
@@ -2627,41 +2843,16 @@ impl<'a> Body<'a> {
             }
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
-                let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
+                let Some(prim) = prim_sig(*op, &ins, &self.ty(e)?) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
-                let proved = !sig.needs.is_empty();
-                self.prims.insert(g.clone(), sig);
-                let args = self
-                    .operands(args)?
-                    .into_iter()
-                    .map(|o| c::Arg::Val { o })
-                    .collect();
-                // `(e by p)` passes `p`; with no `by` the proof is a hole.
-                let largs = match (proved, proof) {
-                    (false, _) => vec![],
-                    (true, Some(p)) => vec![c::LArg::Term {
-                        t: self.logic_term(p)?,
-                    }],
-                    (true, None) => {
-                        let id = self.next_id;
-                        self.next_id += 1;
-                        vec![c::LArg::Term {
-                            t: c::Tm::Hole { id },
-                        }]
-                    }
+                self.prim_call(prim, args, proof.as_deref())?
+            }
+            K::Cast { value } => {
+                let Some(prim) = convert_sig(&self.ty(value)?, &self.ty(e)?) else {
+                    return unsupported(e.node, "a cast between these types");
                 };
-                c::RVal::Call {
-                    f: c::Target {
-                        callee: c::Callee::Fn { g },
-                        types: vec![],
-                        indices: vec![],
-                    },
-                    args,
-                    largs,
-                    binds: vec![],
-                    apart: vec![],
-                }
+                self.prim_call(prim, std::slice::from_ref(&**value), None)?
             }
             K::CallPtr { f, args } => c::RVal::CallPtr {
                 o: self.operand(f)?,
@@ -2671,11 +2862,12 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
-            K::Cast { .. } => return unsupported(e.node, "a cast"),
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
-            K::Index { .. } => return unsupported(e.node, "an index expression"),
+            K::Index { .. } => {
+                return unsupported(e.node, "a place read without a move or a copy");
+            }
             K::Borrow { .. } | K::PlaceTuple { .. } => {
                 return unsupported(e.node, "a borrow outside a call");
             }

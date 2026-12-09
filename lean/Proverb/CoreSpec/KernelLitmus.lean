@@ -1179,8 +1179,22 @@ def arithCases : List Case := [
     factBody (eq (c "Int") w (intNum (2^128 - 1))) (refl (c "Int") (intNum (2^128 - 1))), "ok"⟩,
   ⟨"Nat division on numerals", nowSig,
     factBody (eq (c "Nat") (apps (c "Nat.div") [.nat 17, .nat 5]) (.nat 3)) (refl (c "Nat") (.nat 3)), "ok"⟩,
+  ⟨"a shift right on Nat divides by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shr") [.nat 1000, .nat 3]) (.nat 125)) (refl (c "Nat") (.nat 125)), "ok"⟩,
+  ⟨"a shift left on Nat multiplies by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shl") [.nat 3, .nat 4]) (.nat 48)) (refl (c "Nat") (.nat 48)), "ok"⟩,
   ⟨"Nat remainder by zero leaves the dividend", nowSig,
-    factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩]
+    factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩,
+  ⟨"a negative Int is below a positive one, decided", nowSig,
+    factBody (eq boolTy (apps (c "Int.blt") [intNum (-3), intNum 2]) (c "Bool.true")) (refl boolTy (c "Bool.true")), "ok"⟩,
+  ⟨"Int.ble decides the order of two negatives", nowSig,
+    factBody (eq boolTy (apps (c "Int.ble") [intNum (-2), intNum (-3)]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩,
+  ⟨"Int.blt is strict", nowSig,
+    factBody (eq boolTy (apps (c "Int.blt") [intNum 5, intNum 5]) (c "Bool.true")) (refl boolTy (c "Bool.true")), "core.syntax.terms"⟩,
+  ⟨"Int.beq tells the constructors apart", nowSig,
+    factBody (eq boolTy (apps (c "Int.beq") [intNum (-1), intNum 0]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩,
+  ⟨"Bool.and of the deciders", nowSig,
+    factBody (eq boolTy (apps (c "Bool.and") [apps (c "Nat.beq") [.nat 4, .nat 4], apps (c "Nat.ble") [.nat 9, .nat 2]]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`

@@ -1,6 +1,6 @@
 //! Fixed and generated comparison requests. These construct candidate terms;
 //! they confer no authority on the kernel's environment.
-use super::{Definition, Request, Term, prelude};
+use super::{Ctor, Definition, Inductive, Request, Term, prelude};
 fn c(n: &str) -> Term {
     cu(n, vec![])
 }
@@ -50,6 +50,7 @@ fn refl(ty: Term, x: Term) -> Term {
 }
 fn r(term: Term, r#type: Term) -> Request {
     Request {
+        inductives: vec![],
         definitions: vec![],
         term,
         r#type,
@@ -343,6 +344,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "admitted ordinary definition",
         Request {
+            inductives: vec![],
             definitions: vec![Definition {
                 name: "id".into(),
                 r#type: id_ty.clone(),
@@ -360,6 +362,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         add(
             name,
             Request {
+                inductives: vec![],
                 definitions: vec![Definition {
                     name: "lie".into(),
                     r#type: c("False"),
@@ -379,6 +382,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
                 "transparent definition unfolds"
             },
             Request {
+                inductives: vec![],
                 definitions: vec![Definition {
                     name: "number".into(),
                     r#type: c("Nat"),
@@ -466,6 +470,22 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             r(
                 refl(c("Nat"), n(value)),
                 eq(c("Nat"), apps(c(operation), [n(a), n(b2)]), n(value)),
+            ),
+            true,
+        );
+    }
+    for (operation, a, b2, value) in [
+        ("Nat.beq", 7, 7, true),
+        ("Nat.beq", 7, 8, false),
+        ("Nat.ble", 7, 8, true),
+        ("Nat.ble", 8, 7, false),
+    ] {
+        let value = if value { "Bool.true" } else { "Bool.false" };
+        add(
+            &format!("numeral {operation} {a} {b2} decides"),
+            r(
+                refl(c("Bool"), c(value)),
+                eq(c("Bool"), apps(c(operation), [n(a), n(b2)]), c(value)),
             ),
             true,
         );
@@ -594,6 +614,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "duplicate declaration",
         Request {
+            inductives: vec![],
             definitions: vec![one.clone(), one],
             ..r(n(0), c("Nat"))
         },
@@ -602,6 +623,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "fixed prelude cannot be shadowed",
         Request {
+            inductives: vec![],
             definitions: vec![Definition {
                 name: "Nat".into(),
                 r#type: s(1),
@@ -615,6 +637,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "forward mutual laws are not assumptions",
         Request {
+            inductives: vec![],
             definitions: vec![
                 Definition {
                     name: "left".into(),
@@ -656,6 +679,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "opaque dependent bundle exposes its certified law",
         Request {
+            inductives: vec![],
             definitions: vec![definition.clone()],
             ..r(proof, eq(c("Nat"), first.clone(), first.clone()))
         },
@@ -664,6 +688,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "opaque bundle does not expose the chosen value",
         Request {
+            inductives: vec![],
             definitions: vec![definition],
             ..r(refl(c("Nat"), first), eq(c("Nat"), n(42), n(42)))
         },
@@ -795,6 +820,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "sealed file exports checked dependent law",
         Request {
+            inductives: vec![],
             definitions: sealed.clone(),
             ..r(
                 a(c("source_law"), n(42)),
@@ -806,6 +832,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "sealed file does not export body unfolding",
         Request {
+            inductives: vec![],
             definitions: sealed,
             ..r(
                 refl(c("Nat"), n(42)),
@@ -819,6 +846,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "unused false law cannot enter sealed file",
         Request {
+            inductives: vec![],
             definitions: super::seal::definitions("source_file".into(), &invalid),
             ..r(c("True.intro"), c("True"))
         },
@@ -829,6 +857,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "sealed field universe annotations are checked",
         Request {
+            inductives: vec![],
             definitions: super::seal::definitions("source_file".into(), &wrong_level),
             ..r(c("True.intro"), c("True"))
         },
@@ -839,6 +868,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "sealed file cannot assume its unfinished witness",
         Request {
+            inductives: vec![],
             definitions: super::seal::definitions("source_file".into(), &circular),
             ..r(c("True.intro"), c("True"))
         },
@@ -863,6 +893,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         add(
             &format!("partitioned file {label}"),
             Request {
+                inductives: vec![],
                 definitions: super::seal::file("partitioned", &partitioned),
                 ..r(c("True.intro"), c("True"))
             },
@@ -891,6 +922,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "partitioning retains a body-only dependency",
         Request {
+            inductives: vec![],
             definitions: super::seal::file("partitioned", &value_dependency),
             ..r(
                 a(c("alias_law"), n(42)),
@@ -902,6 +934,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "partitioned file retains opacity",
         Request {
+            inductives: vec![],
             definitions: super::seal::file("partitioned", &value_dependency),
             ..r(
                 refl(c("Nat"), n(42)),
@@ -956,6 +989,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         add(
             &format!("opaque {label} retains dependent signature"),
             Request {
+                inductives: vec![],
                 definitions: sealed.clone(),
                 ..r(
                     c("last_dependent"),
@@ -967,6 +1001,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         add(
             &format!("opaque {label} hides implementation value"),
             Request {
+                inductives: vec![],
                 definitions: sealed,
                 ..r(refl(c("Nat"), n(7)), eq(c("Nat"), c("first_opaque"), n(7)))
             },
@@ -977,6 +1012,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         add(
             &format!("opaque {label} checks unused dependent proof"),
             Request {
+                inductives: vec![],
                 definitions: super::seal::file("opaque_components", &forged),
                 ..r(c("True.intro"), c("True"))
             },
@@ -1015,6 +1051,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "opaque value retains its transparent type conversion while sealing",
         Request {
+            inductives: vec![],
             definitions: super::seal::file("typed_components", &opaque_typed_fields),
             ..r(c("converted_element"), c("Nat"))
         },
@@ -1023,6 +1060,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "sealed opaque value does not expose its transparent type",
         Request {
+            inductives: vec![],
             definitions: super::seal::file("typed_components", &opaque_typed_fields),
             ..r(c("opaque_element"), c("Nat"))
         },
@@ -1070,6 +1108,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "shared suffixes retain dependent carrier, value and proof",
         Request {
+            inductives: vec![],
             definitions: chain.clone(),
             ..r(c("last_law"), eq(c("Carrier"), c("element"), c("element")))
         },
@@ -1078,6 +1117,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "shared suffixes do not unfold the opaque carrier",
         Request {
+            inductives: vec![],
             definitions: chain,
             ..r(c("element"), c("Nat"))
         },
@@ -1088,6 +1128,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     add(
         "shared suffixes still check the final proof field",
         Request {
+            inductives: vec![],
             definitions: super::seal::definitions("dependent_chain".into(), &bad_chain),
             ..r(c("True.intro"), c("True"))
         },
@@ -1114,6 +1155,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.sub",
         "Nat.div",
         "Nat.mod",
+        "Nat.beq",
+        "Nat.ble",
         "Bool",
         "Bool.false",
         "Bool.true",
@@ -1265,6 +1308,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         out.push((
             format!("generated explicit opening {i}"),
             Request {
+                inductives: vec![],
                 definitions,
                 term,
                 r#type: ty,
@@ -1272,6 +1316,254 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             i % 4 == 0,
         ));
     }
+    out.extend(inductive_requests());
+    out
+}
+
+/// `List (A : Type) : Type` with `nil` and `cons`.
+pub fn list_inductive() -> Inductive {
+    let list = |a: Term| a_(c("List"), a);
+    Inductive {
+        name: "List".into(),
+        params: 1,
+        r#type: pi(s(1), s(1)),
+        ctors: vec![
+            Ctor {
+                name: "List.nil".into(),
+                r#type: pi(s(1), list(b(0))),
+            },
+            Ctor {
+                name: "List.cons".into(),
+                r#type: pi(s(1), pi(b(0), pi(list(b(1)), list(b(2))))),
+            },
+        ],
+    }
+}
+
+fn a_(f: Term, x: Term) -> Term {
+    a(f, x)
+}
+
+/// `Tree : Type` with `leaf` and `node (Nat -> Tree)`: a recursive field
+/// under a function.
+fn tree_inductive() -> Inductive {
+    Inductive {
+        name: "Tree".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: vec![
+            Ctor {
+                name: "Tree.leaf".into(),
+                r#type: c("Tree"),
+            },
+            Ctor {
+                name: "Tree.node".into(),
+                r#type: pi(pi(c("Nat"), c("Tree")), c("Tree")),
+            },
+        ],
+    }
+}
+
+fn with(inductives: Vec<Inductive>, term: Term, r#type: Term) -> Request {
+    Request {
+        inductives,
+        definitions: vec![],
+        term,
+        r#type,
+    }
+}
+
+/// Inductive types admitted by a request (RFC 0031).
+fn inductive_requests() -> Vec<(String, Request, bool)> {
+    let mut out = vec![];
+    let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    let list = list_inductive();
+    let l = |a: Term| a_(c("List"), a);
+    let nil = |a: Term| a_(c("List.nil"), a);
+    let cons = |a: Term, h: Term, t: Term| apps(c("List.cons"), [a, h, t]);
+    add(
+        "an admitted inductive type is a type",
+        with(vec![list.clone()], l(c("Nat")), s(1)),
+        true,
+    );
+    // List.rec.{u} : (A : Type) -> (motive : List A -> Sort u) ->
+    //   motive (nil A) -> ((h : A) -> (t : List A) -> motive t ->
+    //   motive (cons A h t)) -> (t : List A) -> motive t
+    let rec_ty = pi(
+        s(1),
+        pi(
+            pi(l(b(0)), s(1)),
+            pi(
+                a_(b(0), nil(b(1))),
+                pi(
+                    pi(
+                        b(2),
+                        pi(
+                            l(b(3)),
+                            pi(a_(b(3), b(0)), a_(b(4), cons(b(5), b(2), b(1)))),
+                        ),
+                    ),
+                    pi(l(b(3)), a_(b(3), b(0))),
+                ),
+            ),
+        ),
+    );
+    add(
+        "a recursor has Lean's type",
+        with(vec![list.clone()], cu("List.rec", vec![1]), rec_ty),
+        true,
+    );
+    add(
+        "a recursor takes the motive's universe",
+        with(vec![list.clone()], c("List.rec"), s(1)),
+        false,
+    );
+    // length A l := List.rec.{1} A (fun _ => Nat) 0 (fun _ _ ih => ih + 1) l
+    let length = |a: Term, xs: Term| {
+        apps(
+            cu("List.rec", vec![1]),
+            [
+                a.clone(),
+                lam(l(a.clone()), c("Nat")),
+                n(0),
+                lam(a.clone(), lam(l(a), lam(c("Nat"), a_(c("Nat.succ"), b(0))))),
+                xs,
+            ],
+        )
+    };
+    let two = cons(c("Nat"), n(7), cons(c("Nat"), n(8), nil(c("Nat"))));
+    add(
+        "iota computes a recursor on constructors",
+        with(
+            vec![list.clone()],
+            refl(c("Nat"), n(2)),
+            eq(c("Nat"), length(c("Nat"), two.clone()), n(2)),
+        ),
+        true,
+    );
+    // Pair := mk (a b : Nat): a structure; its recursor projects a field.
+    let pair = Inductive {
+        name: "Pair".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: vec![Ctor {
+            name: "Pair.mk".into(),
+            r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))),
+        }],
+    };
+    let first = |p: Term| {
+        apps(
+            cu("Pair.rec", vec![1]),
+            [
+                lam(c("Pair"), c("Nat")),
+                lam(c("Nat"), lam(c("Nat"), b(1))),
+                p,
+            ],
+        )
+    };
+    let made = apps(c("Pair.mk"), [n(3), n(4)]);
+    for (value, accept) in [(3, true), (4, false)] {
+        add(
+            &format!("a structure's recursor projects its first field, {value}"),
+            with(
+                vec![pair.clone()],
+                refl(c("Nat"), n(value)),
+                eq(c("Nat"), first(made.clone()), n(value)),
+            ),
+            accept,
+        );
+    }
+    add(
+        "iota computes the length, not another",
+        with(
+            vec![list.clone()],
+            refl(c("Nat"), n(3)),
+            eq(c("Nat"), length(c("Nat"), two), n(3)),
+        ),
+        false,
+    );
+    add(
+        "a constructor is applied to the parameters first",
+        with(
+            vec![list.clone()],
+            cons(c("Nat"), n(1), nil(c("Nat"))),
+            l(c("Nat")),
+        ),
+        true,
+    );
+    add(
+        "a constructor's field has its type",
+        with(
+            vec![list.clone()],
+            cons(c("Nat"), c("True.intro"), nil(c("Nat"))),
+            l(c("Nat")),
+        ),
+        false,
+    );
+    // depth t := Tree.rec.{1} (fun _ => Nat) 0 (fun f ih => ih 0 + 1) t
+    let tree = tree_inductive();
+    let depth = |t: Term| {
+        apps(
+            cu("Tree.rec", vec![1]),
+            [
+                lam(c("Tree"), c("Nat")),
+                n(0),
+                lam(
+                    pi(c("Nat"), c("Tree")),
+                    lam(pi(c("Nat"), c("Nat")), a_(c("Nat.succ"), a_(b(0), n(0)))),
+                ),
+                t,
+            ],
+        )
+    };
+    let node = a_(
+        c("Tree.node"),
+        lam(c("Nat"), a_(c("Tree.node"), lam(c("Nat"), c("Tree.leaf")))),
+    );
+    add(
+        "iota passes a function field's hypothesis as a function",
+        with(
+            vec![tree.clone()],
+            refl(c("Nat"), n(2)),
+            eq(c("Nat"), depth(node), n(2)),
+        ),
+        true,
+    );
+    let bad = |name: &str, field: Term| Inductive {
+        name: "Bad".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: vec![
+            Ctor {
+                name: "Bad.none".into(),
+                r#type: c("Bad"),
+            },
+            Ctor {
+                name: name.into(),
+                r#type: pi(field, c("Bad")),
+            },
+        ],
+    };
+    add(
+        "a field is not negative in the type",
+        with(vec![bad("Bad.mk", pi(c("Bad"), c("Nat")))], c("Nat"), s(1)),
+        false,
+    );
+    add(
+        "a field is no larger than Type",
+        with(vec![bad("Bad.mk", s(1))], c("Nat"), s(1)),
+        false,
+    );
+    add(
+        "a constructor is named in its type",
+        with(vec![bad("Other.mk", c("Nat"))], c("Nat"), s(1)),
+        false,
+    );
+    add(
+        "an inductive type's name is fresh",
+        with(vec![list.clone(), list], c("Nat"), s(1)),
+        false,
+    );
     out
 }
 
