@@ -382,6 +382,11 @@ pub enum ExprKind {
     },
 
     // Control.
+    /// `place = value`; a compound assignment is written out as one.
+    Assign {
+        place: Box<Expr>,
+        value: Box<Expr>,
+    },
     Block(Block),
     If {
         cond: Box<Expr>,
