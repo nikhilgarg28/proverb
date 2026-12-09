@@ -5,42 +5,21 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
-### `std::class` is `std::marker`
+### `matches!`, and named arms of any shape ([RFC 0039](design/rfcs/0039-logical-matches.md))
 
-- The module that declares `Copy`, `Discard`, `Drop` and `Logical` is
-  renamed `std::marker` (owner's decision, 2026-12-09), the name Rust uses
-  for its marker traits. `mod.std.builtin` and the prelude table of
-  `mod.prelude` say so; nothing else changes.
-
-### Trait interfaces over model types (`core.check.trait`)
-
-- A trait's logical members see each type by its model: an
-  implementation's witness has the interface at the model types of its
-  receiver, arguments and associated types, so `impl Add for u32` states
-  `add_ok` over `Nat`. Structs and enums name their model inductive.
-- A type parameter brings a model type variable and a model function
-  besides its snapshot type, which instantiation replaces by the argument's
-  model type and model, so a member contract over `ModelOf<Self>` holds at
-  `u32` as a statement about `Nat`.
-- An implementation's function matches its member's contract up to
-  conversion, so it may restate the contract with logic fns unfolded
-  (`gen.trait.contract.restate`, RFC 0041).
-
-### Termination of implementations by their form ([RFC 0044](design/rfcs/0044-impl-termination.md))
-
-- An implementation's bounds, and the projections in its associated type
-  definitions, must be below its head: a smaller receiver, or a receiver
-  no larger and a smaller whole goal (`core.check.impl.founded`,
-  `core.check.impl.founded.assoc`). No projection appears in a bound or
-  head, and a bound fixes an associated type only to types built from the
-  head's parameters.
-- The traits a trait requires, through supertraits and `where` clauses,
-  form no cycle (`core.check.trait.acyclic`).
-- A derived implementation is bounded `P: Tr` for each parameter its
-  fields mention (`gen.derive.impl`); a type's structural model is
-  indexed by its own parameters.
-- The size-change analysis is gone: trait resolution needs no
-  termination check beyond these forms.
+- `matches!(e, p)` and `matches!(e, p if c)`: a proposition in logic, a
+  `bool` at run time (`logic.matches`, `ops.matches`). As a condition the
+  run-time form makes the proposition known.
+- A proof of `matches!` is used through its meaning, a logical `match`:
+  excluded arms close with `unreachable(_)`, the selected arm knows its
+  guard (`logic.matches.use`). Arms of a match on a run-time place see
+  their facts refined (`logic.match.refine`); a hole takes a goal at `v`
+  for a known `x === v` with `v` closed or constructor-headed
+  (`logic.hole`).
+- Named arms may hold `_`, `..`, `@`, ranges and alternatives, proving a
+  `matches!` with each name tied; a fully named arm proves `s === p`
+  (was `s == p`) (`ops.match.named`). Every arm knows its proposition
+  (`ops.match.facts`).
 
 ### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
 
