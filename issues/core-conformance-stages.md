@@ -218,3 +218,24 @@ precondition. Question 4: an explicit `drop` lowers to a call of the
 open it by `&` and by `&mut`, giving its fields at that mode until the
 borrow ends; their exact signatures are drafted with stage C and added to
 RFC 0023's `fn.erase.generated` for the owner's review.
+
+### 2026-12-09, the owner's direction: an end-to-end subset first
+
+The owner wants a subset of the language to work end to end (parsing,
+resolution, type checking, elaboration, a nearly complete core, erasure,
+codegen) before the language grows; after that, each change to the
+language is a vertical slice through every layer. Decided with it:
+closures leave the core and are structs of their captures with an
+implementation of `Fn` (an RFC for the owner's review), which needs trait
+member calls in the core; `str` stays in the core; enums, pointers and
+place tuples are added to the core now; `Seq` stays out of the core and
+out of type resolution, as an ordinary `std` type; the specification gets
+a grammar chapter and the parser is made to match it (`?`, try blocks and
+`cfg` follow their RFCs); type checking gains `Ptr`, structs with proof or
+permission fields, and recursive logical enums.
+
+Revised order: C (erased functions, done) → C2, the core completed (enums
+and pointers done; place tuples and closures-as-structs by RFC; trait
+member calls) → the old stages D to F as elaboration only, emitting the
+chapter 13 core and deleting the old one, with erasure's lowering ported →
+the type-checking gaps → the grammar chapter and parser conformance.
