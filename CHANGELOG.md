@@ -5,13 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
-### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
+### Where the root permissions are declared
 
-- `abort &k` borrows the root permission `Abort`; `absurd t` ends a path
-  with a proof of `False` (`unreachable(p)`, a loop no `break` leaves).
-- A proved primitive's proof parameter must have the obligation of
-  `ops.by.prop`, which the core computes from the operation and operand
-  types (`core.check.prim`).
+- `mod.std.builtin` now names the module of `perm.root`'s root
+  permissions: `Abort`, `Heap` and `Globals` are declared by rule in
+  `std::perm`, beside `Deed`, and are imported from there. `perm.root`
+  said they are declared by the specification but named no module. Whether
+  they join the prelude is left to RFC 0019.
 
 ### Copy in the core (owner decision)
 
