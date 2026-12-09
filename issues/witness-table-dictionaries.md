@@ -100,6 +100,20 @@ the IR.
   and the model then checks the thing most likely to go wrong. Its cost
   is the interpreter's memory model, a one-time rewrite of `IRRun.lean`.
 
+- **W5. Where a slot of run-time size lives.** A shared body needs stack
+  memory whose size is known only from witnesses. C and LLVM have a native
+  `alloca`; Cranelift has no stack slot of run-time size (its dynamic
+  slots are only for scalable vector types). (a) Native `alloca` in C and
+  LLVM and a separate slot stack in Cranelift: fastest in C and LLVM, but
+  two mechanisms whose overflow behaviour and fiber handling differ.
+  (b) One slot stack per thread for every backend, kept by the runtime: a
+  slot is a bump of its top (rounded to the alignment, checked against its
+  end, aborting on overflow like a stack overflow), and a shared body
+  resets the top on exit. One mechanism and one test of it; with split
+  stacks each fiber carries its own. It costs a little speed in
+  development builds only, since release builds specialize. Recommended:
+  (b).
+
 ## Log
 
 ### 2026-12-09, PR #132
