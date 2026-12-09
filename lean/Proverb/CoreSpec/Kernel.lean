@@ -256,14 +256,28 @@ def intLit : Int → KTm
   | .ofNat n => .app (c "Int.ofNat") (.nat n)
   | .negSucc n => .app (c "Int.negSucc") (.nat n)
 
+/-- `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`.
+The bounds are numerals (`Int.negSucc (2^(W-1) - 1)` and
+`Int.ofNat 2^(W-1)`), and `Int.le` and `Int.lt` are the prelude's
+(`CoreSpec.Integers`). -/
+def signedFits (w : Nat) (r : KTm) : KTm :=
+  andProp (apps (c "Int.le") [intLit (-(2 ^ (w - 1) : Int)), r])
+    (apps (c "Int.lt") [r, intLit (2 ^ (w - 1))])
+
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
-operands' models (`ops.by.prop`, RFC 0036), or `none` when the core cannot
-state it: an obligation that needs `Int` order or arithmetic, or `pow2` of
-an operand, waits for those in the kernel's prelude, and a conversion that
-cannot fail owes nothing and so is not proved. -/
+operands' models (`ops.by.prop`, RFC 0036), or `none` when it owes none:
+a conversion that cannot fail is not proved. `Int` order and arithmetic and
+`pow2` are the prelude's definitions (`CoreSpec.Integers`); a shift's
+amount is unsigned, and its model is a `Nat`. -/
 def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KTm KTy) : Option KTm :=
   let pow2 (n : Nat) : KTm := .nat (2 ^ n)
+  let pow2Of (n : KTm) : KTm := .app (c "pow2") n
   match i, ins, ret with
+  | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], _ =>
+    some (natLt (apps (c "Nat.mul") [intModel w false a, pow2Of (intModel wn false n)]) (pow2 w))
+  | .arith .shl .proved, [(a, .int w true), (n, .int wn false)], _ =>
+    some (signedFits w (apps (c "Int.mul")
+      [intModel w true a, .app (c "Int.ofNat") (pow2Of (intModel wn false n))]))
   | .arith op .proved, [(a, .int w false), (b, .int w' false)], _ =>
     if w != w' then none else
     let (x, y) := (intModel w false a, intModel w false b)
@@ -278,6 +292,9 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
     let (x, y) := (intModel w true a, intModel w true b)
     let min : KTm := intLit (-(2 ^ (w - 1) : Int))
     match op with
+    | .add => some (signedFits w (apps (c "Int.add") [x, y]))
+    | .sub => some (signedFits w (apps (c "Int.sub") [x, y]))
+    | .mul => some (signedFits w (apps (c "Int.mul") [x, y]))
     | .div | .rem =>
       some (andProp (notProp (eq (c "Int") y (intLit 0)))
         (notProp (andProp (eq (c "Int") x min) (eq (c "Int") y (intLit (-1))))))
@@ -288,6 +305,13 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
     let x := intModel ws false a
     if !signed && wt < ws then some (natLt x (pow2 wt))
     else if signed && wt <= ws then some (natLt x (pow2 (wt - 1)))
+    else none
+  | .convert .proved, [(a, .int ws true)], .int wt signed =>
+    let x := intModel ws true a
+    let nonNeg := apps (c "Int.le") [intLit 0, x]
+    if !signed && wt >= ws then some nonNeg
+    else if !signed then some (andProp nonNeg (apps (c "Int.lt") [x, intLit (2 ^ wt)]))
+    else if wt < ws then some (signedFits wt x)
     else none
   | _, _, _ => none
 
@@ -1129,7 +1153,7 @@ def Program.check (P : Program) : Chk Unit := do
             | .owned r => primBound i ins r
             | _ => none)
           | throw { decl := name, rule := "core.check.prim",
-                    detail := "the core cannot state the obligation of this proved operation" }
+                    detail := "the operation owes nothing to prove, so it is not written proved" }
         let L := sig.params.map fun (x, _, T) => (x, (logic P).snap T)
         for (_, A) in sig.generic do
           unless accepted (convertible P L A (.ty B)) do

@@ -42,3 +42,15 @@ kernel's prelude has `Int` order and arithmetic and `pow2`.
 Nikhil accepted RFC 0038 as proposed (C1 and C2). The kernel prelude gap
 for signed `+ - *`, `<<` and conversions from signed types stays open as
 implementation work.
+
+### 2026-12-09, ql41c5
+
+Gap closed. The kernel prelude has `Int.le`, `Int.lt`, `Int.neg`,
+`Int.add`, `Int.sub`, `Int.mul` and `pow2` as computing definitions
+(`lean/Proverb/CoreSpec/Integers.lean`, exported in `prelude.json`).
+`Kernel.primBound` and `check::prim_bound` state the obligations of signed
+`+ - *`, `<<` on both signednesses and conversions from signed types, as
+spec `core.check.prim` now lists them. Each has an accepting and a
+wrong-proposition rejecting case in `KernelLitmus.primCases`. A proved
+operation that owes nothing is rejected with "the operation owes nothing
+to prove, so it is not written proved".
