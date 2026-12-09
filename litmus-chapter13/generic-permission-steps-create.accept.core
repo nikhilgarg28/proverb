@@ -1,0 +1,21 @@
+impl Charter for bool {
+    witness := Charter.bool;
+}
+
+#[erased]
+erased fn make<R: Charter; s: R, h: Charter.valid R R::Charter s>() -> (result: val (); at: Asset R, out: Deed(R, R::Charter, at, s)) {
+    var unit: ();
+    unit := Deed::create<; R, R::Charter, s>(; h) -> (asset, deed);
+    end unit;
+    return ((); asset, deed)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := make<bool; Bool.true, Eq.refl.{1} Bool Bool.true>() -> (asset, deed);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, asset, Bool.true>(; &deed) -> (valid);
+    end unit;
+    return (42u32)
+}

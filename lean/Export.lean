@@ -3,7 +3,8 @@ Writes core programs in the serialized form of
 `compiler/crates/core/SCHEMA.md`, with what the model says about each.
 
   export litmus <dir>        one file per litmus program
-  export chapter13 <dir>     the chapter 13 programs (`CoreSpec.Export`): a
+  export chapter13 <dir>     the chapter 13 programs (`CoreSpec.Export`), each
+                             with its text (`CoreSpec.Print`): a
                              prelude and one file per program
   export fuzz <n> <file>     n random programs, one per line
   export search <n> <file>   n random questions for the proof search, one per line
@@ -578,6 +579,7 @@ def main (args : List String) : IO UInt32 := do
           | .error e => throw (IO.userError s!"{name}: {e}")
         let kind := if f.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
       IO.println s!"wrote {programs.length} programs to {dir}"
       pure 0
   | ["fuzz", n, file] =>
