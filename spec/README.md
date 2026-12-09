@@ -39,7 +39,7 @@ predate numbered RFCs without changing their status.
 | [36-proposed-comparison-chains](36-proposed-comparison-chains.md) | Comparison chains such as `0 <= i < n` (RFC 0035, accepted, not built) |
 | [39-proposed-logical-matches](39-proposed-logical-matches.md) | `matches!(e, p)` in logic, and named arms with `_`, `..`, ranges or alternatives (RFC 0039, accepted, not built) |
 | [40-proposed-loop-exits](40-proposed-loop-exits.md) | Named loop conditions, a loop's `gives` and `else`, and named iterators in place (RFC 0040, accepted, not built) |
-| [41-proposed-range-loops](41-proposed-range-loops.md) | `a..b` as std's `Range<T>`, the built-in range loop retired, what an iterator keeps across steps, and implementations that restate contracts (RFC 0041, proposed) |
+| [41-proposed-range-loops](41-proposed-range-loops.md) | `a..b` as std's `Range<T>`, the built-in range loop retired, what an iterator keeps across steps, and implementations that restate contracts (RFC 0041, accepted, not built) |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |

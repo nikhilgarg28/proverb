@@ -29,22 +29,16 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
-### `std::class` is `std::marker`
+### Range loops through `Range<T>` ([RFC 0041](design/rfcs/0041-range-loops.md))
 
-- The module that declares `Copy`, `Discard`, `Drop` and `Logical` is
-  renamed `std::marker` (owner's decision, 2026-12-09), the name Rust uses
-  for its marker traits. `mod.std.builtin` and the prelude table of
-  `mod.prelude` say so; nothing else changes.
-
-### Facts of left operands, and their names ([RFC 0042](design/rfcs/0042-operand-facts.md))
-
-- In a chain of `&&`, `||` or `==>`, each operand is checked knowing the
-  operands before it: true for `&&` and `==>`, false for `||`
-  (`logic.facts.flow`, now covering `==>`).
-- `(h: c)` names an operand other than the last: `h` proves `c` (`!c`
-  for `||`) in the later operands of its chain and nowhere else. A
-  guarded branch gets the whole condition's proof through `if g: c`,
-  and names a part with `prove!` (`logic.facts.flow.named`).
+- The built-in `for i in a..b` (`ops.for`) is retired: `a..b` builds
+  std's `Range<T>` (`ops.range`), and `for` steps it like any iterator.
+- `Iterator` gains `within(origin, now)` and two laws; a loop knows
+  `within(start, it)` at every step, so a range loop's body knows
+  `a <= i && i < b` (`gen.std.iter.within`).
+- An implementation may restate a member's signature with its own logic
+  members written out; a call that selects it sees the restatement
+  (`gen.trait.contract.restate`). RFC 0008's opening rules are unchanged.
 
 ### What a loop's exits prove ([RFC 0040](design/rfcs/0040-loop-exits.md))
 
