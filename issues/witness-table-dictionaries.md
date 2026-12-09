@@ -343,3 +343,12 @@ through a pointer or aborts.
   needs dynamic array layouts first.
 - 2026-12-09 16:44Z: the owner chose R1 (type records, like Swift's
   value witness tables) on the drop-glue card. R1a-R1h stand.
+- R1i (bug fix). A shared call at type arguments of which only some are
+  dynamic (`second::<T, u32>(x, 5)` in a shared body) passed the concrete
+  argument by value, while the callee's shared body takes every parameter
+  whose declared type is generic by address. The caller now follows the
+  declared types: a concrete argument is spilled to a temporary and passed
+  by address, and a concrete result of a generic declared type is written
+  through the address of a temporary. Fixture `generic runs, a shared call
+  at type arguments only some of which are dynamic` (it failed IR
+  validation on every backend before).
