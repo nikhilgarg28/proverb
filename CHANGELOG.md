@@ -43,6 +43,19 @@ only the current rules; the history lives here.
   whole, instead of being rejected. There are still no run-time drop flags;
   a value is dropped at the end of the branch rather than of the scope.
 
+### The surface grammar (RFC 0028)
+
+- Chapter 30 states the grammar: words and marks, declarations, types,
+  patterns, statements and expressions, each production naming its rule.
+- The attributes are a closed set: `derive`, `cfg`, `test`, `path`,
+  `decreases`, `attr` and `when`. `#[cfg_attr(p, a)]` is now
+  `#[when(p, a)]`, `#[ignore]` is `#[test(ignore)]`, and
+  `#[model(derive(..))]` is `#[derive(Model(derive(..)))]`, since a derive
+  may take arguments (`gen.derive.args`). An unknown attribute is an error.
+- `@true` and `@false` are proof types; ranges do not chain; an `else`
+  branch knows the negation of its condition (`logic.facts.flow`).
+- The owner accepted the RFC on PR #140 (2026-12-09).
+
 ## 2026-12-08
 
 ### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)
