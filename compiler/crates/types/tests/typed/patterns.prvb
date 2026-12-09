@@ -1,0 +1,66 @@
+const LIMIT: u32 = 100;
+
+enum Shape {
+    Dot,
+    Circle(u32),
+    Rect(u32, u32),
+}
+
+fn sized(s: Shape) -> u32 {
+    match s {
+        Shape::Dot | Shape::Circle(0) => 0,
+        Shape::Circle(r) | Shape::Rect(r, _) => r,
+    }
+}
+
+fn bucket(n: u32) -> u32 {
+    match n {
+        0 => 0,
+        1..=9 => 1,
+        10..LIMIT => 2,
+        LIMIT => 3,
+        big @ 101.. => big,
+    }
+}
+
+fn letters(c: char) -> bool {
+    match c { ('a'..='z') | ('A'..='Z') => true, _ => false }
+}
+
+fn ends(a: [u32; 4]) -> u32 {
+    match a {
+        [first, .., last] => first + last,
+    }
+}
+
+fn head(s: &[u32]) -> u32 {
+    match s {
+        [] => 0,
+        [x] => x,
+        [x, rest @ ..] => match rest { [] => x, [y, ..] => x + y },
+    }
+}
+
+fn unwrap_or(o: Option<u32>, d: u32) -> u32 {
+    let Some(x) = o else { return d; };
+    x
+}
+
+fn chained(o: Option<u32>, flag: bool) -> u32 {
+    if flag && let Some(x) = o && x > 2 {
+        x
+    } else if let None = o {
+        1
+    } else {
+        0
+    }
+}
+
+fn drain(mut o: Option<u32>) -> u32 {
+    let mut total = 0;
+    while let Some(x) = o {
+        total = total + x;
+        o = None;
+    }
+    total
+}
