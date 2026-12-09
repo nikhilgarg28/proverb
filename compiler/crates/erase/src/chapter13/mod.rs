@@ -135,10 +135,38 @@ pub(crate) struct Instance {
     pub(crate) key: (String, Vec<ty::RTy>),
 }
 
-/// Erase a checked chapter 13 program, lowering its functions on `threads`
-/// threads (0: as many as the machine has). The output is the same for
-/// every thread count.
+/// How one instance of a generic function is compiled
+/// (issues/witness-table-dictionaries.md, plan step 9). Both give a function
+/// of the instance's name and concrete signature, so callers, function
+/// addresses and the backends never see which was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compile {
+    /// The generic body with the type arguments substituted.
+    Specialized,
+    /// An adapter that passes witnesses to the one shared body.
+    Shared,
+}
+
+/// The choice of [`Compile`] for each instance: the generic function's name
+/// and its type arguments. It is asked once per instance, from any thread,
+/// so it must be a pure function of its arguments.
+pub type Policy<'a> = &'a (dyn Fn(&str, &[c::Ty]) -> Compile + Sync);
+
+/// The policy that specializes every instance.
+pub fn specialize_all(_: &str, _: &[c::Ty]) -> Compile {
+    Compile::Specialized
+}
+
+/// Erase a checked chapter 13 program, specializing every generic function.
 pub fn erase(checked: &Checked13<'_>, threads: usize) -> Result<Program> {
+    erase_with(checked, &specialize_all, threads)
+}
+
+/// Erase a checked chapter 13 program, compiling each instance of a generic
+/// function as `policy` says, and lowering functions on `threads` threads
+/// (0: as many as the machine has). The output is the same for every thread
+/// count.
+pub fn erase_with(checked: &Checked13<'_>, policy: Policy<'_>, threads: usize) -> Result<Program> {
     let cx = Cx::new(checked.program)?;
-    link::link(&cx, threads)
+    link::link(&cx, policy, threads)
 }

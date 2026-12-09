@@ -13,11 +13,11 @@ use proverb_core::intern::FxMap;
 
 use super::body::{Lowered, constant, lower};
 use super::ty::RTy;
-use super::{Cx, Instance, unsupported};
+use super::{Compile, Cx, Instance, Policy, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result, map_items};
 
-pub(crate) fn link(cx: &Cx<'_>, threads: usize) -> Result<Program> {
+pub(crate) fn link(cx: &Cx<'_>, policy: Policy<'_>, threads: usize) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
     for (name, sig) in &cx.p.fns {
@@ -39,7 +39,19 @@ pub(crate) fn link(cx: &Cx<'_>, threads: usize) -> Result<Program> {
     while next < instances.len() {
         let end = instances.len();
         let round = map_items(end - next, threads, |i| {
-            lower(cx, &instances[next + i]).map_err(|mut e| {
+            let inst = &instances[next + i];
+            let compiled = if inst.types.is_empty() {
+                Compile::Specialized
+            } else {
+                policy(&inst.name, &inst.types)
+            };
+            match compiled {
+                Compile::Specialized => lower(cx, inst),
+                Compile::Shared => Err(unsupported(
+                    "a generic function compiled through a shared body",
+                )),
+            }
+            .map_err(|mut e| {
                 e.function = Some(instances[next + i].name.clone());
                 e
             })
