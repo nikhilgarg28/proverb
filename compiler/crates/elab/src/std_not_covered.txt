@@ -25,7 +25,7 @@ trait std::logical::Complement	uses: it uses `std::logical::Complement::compleme
 trait std::logical::Widen	uses: it uses `std::logical::Widen::widen`, which is not covered
 trait std::ops::Assurance	typed trees: an associated type with bounds or indices
 trait std::ops::Index	typed trees: an associated type with bounds or indices
-trait std::ops::IndexMut	elaboration: a supertrait with type arguments is not supported yet
+trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
 trait std::perm::Charter	uses: it uses `std::perm::Charter::join`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
@@ -108,8 +108,8 @@ fn std::lifetime::State::live_live	typed trees: a value whose model is not compu
 fn std::lifetime::State::live_ended	typed trees: a value whose model is not computed yet
 fn std::lifetime::State::ended_live	typed trees: a value whose model is not computed yet
 fn std::lifetime::State::ended_ended	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::comm_live	typed trees: a proof type, whose proposition is not typed yet
-fn std::lifetime::State::comm_ended	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::assoc_through	typed trees: a value whose model is not computed yet
 fn std::lifetime::State::assoc_live_live	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live_ended	typed trees: a call of a logic function
@@ -119,11 +119,11 @@ fn std::lifetime::State::assoc_ended_ended	typed trees: a call of a logic functi
 fn std::lifetime::State::assoc_ended	typed trees: a call of a logic function
 fn std::lifetime::State::end_with_frame	typed trees: a call of a logic function
 fn std::lifetime::State::end_frame	typed trees: a call of a logic function
-fn std::lifetime::State::valid_live	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::State::valid_live	typed trees: this statement
 fn std::lifetime::impl#4::join	typed trees: a value whose model is not computed yet
 fn std::lifetime::impl#4::valid	typed trees: a type this stage does not check yet
 fn std::lifetime::impl#4::empty	typed trees: a value whose model is not computed yet
-fn std::lifetime::impl#4::comm	typed trees: a proof type, whose proposition is not typed yet
+fn std::lifetime::impl#4::comm	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::impl#4::assoc	typed trees: a call of a logic function
 fn std::lifetime::impl#4::unit	typed trees: a call of a logic function
 fn std::lifetime::impl#4::valid_part	typed trees: a call of a logic function
