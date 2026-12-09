@@ -39,6 +39,7 @@ predate numbered RFCs without changing their status.
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Proposed contract determination, permissions and capabilities (RFC 0003) |
 | [23-proposed-erased-fns](23-proposed-erased-fns.md) | Proposed erased functions in place of permission steps (RFC 0023) |
+| [27-proposed-tuple-structs](27-proposed-tuple-structs.md) | Proposed tuple structs (RFC 0025) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
 

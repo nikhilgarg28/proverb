@@ -1,0 +1,14 @@
+{
+  "question": "May a tuple struct have proof, logical and permission fields that mention no other field?",
+  "spec": [
+    "types.struct.tuple"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Nonzero<const N: usize>(u32, @(N > 0));\nstruct Tagged<T>(T, Nat);\nstruct Held<C: Charter, a: Asset<C>, s: C>(Deed<C>(a, s));    // a permission field: its indices are the struct's parameters\n\nfn make() -> Nonzero<4> {\n    Nonzero(7u32, _)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  }
+}
