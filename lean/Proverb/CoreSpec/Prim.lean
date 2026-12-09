@@ -122,4 +122,44 @@ def neg (mode : Mode) (width : Nat) (signed : Bool) (a : Int) : Result :=
 def convert (mode : Mode) (width : Nat) (signed : Bool) (a : Int) : Result :=
   byMode mode width signed a
 
+/-- The number of one bits of `u` below bit `w`. -/
+def popcount : Nat → Nat → Nat
+  | 0, _ => 0
+  | w + 1, u => u % 2 + popcount w (u / 2)
+
+/-- The number of zero bits above the highest one bit of `u`, in `w` bits. -/
+def leadingZeros (w u : Nat) : Nat := w - Nat.log2 u - (if u == 0 then 0 else 1)
+
+/-- The number of zero bits below the lowest one bit of `u`, in `w` bits:
+`w` for zero. -/
+def trailingZeros : Nat → Nat → Nat
+  | 0, _ => 0
+  | w + 1, u => if u % 2 == 1 then 0 else 1 + trailingZeros w (u / 2)
+
+/-- A total operation on the `width`-bit representation of `a`
+(`ops.int.bit-methods`, `ops.int.rotate`); `n` is a rotation's count. -/
+def bitsOp (op : BitsOp) (width : Nat) (signed : Bool) (a n : Int) : Int :=
+  let u := bits width a
+  let rotl (k : Nat) : Int := wrap width signed ((u * 2 ^ k + u / 2 ^ (width - k)) % 2 ^ width)
+  match op with
+  | .countOnes => popcount width u
+  | .countZeros => width - popcount width u
+  | .leadingZeros => leadingZeros width u
+  | .trailingZeros => trailingZeros width u
+  | .rotateLeft => rotl (n.toNat % width)
+  | .rotateRight => rotl ((width - n.toNat % width) % width)
+  | .swapBytes =>
+    let bs : List Nat := (List.range (width / 8)).map fun i => u / 256 ^ i % 256
+    let v : Nat := bs.foldl (fun acc b => acc * 256 + b) 0
+    wrap width signed v
+
+/-- `a`'s `width / 8` bytes, least significant first (`ops.int.bytes`). -/
+def toLeBytes (width : Nat) (a : Int) : List Int :=
+  (List.range (width / 8)).map fun i => (bits width a / 256 ^ i % 256 : Nat)
+
+/-- The integer of `width` bits whose bytes, least significant first, are
+`bs` (`ops.int.bytes`). -/
+def fromLeBytes (width : Nat) (signed : Bool) (bs : List Int) : Int :=
+  wrap width signed (bs.foldr (fun b acc => b + 256 * acc) 0)
+
 end Proverb.CoreSpec.Prim

@@ -1,0 +1,8 @@
+#[intrinsic(count_ones)]
+fn op(a0: u128) -> (result: val u32);
+
+fn main() -> (result: val u32) {
+    var r: u32;
+    r := op(170141183460469231731687303715884105729u128);
+    return (copy r)
+}

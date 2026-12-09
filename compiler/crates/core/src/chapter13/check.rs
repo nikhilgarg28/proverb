@@ -3495,7 +3495,7 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 /// The signature has the shape of the primitive operation
 /// (`Exec.intrinsicOk`, `core.check.prim`).
 pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
-    use super::{ArithOp as A, Intrinsic as I, OpMode};
+    use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
     // A proved operation's proof is a `needs` entry, after the parameters
@@ -3572,6 +3572,38 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             int_of(a).is_some()
                 && v.is_some_and(|v| int_of(v).is_some())
                 && logicals == proofs(mode)
+        }
+        // Total: counts give `u32`; a rotation takes a `u32` count.
+        (I::Bits { op }, ins) => {
+            let u32t = Ty::Int {
+                width: 32,
+                signed: false,
+            };
+            logicals == 0
+                && match (op, ins) {
+                    (B::CountOnes | B::CountZeros | B::LeadingZeros | B::TrailingZeros, [a]) => {
+                        int_of(a).is_some() && *r == u32t
+                    }
+                    (B::RotateLeft | B::RotateRight, [a, n]) => {
+                        int_of(a).is_some() && same_scalar(r, a) && **n == u32t
+                    }
+                    (B::SwapBytes, [a]) => int_of(a).is_some() && same_scalar(r, a),
+                    _ => false,
+                }
+        }
+        // `[u8; W/8]` and the integer of width `W`.
+        (I::Bytes { op }, [a]) => {
+            let bytes = |t: &Ty, w: u32| {
+                matches!(t, Ty::Array { elem, len: Len::Lit { n } }
+                    if **elem == Ty::Int { width: 8, signed: false } && u64::from(w / 8) == *n)
+            };
+            logicals == 0
+                && match op {
+                    BytesOp::ToLe | BytesOp::ToBe => int_of(a).is_some_and(|(w, _)| bytes(r, w)),
+                    BytesOp::FromLe | BytesOp::FromBe => {
+                        int_of(r).is_some_and(|(w, _)| bytes(a, w))
+                    }
+                }
         }
         _ => false,
     }

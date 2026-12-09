@@ -687,6 +687,41 @@ pub enum Intrinsic {
     /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
     /// that is `Discard` and not plain.
     Drop,
+    /// A total operation on an integer's bits (`ops.int.bit-methods`,
+    /// `ops.int.rotate`).
+    Bits {
+        op: BitsOp,
+    },
+    /// An integer to or from its bytes (`ops.int.bytes`).
+    Bytes {
+        op: BytesOp,
+    },
+}
+
+/// The operations on an integer's `W`-bit representation
+/// (`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a
+/// rotation takes a `u32` count; all are total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BitsOp {
+    CountOnes,
+    CountZeros,
+    LeadingZeros,
+    TrailingZeros,
+    RotateLeft,
+    RotateRight,
+    SwapBytes,
+}
+
+/// An integer of width `W` to or from `[u8; W/8]`, least or most
+/// significant byte first (`ops.int.bytes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BytesOp {
+    ToLe,
+    ToBe,
+    FromLe,
+    FromBe,
 }
 
 impl Intrinsic {

@@ -592,6 +592,26 @@ impl Lower<'_> {
                 };
                 Val { ty: expected, v }
             }
+            Value::Count(op, o) => {
+                let x = self.operand(o);
+                let ty = scalar(self.p, x.ty).unwrap();
+                let n = match op {
+                    CountOp::Ones => self.expr(format!("call {ty} @llvm.ctpop.{ty}({ty} {})", x.v)),
+                    CountOp::LeadingZeros => {
+                        self.expr(format!("call {ty} @llvm.ctlz.{ty}({ty} {}, i1 false)", x.v))
+                    }
+                    CountOp::TrailingZeros => {
+                        self.expr(format!("call {ty} @llvm.cttz.{ty}({ty} {}, i1 false)", x.v))
+                    }
+                };
+                // The count, at most 128, as a `u32`.
+                let v = match ty.as_str() {
+                    "i32" => n,
+                    "i8" | "i16" => self.expr(format!("zext {ty} {n} to i32")),
+                    _ => self.expr(format!("trunc {ty} {n} to i32")),
+                };
+                Val { ty: expected, v }
+            }
             Value::Not(o) => {
                 let x = self.operand(o);
                 let ty = scalar(self.p, x.ty).unwrap();
@@ -644,10 +664,13 @@ impl Lower<'_> {
                     let wide = format!("i{}", fb.max(tb) + 1);
                     let ext = if fs { "sext" } else { "zext" };
                     let w = self.expr(format!("{ext} {from} {} to {wide}", x.v));
-                    let (lo, hi): (i128, i128) = if ts {
-                        (-(1i128 << (tb - 1)), (1i128 << (tb - 1)) - 1)
+                    // The target's range, written out: at 128 bits it is
+                    // past `i128`.
+                    let (lo, hi): (String, String) = if ts {
+                        let half = 1u128 << (tb - 1);
+                        (format!("-{half}"), (half - 1).to_string())
                     } else {
-                        (0, (1i128 << tb) - 1)
+                        ("0".into(), (u128::MAX >> (128 - tb)).to_string())
                     };
                     let ge = self.expr(format!("icmp sge {wide} {w}, {lo}"));
                     let le = self.expr(format!("icmp sle {wide} {w}, {hi}"));

@@ -206,6 +206,15 @@ impl Emit<'_> {
                 let e = self.prim(op, *mode, a, b);
                 if negate { format!("(!{e})") } else { e }
             }
+            Value::Count(op, o) => {
+                let (bits, _) = integer_tag(&self.p.types[self.operand_ty(o).0]).unwrap();
+                let f = match op {
+                    CountOp::Ones => "ones",
+                    CountOp::LeadingZeros => "lz",
+                    CountOp::TrailingZeros => "tz",
+                };
+                format!("pv_{f}_u{bits}({})", self.operand(o))
+            }
             Value::Not(o) => match integer_tag(&self.p.types[self.operand_ty(o).0]) {
                 Some((bits, signed)) => format!(
                     "pv_not_{}{bits}({})",

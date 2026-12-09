@@ -1,0 +1,8 @@
+#[intrinsic(rotate_left)]
+fn op(a0: i64, a1: u32) -> (result: val i64);
+
+fn main() -> (result: val i64) {
+    var r: i64;
+    r := op(-2i64, 63u32);
+    return (copy r)
+}
