@@ -265,6 +265,10 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .map(|f| Ok((f.name.clone(), tys.ty(d.node, f.ty)?)))
                 .collect::<R<Vec<_>>>()?;
+            if s.drops {
+                // Its drop function reaches Core with the Drop impls work.
+                return unsupported(d.node, "a type that implements Drop");
+            }
             Ok(Elaborated::Struct(c::StructDecl {
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
@@ -288,12 +292,16 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     Ok((v.clone(), us))
                 })
                 .collect::<R<Vec<_>>>()?;
+            if e.drops {
+                // Its drop function reaches Core with the Drop impls work.
+                return unsupported(d.node, "a type that implements Drop");
+            }
             Ok(Elaborated::Enum(c::EnumDecl {
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
-                plain: NO_CLEANUP,
-                copy: NOT_COPY,
+                plain: !e.linear && !e.drops,
+                copy: e.copy,
                 drop: None,
             }))
         }
@@ -465,12 +473,6 @@ pub fn elaborate_program_with_origins(
     Ok((p, origins))
 }
 
-/// Whether a struct or enum is declared with no cleanup. The subset has
-/// no `Drop` implementations and no `!Discard` declarations, so every one
-/// is (and none is linear); Core decides plainness from this and the field
-/// types.
-const NO_CLEANUP: bool = true;
-
 /// The primitive operation for `op` on operands of types `ins` with a
 /// result of type `ret` (`ops.split`, `core.check.prim`), named by the
 /// operation and the operand types. Operations that cannot fail (`>>`,
@@ -526,10 +528,6 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
-
-/// Whether a struct or enum is declared `Copy`: the typed tree does not
-/// say yet, so none is.
-const NOT_COPY: bool = false;
 
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.
