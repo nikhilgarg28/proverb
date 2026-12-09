@@ -1,6 +1,6 @@
 # RFC 0030: `using` blocks
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/using-blocks.md
 - **Supersedes:** none
 - **Depends on:** RFC 0024 (tuples of places, `core.check.place-tuple`)
