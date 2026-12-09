@@ -2717,3 +2717,34 @@ fn an_unsupported_form_is_reported_at_its_node() {
         "an index into a slice is not supported yet"
     );
 }
+
+/// `fn stop() -> u32 needs ab: &Abort { abort() }`, or without the root.
+fn stop_fn(with_root: bool) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let never = b.ty(t::Ty::Never);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let tail = b.e(never, K::Abort);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::stop", vec![], u32, body);
+    if with_root {
+        fn_decl(&mut d).needs = vec![t::Need {
+            local: ab,
+            mode: t::Mode::Shr,
+            ty: abort,
+            after: None,
+        }];
+    }
+    d
+}
+
+/// `abort()` borrows the `Abort` root the function holds
+/// (`core.check.abort`).
+#[test]
+fn abort_borrows_the_root_held() {
+    let p = checks(&[stop_fn(true)]);
+    assert_eq!(body_of(&p, "app::stop"), &c::Stmt::Abort { k: "ab".into() });
+    let decls = [stop_fn(false)];
+    assert!(elaborate_program(&env(&decls), &decls).is_err());
+}

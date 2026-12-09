@@ -142,6 +142,18 @@ impl Types<'_> {
         }
     }
 
+    /// The root permission type `ty` is, if it is one (`perm.root`).
+    pub(super) fn root_of(&self, ty: t::TyId) -> Option<c::RootPerm> {
+        match self.d.ty(ty) {
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } if args.is_empty() && indices.is_empty() => root_perm(self.d.path_of(*path)),
+            _ => None,
+        }
+    }
+
     /// The Core term of a typed term or proposition.
     pub(super) fn term(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         use t::ExprKind as K;
