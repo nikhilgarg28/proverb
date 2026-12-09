@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** open
-- **Rules:** `core.syntax.none`, `core.check.hold`, `core.check.release`, `core.check.enter.deed`, `core.check.call.part`, `core.check.element`, `core.check.fn-address`, `core.check.static`
+- **Rules:** `core.syntax.none`, `core.check.hold`, `core.check.release`, `core.check.enter.pinned`, `core.check.call.part`, `core.check.element`, `core.check.fn-address`, `core.check.static`
 
 ## Goal
 
