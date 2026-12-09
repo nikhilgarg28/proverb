@@ -1365,27 +1365,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
+        // a projection known here is its value, as `<u32 as Model>::M` is
+        // `Nat` (`types.logical.model.replace`)
+        let ety = exp.map(|e| self.resolved_type(e.ty));
+        let found = self.resolved_type(found);
         // in logical code a runtime value is its model: where an unknown
         // type is expected, as a generic parameter's, it is the model's
         // (`types.logical.model.structural`)
-        let found = match exp {
-            Some(exp) if self.logic && self.unknown_var(exp.ty) => {
+        let found = match ety {
+            Some(ety) if self.logic && self.unknown_var(ety) => {
                 self.scalar_model(found).unwrap_or(found)
             }
             _ => found,
         };
-        if let Some(exp) = exp
+        if let Some(ety) = ety
             && self.logic
             && self.kind(found) == Kind::Bool
-            && self.kind(exp.ty) == Kind::Prop
+            && self.kind(ety) == Kind::Prop
         {
             self.props.push(n.index());
         }
         // an `Int` where a `Nat` is expected is converted, with a proof
         // that it is not negative (issues/narrowing-conversions.md)
-        if let Some(exp) = exp
+        if let Some(ety) = ety
             && self.logic
-            && self.int_at_nat(found, exp.ty)
+            && self.int_at_nat(found, ety)
             && self
                 .cx
                 .reader
@@ -1397,12 +1401,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.to_nat.push(n.index());
             return;
         }
-        if let Some(exp) = exp
+        if let (Some(exp), Some(ety)) = (exp, ety)
             && self.shallow(found) != self.common.never
-            && !self.by_model(found, exp.ty)
-            && !(self.logic && self.numbers_known(found, exp.ty))
-            && !self.unify(found, exp.ty)
-            && !(self.logic && self.stands_for(found, exp.ty))
+            && !self.by_model(found, ety)
+            && !(self.logic && self.numbers_known(found, ety))
+            && !self.unify(found, ety)
+            && !(self.logic && self.stands_for(found, ety))
         {
             self.mismatch(n, exp, found);
         }
