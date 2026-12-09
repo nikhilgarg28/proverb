@@ -45,7 +45,13 @@ impl<'a> Emit<'a> {
     /// An associated type written with index terms, `A::Bound<{P}>`: the
     /// type with them, each in the term table.
     pub(super) fn with_indices(&mut self, syntax: Node<'a>, id: t::TyId) -> R<t::TyId> {
-        let Some(blocks) = crate::check::index_terms(syntax) else {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let names = |tok: u32| {
+            uses.binary_search_by_key(&tok, |u| u.at)
+                .ok()
+                .map(|i| uses[i].def)
+        };
+        let Some(blocks) = crate::check::index_terms(syntax, &names) else {
             return Ok(id);
         };
         let t::Ty::Assoc {
@@ -74,8 +80,11 @@ impl<'a> Emit<'a> {
         }))
     }
 
-    /// `{e}`: the term `e`.
+    /// `{e}`: the term `e`; a bare name `p`: the term `p`.
     fn index_term(&mut self, block: Node<'a>) -> R<t::Expr> {
+        if block.kind() == K::PathType {
+            return self.read(block);
+        }
         let inner: Vec<Node<'a>> = block.children().filter(|c| !c.is_token()).collect();
         match inner[..] {
             [only] if only.kind() == K::ExprStmt => match only.children().find(|c| !c.is_token()) {
@@ -458,6 +467,14 @@ impl<'a> Emit<'a> {
             } =>
             {
                 (t::LogicOp::Complement, self.term(operand)?)
+            }
+            // on a `bool`, its negation, a `bool`
+            "!" if {
+                let ty = self.expr_ty(n)?;
+                self.tys[ty.0 as usize] == t::Ty::Bool
+            } =>
+            {
+                (t::LogicOp::Not, self.term(operand)?)
             }
             "!" => (t::LogicOp::Not, self.prop(operand)?),
             "-" => (t::LogicOp::Neg, self.term(operand)?),

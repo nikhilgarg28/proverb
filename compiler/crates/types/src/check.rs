@@ -469,7 +469,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let written = block.filter(|b| !elided(*b));
     // a logic fn's body is logical code (`logic.fn`)
     let logic = f.logic && !f.permission_step;
-    if written.is_none() && !has_propositions(decl) {
+    let names = |tok: u32| cx.reader.def(f.file, tok);
+    if written.is_none() && !has_propositions(decl, &names) {
         return FnResult::default();
     }
     let mut fcx = Fcx {
@@ -542,21 +543,25 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.finish()
 }
 
+/// What a token of the file names, as resolution found it.
+pub(crate) type Names<'n> = &'n dyn Fn(u32) -> Option<Def>;
+
 /// The propositions (`@( .. )`) written in a node, outermost ones only, in
-/// order, and the index terms of associated types (`A::Bound<{P}>`).
-fn propositions_in<'t>(n: Node<'t>, out: &mut Vec<Node<'t>>) {
+/// order, and the associated types written with index terms
+/// (`A::Bound<{P}>`).
+fn propositions_in<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
-        if c.kind() == K::ProofType || index_terms(c).is_some() {
+        if c.kind() == K::ProofType || index_terms(c, names).is_some() {
             out.push(c);
         } else {
-            propositions_in(c, out);
+            propositions_in(c, names, out);
         }
     }
 }
 
-/// `T::Name<{e}, ..>`: the terms that index an associated type with
-/// logical parameters, each written as a block.
-pub(crate) fn index_terms(n: Node<'_>) -> Option<Vec<Node<'_>>> {
+/// `T::Name<{e}, p, ..>`: the terms that index an associated type with
+/// logical parameters (`gen.assoc`), each a block or a bare name.
+pub(crate) fn index_terms<'t>(n: Node<'t>, names: Names<'_>) -> Option<Vec<Node<'t>>> {
     if n.kind() != K::PathType || n.child(K::ValueArgs).is_some() {
         return None;
     }
@@ -567,16 +572,30 @@ pub(crate) fn index_terms(n: Node<'_>) -> Option<Vec<Node<'_>>> {
     if first.child(K::GenericArgs).is_some() || first.child(K::ValueArgs).is_some() {
         return None;
     }
+    let name = last.child(K::Ident)?;
+    match names(name.index()) {
+        Some(Def::Member) => {}
+        Some(Def::Local(l)) if l.kind == proverb_resolve::LocalKind::Associated => {}
+        _ => return None,
+    }
     let terms: Vec<Node<'_>> = last
         .child(K::GenericArgs)?
         .children()
-        .filter(|c| c.kind() == K::Block)
+        .filter(|c| !c.is_token())
         .collect();
-    (!terms.is_empty()).then_some(terms)
+    let bare = |c: &Node<'_>| {
+        c.kind() == K::PathType
+            && c.child(K::ValueArgs).is_none()
+            && c.children().filter(|s| s.kind() == K::PathSeg).count() == 1
+            && c.children()
+                .filter(|s| s.kind() == K::PathSeg)
+                .all(|s| s.child(K::GenericArgs).is_none())
+    };
+    (!terms.is_empty() && terms.iter().all(|c| c.kind() == K::Block || bare(c))).then_some(terms)
 }
 
 /// The propositions of a declaration outside its body, in order.
-fn signature_propositions(decl: Node<'_>) -> Vec<Node<'_>> {
+fn signature_propositions<'t>(decl: Node<'t>, names: Names<'_>) -> Vec<Node<'t>> {
     let mut out = Vec::new();
     for c in decl
         .children()
@@ -585,15 +604,15 @@ fn signature_propositions(decl: Node<'_>) -> Vec<Node<'_>> {
         if c.kind() == K::ProofType {
             out.push(c);
         } else {
-            propositions_in(c, &mut out);
+            propositions_in(c, names, &mut out);
         }
     }
     out
 }
 
 /// Whether a signature holds a proposition.
-fn has_propositions(decl: Node<'_>) -> bool {
-    !signature_propositions(decl).is_empty()
+fn has_propositions(decl: Node<'_>, names: Names<'_>) -> bool {
+    !signature_propositions(decl, names).is_empty()
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -1238,7 +1257,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The logical code of the signature: each proposition, with the
     /// parameters, the `needs` entries and the named results in scope.
     fn signature(&mut self, decl: Node<'r>) {
-        let propositions = signature_propositions(decl);
+        let (reader, file) = (&self.cx.reader, self.file);
+        let propositions = signature_propositions(decl, &|tok| reader.def(file, tok));
         if propositions.is_empty() {
             return;
         }
@@ -1282,7 +1302,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// An associated type written with index terms, `A::Bound<{e}>`: each
     /// term is logical code, of its parameter's type.
     fn proposition(&mut self, n: Node<'r>) {
-        if let Some(terms) = index_terms(n) {
+        let (reader, file) = (&self.cx.reader, self.file);
+        if let Some(terms) = index_terms(n, &|tok| reader.def(file, tok)) {
             self.index_terms(n, &terms);
             return;
         }
@@ -1316,18 +1337,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         for (i, &term) in terms.iter().enumerate() {
-            let exp = params.get(i).filter(|_| params.len() == terms.len()).map(
-                |&(file, span, ty)| Exp {
-                    ty,
-                    why: Some(Why {
-                        file,
-                        span,
-                        reason: Reason::Param(
-                            &self.cx.reader.text(file)[span.start as usize..span.end as usize],
-                        ),
-                    }),
-                },
-            );
+            let exp =
+                params
+                    .get(i)
+                    .filter(|_| params.len() == terms.len())
+                    .map(|&(file, span, ty)| Exp {
+                        ty,
+                        why: Some(Why {
+                            file,
+                            span,
+                            reason: Reason::Param(
+                                &self.cx.reader.text(file)[span.start as usize..span.end as usize],
+                            ),
+                        }),
+                    });
             self.logical(|s| s.check(term, exp.as_ref()));
         }
     }
@@ -1338,7 +1361,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if ty.kind() == K::ProofType {
             found.push(ty);
         } else {
-            propositions_in(ty, &mut found);
+            let (reader, file) = (&self.cx.reader, self.file);
+            propositions_in(ty, &|tok| reader.def(file, tok), &mut found);
         }
         for p in found {
             self.proposition(p);
@@ -2885,7 +2909,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn infer(&mut self, n: Node<'r>) -> Ty {
         match n.kind() {
             K::Lit => self.lit(n),
-            K::PathExpr => self.path_value(n),
+            // a bare name written as an index term, `A::Bound<p>`
+            K::PathExpr | K::PathType => self.path_value(n),
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {
@@ -3218,6 +3243,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             format!("`{name}` is a type parameter, where a value is needed"),
                         );
                         return self.error_ty();
+                    }
+                    // a logical parameter is a value of the type it is
+                    // declared with, `p: Prop`
+                    if let Some(g) = generic.filter(|g| g.kind == GenericKind::Logical)
+                        && let Some(bound) = g.bound_nodes.first()
+                        && let Some(path) = self
+                            .cx
+                            .reader
+                            .tree(self.file)
+                            .node(*bound)
+                            .child(K::PathType)
+                    {
+                        return self.lower(path);
                     }
                     self.unknown()
                 }
@@ -5735,6 +5773,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     if self.model_pending(t) {
                         return self.unknown();
+                    }
+                    // on a `bool`, `!` is its negation, a `bool`
+                    if self.kind(t) == Kind::Bool {
+                        return t;
                     }
                     let prop = self.mk(Kind::Prop);
                     let exp = Exp {

@@ -25,3 +25,28 @@ error[P0201]: `Token` takes 0 generic arguments, and 1 is given
 26 | fn param<A: Assurance>(t: &A::Token<{true}>) {}
    |                                    ^^^^^^^^ 1 here
 
+error[P0200]: expected `Prop`, found `Nat`
+  --> app/main.prvb:32:77
+   |
+ 3 |     type Bound<p: Prop>;
+   |                - the parameter `p` is `Prop`
+...
+32 | fn param_number<A: Assurance, n: Nat>(x: u32) -> u32 needs(bound: A::Bound<{n}>) { x }
+   |                                                                             ^ this is `Nat`
+
+error[P0200]: expected `Prop`, found `Nat`
+  --> app/main.prvb:39:43
+   |
+35 |     type Bound<p: Prop>;
+   |                - the parameter `p` is `Prop`
+...
+39 |     fn bare_number<n: Nat>(b: Self::Bound<n>);
+   |                                           ^ this is `Nat`
+
+error[P0200]: expected `Prop`, found `Nat`
+  --> app/main.prvb:44:42
+   |
+44 | logic fn wrong_param<n: Nat>() -> Prop { n }
+   |                                   ---- the function returns `Prop`
+   |                                          ^ this is `Nat`
+

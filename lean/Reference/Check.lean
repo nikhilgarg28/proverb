@@ -547,16 +547,25 @@ def rememberCallMode (n : Nat) (mode : Mode) : B Unit := do
   if (← read).sig.retMode != .val then
     modify fun st => {st with resultModes := st.resultModes.insert n mode}
 
-/-- `T::Name<{e}, ..>`: the terms that index an associated type with
-logical parameters, each written as a block. -/
-def indexTerms (f : SFile) (n : Nat) : Option (Array Nat) := do
+/-- `T::Name<{e}, p, ..>`: the terms that index an associated type with
+logical parameters (`gen.assoc`), each a block or a bare name. -/
+def indexTerms (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Option (Array Nat) := do
   guard (f.kind n == "PathType" && (f.child n "ValueArgs").isNone)
   let segs := (f.nodes n).filter (f.kind · == "PathSeg")
   guard (segs.size == 2)
   guard ((f.child segs[0]! "GenericArgs").isNone && (f.child segs[0]! "ValueArgs").isNone)
+  let name ← f.child segs[1]! "Ident"
+  let member : Bool := match names[name]? with
+    | some .member | some (.loc _ "associated") => true
+    | _ => false
+  guard member
   let args ← f.child segs[1]! "GenericArgs"
-  let terms := (f.nodes args).filter (f.kind · == "Block")
-  guard (!terms.isEmpty)
+  let terms := f.nodes args
+  let bare (c : Nat) : Bool :=
+    let parts := (f.nodes c).filter (f.kind · == "PathSeg")
+    f.kind c == "PathType" && (f.child c "ValueArgs").isNone && parts.size == 1 &&
+      parts.all (fun s => (f.child s "GenericArgs").isNone)
+  guard (!terms.isEmpty && terms.all (fun c => f.kind c == "Block" || bare c))
   return terms
 
 /-- The logical parameters of an associated type member, `type Bound<p:
@@ -582,18 +591,17 @@ def indexParameters (w : World) (key name : String) : Array Ty := Id.run do
 
 /-- The propositions (`@( .. )`) written in a node, outermost ones only, in
 order, and the index terms of associated types (`A::Bound<{P}>`). -/
-partial def propositionsIn (f : SFile) (n : Nat) : Array Nat :=
+partial def propositionsIn (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Array Nat :=
   (f.nodes n).foldl (init := #[]) fun acc c =>
-    if f.kind c == "ProofType" then acc.push c
-    else if (indexTerms f c).isSome then acc.push c
-    else acc ++ propositionsIn f c
+    if f.kind c == "ProofType" || (indexTerms f names c).isSome then acc.push c
+    else acc ++ propositionsIn f names c
 
 /-- The propositions of a declaration outside its body, in order. -/
-def signaturePropositions (f : SFile) (decl : Nat) : Array Nat :=
+def signaturePropositions (f : SFile) (names : Std.HashMap Nat RDef) (decl : Nat) : Array Nat :=
   (f.nodes decl).foldl (init := #[]) fun acc c =>
     if f.kind c == "Block" then acc
     else if f.kind c == "ProofType" then acc.push c
-    else acc ++ propositionsIn f c
+    else acc ++ propositionsIn f names c
 
 partial def resultBase (f : SFile) (n : Nat) : Nat :=
   if ["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms", "ByExpr"].contains (f.kind n) then
@@ -737,7 +745,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     byCheck parts[0]! parts[1]?
     return t
   | "Block" => block n exp res
-  | "PathExpr" =>
+  -- a bare name written as an index term, `A::Bound<p>`
+  | "PathExpr" | "PathType" =>
     let t ← pathValue n
     expect n t exp
     return t
@@ -926,8 +935,8 @@ partial def proposition (n : Nat) : B Unit := do
   let f ← file
   -- an associated type written with index terms: each is logical code, of
   -- its parameter's type
-  if let some terms := indexTerms f n then
-    let cx ← read
+  let cx ← read
+  if let some terms := indexTerms f cx.w.files[cx.fi]!.names n then
     let params : Array Ty := match readTy cx.w cx.sc n with
       | .assoc key name _ => (indexParameters cx.w key name)
       | _ => #[]
@@ -942,7 +951,9 @@ partial def proposition (n : Nat) : B Unit := do
 /-- The propositions written in a type in a body. -/
 partial def propositions (t : Nat) : B Unit := do
   let f ← file
-  let found := if f.kind t == "ProofType" then #[t] else propositionsIn f t
+  let cx ← read
+  let found := if f.kind t == "ProofType" then #[t]
+    else propositionsIn f cx.w.files[cx.fi]!.names t
   for p in found do proposition p
 
 partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B Ty := do
@@ -992,6 +1003,12 @@ partial def pathValue (n : Nat) : B Ty := do
         if (gens.find? (·.decl == d)).map (·.kind) == some .type then
           report "P0209" last
           return .error
+        -- a logical parameter is a value of the type it is declared with,
+        -- `p: Prop`
+        if let some g := gens.find? (fun g => g.decl == d && g.kind == .logical) then
+          if let some bound := g.boundNodes[0]? then
+            if let some path := f.child bound "PathType" then
+              return readTy w (← read).sc path
       return .unknown
   | .item key =>
     match w.values[key]? with
@@ -1396,6 +1413,10 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     if ← modelPending (← shallow t) then
       expect n .unknown exp
       return .unknown
+    -- on a `bool`, `!` is its negation, a `bool`
+    if (← shallow t) == .bool then
+      expect n .bool exp
+      return .bool
     expect inner t (some .prop)
     expect n .prop exp
     return .prop
@@ -2367,7 +2388,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     if block.isSome && hasTypedDeedPort s then
       return .error "typed deed bodies are checked by the Core reference"
     logicBody := true
-  let props := signaturePropositions f s.node
+  let props := signaturePropositions f w.files[s.file]!.names s.node
   if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
