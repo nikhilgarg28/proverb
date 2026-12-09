@@ -1508,6 +1508,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![lhs, rhs],
+            proof: None,
         })
     }
 
@@ -1566,6 +1567,7 @@ impl<'a> Emit<'a> {
                         Ok(t::ExprKind::Prim {
                             op: t::PrimOp::Not,
                             args: vec![eq],
+                            proof: None,
                         })
                     }
                     _ => unsupported(n, format!("`{op}` through the member `{}`", sig.name)),
@@ -1605,6 +1607,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![value],
+            proof: None,
         })
     }
 

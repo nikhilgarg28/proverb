@@ -25,6 +25,7 @@ use std::mem;
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
+mod logic;
 #[cfg(test)]
 mod tests;
 
@@ -61,7 +62,17 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
+    /// The `drop` function of each `Drop` implementation, by path
+    /// (`core.check.drop-def`).
+    pub drop_fns: BTreeSet<String>,
 }
+
+/// The trait `Model` (`types.logical.model`). Every type has a model,
+/// its structural one unless it implements `Model`, so a `Model` bound or
+/// supertrait asks nothing of a type, and the trait and its
+/// implementations have only logical members: none of them reaches Core
+/// as a trait. Named by its path until language items (RFC 0018) name it.
+pub const MODEL: &str = "std::logical::Model";
 
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
@@ -107,6 +118,7 @@ impl Env {
             perms: BTreeSet::new(),
             enums: BTreeMap::new(),
             adts: (vec![], vec![]),
+            drop_fns: BTreeSet::new(),
         };
         for d in decls {
             if let t::DeclKind::Perm(_) = d.kind {
@@ -135,6 +147,9 @@ impl Env {
                         .map(|f| (f.name.clone(), env.logical(d, f.ty)))
                         .collect();
                     env.structs.insert(path, StructFields { fields });
+                    if let Some(f) = s.drop {
+                        env.drop_fns.insert(d.path_of(f).to_string());
+                    }
                 }
                 t::DeclKind::Enum(e) => {
                     let variants = e
@@ -146,6 +161,9 @@ impl Env {
                         })
                         .collect();
                     env.enums.insert(path, variants);
+                    if let Some(f) = e.drop {
+                        env.drop_fns.insert(d.path_of(f).to_string());
+                    }
                 }
                 _ => {}
             }
@@ -239,11 +257,15 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     match &d.kind {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
-            let sig = tys.sig(f, &names)?;
+            let mut sig = tys.sig(f, &names)?;
+            // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
+            // taking `self` by value (`core.check.drop-def`).
+            sig.drop_def = env.drop_fns.contains(&name);
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let scope = sig.type_params.clone();
-                    let ((s, chain), prims) = Body::new(tys, f, names, scope, d.node)?.run(b)?;
+                    let body = Body::new(tys, f, names, scope, d.node, sig.drop_def)?;
+                    let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -265,9 +287,6 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .map(|f| Ok((f.name.clone(), tys.ty(d.node, f.ty)?)))
                 .collect::<R<Vec<_>>>()?;
-            if s.drops {
-                return unsupported(d.node, "a type that implements Drop");
-            }
             Ok(Elaborated::Struct(c::StructDecl {
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
@@ -276,7 +295,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 linear: s.linear,
                 copy: s.copy,
                 fields,
-                drop: None,
+                drop: s.drop.map(|f| d.path_of(f).to_string()),
             }))
         }
         t::DeclKind::Enum(e) => {
@@ -291,22 +310,23 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     Ok((v.clone(), us))
                 })
                 .collect::<R<Vec<_>>>()?;
-            if e.drops {
-                return unsupported(d.node, "a type that implements Drop");
-            }
             Ok(Elaborated::Enum(c::EnumDecl {
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
                 plain: !e.linear && !e.drops,
                 copy: e.copy,
-                drop: None,
+                drop: e.drop.map(|f| d.path_of(f).to_string()),
             }))
         }
         t::DeclKind::Trait(tr) => {
+            if tys.path(d.path) == MODEL {
+                return Ok(Elaborated::Nothing);
+            }
             let supers = tr
                 .supertraits
                 .iter()
+                .filter(|b| tys.path(b.r#trait) != MODEL)
                 .map(|b| {
                     if b.args.is_empty() {
                         Ok(tys.path(b.r#trait))
@@ -329,6 +349,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
+            if tys.path(tr.r#trait) == MODEL {
+                return Ok(Elaborated::Nothing);
+            }
             // Its functions take its parameters first, as the typed tree
             // declares them (`core.check.trait`).
             Ok(Elaborated::Impl(c::Impl {
@@ -378,6 +401,15 @@ pub struct FnOrigins {
 }
 
 /// Elaborate a set of declarations into one program, in their order.
+/// Write in what the checker's fill pass finds for each body's holes and
+/// current values (`elab.hole`): run after a program is elaborated with
+/// the declarations it calls, and before it is checked.
+pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
+    let fs = c::check::fill_program(p)?;
+    *p = mem::take(p).filled(&fs);
+    Ok(())
+}
+
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     elaborate_program_with_origins(env, decls).map(|(p, _)| p)
 }
@@ -486,8 +518,25 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         op,
         mode: c::OpMode::Wrapping,
     };
+    // A bare `+ - * / % <<` and unary `-` are proved: the operation takes
+    // a proof that its result is exact (RFC 0003, `ops.by.prop`).
+    let proved = |op| I::Arith {
+        op,
+        mode: c::OpMode::Proved,
+    };
     let (key, i) = match op {
-        P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
+        P::Add => ("add.proved", proved(A::Add)),
+        P::Sub => ("sub.proved", proved(A::Sub)),
+        P::Mul => ("mul.proved", proved(A::Mul)),
+        P::Div => ("div.proved", proved(A::Div)),
+        P::Rem => ("rem.proved", proved(A::Rem)),
+        P::Shl => ("shl.proved", proved(A::Shl)),
+        P::Neg => (
+            "neg.proved",
+            I::Neg {
+                mode: c::OpMode::Proved,
+            },
+        ),
         P::Shr => ("shr", arith(A::Shr)),
         P::BitAnd => ("and", arith(A::And)),
         P::BitOr => ("or", arith(A::Or)),
@@ -505,15 +554,31 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         name.push('.');
         name.push_str(&c::print::ty(u));
     }
+    let params: Vec<(String, (c::Mode, c::Ty))> = ins
+        .iter()
+        .enumerate()
+        .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
+        .collect();
+    // The proof is owed after the operands it speaks of (`div(o1, o2; t)`).
+    let needs = if i.proved() {
+        let named: Vec<(&str, &c::Ty)> = params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
+        vec![c::NeedsParam {
+            name: "h".to_string(),
+            mode: c::Mode::Val,
+            ty: c::LogicalTy::Ty {
+                r#type: c::check::prim_bound(i, &named, ret)?,
+            },
+            perm: false,
+            after: None,
+        }]
+    } else {
+        vec![]
+    };
     let sig = c::FnSig {
         type_params: vec![],
         generic: vec![],
-        params: ins
-            .iter()
-            .enumerate()
-            .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
-            .collect(),
-        needs: vec![],
+        params,
+        needs,
         ret: c::FnResult::Owned { ty: ret.clone() },
         result: "result".into(),
         gives: vec![],
@@ -650,6 +715,7 @@ impl Types<'_> {
                 let bounds = p
                     .bounds
                     .iter()
+                    .filter(|b| self.path(b.r#trait) != MODEL)
                     .map(|b| {
                         if b.args.is_empty() {
                             Ok(self.path(b.r#trait))
@@ -670,15 +736,6 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
         let node = self.d.node;
-        if !f.generic.is_empty() {
-            return unsupported(node, "a generic logical parameter");
-        }
-        if !f.needs.is_empty() {
-            return unsupported(node, "a `needs` clause");
-        }
-        if !f.gives.is_empty() {
-            return unsupported(node, "a `gives` clause");
-        }
         if f.attrs.trusted || f.attrs.lang.is_some() {
             return unsupported(node, "a trusted or language item");
         }
@@ -692,19 +749,63 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
+        let logical = contract_locals(f);
+        let mut modeled: Vec<t::LocalId> = f.params.iter().map(|p| p.local).collect();
+        let result = match f.result {
+            Some(l) => {
+                modeled.push(l);
+                names[l.0 as usize].clone()
+            }
+            None => "result".into(),
+        };
+        let mut generic = vec![];
+        for (x, default) in &f.generic {
+            if default.is_some() {
+                return unsupported(node, "a default for a generic logical parameter");
+            }
+            let l = &f.locals[x.0 as usize];
+            generic.push((
+                names[x.0 as usize].clone(),
+                c::LogicalTy::Ty {
+                    r#type: self.logical_type(l.node, l.ty)?,
+                },
+            ));
+        }
+        // Each entry may mention the parameters; `gives` also the result.
+        let params_only = &modeled[..f.params.len()];
+        let mut needs = vec![];
+        for q in &f.needs {
+            if q.after.is_some() {
+                return unsupported(node, "a permission given back at another type");
+            }
+            let mut s = logic::Scope::new(&logical, params_only, names);
+            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            needs.push(c::NeedsParam {
+                name: names[q.local.0 as usize].clone(),
+                mode: mode(q.mode),
+                ty,
+                perm,
+                after: None,
+            });
+        }
+        let mut gives = vec![];
+        for g in &f.gives {
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            gives.push((
+                names[g.local.0 as usize].clone(),
+                self.entry_type(node, g.ty, &mut s)?.0,
+            ));
+        }
         Ok(c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
-            generic: vec![],
+            generic,
             params,
-            needs: vec![],
+            needs,
             ret: c::FnResult::Owned {
                 ty: self.ty(node, f.ret)?,
             },
-            result: match f.result {
-                Some(l) => names[l.0 as usize].clone(),
-                None => "result".into(),
-            },
-            gives: vec![],
+            result,
+            gives,
             scope_enter: false,
             scope_exit: false,
             c_abi: f.attrs.c_abi,
@@ -713,6 +814,17 @@ impl Types<'_> {
             intrinsic: None,
         })
     }
+}
+
+/// The locals of a function's logic: its generic group and the names of
+/// its `needs` and `gives` entries.
+fn contract_locals(f: &t::FnDecl) -> Vec<t::LocalId> {
+    f.generic
+        .iter()
+        .map(|g| g.0)
+        .chain(f.needs.iter().map(|q| q.local))
+        .chain(f.gives.iter().map(|g| g.local))
+        .collect()
 }
 
 fn mode(m: t::Mode) -> c::Mode {
@@ -788,6 +900,12 @@ enum Frame {
     Unpack {
         p: c::Place,
     },
+    /// A fact: `let x: @P := t`.
+    LetE {
+        x: String,
+        ty: c::LogicalTy,
+        value: c::Tm,
+    },
     /// A join point: the rest of the block is its body.
     Join {
         j: String,
@@ -818,6 +936,9 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::LetE { x, ty, value } => {
+                    (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
+                }
                 Frame::Join {
                     j,
                     listed,
@@ -948,6 +1069,18 @@ struct Body<'a> {
     doomed: BTreeMap<String, Vec<String>>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
+    /// The locals of the function's logic (`contract_locals`).
+    contract: Vec<t::LocalId>,
+    /// The permissions of the function's `needs`, with their types.
+    perms: Vec<(t::LocalId, t::TyId)>,
+    /// In the `drop` of a `Drop` implementation, `self`, whose remaining
+    /// fields are dropped at each return (`core.check.drop-def`).
+    drop_self: Option<String>,
+    /// The next id of a hole or a current value (`elab.hole`).
+    next_id: u32,
+    /// The number of propositions the function gives: each return proves
+    /// them, by holes the checker fills.
+    gives: usize,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -999,18 +1132,31 @@ impl<'a> Body<'a> {
         names: Vec<String>,
         scope: Vec<c::TyParam>,
         at: t::NodeId,
+        drop_def: bool,
     ) -> R<Body<'a>> {
+        if f.gives
+            .iter()
+            .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)))
+        {
+            return unsupported(at, "a function that gives a permission");
+        }
         let params: Vec<String> = f
             .params
             .iter()
             .map(|p| names[p.local.0 as usize].clone())
             .collect();
         let mut owned = BTreeMap::new();
-        for (p, x) in f.params.iter().zip(&params) {
-            if p.mode == t::Mode::Val {
+        for (k, (p, x)) in f.params.iter().zip(&params).enumerate() {
+            // A drop's `self` is owned: the drop ends what of it is left.
+            if p.mode == t::Mode::Val || (drop_def && k == 0) {
                 owned.insert(x.clone(), tys.ty(at, p.ty)?);
             }
         }
+        let drop_self = if drop_def {
+            params.first().cloned()
+        } else {
+            None
+        };
         let flow = Flow {
             whole: params.iter().cloned().collect(),
             scope: params,
@@ -1028,6 +1174,16 @@ impl<'a> Body<'a> {
             scope,
             doomed: BTreeMap::new(),
             prims: BTreeMap::new(),
+            contract: contract_locals(f),
+            perms: f
+                .needs
+                .iter()
+                .filter(|q| !matches!(tys.d.ty(q.ty), t::Ty::Proof(_)))
+                .map(|q| (q.local, q.ty))
+                .collect(),
+            drop_self,
+            next_id: 0,
+            gives: f.gives.len(),
         })
     }
 
@@ -1052,12 +1208,44 @@ impl<'a> Body<'a> {
             };
             if self.seg.tail.is_none() {
                 self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
-                self.drop_all()?;
-                self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
+                let ty = match &b.tail {
+                    Some(e) => Some(self.ty(e)?),
+                    None => None,
+                };
+                self.ret(o, ty)?;
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
         Ok((close(mem::take(&mut self.seg.frames), tail), self.prims))
+    }
+
+    /// Return `o`, of type `ty`, after dropping every owned local in scope.
+    /// Where there is something to drop, a result read from a place is
+    /// moved to a temporary first, outside the scope the drops end, so that
+    /// no drop ends what it reads.
+    fn ret(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<()> {
+        let drops = self.seg.flow.scope.iter().any(|x| {
+            (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
+                && self.owned.get(x).is_some_and(|t| !self.plain(t))
+        });
+        let o = match (o, ty) {
+            (o @ (c::Operand::Copy { .. } | c::Operand::Move { .. }), Some(ty)) if drops => {
+                let t = self.temp(ty.clone());
+                self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
+                self.seg.flow.scope.retain(|y| *y != t);
+                let p = c::Place::Loc { x: t };
+                if self.copy(&ty) {
+                    c::Operand::Copy { p }
+                } else {
+                    c::Operand::Move { p }
+                }
+            }
+            (o, _) => o,
+        };
+        self.drop_all()?;
+        let gives = self.give_holes();
+        self.end_with(c::Stmt::Ret { o, gives }, vec![]);
+        Ok(())
     }
 
     fn fresh(&mut self, what: &str) -> String {
@@ -1145,10 +1333,69 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         self.seg.flow.whole.remove(x);
-        match self.owned.get(x).cloned() {
-            Some(ty) => self.drop_value(c::Place::Loc { x: x.to_string() }, &ty),
-            None => Ok(()),
+        let Some(ty) = self.owned.get(x).cloned() else {
+            return Ok(());
+        };
+        let p = c::Place::Loc { x: x.to_string() };
+        if self.drop_self.as_deref() == Some(x) {
+            return self.drop_fields(p, &ty);
         }
+        self.drop_value(p, &ty)
+    }
+
+    /// The end of a drop's whole `self` (`core.check.drop-def`): the drops
+    /// of its fields, in declaration order, after opening it, and nothing
+    /// when every field is plain.
+    fn drop_fields(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        if let c::Ty::Named { name, .. } = ty
+            && self.tys.env.adts.1.iter().any(|e| e.name == *name)
+        {
+            // Core ends a drop's `self` only whole or open, never moved
+            // apart by a `case`, so an enum's payloads cannot be dropped
+            // here.
+            return unsupported(self.at, "a `Drop` implementation for an enum");
+        }
+        let fields = self.fields_of(ty)?;
+        if fields.iter().all(|(_, u)| self.plain(u)) {
+            return Ok(());
+        }
+        self.push(Frame::Unpack { p: p.clone() });
+        self.drop_open(p, ty, &Opened::new())
+    }
+
+    /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
+    /// class, or of a type's `Drop` implementation.
+    fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+        let call = c::RVal::Call {
+            f: c::Target {
+                callee: c::Callee::Fn { g: DROP.into() },
+                types: vec![ty.clone()],
+                indices: vec![],
+            },
+            args: vec![c::Arg::Val {
+                o: c::Operand::Move { p },
+            }],
+            largs: vec![],
+            binds: vec![],
+            apart: vec![],
+        };
+        self.push(Frame::Assign {
+            p: c::Place::Loc { x: u.clone() },
+            r: call,
+        });
+        self.end(&u)
+    }
+
+    /// The `Drop` implementation's function of a struct or enum type.
+    fn drop_impl(&self, ty: &c::Ty) -> Option<&str> {
+        let c::Ty::Named { name, .. } = ty else {
+            return None;
+        };
+        let env = self.tys.env;
+        let s = env.adts.0.iter().find(|d| d.name == *name).map(|d| &d.drop);
+        let e = env.adts.1.iter().find(|d| d.name == *name).map(|d| &d.drop);
+        s.or(e)?.as_deref()
     }
 
     /// Drop every owned local in scope, latest first, before a return.
@@ -1167,28 +1414,11 @@ impl<'a> Body<'a> {
         if self.plain(ty) {
             return Ok(());
         }
+        if self.drop_impl(ty).is_some() {
+            return self.drop_call(p, ty);
+        }
         match ty {
-            c::Ty::Param { .. } => {
-                let u = self.temp(c::Ty::Tuple { elems: vec![] });
-                let call = c::RVal::Call {
-                    f: c::Target {
-                        callee: c::Callee::Fn { g: DROP.into() },
-                        types: vec![ty.clone()],
-                        indices: vec![],
-                    },
-                    args: vec![c::Arg::Val {
-                        o: c::Operand::Move { p },
-                    }],
-                    largs: vec![],
-                    binds: vec![],
-                    apart: vec![],
-                };
-                self.push(Frame::Assign {
-                    p: c::Place::Loc { x: u.clone() },
-                    r: call,
-                });
-                self.end(&u)
-            }
+            c::Ty::Param { .. } => self.drop_call(p, ty),
             c::Ty::Tuple { .. } => {
                 self.push(Frame::Unpack { p: p.clone() });
                 self.drop_open(p, ty, &Opened::new())
@@ -1554,6 +1784,25 @@ impl<'a> Body<'a> {
             t::Stmt::Expr(e) => e.node,
         };
         match s {
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local, sub: None, ..
+                            },
+                        ..
+                    },
+                init: Some(e),
+                els: None,
+            } if e.role == t::Role::Proof => {
+                let x = self.local(*local);
+                self.fact(x, e)?;
+            }
+            t::Stmt::Expr(e) if e.role == t::Role::Proof => {
+                let x = self.fresh("fact");
+                self.fact(x, e)?;
+            }
             t::Stmt::Let { pat, init, els } => {
                 if els.is_some() {
                     return unsupported(pat.node, "`let .. else`");
@@ -1661,8 +1910,11 @@ impl<'a> Body<'a> {
                     None => c::Operand::Const { c: c::Const::Unit },
                 };
                 if !self.ended() {
-                    self.drop_all()?;
-                    self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
+                    let ty = match v {
+                        Some(v) => Some(self.ty(v)?),
+                        None => None,
+                    };
+                    self.ret(o, ty)?;
                 }
                 Ok(())
             }
@@ -2044,10 +2296,15 @@ impl<'a> Body<'a> {
     }
 
     fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
-        if !callee.logical.is_empty() {
-            return unsupported(node, "a logical argument");
-        }
         let path = self.tys.path(callee.item);
+        let indices = callee
+            .logical
+            .iter()
+            .map(|a| {
+                self.tys
+                    .term(a, &mut logic::Scope::new(&self.contract, &[], &self.names))
+            })
+            .collect::<R<Vec<_>>>()?;
         let types = callee
             .types
             .iter()
@@ -2066,15 +2323,93 @@ impl<'a> Body<'a> {
                         m: m.name.clone(),
                     },
                     types: own.to_vec(),
-                    indices: vec![],
+                    indices,
                 }
             }
             None => c::Target {
                 callee: c::Callee::Fn { g: path },
                 types,
-                indices: vec![],
+                indices,
             },
         })
+    }
+
+    /// The logical arguments of a call, one per entry of the callee's
+    /// `needs`: a written proof is its term; a permission is the caller's
+    /// own entry of that exact type (`fn.contract.find`).
+    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
+        let mut out = vec![];
+        for q in needs {
+            out.push(match q {
+                t::Entry::Given(p) => c::LArg::Term {
+                    t: self.logic_term(p)?,
+                },
+                t::Entry::Hole => {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    c::LArg::Term {
+                        t: c::Tm::Hole { id },
+                    }
+                }
+                t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
+                    Some((x, _)) => c::LArg::Perm {
+                        k: self.names[x.0 as usize].clone(),
+                        mode: mode(*m),
+                    },
+                    None => return unsupported(node, "a permission the caller does not hold"),
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    /// A proof as a fact of the rest of the block: `prove!(P)` alone is a
+    /// hole for `P` (`logic.prove`); any other proof is its term, at its
+    /// proposition.
+    fn fact(&mut self, x: String, e: &t::Expr) -> R<()> {
+        let (prop, value) = match &e.kind {
+            t::ExprKind::Prove(p) => {
+                let prop = self.logic_term(p)?;
+                let id = self.next_id;
+                self.next_id += 1;
+                (prop, c::Tm::Hole { id })
+            }
+            _ => {
+                let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
+                    return unsupported(e.node, "a proof of this type");
+                };
+                let prop = self.logic_term(self.tys.d.term(*p))?;
+                (prop, self.logic_term(e)?)
+            }
+        };
+        self.push(Frame::LetE {
+            x,
+            ty: c::LogicalTy::Ty { r#type: prop },
+            value,
+        });
+        Ok(())
+    }
+
+    /// The proofs of a return: a hole for each proposition the function
+    /// gives (`fn.contract.discharge`).
+    fn give_holes(&mut self) -> Vec<c::LArg> {
+        (0..self.gives)
+            .map(|_| {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::LArg::Term {
+                    t: c::Tm::Hole { id },
+                }
+            })
+            .collect()
+    }
+
+    /// A logical term of the body, its current values numbered on.
+    fn logic_term(&mut self, e: &t::Expr) -> R<c::Tm> {
+        let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        let t = self.tys.term(e, &mut s)?;
+        self.next_id = s.next_id.unwrap_or(self.next_id);
+        Ok(t)
     }
 
     fn args(&mut self, es: &[t::Expr]) -> R<Vec<c::Arg>> {
@@ -2180,27 +2515,47 @@ impl<'a> Body<'a> {
                 fields: self.operands(fields)?,
                 logical: vec![],
             },
-            K::Call { callee, args, .. } => {
+            K::Call {
+                callee,
+                args,
+                needs,
+            } => {
                 let f = self.target(e.node, callee)?;
+                let largs = self.entries(e.node, needs)?;
                 c::RVal::Call {
                     f,
                     args: self.args(args)?,
-                    largs: vec![],
+                    largs,
                     binds: vec![],
                     apart: vec![],
                 }
             }
-            K::Prim { op, args } => {
+            K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
                 let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
+                let proved = !sig.needs.is_empty();
                 self.prims.insert(g.clone(), sig);
                 let args = self
                     .operands(args)?
                     .into_iter()
                     .map(|o| c::Arg::Val { o })
                     .collect();
+                // `(e by p)` passes `p`; with no `by` the proof is a hole.
+                let largs = match (proved, proof) {
+                    (false, _) => vec![],
+                    (true, Some(p)) => vec![c::LArg::Term {
+                        t: self.logic_term(p)?,
+                    }],
+                    (true, None) => {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        vec![c::LArg::Term {
+                            t: c::Tm::Hole { id },
+                        }]
+                    }
+                };
                 c::RVal::Call {
                     f: c::Target {
                         callee: c::Callee::Fn { g },
@@ -2208,7 +2563,7 @@ impl<'a> Body<'a> {
                         indices: vec![],
                     },
                     args,
-                    largs: vec![],
+                    largs,
                     binds: vec![],
                     apart: vec![],
                 }

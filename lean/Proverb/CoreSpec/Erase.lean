@@ -319,6 +319,9 @@ inductive Kind where
   /-- The entry of the member table of `trait` at the concrete type
   `types[0]` for its `member`th runtime member. -/
   | thunk (trait : String) (member : Nat)
+  /-- The drop glue of the concrete type `types[0]`: a function of one
+  `&mut` parameter that ends the value it points to (`core.ctx.drop`). -/
+  | glue
   deriving BEq, Inhabited
 
 /-- Which instances of generic functions are specialized and which go
@@ -507,6 +510,72 @@ def tupleIndex (f : String) : Except String Nat :=
   match f.toNat? with
   | some i => pure i
   | none => throw (unsupported "a tuple component that is not a number")
+
+/-- The name of every drop glue instance; its type argument tells the
+instances apart. -/
+def glueName : String := "$drop"
+
+/-- A value of the closed type `t` has something to do at its end: it has
+run-time content and is not plain (`core.ctx.drop`). -/
+def cleanup (t : Kernel.Ty) : FxM Bool := do
+  pure ((← rtyM P t).isRuntime && !isPlain P t)
+
+/-- The instance of the drop glue of the closed type `t`. -/
+def glue (t : Kernel.Ty) : FxM String := do
+  let key := instanceName glueName [← rtyM P t]
+  let fx ← get
+  if !(fx.callees.any (·.key == key)) then
+    set { fx with callees := fx.callees.push { name := glueName, types := [t], key, kind := .glue } }
+  pure key
+
+/-- The function of the `Drop` implementation of a struct or enum type,
+with the type's arguments (`core.check.drop-def`). -/
+def dropFn : Kernel.Ty → Option (String × List Kernel.Ty)
+  | .named n ts _ =>
+    match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
+    | some (some f), _ | _, some (some f) => some (f, ts)
+    | _, _ => none
+  | _ => none
+
+/-- `f(&mut q)` into a fresh unit local. -/
+def glueCall (f : String) (q : IPlace) : FxM IStmt := do
+  let u ← newLocal s!"$u{(← get).locals.size}" (.tuple [])
+  pure (.assign ⟨u, []⟩ (.call f [.mutable q]))
+
+/-- The glue of each of the parts `ts` of the value at `p` that has
+cleanup, with the projection of each part's runtime position. -/
+def glueParts (p : IPlace) (ts : List Kernel.Ty) (proj : Nat → Proj) :
+    FxM (List (String × IPlace)) := do
+  let rts ← ts.mapM (rtyM P)
+  let mut out := []
+  for (u, i) in ts.zipIdx do
+    if ← cleanup P u then
+      let g ← glue P u
+      out := out ++ [(g, { p with path := p.path ++ [proj (runtimePosition rts i)] })]
+  pure out
+
+/-- The glue's work on the value at `p`, of the closed type `t` that has
+cleanup (the compiler's `Fx::glue_body`): its `Drop` implementation's
+function, which ends what of the value is left (`core.check.drop-def`);
+else the glue of each field or element that has cleanup, in order; for an
+enum, that of the fields of the variant it holds. -/
+def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
+  if let some (f, args) := dropFn P t then
+    return ← glueCall (← callee P f args) p
+  let calls ← match t with
+    | .tuple ts => glueParts P p ts .field
+    | .named n _ _ =>
+      if P.structs.any (·.name == n) then
+        glueParts P p ((← liftM (structFields P t)).map (·.2)) .field
+      else
+        let mut arms := []
+        for ((_, ts), vi) in (← liftM (enumVariants P t)).zipIdx do
+          let inner ← glueParts P p ts (Proj.payload vi)
+          let stmts ← inner.mapM fun (g, q) => glueCall g q
+          arms := arms ++ [(vi, IStmt.block stmts)]
+        return .casePlace p arms
+    | _ => throw (EraseError.of (unsupported "the drop of a value of this type"))
+  pure (.block (← calls.mapM fun (g, q) => glueCall g q))
 
 end
 
@@ -1272,6 +1341,14 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
 def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := do
   if let some v ← callShared P f as none then return some v
   let some (g, types, params, ret, i) ← target P f | pure none
+  -- `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of `T`'s
+  -- drop glue on `p`, or nothing for a type with no cleanup.
+  if i == some .drop then
+    let ([t], [.val (.move p)]) := (types, as)
+      | throwE (unsupported "a drop of something other than a moved place")
+    if !(← liftM (cleanup P t)) then return some (.use .unit)
+    let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
+    return some (.call (← liftM (glue P t)) [.mutable path.ir])
   let as ← args P params as
   if let some i := i then return some (← intrinsic P i ret as)
   pure (some (.call (← liftM (callee P g types)) as))
@@ -1983,12 +2060,24 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
   let (((ps, result), body), fx) ← (go.run #[]).run { types := s }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
 
+/-- The drop glue of a concrete type: `fn(x: &mut T)`, its body
+`glueBody` followed by a return. -/
+def lowerGlue (inst : Instance) : Except EraseError Lowered := do
+  let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
+  let go : FxM (List (Nat × IMode) × IStmt) := do
+    let x ← newLocal "x" (← rtyM P t)
+    let work ← glueBody P ⟨x, []⟩ t
+    pure ([(x, IMode.mutable)], .block [work, .ret .unit])
+  let ((ps, body), fx) ← go.run { types := [] }
+  pure (finish fx inst.key false ps (.tuple []) (some body))
+
 /-- Lower one instance: the work item. `policy` says whether a generic
 function at its type arguments is an adapter to its shared body. -/
 def lower (inst : Instance) (policy : Specialization) : Except EraseError Lowered :=
   match inst.kind with
   | .shared => lowerShared P inst
   | .thunk I m => lowerThunk P inst I m
+  | .glue => lowerGlue P inst
   | .inst =>
     if !inst.types.isEmpty && policy.shares P inst.name then lowerAdapter P inst
     else lowerSpecialized P inst

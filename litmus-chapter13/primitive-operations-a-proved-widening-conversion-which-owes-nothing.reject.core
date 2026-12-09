@@ -25,12 +25,14 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
+fn takes_true<; p: True>() -> (result: val bool);
+
 fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
 #[intrinsic(convert proved)]
-fn op<; pf: True>(a0: u8) -> (result: val u32);
+fn op(a0: u8; pf: True) -> (result: val u32);
 
 fn main() -> (result: val bool) {
     return (true)

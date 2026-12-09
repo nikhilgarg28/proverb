@@ -204,6 +204,11 @@ pub struct Checker<'k, 'p> {
     /// For each jump to a join point being checked: the locals that differ
     /// from the join point's, and the locals moved-out there.
     diffs: Vec<(String, Jump)>,
+    /// Filling (`elab.hole`): holes and current values are resolved where
+    /// they stand, and what each resolved to is listed by id. Otherwise a
+    /// program holding one is rejected.
+    filling: bool,
+    fills: Vec<(u32, Tm)>,
 }
 
 impl<'k, 'p> Checker<'k, 'p> {
@@ -212,7 +217,100 @@ impl<'k, 'p> Checker<'k, 'p> {
             k,
             next: 0,
             diffs: vec![],
+            filling: false,
+            fills: vec![],
         }
+    }
+
+    // -- Holes and current values (`elab.hole`) ------------------------------
+
+    /// The current values the holes `hs` name, read where they stand: each
+    /// `now i x` is the content of `x`, which must be whole
+    /// (`logic.capture`). They are listed by id.
+    fn nows_here(&mut self, s: &State, hs: Vec<(u32, Option<String>)>) -> Chk<Vec<(u32, Tm)>> {
+        need!(
+            hs.is_empty() || self.filling,
+            Rule::SyntaxTerms,
+            "a proof or a value is left for elaboration to fill in"
+        );
+        let mut vs = vec![];
+        for (i, x) in hs {
+            let Some(x) = x else { continue };
+            match s.lookup(&x).map(|l| &l.content) {
+                Some(Content::Whole(t)) => vs.push((i, t.clone())),
+                _ => fail!(
+                    Rule::SyntaxTerms,
+                    "{x} is not whole where its value is read"
+                ),
+            }
+        }
+        self.fills.extend(vs.iter().cloned());
+        Ok(vs)
+    }
+
+    /// A type written in a statement, with its current values filled in.
+    fn ty_here(&mut self, s: &State, a: &LogicalTy) -> Chk<LogicalTy> {
+        let vs = self.nows_here(s, a.holes())?;
+        Ok(a.fill(&vs))
+    }
+
+    /// A term written where a term of type `a` is wanted, with its current
+    /// values filled in and, when it is a hole, the proof found for it
+    /// (`elab.hole`). Whether it checks is left to the caller.
+    fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
+        let vs = self.nows_here(s, t.holes())?;
+        let t = t.fill(&vs);
+        let Tm::Hole { id } = t else {
+            return Ok(t);
+        };
+        let Some(p) = self.solve(&s.logic, a) else {
+            fail!(
+                Rule::ElabHole,
+                "no fact in scope proves what the hole needs"
+            );
+        };
+        self.fills.push((id, p.clone()));
+        Ok(p)
+    }
+
+    /// A call's target with the holes and current values of its indices
+    /// filled in where the call stands (`elab.hole`), each at its
+    /// parameter's type.
+    fn target_here(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<Target> {
+        let mut inst = Inst {
+            types: fs
+                .type_params
+                .iter()
+                .map(|q| q.name.clone())
+                .zip(f.types.iter().cloned())
+                .collect(),
+            terms: vec![],
+        };
+        let mut indices = vec![];
+        for (k, t) in f.indices.iter().enumerate() {
+            let t = match fs.generic.get(k) {
+                Some((y, a)) => {
+                    let t = self.term_here(s, t, &self.k.subst(&inst, a))?;
+                    inst = inst.bind(y, t.clone());
+                    t
+                }
+                None => t.clone(),
+            };
+            indices.push(t);
+        }
+        Ok(Target {
+            indices,
+            ..f.clone()
+        })
+    }
+
+    /// A hole's first step (`logic.hole`): the newest fact in `l` whose
+    /// type is the one wanted, up to evaluation.
+    fn solve(&self, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm> {
+        l.iter()
+            .rev()
+            .find(|(_, b)| matches!(b, LogicalTy::Ty { .. }) && self.k.conv(l, b, a))
+            .map(|(x, _)| var(x))
     }
 
     // -- Places apart -------------------------------------------------------
@@ -967,12 +1065,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                         Rule::CheckCall,
                         "{name} is a permission and a term is passed"
                     );
+                    let want = k.subst(&inst, &q.ty);
+                    let t = self.term_here(&s, t, &want)?;
                     need!(
-                        k.has_type(&s.logic, t, &k.subst(&inst, &q.ty)),
+                        k.has_type(&s.logic, &t, &want),
                         Rule::CheckCall,
                         "the term for {name} does not check"
                     );
-                    inst = inst.bind(name, t.clone());
+                    inst = inst.bind(name, t);
                 }
                 LArg::Perm {
                     k: p,
@@ -1191,6 +1291,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         let Some(fs) = self.k.sig(&f.callee) else {
             return Err(no_sig(&f.callee));
         };
+        let f = &self.target_here(s, &fs, f)?;
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         need!(
             fs.intrinsic != Some(super::Intrinsic::Drop)
@@ -1213,7 +1314,7 @@ impl<'k, 'p> Checker<'k, 'p> {
 
     /// `JumpArgsOk`.
     fn jump_args(
-        &self,
+        &mut self,
         mut s: State,
         mut inst: Inst,
         args: &[LArg],
@@ -1231,12 +1332,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                         Rule::CheckJoin,
                         "{y} is a permission and a term is passed"
                     );
+                    let want = k.subst(&inst, a);
+                    let t = self.term_here(&s, t, &want)?;
                     need!(
-                        k.has_type(&s.logic, t, &k.subst(&inst, a)),
+                        k.has_type(&s.logic, &t, &want),
                         Rule::CheckJoin,
                         "the proof for {y} does not check"
                     );
-                    inst = inst.bind(y, t.clone());
+                    inst = inst.bind(y, t);
                 }
                 (
                     Some(LArg::Perm {
@@ -2052,7 +2155,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// The end of a function: what `return` and `return places` share.
-    fn leaves(&self, sig: &FnSig, s: &State, inst0: Inst, gs: &[LArg]) -> Chk<()> {
+    fn leaves(&mut self, sig: &FnSig, s: &State, inst0: Inst, gs: &[LArg]) -> Chk<()> {
         let inst = Self::listed_whole(
             s,
             &mut_params(sig),
@@ -2173,12 +2276,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Rule::SyntaxTerms,
                     "a term never has a permission type"
                 );
+                let ty = self.ty_here(&s, ty)?;
+                let value = self.term_here(&s, value, &ty)?;
                 need!(
-                    k.has_type(&s.logic, value, ty),
+                    k.has_type(&s.logic, &value, &ty),
                     Rule::SyntaxTerms,
                     "the term bound to {x} does not check"
                 );
-                let s = s.add_logic([(x.clone(), ty.clone())]);
+                let s = s.add_logic([(x.clone(), ty)]);
                 Ok(Some((s, rest)))
             }
             Stmt::Take { k: name, p, rest } => {
@@ -2741,8 +2846,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                 Ok(None)
             }
             Stmt::Absurd { t } => {
+                let t = self.term_here(&s, t, &k.false_prop())?;
                 need!(
-                    k.has_type(&s.logic, t, &k.false_prop()),
+                    k.has_type(&s.logic, &t, &k.false_prop()),
                     Rule::CheckAbsurd,
                     "the term does not prove False"
                 );
@@ -3027,6 +3133,13 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
         erase::erased_sig(k, sig)?;
         erase::erased_body(k, body)?;
     }
+    Checker::new(k)
+        .check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
+        .map_err(CoreError::here)
+}
+
+/// The state a function body is checked from (`FnChecks`).
+fn entry_state(k: &Kernel<'_>, sig: &FnSig) -> State {
     let mut logic = sig.generic.clone();
     logic.extend(sig.params.iter().map(|q| (q.0.clone(), k.snap(&q.1.1))));
     logic.extend(sig.needs.iter().map(|q| {
@@ -3039,7 +3152,7 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
             },
         )
     }));
-    let state = State {
+    State {
         locals: sig
             .params
             .iter()
@@ -3081,10 +3194,37 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
             .collect(),
         known: vec![],
         payloads: vec![],
-    };
-    Checker::new(k)
-        .check_stmt(sig, Joins::Nil, state, body)
-        .map_err(CoreError::here)
+    }
+}
+
+/// Fill in the holes and current values of a body (`elab.hole`): check it
+/// as `check_fn` does, resolving each where it stands, and list what each
+/// id resolved to. Elaboration writes these in, and the program it then
+/// gives is checked with none left.
+pub fn fill_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<Vec<(u32, Tm)>> {
+    let mut c = Checker::new(k);
+    c.filling = true;
+    c.check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
+        .map_err(CoreError::here)?;
+    Ok(c.fills)
+}
+
+/// What each hole and current value of each body resolves to, by function
+/// and id: elaboration writes these in before the program is checked.
+pub fn fill_program(p: &Program) -> Chk<super::Fills> {
+    let mut k = Kernel::new(p);
+    let mut out = vec![];
+    for (name, body) in &p.bodies {
+        let Some(sig) = lookup(&p.fns, name.as_str()) else {
+            continue;
+        };
+        k.scope = sig.type_params.clone();
+        let fs = fill_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
+        if !fs.is_empty() {
+            out.push((name.clone(), fs));
+        }
+    }
+    Ok(out)
 }
 
 /// The message for a callee with no signature (`Exec.noSig`).
@@ -3348,7 +3488,13 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, Intrinsic as I, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
-    if !sig.params.iter().all(|q| q.1.0 == Mode::Val) || !sig.needs.is_empty() || sig.erased {
+    // A proved operation's proof is a `needs` entry, after the parameters
+    // its proposition mentions.
+    if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
+        || !sig.needs.iter().all(|q| !q.perm && q.mode == Mode::Val)
+        || sig.erased
+        || !sig.generic.is_empty()
+    {
         return false;
     }
     let FnResult::Owned { ty: r } = &sig.ret else {
@@ -3359,7 +3505,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             ([t], [Ty::Param { name }]) => {
                 *name == t.name
                     && t.bounds.is_empty()
-                    && sig.generic.is_empty()
+                    && sig.needs.is_empty()
                     && sig.gives.is_empty()
                     && *r == Ty::Tuple { elems: vec![] }
             }
@@ -3369,7 +3515,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     if !sig.type_params.is_empty() {
         return false;
     }
-    let logicals = sig.generic.len();
+    let logicals = sig.needs.len();
     // An overflowing operation returns its wrapped result and a `bool`.
     let result = |m: OpMode, a: &Ty, r: &Ty| match (m, r) {
         (OpMode::Overflowing, Ty::Tuple { elems }) => {
@@ -3527,8 +3673,8 @@ fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
         .map(|q| (q.0.clone(), k.snap(&q.1.1)))
         .collect();
     let bound = LogicalTy::Ty { r#type: bound };
-    for (_, a) in &sig.generic {
-        if !k.conv(&l, a, &bound) {
+    for q in &sig.needs {
+        if !k.conv(&l, &q.ty, &bound) {
             return Err(CoreError::new(
                 Rule::CheckPrim,
                 "the proof parameter does not have the operation's obligation",

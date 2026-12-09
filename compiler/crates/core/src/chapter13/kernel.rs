@@ -65,14 +65,14 @@ pub fn c(name: &str, levels: &[u32]) -> Tm {
     }
 }
 
-fn app(f: Tm, a: Tm) -> Tm {
+pub fn app(f: Tm, a: Tm) -> Tm {
     Tm::App {
         f: Box::new(f),
         a: Box::new(a),
     }
 }
 
-fn apps(f: Tm, xs: impl IntoIterator<Item = Tm>) -> Tm {
+pub fn apps(f: Tm, xs: impl IntoIterator<Item = Tm>) -> Tm {
     xs.into_iter().fold(f, app)
 }
 
@@ -216,11 +216,13 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
+    int_model_of(width, signed, Tm::Var { x: x.to_string() })
+}
+
+/// The model of an integer snapshot `t`: its value.
+pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
     match runtime_model::integer_snapshot(width, signed) {
-        Ok((domain, range)) => apps(
-            c("PSigma.fst", &[1, 0]),
-            [embed(&domain), embed(&range), Tm::Var { x: x.to_string() }],
-        ),
+        Ok((domain, range)) => apps(c("PSigma.fst", &[1, 0]), [embed(&domain), embed(&range), t]),
         Err(e) => Tm::Unrepresented { what: e },
     }
 }
@@ -376,6 +378,127 @@ impl Tm {
             _ => false,
         }
     }
+
+    /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
+    /// (`elab.hole`).
+    pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
+        let b = |t: &Tm| Box::new(t.fill(fs));
+        let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
+        match self {
+            Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
+            Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
+            Tm::Lam { domain, body } => Tm::Lam {
+                domain: b(domain),
+                body: b(body),
+            },
+            Tm::Pi { domain, body } => Tm::Pi {
+                domain: b(domain),
+                body: b(body),
+            },
+            Tm::LetE { ty, value, body } => Tm::LetE {
+                ty: b(ty),
+                value: b(value),
+                body: b(body),
+            },
+            Tm::Field { t, f } => Tm::Field {
+                t: b(t),
+                f: f.clone(),
+            },
+            Tm::SetField { t, f, v } => Tm::SetField {
+                t: b(t),
+                f: f.clone(),
+                v: b(v),
+            },
+            Tm::Record { s, values } => Tm::Record {
+                s: s.fill(fs),
+                values: values.iter().map(|v| v.fill(fs)).collect(),
+            },
+            Tm::Variant { s, v, values } => Tm::Variant {
+                s: s.fill(fs),
+                v: v.clone(),
+                values: values.iter().map(|v| v.fill(fs)).collect(),
+            },
+            Tm::IsBool { t, value } => Tm::IsBool {
+                t: b(t),
+                value: *value,
+            },
+            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
+            _ => self.clone(),
+        }
+    }
+
+    /// The holes (`None`) and current values (`Some(x)`) of the term, by
+    /// id, in order.
+    pub fn holes(&self) -> Vec<(u32, Option<String>)> {
+        let mut out = vec![];
+        self.holes_into(&mut out);
+        out
+    }
+
+    fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
+        match self {
+            Tm::Hole { id } => out.push((*id, None)),
+            Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
+            Tm::App { f, a } => {
+                f.holes_into(out);
+                a.holes_into(out);
+            }
+            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+                domain.holes_into(out);
+                body.holes_into(out);
+            }
+            Tm::LetE { ty, value, body } => {
+                ty.holes_into(out);
+                value.holes_into(out);
+                body.holes_into(out);
+            }
+            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.holes_into(out),
+            Tm::SetField { t, v, .. } => {
+                t.holes_into(out);
+                v.holes_into(out);
+            }
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.holes_into(out);
+                values.iter().for_each(|v| v.holes_into(out));
+            }
+            Tm::ShapeTy { s } => s.holes_into(out),
+            _ => {}
+        }
+    }
+}
+
+impl Shape {
+    fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
+        match self {
+            Shape::Scalar { r#type } => Shape::Scalar {
+                r#type: Box::new(r#type.fill(fs)),
+            },
+            Shape::Record { name, fields } => Shape::Record {
+                name: name.clone(),
+                fields: fields
+                    .iter()
+                    .map(|(f, x)| (f.clone(), x.fill(fs)))
+                    .collect(),
+            },
+            Shape::Enum { name, variants } => Shape::Enum {
+                name: name.clone(),
+                variants: variants
+                    .iter()
+                    .map(|(f, x)| (f.clone(), x.fill(fs)))
+                    .collect(),
+            },
+        }
+    }
+
+    fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
+        match self {
+            Shape::Scalar { r#type } => r#type.holes_into(out),
+            Shape::Record { fields, .. }
+            | Shape::Enum {
+                variants: fields, ..
+            } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+        }
+    }
 }
 
 impl Shape {
@@ -447,6 +570,33 @@ impl LogicalTy {
             LogicalTy::Root { .. } => false,
             LogicalTy::None => false,
         }
+    }
+
+    /// Replace holes and current values by id (`Tm::fill`).
+    pub fn fill(&self, fs: &[(u32, Tm)]) -> LogicalTy {
+        match self {
+            LogicalTy::Ty { r#type } => LogicalTy::Ty {
+                r#type: r#type.fill(fs),
+            },
+            LogicalTy::Snap { s } => LogicalTy::Snap { s: s.fill(fs) },
+            LogicalTy::Perm { name, indices } => LogicalTy::Perm {
+                name: name.clone(),
+                indices: indices.iter().map(|t| t.fill(fs)).collect(),
+            },
+            t => t.clone(),
+        }
+    }
+
+    /// The holes and current values of the type (`Tm::holes`).
+    pub fn holes(&self) -> Vec<(u32, Option<String>)> {
+        let mut out = vec![];
+        match self {
+            LogicalTy::Ty { r#type } => r#type.holes_into(&mut out),
+            LogicalTy::Snap { s } => s.holes_into(&mut out),
+            LogicalTy::Perm { indices, .. } => indices.iter().for_each(|t| t.holes_into(&mut out)),
+            _ => {}
+        }
+        out
     }
 }
 
@@ -2288,6 +2438,8 @@ fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Res
         Tm::Unrepresented { what } => {
             return Err(format!("{what} is not represented in the kernel logic"));
         }
+        Tm::Hole { .. } => return Err("a proof is left to find".to_string()),
+        Tm::Now { x, .. } => return Err(format!("the value of {x} here is left to fill in")),
     })
 }
 

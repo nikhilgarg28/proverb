@@ -264,10 +264,41 @@ fn build_chapter13(
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
     use proverb_erase::chapter13::{Checked13, erase_with};
-    let joined = source
+    let mut joined = source
         .program
         .clone()
         .after(proverb_core::chapter13::prelude());
+    // The proofs of the holes elaboration left, found by the checker's fill
+    // pass, are written in before the program is checked (`elab.hole`).
+    timings
+        .measure("chapter13-fill", || {
+            proverb_elab::from_typed::fill_holes(&mut joined)
+        })
+        .map_err(|e| {
+            let error = proverb_erase::Error {
+                kind: proverb_erase::ErrorKind::Rejected,
+                function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+                message: e.to_string(),
+                path: e.path.clone(),
+            };
+            let failure = if e.rule == proverb_core::chapter13::error::Rule::ElabHole {
+                Failure::new(
+                    312,
+                    "no fact in scope proves what this needs",
+                    "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+                )
+            } else {
+                Failure::new(
+                    900,
+                    format!(
+                        "the chapter 13 checker rejected this program: {}",
+                        e.detail
+                    ),
+                    "Report this compiler bug. Build without --chapter13 meanwhile.",
+                )
+            };
+            loaded.report_chapter13(&error, failure, options.json)
+        })?;
     let checked = timings
         .measure("chapter13-check", || Checked13::new(&joined))
         .map_err(|e| {

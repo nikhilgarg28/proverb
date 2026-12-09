@@ -25,12 +25,14 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
+fn takes_true<; p: True>() -> (result: val bool);
+
 fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
 #[intrinsic(convert proved)]
-fn op<; pf: And (Int.le (Int.negSucc 32767) (PSigma.fst.{1, 0} Int @4057ce16 a0)) (Int.lt (PSigma.fst.{1, 0} Int @4057ce16 a0) (Int.ofNat 32768))>(a0: i32) -> (result: val i8);
+fn op(a0: i32; pf: And (Int.le (Int.negSucc 32767) (PSigma.fst.{1, 0} Int @4057ce16 a0)) (Int.lt (PSigma.fst.{1, 0} Int @4057ce16 a0) (Int.ofNat 32768))) -> (result: val i8);
 
 fn main() -> (result: val bool) {
     return (true)

@@ -13,6 +13,8 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
+fn takes_true<; p: True>() -> (result: val bool);
+
 fn main<; x: Asset Bool, a: Bool>(; perm k: &Deed(Bool, @1c38616e, x, a)) -> (result: val bool; h: Charter.valid Bool @1c38616e a) {
     var unit: ();
     unit := Deed::validate<; Bool, @1c38616e, x, a>(; &k) -> (h);
