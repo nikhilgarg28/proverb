@@ -1194,6 +1194,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
+        // in logical code a runtime value is its model: where an unknown
+        // type is expected, as a generic parameter's, it is the model's
+        // (`types.logical.model.structural`)
+        let found = match exp {
+            Some(exp) if self.logic && self.unknown_var(exp.ty) => {
+                self.scalar_model(found).unwrap_or(found)
+            }
+            _ => found,
+        };
         if let Some(exp) = exp
             && self.shallow(found) != self.common.never
             && !self.by_model(found, exp.ty)
@@ -1474,6 +1483,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..), _) => true,
             _ => false,
+        }
+    }
+
+    /// Whether `t` is a type still to be found, of any kind.
+    fn unknown_var(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        matches!(self.tys.kind(t), Kind::Var(i) if self.vars[i as usize].kind == VarKind::Any)
+    }
+
+    /// The model of a runtime scalar: `Int` for a signed integer, `Nat`
+    /// for an unsigned one and a `char`; `None` for any other type.
+    fn scalar_model(&mut self, t: Ty) -> Option<Ty> {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Int(_) | Kind::Char => self.number(t),
+            _ => None,
         }
     }
 
