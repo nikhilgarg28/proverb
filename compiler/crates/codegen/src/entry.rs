@@ -1,6 +1,8 @@
 //! A host launcher must never infer eligibility from an erased signature.
 use crate::Result;
 use proverb_core::Ty;
+use proverb_core::chapter13 as c;
+use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
 use proverb_erase::{Checked, Program};
 
 /// Selected from checked original core, while caller obligations still exist.
@@ -49,6 +51,88 @@ impl<'a, 'p> EntrySource<'a, 'p> {
             program: proverb_erase::erase(self.checked, threads).map_err(|e| e.to_string())?,
             id: self.id,
         })
+    }
+}
+/// The entry of a checked chapter 13 program, selected from its checked
+/// signature, never from the erased one.
+pub struct EntrySource13<'a, 'p> {
+    checked: &'a Checked13<'p>,
+    main: String,
+}
+impl<'a, 'p> EntrySource13<'a, 'p> {
+    /// The function named `main` as the entry of `checked`.
+    pub fn new(checked: &'a Checked13<'p>, main: &str) -> Result<Self> {
+        let p = checked.program();
+        let mut found = p.fns.iter().filter(|(n, _)| n == main).map(|(_, s)| s);
+        let sig = found
+            .next()
+            .ok_or("an executable needs a defined main function at the package root")?;
+        if found.next().is_some() {
+            return Err("an executable needs exactly one main function".into());
+        }
+        if sig.erased
+            || sig.intrinsic.is_some()
+            || sig.c_abi
+            || !p.bodies.iter().any(|(n, _)| n == main)
+        {
+            return Err("executable main must be an ordinary function with a checked body".into());
+        }
+        if !sig.type_params.is_empty()
+            || !sig.generic.is_empty()
+            || !sig.params.is_empty()
+            || !sig.gives.is_empty()
+        {
+            return Err("executable main must have no arguments, logical requirements, or permission results".into());
+        }
+        // `fn.entry.roots`: the entry's `needs` holds root permissions by
+        // value, each at most once, and nothing else; one of each exists
+        // when the program starts. They are logical, so nothing is passed.
+        let mut roots = vec![];
+        for n in &sig.needs {
+            match (&n.mode, &n.ty) {
+                (c::Mode::Val, c::LogicalTy::Root { r }) if !roots.contains(r) => roots.push(*r),
+                (c::Mode::Val, c::LogicalTy::Root { .. }) => {
+                    return Err("executable main may need each root permission only once".into());
+                }
+                _ => {
+                    return Err("executable main may need only root permissions (Abort, Heap, Globals), each by value".into());
+                }
+            }
+        }
+        let unit_or_u32 = match &sig.ret {
+            c::FnResult::Owned {
+                ty: c::Ty::Tuple { elems },
+            } => elems.is_empty(),
+            c::FnResult::Owned {
+                ty:
+                    c::Ty::Int {
+                        width: 32,
+                        signed: false,
+                    },
+            } => true,
+            _ => false,
+        };
+        if !unit_or_u32 {
+            return Err("executable main must return unit or u32".into());
+        }
+        Ok(Self {
+            checked,
+            main: main.to_string(),
+        })
+    }
+    /// The program erased under `policy`, with its entry.
+    pub fn erase(
+        self,
+        policy: Specialization,
+        threads: usize,
+    ) -> std::result::Result<Executable, proverb_erase::Error> {
+        let program = erase_with(self.checked, policy, threads)?;
+        let id = program
+            .functions
+            .iter()
+            .position(|f| f.name == self.main)
+            .expect("erasure compiles every runtime function with no type parameters");
+        Ok(Executable { program, id })
     }
 }
 impl Executable {

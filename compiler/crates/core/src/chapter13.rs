@@ -96,6 +96,18 @@ pub enum Tm {
     Unrepresented {
         what: String,
     },
+    /// A proof left for the checker to find (`elab.hole`): elaboration
+    /// writes the term found in its place, so a checked program has none.
+    Hole {
+        id: u32,
+    },
+    /// The content of local `x` where the term stands (`logic.capture`):
+    /// elaboration writes that content in its place, so a checked program
+    /// has none.
+    Now {
+        id: u32,
+        x: String,
+    },
 }
 
 /// The snapshot type of a runtime type (`Kernel.Shape`).
@@ -762,6 +774,12 @@ pub struct TraitDecl {
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
     pub members: Vec<(String, FnSig)>,
+    /// For a member with a default body, the function that is its body: it
+    /// takes `Self: I` and the trait's parameters first, then the member's
+    /// own; an implementation that names no function for the member uses
+    /// it at its receiver and arguments (`core.check.trait`).
+    #[serde(default)]
+    pub defaults: Vec<(String, String)>,
 }
 
 /// An implementation: the term it gives for the trait's family at the type.
@@ -796,6 +814,17 @@ pub struct PermRecord {
     pub indices: Vec<(String, Tm)>,
     pub values: Vec<(String, Tm)>,
     pub fields: Vec<(String, LogicalTy)>,
+}
+
+/// The kernel's prelude as the Lean model exports it
+/// (`litmus-chapter13/prelude.json`): what every program is checked after
+/// (`Program::after`).
+pub fn prelude() -> &'static Program {
+    static PRELUDE: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+    PRELUDE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+            .expect("the exported prelude reads as a program")
+    })
 }
 
 /// A program, without the kernel's own prelude (`Kernel.Exported`).
@@ -835,6 +864,17 @@ pub struct StaticDecl {
 }
 
 impl Program {
+    /// The program with the holes and current values of each body written
+    /// in as `fills` resolves them (`elab.hole`).
+    pub fn filled(mut self, fills: &Fills) -> Program {
+        for (name, fs) in fills {
+            if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
+                b.1.fill(fs);
+            }
+        }
+        self
+    }
+
     /// The program's own declarations after those of a prelude.
     pub fn after(self, prelude: &Program) -> Program {
         fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
@@ -866,6 +906,27 @@ pub struct Fixture {
     pub accept: bool,
     pub error: Option<error::CoreError>,
     pub program: Program,
+    /// For a program elaboration fills in (`elab.hole`): what each hole
+    /// and current value resolves to, by function and id. The verdict is
+    /// then the fill's.
+    #[serde(default)]
+    pub fills: Option<Fills>,
+}
+
+/// What each hole and current value resolves to (`elab.hole`): by
+/// function, each id with its term.
+pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
+
+impl Fixture {
+    /// The fixture's program after `prelude`, with what its fill resolves
+    /// written in: the program a later stage receives.
+    pub fn whole(self, prelude: &Program) -> Program {
+        let p = self.program.after(prelude);
+        match &self.fills {
+            Some(fs) => p.filled(fs),
+            None => p,
+        }
+    }
 }
 
 /// An `i128` as a decimal string in JSON.
@@ -1001,6 +1062,7 @@ pub mod check;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod fill;
 pub mod kernel;
 pub mod print;
 

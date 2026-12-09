@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
+import Proverb.CoreSpec.Integers
 
 /-!
 # Chapter 13 programs whose proofs are kernel terms
@@ -488,6 +489,35 @@ def superCases : List TraitCase :=
     { base with name := "a trait that is its own supertrait"
                 traits := [strictTrait ["Flag", "Strict"]], expect := "core.check.trait" } ]
 
+/-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
+default body, the function `dflt_get<Self: Dflt>`. -/
+def dfltTrait (defaults : List (String × String) := [("get", "dflt_get")]) : TraitDecl :=
+  { name := "Dflt", interface := .lam (.sort 1) boolTy, defaults
+    members := [("get", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+def dfltGetSig (ps : List TyParam := [{ name := "Self", bounds := ["Dflt"] }]) : Sig :=
+  { typeParams := ps, params := [("x", .shr, .param "Self")], ret := .owned .bool }
+
+/-- Default member bodies (`core.check.trait`): an implementation that
+names no function for a member uses the trait's default. -/
+def defaultCases : List TraitCase :=
+  let call : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .member "Dflt" [pair] "get" } [.shr (loc "p")] [] [] [])
+        (.ret (.copy (loc "r")) []))
+  let base : TraitCase :=
+    { name := "", traits := [dfltTrait], impls := [flagImpl, { ty := pair, trait := "Dflt", witness := star }]
+      fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig)]
+      bodies := [("pair_get", pairGetBody), ("dflt_get", retBool true)]
+      sig := concreteSig, body := call, expect := "ok" }
+  [ { base with name := "a member called where the implementation uses the default" },
+    { base with name := "a default body that does not take Self first"
+                fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig [])], expect := "core.check.trait" },
+    { base with name := "a default body for something that is not a member"
+                traits := [{ dfltTrait [("get", "dflt_get"), ("other", "dflt_get")] with }], expect := "core.check.trait" },
+    { base with name := "an implementation that names no function for a member with no default"
+                traits := [dfltTrait []], expect := "core.check.trait" } ]
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
@@ -526,7 +556,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ defaultCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -620,7 +650,8 @@ def staticCases : List TraitCase := [
 /-- `fn op(a: A, b: B) -> R` marked as the primitive operation `i`, with
 `proofs` proof parameters. -/
 def primSig (i : Intrinsic) (ins : List Ty) (r : Ty) (proofs : List (String × KTy) := []) : Sig :=
-  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T)), generic := proofs
+  { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T))
+    needs := proofs.map fun (x, A) => { name := x, ty := A }
     ret := .owned r, intrinsic := some i }
 
 /-- One proof parameter of the proposition `p`. -/
@@ -640,7 +671,22 @@ def primCases : List TraitCase :=
   let prim (name : String) (sig : Sig) (bodies : List (String × S) := []) (expect : String) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("op", sig)], bodies := bodies ++ [("pair_get", pairGetBody)],
       sig := callerSig, body := retBool true, expect }
-  [ prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
+  -- `fn main(x: u8, y: u8; h: <fact>) -> u8 { r := op(copy x, copy y; <proof>); return copy r }`:
+  -- the proof is owed at the call, over the operands' contents there.
+  let call (name : String) (fact : KTm) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits))],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], needs := [{ name := "h", ty := .ty fact }],
+               ret := .owned u8 },
+      body := .var "r" u8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term (v "h")] [] [])
+        (.ret (.copy (loc "r")) [])),
+      expect }
+  let sumXY := natLt (apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]) (.nat 256)
+  [ call "a proved addition called with a proof over its operands" sumXY "ok",
+    call "a proved addition called with a proof over other values"
+      (natLt (apps (c "Nat.add") [intModel 8 false "y", intModel 8 false "y"]) (.nat 256)) "core.check.call",
+    prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
     prim "an overflowing addition" (primSig (.arith .add .overflowing) [u8, u8] (.tuple [u8, .bool]))
       (expect := "ok"),
     prim "an overflowing addition that returns only the value"
@@ -679,8 +725,56 @@ def primCases : List TraitCase :=
     prim "a proved division whose proof parameter owes another divisor"
       (primSig (.arith .div .proved) [u8, u8] u8
         (proofOf (notProp (eq (c "Nat") (intModel 8 false "a0") (.nat 0))))) (expect := "core.check.prim"),
-    prim "a proved signed addition, whose obligation needs Int order"
-      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (c "True")))
+    prim "a proved signed addition owing MIN <= a + b < 2^7"
+      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "ok"),
+    prim "a proved signed subtraction owing MIN <= a - b < 2^7"
+      (primSig (.arith .sub .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "ok"),
+    prim "a proved signed multiplication owing MIN <= a * b < 2^7"
+      (primSig (.arith .mul .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "ok"),
+    prim "a proved signed addition owing only a + b < 2^7"
+      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (apps (c "Int.lt") [apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")], intLit 128])))
+      (expect := "core.check.prim"),
+    prim "a proved signed subtraction owing b - a in range"
+      (primSig (.arith .sub .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a1"), (intModel 8 true "a0")]))))
+      (expect := "core.check.prim"),
+    prim "a proved signed multiplication owing the range of i16"
+      (primSig (.arith .mul .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (expect := "core.check.prim"),
+    prim "a proved shift owing a * 2^n < 2^8"
+      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), .app (c "pow2") (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "ok"),
+    prim "a proved shift owing only a < 2^8"
+      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (intModel 8 false "a0") (.nat 256))))
+      (expect := "core.check.prim"),
+    prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
+      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
+      (expect := "ok"),
+    prim "a proved signed shift owing the range of i16"
+      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
+      (expect := "core.check.prim"),
+    prim "a proved conversion from i8 to u8 owing 0 <= x"
+      (primSig (.convert .proved) [.int 8 true] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 8 true "a0")])))
+      (expect := "ok"),
+    prim "a proved conversion from i8 to u8 owing x > 0"
+      (primSig (.convert .proved) [.int 8 true] (u8) (proofOf (apps (c "Int.lt") [intLit 0, (intModel 8 true "a0")])))
+      (expect := "core.check.prim"),
+    prim "a proved conversion from i32 to u8 owing 0 <= x < 2^8"
+      (primSig (.convert .proved) [.int 32 true] (u8) (proofOf (andProp (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")]) (apps (c "Int.lt") [(intModel 32 true "a0"), intLit 256]))))
+      (expect := "ok"),
+    prim "a proved conversion from i32 to u8 owing only 0 <= x"
+      (primSig (.convert .proved) [.int 32 true] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")])))
+      (expect := "core.check.prim"),
+    prim "a proved conversion from i32 to i8 owing MIN <= x < 2^7"
+      (primSig (.convert .proved) [.int 32 true] (.int 8 true) (proofOf (signedFits 8 (intModel 32 true "a0"))))
+      (expect := "ok"),
+    prim "a proved conversion from i32 to i8 owing the range of i16"
+      (primSig (.convert .proved) [.int 32 true] (.int 8 true) (proofOf (signedFits 16 (intModel 32 true "a0"))))
+      (expect := "core.check.prim"),
+    prim "a proved widening conversion from i8 to i32, which owes nothing"
+      (primSig (.convert .proved) [.int 8 true] (.int 32 true) (proofOf (c "True")))
       (expect := "core.check.prim"),
     prim "a proved signed division owing b != 0 and not MIN / -1"
       (primSig (.arith .div .proved) [.int 8 true, .int 8 true] (.int 8 true)
@@ -951,22 +1045,149 @@ def cases : List Case := [
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
     .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases
 
+/-- `fn takes_true<p: @True>() -> bool`, a trusted declaration with a proof
+in its generic group, as a proved primitive has. -/
+def takesTrueSig : Sig :=
+  { generic := [("p", .ty (c "True"))], params := [], ret := .owned .bool }
+
 /-- The base program with this file's declarations after its own: `Pair`,
 `check`, the record `Box` and a linear permission type `Token`. -/
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
-    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig)]
+    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
+      ("takes_true", takesTrueSig)]
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
+
+/-! ## Holes and current values filled in (`elab.hole`, `logic.capture`) -/
+
+/-- `fn main(x: bool; h: @(x = true)) -> bool { r := check(copy x; <proof>); return copy r }` -/
+def holeSig (withFact : Bool) : Sig :=
+  { params := [("x", .val, .bool)]
+    needs := if withFact then [{ name := "h", ty := .ty (eq boolTy (v "x") (c "Bool.true")) }] else []
+    ret := .owned .bool }
+
+def holeBody (proof : KTm) : S :=
+  .var "r" .bool
+    (.assign (loc "r")
+      (.call { callee := .fn "check" } [.val (.copy (loc "x"))] [.term proof] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- `var y: bool; y := true; let e: @(<y here> = true) := refl; return copy y` -/
+def nowBody (y : KTm) : S :=
+  .var "y" .bool
+    (.assign (loc "y") (.use (.const (.bool true)))
+      (.letE "e" (.ty (eq boolTy y (c "Bool.true"))) (refl boolTy (c "Bool.true"))
+        (.ret (.copy (loc "y")) [])))
+
+def nowSig : Sig := { params := [], ret := .owned .bool }
+
+/-- `let e: @P := proof; return true`: a fact the kernel checks by
+computation. -/
+def factBody (P proof : KTm) : S :=
+  .letE "e" (.ty P) proof (.ret (.const (.bool true)) [])
+
+/-- `Int` arithmetic on numerals, `Int.ofNat n` or `Int.negSucc (n - 1)`. -/
+def intNum : Int → KTm
+  | .ofNat n => .app (c "Int.ofNat") (.nat n)
+  | .negSucc n => .app (c "Int.negSucc") (.nat n)
+
+def intOp (f : String) (a b : KTm) : KTm := apps (c f) [a, b]
+
+/-- `@(f(a, b) == r)` on `Int`, proved by `refl r`. -/
+def intFact (f : String) (a b r : Int) : KTm × KTm :=
+  (eq (c "Int") (intOp f (intNum a) (intNum b)) (intNum r), refl (c "Int") (intNum r))
+
+/-- `fn main(; g: @True) -> bool { r := takes_true::<<proof>>(); return copy r }` -/
+def indexSig : Sig :=
+  { params := [], needs := [{ name := "g", ty := .ty (c "True") }], ret := .owned .bool }
+
+def indexBody (proof : KTm) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "takes_true", indices := [proof] } [] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- `fn get(a: [u32; 4], i: usize; h: @(i < bound)) -> u32`. -/
+def getSig (bound : Nat) : Sig :=
+  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 false)]
+    needs := [{ name := "h", ty := .ty (natLt (intModel 64 false "i") (.nat bound)) }]
+    ret := .owned (.int 32 false) }
+
+/-- `var r: u32; r := copy a[copy i; proof]; return copy r`, the index
+of type `ix`. -/
+def getBody (proof : KTm) (ix : Operand KTm KTy := .copy (loc "i")) : S :=
+  .var "r" (.int 32 false)
+    (.assign (loc "r") (.use (.copy (.elem (loc "a") ix proof)))
+      (.ret (.copy (loc "r")) []))
+
+/-- `fn get(a: [u32; 4], i: i64; h: @True) -> u32`: a signed index. -/
+def signedGetSig : Sig :=
+  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 true)]
+    needs := [{ name := "h", ty := .ty (c "True") }]
+    ret := .owned (.int 32 false) }
+
+/-- A program whose holes and current values are filled in, with what each
+should resolve to, or the rule that rejects. -/
+structure FillCase where
+  name : String
+  sig : Sig
+  body : S
+  expect : Except String (List (Nat × KTm))
+
+def fillCases : List FillCase := [
+  ⟨"a hole is the fact in scope", holeSig true, holeBody (.hole 0), .ok [(0, v "h")]⟩,
+  ⟨"a hole with no fact for it", holeSig false, holeBody (.hole 0), .error "elab.hole"⟩,
+  ⟨"an element's bound is the fact in scope", getSig 4, getBody (.hole 0), .ok [(0, v "h")]⟩,
+  ⟨"an element's bound with only a weaker fact", getSig 5, getBody (.hole 0), .error "elab.hole"⟩,
+  ⟨"a hole in a call's index is the fact in scope", indexSig, indexBody (.hole 0),
+    .ok [(0, v "g")]⟩,
+  ⟨"a current value is the local's content", nowSig, nowBody (.now 0 "y"),
+    .ok [(0, c "Bool.true")]⟩,
+  ⟨"a current value of a local not yet whole", nowSig,
+    .var "y" .bool (.letE "e" (.ty (eq boolTy (.now 0 "y") (c "Bool.true")))
+      (refl boolTy (c "Bool.true")) (.ret (.const (.bool true)) [])), .error "core.syntax.terms"⟩]
+
+/-- The same programs with what they resolve to written in, and a hole the
+ordinary checker meets. -/
+def filledCases : List Case := [
+  ⟨"a hole filled with the fact in scope", holeSig true, holeBody (v "h"), "ok"⟩,
+  ⟨"a current value filled with the content", nowSig, nowBody (c "Bool.true"), "ok"⟩,
+  ⟨"an index filled with the fact in scope", indexSig, indexBody (v "g"), "ok"⟩,
+  ⟨"a hole left in a checked program", holeSig true, holeBody (.hole 0), "core.syntax.terms"⟩]
+
+/-- Element places of arrays (`core.check.element`). -/
+def elemCases : List Case := [
+  ⟨"an element in bounds by the fact given", getSig 4, getBody (v "h"), "ok"⟩,
+  ⟨"an element with a weaker bound", getSig 5, getBody (v "h"), "core.check.element"⟩,
+  ⟨"an element whose index is signed", signedGetSig, getBody (v "h"), "core.check.element"⟩,
+  ⟨"an element of a constant index proved by computation", getSig 4,
+    getBody (embed (numeralLe 2 4)) (.const (.int 1 64 false)), "ok"⟩,
+  ⟨"an element bound hole left in a checked program", getSig 4, getBody (.hole 0), "core.syntax.terms"⟩]
+
+/-- Arithmetic of the prelude on numerals, which the kernel computes. -/
+def arithCases : List Case := [
+  ⟨"Int division rounds toward zero", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-2)).1 (intFact "Int.tdiv" (-7) 3 (-2)).2, "ok"⟩,
+  ⟨"Int division is not floor division", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-3)).1 (intFact "Int.tdiv" (-7) 3 (-3)).2, "core.syntax.terms"⟩,
+  ⟨"the Int remainder has the dividend's sign", nowSig, factBody (intFact "Int.tmod" (-7) 3 (-1)).1 (intFact "Int.tmod" (-7) 3 (-1)).2, "ok"⟩,
+  ⟨"the Int remainder of a negative divisor", nowSig, factBody (intFact "Int.tmod" 7 (-3) 1).1 (intFact "Int.tmod" 7 (-3) 1).2, "ok"⟩,
+  ⟨"Int division by zero is zero", nowSig, factBody (intFact "Int.tdiv" (-7) 0 0).1 (intFact "Int.tdiv" (-7) 0 0).2, "ok"⟩,
+  ⟨"a 128-bit Euclidean wrap computes", nowSig,
+    let m := intNum (2^128)
+    let w := intOp "Int.tmod" (intOp "Int.add" (intOp "Int.tmod" (intNum (-1)) m) m) m
+    factBody (eq (c "Int") w (intNum (2^128 - 1))) (refl (c "Int") (intNum (2^128 - 1))), "ok"⟩,
+  ⟨"Nat division on numerals", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.div") [.nat 17, .nat 5]) (.nat 3)) (refl (c "Nat") (.nat 3)), "ok"⟩,
+  ⟨"Nat remainder by zero leaves the dividend", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  cases.map (fun t =>
+  (cases ++ filledCases ++ arithCases ++ elemCases).map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
@@ -976,5 +1197,11 @@ def programs (base : Program) : List (String × Program) :=
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map fun t => (s!"copies, {t.name}", traitProgram P t)
+
+/-- Each fill case as a program of its own, its function `main`. -/
+def fillPrograms (base : Program) : List (String × Program) :=
+  let P := withDecls base
+  fillCases.map fun t =>
+    (s!"holes, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })
 
 end Proverb.CoreSpec.Kernel.KernelLitmus

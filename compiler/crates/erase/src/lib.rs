@@ -1,5 +1,6 @@
 //! Checked core → typed runtime IR. Nothing here knows about C.
 
+pub mod chapter13;
 mod dictionary;
 pub mod ir;
 mod lower;
@@ -21,6 +22,12 @@ pub struct Error {
     pub kind: ErrorKind,
     pub function: Option<String>,
     pub message: String,
+    /// The statement of `function`'s chapter 13 body the error is at, as
+    /// `CoreError.path` locates one: `[n]` is the `n`th statement of the
+    /// body's chain, `[n, i, ..]` the rest of the path in the `i`th chain
+    /// statement `n` holds. Empty when the error is not at a statement.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<u32>,
 }
 
 impl Error {
@@ -28,8 +35,25 @@ impl Error {
         Self {
             kind: ErrorKind::Unsupported,
             function: None,
+            path: vec![],
             message: message.into(),
         }
+    }
+}
+impl Error {
+    /// The error as one raised in the `i`th nested chain of the statement
+    /// at the front of its path.
+    pub(crate) fn child(mut self, i: u32) -> Self {
+        self.path.splice(0..0, [0, i]);
+        self
+    }
+
+    /// An error raised by a statement itself.
+    pub(crate) fn here(mut self) -> Self {
+        if self.path.is_empty() {
+            self.path.push(0);
+        }
+        self
     }
 }
 impl fmt::Display for Error {
@@ -96,6 +120,7 @@ impl<'p> Checked<'p> {
             kind: ErrorKind::Rejected,
             function: None,
             message: format!("core rejected the program: {e}"),
+            path: vec![],
         })?;
         if !source.generics.is_empty() {
             return Ok(Self {

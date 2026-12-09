@@ -21,6 +21,14 @@ static inline bool pv_lt_u128(pv_u128 a, pv_u128 b) { return a < b; }
 static inline bool pv_eq_i128(pv_i128 a, pv_i128 b) { return a == b; }
 static inline bool pv_ne_i128(pv_i128 a, pv_i128 b) { return a != b; }
 static inline bool pv_lt_i128(pv_i128 a, pv_i128 b) { return a < b; }
+/* Overflow flags: whether the exact result does not fit. */
+#define PV_WIDE_FLAGS(tag, ty) \
+static inline bool pv_add_o_##tag(ty a, ty b) { ty r; return __builtin_add_overflow(a, b, &r); } \
+static inline bool pv_sub_o_##tag(ty a, ty b) { ty r; return __builtin_sub_overflow(a, b, &r); } \
+static inline bool pv_mul_o_##tag(ty a, ty b) { ty r; return __builtin_mul_overflow(a, b, &r); }
+PV_WIDE_FLAGS(u128, pv_u128)
+PV_WIDE_FLAGS(i128, pv_i128)
+#undef PV_WIDE_FLAGS
 #define PV_WIDE_CHECKED(tag, ty) \
 static inline ty pv_add_##tag(ty a, ty b) { \
     ty r; if (__builtin_add_overflow(a, b, &r)) pv_abort("integer addition overflow"); return r; \
@@ -34,17 +42,18 @@ static inline ty pv_mul_##tag(ty a, ty b) { \
 PV_WIDE_CHECKED(u128, pv_u128)
 PV_WIDE_CHECKED(i128, pv_i128)
 #undef PV_WIDE_CHECKED
-static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) { return a / b; }
+static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) { if (b == 0) pv_abort("integer division by zero"); return a / b; }
 static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
+    if (b == 0) pv_abort("integer division by zero");
     if (a == PV_I128_MIN && b == -1) pv_abort("integer division overflow");
     return a / b;
 }
-static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) { return a % b; }
-static inline pv_i128 pv_mod_i128(pv_i128 a, pv_i128 b) { return a % b; }
-static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t count) { return a << count; }
-static inline pv_u128 pv_shr_u128(pv_u128 a, uint32_t count) { return a >> count; }
-static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t count) { return pv_decode_i128((pv_u128)a << count); }
-static inline pv_i128 pv_shr_i128(pv_i128 a, uint32_t count) {
+static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) { if (b == 0) pv_abort("integer division by zero"); return a % b; }
+static inline pv_i128 pv_mod_i128(pv_i128 a, pv_i128 b) { if (b == 0) pv_abort("integer division by zero"); return b == -1 ? 0 : a % b; }
+static inline pv_u128 pv_rawshl_u128(pv_u128 a, uint32_t count) { return a << count; }
+static inline pv_u128 pv_rawshr_u128(pv_u128 a, uint32_t count) { return a >> count; }
+static inline pv_i128 pv_rawshl_i128(pv_i128 a, uint32_t count) { return pv_decode_i128((pv_u128)a << count); }
+static inline pv_i128 pv_rawshr_i128(pv_i128 a, uint32_t count) {
     return a < 0 ? -1 - (pv_i128)((pv_u128)(-(a + 1)) >> count) : (pv_i128)((pv_u128)a >> count);
 }
 static inline pv_u128 pv_band_u128(pv_u128 a, pv_u128 b) { return a & b; }
@@ -53,5 +62,30 @@ static inline pv_u128 pv_bxor_u128(pv_u128 a, pv_u128 b) { return a ^ b; }
 static inline pv_i128 pv_band_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a & (pv_u128)b); }
 static inline pv_i128 pv_bor_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a | (pv_u128)b); }
 static inline pv_i128 pv_bxor_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a ^ (pv_u128)b); }
+
+/* Wrapping: the result modulo 2^128; division by zero aborts
+ * (issues/ir-primitive-modes.md). */
+static inline pv_u128 pv_add_w_u128(pv_u128 a, pv_u128 b) { return a + b; }
+static inline pv_u128 pv_sub_w_u128(pv_u128 a, pv_u128 b) { return a - b; }
+static inline pv_u128 pv_mul_w_u128(pv_u128 a, pv_u128 b) { return a * b; }
+static inline pv_i128 pv_add_w_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a + (pv_u128)b); }
+static inline pv_i128 pv_sub_w_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a - (pv_u128)b); }
+static inline pv_i128 pv_mul_w_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a * (pv_u128)b); }
+static inline pv_u128 pv_div_w_u128(pv_u128 a, pv_u128 b) {
+    if (b == 0) pv_abort("integer division by zero");
+    return a / b;
+}
+static inline pv_u128 pv_mod_w_u128(pv_u128 a, pv_u128 b) {
+    if (b == 0) pv_abort("integer division by zero");
+    return a % b;
+}
+static inline pv_i128 pv_div_w_i128(pv_i128 a, pv_i128 b) {
+    if (b == 0) pv_abort("integer division by zero");
+    return a == PV_I128_MIN && b == -1 ? a : a / b;
+}
+static inline pv_i128 pv_mod_w_i128(pv_i128 a, pv_i128 b) {
+    if (b == 0) pv_abort("integer division by zero");
+    return b == -1 ? 0 : a % b;
+}
 #undef PV_I128_MAX
 #undef PV_I128_MIN

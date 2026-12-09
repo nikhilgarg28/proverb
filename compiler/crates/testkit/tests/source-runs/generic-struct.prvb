@@ -1,0 +1,11 @@
+// A generic struct built and taken apart by generic functions.
+struct Two<T> { first: T, second: T }
+
+fn make<T>(a: T, b: T) -> Two<T> { Two { first: a, second: b } }
+
+fn second<T>(t: Two<T>) -> T { t.second }
+
+fn main() -> u32 {
+    let t = make(3u32, 5u32);
+    second(t)
+}

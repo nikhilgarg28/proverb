@@ -1629,6 +1629,7 @@ fn dictionary_bodies_are_shared_across_layouts_and_preserve_borrow_aliases() {
                     proverb_erase::Value::Prim(
                         proverb_erase::Op::Add | proverb_erase::Op::Mul,
                         _,
+                        _,
                         _
                     )
                 )

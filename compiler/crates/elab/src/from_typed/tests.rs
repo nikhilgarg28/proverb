@@ -13,6 +13,7 @@ struct B {
     paths: Vec<String>,
     tys: Vec<t::Ty>,
     locals: Vec<t::LocalDecl>,
+    terms: Vec<Expr>,
     node: u32,
 }
 
@@ -241,7 +242,7 @@ impl B {
             file: 0,
             node: NodeId(0),
             tys: b.tys,
-            terms: vec![],
+            terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
                 type_params: vec![],
                 generic: vec![],
@@ -268,7 +269,10 @@ fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
 }
 
 fn checks(decls: &[t::TypedDecl]) -> c::Program {
-    let p = elaborated(decls);
+    let mut p = elaborated(decls);
+    if let Err(e) = fill_holes(&mut p) {
+        panic!("{e}\n{p}");
+    }
     if let Err(e) = check_program(&p) {
         panic!("{e}\n{p}");
     }
@@ -1607,26 +1611,50 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
 }
 
-/// `/` and a bare `+` are proved (RFC 0003): their proof is a hole that
-/// elaboration cannot fill yet.
+/// `fn half(w: u32, d: u32) -> u32 needs h: @(d != 0) { w / d }`: `/` is
+/// proved (RFC 0003), its proof a hole the checker fills with `h`, over the
+/// operands at the operation.
 #[test]
-fn a_proved_operator_is_not_supported_yet() {
+fn a_proved_operator_takes_its_proof_from_scope() {
     let mut b = B::default();
-    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let u32_ = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
     let w = b.local("w", u32_);
-    let (w1, w2) = (b.copy(w), b.copy(w));
+    let d = b.local("d", u32_);
+    let md = b.model(d, nat);
+    let zero = b.nat_lit(0);
+    let ne = b.op(prop, t::LogicOp::Ne, vec![md, zero]);
+    let h_ty = b.proof_of(ne);
+    let h = b.local("h", h_ty);
+    let (w1, d1) = (b.copy(w), b.copy(d));
     let div = b.e(
         u32_,
         K::Prim {
             op: t::PrimOp::Div,
-            args: vec![w1, w2],
+            args: vec![w1, d1],
             proof: None,
         },
     );
     let body = b.block(u32_, vec![], Some(div));
-    let f = b.func("app::half", vec![(w, t::Mode::Val)], u32_, body);
-    let err = elaborate_program(&env(std::slice::from_ref(&f)), &[f]).expect_err("unsupported");
-    assert_eq!(err.construct, "this operator on these operands");
+    let mut f = b.func(
+        "app::half",
+        vec![(w, t::Mode::Val), (d, t::Mode::Val)],
+        u32_,
+        body,
+    );
+    fn_decl(&mut f).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[f]);
+    let text = body_of(&p, "app::half").to_string();
+    assert!(
+        text.contains("$div.proved.u32.u32(copy w, copy d; h)"),
+        "{text}"
+    );
 }
 
 /// `trait Size { fn size(&self) -> i32; }`, `impl Size for Point { fn
@@ -1754,4 +1782,684 @@ fn a_trait_and_its_implementation_reach_core() {
         vec![("size".to_string(), "app::impl#1::size".to_string())]
     );
     assert!(!prog.fns.iter().any(|f| f.0 == "app::Size::size"));
+}
+
+// ---------------------------------------------------------------------------
+// Logic in signatures
+
+impl B {
+    fn u32(&mut self) -> TyId {
+        self.ty(t::Ty::Int(t::IntTy::U32))
+    }
+
+    fn nat(&mut self) -> TyId {
+        self.ty(t::Ty::Nat)
+    }
+
+    fn prop(&mut self) -> TyId {
+        self.ty(t::Ty::Prop)
+    }
+
+    fn logic(&mut self, ty: TyId, role: Role, kind: K) -> Expr {
+        Expr {
+            node: self.node(),
+            ty,
+            role,
+            kind,
+        }
+    }
+
+    /// `x` of a logical local.
+    fn lvar(&mut self, x: LocalId) -> Expr {
+        let ty = self.locals[x.0 as usize].ty;
+        self.logic(ty, Role::Term, K::Local(x))
+    }
+
+    fn nat_lit(&mut self, n: u64) -> Expr {
+        let ty = self.nat();
+        self.logic(ty, Role::Term, K::Lit(t::Lit::Int(n.to_string())))
+    }
+
+    /// The model of a run-time local, at `ty` (`Nat` for an unsigned
+    /// integer, `Int` for a signed one, `bool` for a `bool`).
+    fn model(&mut self, x: LocalId, ty: TyId) -> Expr {
+        let inner = Box::new(self.copy(x));
+        self.logic(ty, Role::Term, K::Model(inner))
+    }
+
+    fn op(&mut self, ty: TyId, op: t::LogicOp, args: Vec<Expr>) -> Expr {
+        let role = if self.tys[ty.0 as usize] == t::Ty::Prop {
+            Role::Prop
+        } else {
+            Role::Term
+        };
+        self.logic(ty, role, K::LogicOp { op, args })
+    }
+
+    /// `@p`, the type of a proof of `p`.
+    fn proof_of(&mut self, p: Expr) -> TyId {
+        self.terms.push(p);
+        let id = t::TermId(self.terms.len() as u32 - 1);
+        self.ty(t::Ty::Proof(id))
+    }
+}
+
+fn fn_decl(d: &mut t::TypedDecl) -> &mut t::FnDecl {
+    match &mut d.kind {
+        t::DeclKind::Fn(f) => f,
+        _ => panic!("a function"),
+    }
+}
+
+/// `fn below<n: Nat>(x: u32) -> u32 needs h: @(n <= x && x < 100) { x }`
+fn below() -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let n = b.local("n", nat);
+    let nv = b.lvar(n);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![nv, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::below", vec![(x, t::Mode::Val)], u32, body);
+    let f = fn_decl(&mut d);
+    f.generic = vec![(n, None)];
+    f.needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+#[test]
+fn a_needs_proposition_is_a_core_term_over_the_parameters() {
+    use c::kernel as k;
+    let p = checks(&[below()]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::below").unwrap().1;
+    assert_eq!(
+        sig.generic,
+        vec![(
+            "n".to_string(),
+            c::LogicalTy::Ty {
+                r#type: k::c("Nat", &[])
+            }
+        )]
+    );
+    let x = k::int_model(32, false, "x");
+    let expected = k::and_prop(
+        k::nat_le(c::Tm::Var { x: "n".into() }, x.clone()),
+        k::nat_lt(x, k::nat(100)),
+    );
+    assert_eq!(sig.needs.len(), 1);
+    assert_eq!(sig.needs[0].name, "h");
+    assert!(!sig.needs[0].perm);
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn f(x: u32) -> u32 needs h: @(forall k: Nat. k < x ==> k < 100) { x }`
+#[test]
+fn a_quantifier_binds_by_position_across_an_implication() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let kk = b.local("k", nat);
+    let kv = b.lvar(kk);
+    let mx = b.model(x, nat);
+    let lhs = b.op(prop, t::LogicOp::Lt, vec![kv, mx]);
+    let kv = b.lvar(kk);
+    let hundred = b.nat_lit(100);
+    let rhs = b.op(prop, t::LogicOp::Lt, vec![kv, hundred]);
+    let imp = b.op(prop, t::LogicOp::Implies, vec![lhs, rhs]);
+    let all = b.logic(
+        prop,
+        Role::Prop,
+        K::Quant {
+            quantifier: t::Quantifier::Forall,
+            binders: vec![kk],
+            body: Box::new(imp),
+        },
+    );
+    let h_ty = b.proof_of(all);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::f", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::f").unwrap().1;
+    let pi = |d: c::Tm, b: c::Tm| c::Tm::Pi {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    // Under the implication's own binder, `k` is one further out.
+    let expected = pi(
+        k::c("Nat", &[]),
+        pi(
+            k::nat_lt(c::Tm::Bound { i: 0 }, k::int_model(32, false, "x")),
+            k::nat_lt(c::Tm::Bound { i: 1 }, k::nat(100)),
+        ),
+    );
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn g(a: u32, b: i32, c: bool) -> u32 needs h: @((a - a <= b) <==> c) { a }`:
+/// `Nat - Nat` is an `Int`, a `Nat` meets an `Int` through `Int.ofNat`, and
+/// a `bool` in a proposition is `c === true`.
+#[test]
+fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let i32 = b.i32();
+    let boolean = b.bool();
+    let nat = b.nat();
+    let int = b.ty(t::Ty::IntLogic);
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let bb = b.local("b", i32);
+    let cc = b.local("c", boolean);
+    let ma = b.model(a, nat);
+    let ma2 = b.model(a, nat);
+    let diff = b.op(int, t::LogicOp::Sub, vec![ma, ma2]);
+    let mb = b.model(bb, int);
+    let le = b.op(prop, t::LogicOp::Le, vec![diff, mb]);
+    let mc = b.model(cc, boolean);
+    let yes = b.logic(boolean, Role::Term, K::Lit(t::Lit::Bool(true)));
+    let is = b.op(prop, t::LogicOp::StrictEq, vec![mc, yes]);
+    let iff = b.op(prop, t::LogicOp::Iff, vec![le, is]);
+    let h_ty = b.proof_of(iff);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::g",
+        vec![(a, t::Mode::Val), (bb, t::Mode::Val), (cc, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let ma = k::int_model(32, false, "a");
+    let le = k::nat_op(
+        "Int.le",
+        k::nat_op("Int.subNatNat", ma.clone(), ma),
+        k::int_model(32, true, "b"),
+    );
+    let is = k::eq(
+        k::c("Bool", &[]),
+        c::Tm::Var { x: "c".into() },
+        k::c("Bool.true", &[]),
+    );
+    let pi = |d: c::Tm, b: c::Tm| c::Tm::Pi {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    let expected = k::and_prop(pi(le.clone(), is.clone()), pi(is, le));
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn g(a: u32, b: i32) -> u32 needs h: @(a / a === a % a && b / b === b % b) { a }`:
+/// `Nat` division is the kernel's `Nat.div` and `Nat.mod`, `Int` division
+/// the prelude's truncating `Int.tdiv` and `Int.tmod` (`ops.int.div`).
+#[test]
+fn logic_division_is_the_kernels_on_nat_and_truncating_on_int() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let i32 = b.i32();
+    let nat = b.nat();
+    let int = b.ty(t::Ty::IntLogic);
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let bb = b.local("b", i32);
+    let side = |b: &mut B, x, sort, div, rem| {
+        let (m1, m2, m3, m4) = (
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+        );
+        let q = b.op(sort, div, vec![m1, m2]);
+        let r = b.op(sort, rem, vec![m3, m4]);
+        b.op(prop, t::LogicOp::StrictEq, vec![q, r])
+    };
+    let left = side(&mut b, a, nat, t::LogicOp::Div, t::LogicOp::Rem);
+    let right = side(&mut b, bb, int, t::LogicOp::Div, t::LogicOp::Rem);
+    let both = b.op(prop, t::LogicOp::And, vec![left, right]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::g",
+        vec![(a, t::Mode::Val), (bb, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let ma = k::int_model(32, false, "a");
+    let mb = k::int_model(32, true, "b");
+    let eq_of = |ty: &str, x: &c::Tm, div: &str, rem: &str| {
+        k::eq(
+            k::c(ty, &[]),
+            k::nat_op(div, x.clone(), x.clone()),
+            k::nat_op(rem, x.clone(), x.clone()),
+        )
+    };
+    let expected = k::and_prop(
+        eq_of("Nat", &ma, "Nat.div", "Nat.mod"),
+        eq_of("Int", &mb, "Int.tdiv", "Int.tmod"),
+    );
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn pass<n: Nat>(x: u32) -> u32 { x }` called as `pass::<3>(y)`.
+#[test]
+fn a_generic_logical_argument_is_the_calls_index() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let x = b.local("x", u32);
+    let n = b.local("n", nat);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut pass = b.func("app::pass", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut pass).generic = vec![(n, None)];
+    let mut b = B::default();
+    let u32 = b.u32();
+    let y = b.local("y", u32);
+    let arg = b.copy(y);
+    let three = b.nat_lit(3);
+    let mut call = b.call("app::pass", u32, vec![arg]);
+    if let K::Call { callee, .. } = &mut call.kind {
+        callee.logical = vec![three];
+    }
+    let body = b.block(u32, vec![], Some(call));
+    let use_it = b.func("app::use_it", vec![(y, t::Mode::Val)], u32, body);
+    let p = checks(&[pass, use_it]);
+    let c::Stmt::Var { rest, .. } = body_of(&p, "app::use_it") else {
+        panic!("a temporary for the call")
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { f, .. },
+        ..
+    } = &**rest
+    else {
+        panic!("the call")
+    };
+    assert_eq!(f.indices, vec![c::kernel::nat(3)]);
+}
+
+/// `fn stop(x: u32) -> u32 needs ab: &Abort { x }`: a root permission
+/// of the standard library is Core's root.
+#[test]
+fn a_root_permission_in_needs_is_cores_root() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let x = b.local("x", u32);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::stop", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: ab,
+        mode: t::Mode::Shr,
+        ty: abort,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::stop").unwrap().1;
+    assert_eq!(
+        sig.needs,
+        vec![c::NeedsParam {
+            name: "ab".into(),
+            mode: c::Mode::Shr,
+            ty: c::LogicalTy::Root {
+                r: c::RootPerm::Abort
+            },
+            perm: true,
+            after: None,
+        }]
+    );
+}
+
+/// `fn outer(x: u32, ab: &Abort) -> u32 needs h: @(3 <= x && x < 100)
+/// { below::<3>(x) # h }` with `stop`'s root passed on: Core accepts the
+/// caller's proof for the callee's proposition at the call's arguments.
+#[test]
+fn a_written_proof_and_a_root_pass_to_the_callee() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let three = b.nat_lit(3);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![three, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let arg = b.copy(x);
+    let three = b.nat_lit(3);
+    let proof = b.logic(h_ty, Role::Proof, K::Local(h));
+    let mut call = b.call("app::below", u32, vec![arg]);
+    if let K::Call { callee, needs, .. } = &mut call.kind {
+        callee.logical = vec![three];
+        *needs = vec![t::Entry::Given(Box::new(proof))];
+    }
+    let tail = b.copy(x);
+    let mut stop = b.call("app::stop", u32, vec![tail]);
+    if let K::Call { needs, .. } = &mut stop.kind {
+        *needs = vec![t::Entry::Perm {
+            ty: abort,
+            mode: t::Mode::Shr,
+        }];
+    }
+    let y = b.local("y", u32);
+    let first = b.let_(y, Some(call));
+    let body = b.block(u32, vec![first], Some(stop));
+    let mut d = b.func("app::outer", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![
+        t::Need {
+            local: h,
+            mode: t::Mode::Val,
+            ty: h_ty,
+            after: None,
+        },
+        t::Need {
+            local: ab,
+            mode: t::Mode::Shr,
+            ty: abort,
+            after: None,
+        },
+    ];
+    // `stop` as in `a_root_permission_in_needs_is_cores_root`.
+    let mut b = B::default();
+    let u32 = b.u32();
+    let x2 = b.local("x", u32);
+    let abort = b.adt("std::perm::Abort");
+    let ab2 = b.local("ab", abort);
+    let tail = b.copy(x2);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut stop = b.func("app::stop", vec![(x2, t::Mode::Val)], u32, body);
+    fn_decl(&mut stop).needs = vec![t::Need {
+        local: ab2,
+        mode: t::Mode::Shr,
+        ty: abort,
+        after: None,
+    }];
+    let p = checks(&[below(), stop, d]);
+    let largs = |s: &c::Stmt| -> Vec<Vec<c::LArg>> {
+        let mut out = vec![];
+        let mut s = s;
+        loop {
+            match s {
+                c::Stmt::Assign { r, rest, .. } => {
+                    if let c::RVal::Call { largs, .. } = r {
+                        out.push(largs.clone());
+                    }
+                    s = rest;
+                }
+                c::Stmt::Var { rest, .. } => s = rest,
+                _ => return out,
+            }
+        }
+    };
+    assert_eq!(
+        largs(body_of(&p, "app::outer")),
+        vec![
+            vec![c::LArg::Term {
+                t: c::Tm::Var { x: "h".into() }
+            }],
+            vec![c::LArg::Perm {
+                k: "ab".into(),
+                mode: c::Mode::Shr
+            }],
+        ]
+    );
+}
+
+/// `trait Eqish: Model {}` and `impl Eqish for Point {}`: every
+/// type has a model, so neither the supertrait nor the bound asks for an
+/// implementation of `Model`.
+#[test]
+fn a_model_supertrait_or_bound_asks_nothing() {
+    let mut decls = vec![point_and_shape().remove(0)];
+    let mut b = B::default();
+    let me = b.path("app::Eqish");
+    let model = b.path(MODEL);
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Trait(t::TraitDecl {
+            type_params: vec![],
+            supertraits: vec![t::TraitRef {
+                r#trait: model,
+                args: vec![],
+            }],
+            assocs: vec![],
+            members: vec![],
+        }),
+    });
+    let mut b = B::default();
+    let me = b.path("app::impl#2");
+    let eqish = b.path("app::Eqish");
+    let point = b.adt("app::Point");
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Impl(t::ImplDecl {
+            type_params: vec![],
+            r#trait: Some(t::TraitRef {
+                r#trait: eqish,
+                args: vec![],
+            }),
+            self_ty: point,
+            assoc_tys: vec![],
+            members: vec![],
+        }),
+    });
+    let p = checks(&decls);
+    assert!(p.traits.iter().all(|t| t.supers.is_empty()));
+    assert_eq!(p.impls.len(), 1);
+}
+
+/// `fn g(x: u32) -> u32 needs h: @(x < 100) { prove!(x < 100); <tail> }`
+fn proving(b: &mut B, tail: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
+    let mut b = std::mem::take(b);
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt.clone());
+    let h = b.local("h", h_ty);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let goal = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let prove = b.logic(h_ty, Role::Proof, K::Prove(Box::new(goal)));
+    let tail = tail(&mut b, x);
+    let body = b.block(u32, vec![t::Stmt::Expr(prove)], Some(tail));
+    let mut d = b.func("app::g", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// The proposition of `prove!` names `x` where it stands, and the hole is
+/// the fact the function needs.
+#[test]
+fn a_prove_in_a_body_is_a_fact_found_in_scope() {
+    let d = proving(&mut B::default(), |b, x| b.copy(x));
+    let p = checks(&[d]);
+    let c::Stmt::LetE { ty, value, .. } = body_of(&p, "app::g") else {
+        panic!("a fact")
+    };
+    assert_eq!(value, &c::Tm::Var { x: "h".into() });
+    assert_eq!(
+        ty,
+        &c::LogicalTy::Ty {
+            r#type: c::kernel::nat_lt(c::kernel::int_model(32, false, "x"), c::kernel::nat(100))
+        }
+    );
+}
+
+/// `below::<3>(x)` with its proof left to find, in a function that needs
+/// the same proposition.
+#[test]
+fn a_hole_at_a_call_is_the_callers_fact() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let three = b.nat_lit(3);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![three, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let arg = b.copy(x);
+    let three = b.nat_lit(3);
+    let mut call = b.call("app::below", u32, vec![arg]);
+    if let K::Call { callee, needs, .. } = &mut call.kind {
+        callee.logical = vec![three];
+        *needs = vec![t::Entry::Hole];
+    }
+    let body = b.block(u32, vec![], Some(call));
+    let mut d = b.func("app::outer", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[below(), d]);
+    let c::Stmt::Var { rest, .. } = body_of(&p, "app::outer") else {
+        panic!("a temporary for the call")
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { largs, .. },
+        ..
+    } = &**rest
+    else {
+        panic!("the call")
+    };
+    assert_eq!(
+        largs,
+        &vec![c::LArg::Term {
+            t: c::Tm::Var { x: "h".into() }
+        }]
+    );
+}
+
+/// With no fact for it, the hole is reported.
+#[test]
+fn a_hole_with_no_fact_is_reported() {
+    let mut d = proving(&mut B::default(), |b, x| b.copy(x));
+    fn_decl(&mut d).needs.clear();
+    let decls = [d];
+    let mut p = elaborated(&decls);
+    let e = fill_holes(&mut p).expect_err("no fact");
+    assert_eq!(e.rule, c::error::Rule::ElabHole);
+}
+
+/// `fn keep(x: u32) -> (result: u32) needs h: @(x < 100)
+/// gives r: @(result < 100) { x }`: the return's proof is a hole the
+/// checker fills with `h`, at the value returned.
+#[test]
+fn a_gives_proof_at_return_is_found_in_scope() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let result = b.local("result", u32);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let mr = b.model(result, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mr, hundred]);
+    let r_ty = b.proof_of(lt);
+    let r = b.local("r", r_ty);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::keep", vec![(x, t::Mode::Val)], u32, body);
+    let f = fn_decl(&mut d);
+    f.result = Some(result);
+    f.needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    f.gives = vec![t::Give { local: r, ty: r_ty }];
+    let p = checks(&[d]);
+    let c::Stmt::Ret { gives, .. } = body_of(&p, "app::keep") else {
+        panic!("a return")
+    };
+    assert_eq!(
+        gives,
+        &vec![c::LArg::Term {
+            t: c::Tm::Var { x: "h".into() }
+        }]
+    );
 }

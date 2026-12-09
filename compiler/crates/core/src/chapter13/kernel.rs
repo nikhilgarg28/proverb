@@ -65,14 +65,14 @@ pub fn c(name: &str, levels: &[u32]) -> Tm {
     }
 }
 
-fn app(f: Tm, a: Tm) -> Tm {
+pub fn app(f: Tm, a: Tm) -> Tm {
     Tm::App {
         f: Box::new(f),
         a: Box::new(a),
     }
 }
 
-fn apps(f: Tm, xs: impl IntoIterator<Item = Tm>) -> Tm {
+pub fn apps(f: Tm, xs: impl IntoIterator<Item = Tm>) -> Tm {
     xs.into_iter().fold(f, app)
 }
 
@@ -216,11 +216,13 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
+    int_model_of(width, signed, Tm::Var { x: x.to_string() })
+}
+
+/// The model of an integer snapshot `t`: its value.
+pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
     match runtime_model::integer_snapshot(width, signed) {
-        Ok((domain, range)) => apps(
-            c("PSigma.fst", &[1, 0]),
-            [embed(&domain), embed(&range), Tm::Var { x: x.to_string() }],
-        ),
+        Ok((domain, range)) => apps(c("PSigma.fst", &[1, 0]), [embed(&domain), embed(&range), t]),
         Err(e) => Tm::Unrepresented { what: e },
     }
 }
@@ -268,6 +270,15 @@ pub fn and_prop(p: Tm, q: Tm) -> Tm {
     apps(c("And", &[]), [p, q])
 }
 
+pub fn or_prop(p: Tm, q: Tm) -> Tm {
+    apps(c("Or", &[]), [p, q])
+}
+
+/// A proposition as a logical type.
+fn prop(p: Tm) -> LogicalTy {
+    LogicalTy::Ty { r#type: p }
+}
+
 /// The `Int` numeral `n`.
 pub fn int_lit(n: i128) -> Tm {
     if n >= 0 {
@@ -282,6 +293,25 @@ pub fn int_min(width: u32) -> Tm {
     // `Int.negSucc (2^(w-1) - 1)`
     let m = (1u128 << (width - 1)) - 1;
     app(c("Int.negSucc", &[]), nat(m))
+}
+
+/// `Int.ofNat n`, an `Int` from a `Nat` term.
+pub fn int_of_nat(n: Tm) -> Tm {
+    app(c("Int.ofNat", &[]), n)
+}
+
+/// `pow2 n`, the prelude's power of two of a `Nat` term.
+pub fn pow2_of(n: Tm) -> Tm {
+    app(c("pow2", &[]), n)
+}
+
+/// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
+/// with the prelude's `Int.le` and `Int.lt` (`CoreSpec.Integers`).
+pub fn signed_fits(width: u32, r: Tm) -> Tm {
+    and_prop(
+        apps(c("Int.le", &[]), [int_min(width), r.clone()]),
+        apps(c("Int.lt", &[]), [r, int_of_nat(pow2(width - 1))]),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -357,6 +387,127 @@ impl Tm {
             _ => false,
         }
     }
+
+    /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
+    /// (`elab.hole`).
+    pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
+        let b = |t: &Tm| Box::new(t.fill(fs));
+        let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
+        match self {
+            Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
+            Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
+            Tm::Lam { domain, body } => Tm::Lam {
+                domain: b(domain),
+                body: b(body),
+            },
+            Tm::Pi { domain, body } => Tm::Pi {
+                domain: b(domain),
+                body: b(body),
+            },
+            Tm::LetE { ty, value, body } => Tm::LetE {
+                ty: b(ty),
+                value: b(value),
+                body: b(body),
+            },
+            Tm::Field { t, f } => Tm::Field {
+                t: b(t),
+                f: f.clone(),
+            },
+            Tm::SetField { t, f, v } => Tm::SetField {
+                t: b(t),
+                f: f.clone(),
+                v: b(v),
+            },
+            Tm::Record { s, values } => Tm::Record {
+                s: s.fill(fs),
+                values: values.iter().map(|v| v.fill(fs)).collect(),
+            },
+            Tm::Variant { s, v, values } => Tm::Variant {
+                s: s.fill(fs),
+                v: v.clone(),
+                values: values.iter().map(|v| v.fill(fs)).collect(),
+            },
+            Tm::IsBool { t, value } => Tm::IsBool {
+                t: b(t),
+                value: *value,
+            },
+            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
+            _ => self.clone(),
+        }
+    }
+
+    /// The holes (`None`) and current values (`Some(x)`) of the term, by
+    /// id, in order.
+    pub fn holes(&self) -> Vec<(u32, Option<String>)> {
+        let mut out = vec![];
+        self.holes_into(&mut out);
+        out
+    }
+
+    fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
+        match self {
+            Tm::Hole { id } => out.push((*id, None)),
+            Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
+            Tm::App { f, a } => {
+                f.holes_into(out);
+                a.holes_into(out);
+            }
+            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+                domain.holes_into(out);
+                body.holes_into(out);
+            }
+            Tm::LetE { ty, value, body } => {
+                ty.holes_into(out);
+                value.holes_into(out);
+                body.holes_into(out);
+            }
+            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.holes_into(out),
+            Tm::SetField { t, v, .. } => {
+                t.holes_into(out);
+                v.holes_into(out);
+            }
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.holes_into(out);
+                values.iter().for_each(|v| v.holes_into(out));
+            }
+            Tm::ShapeTy { s } => s.holes_into(out),
+            _ => {}
+        }
+    }
+}
+
+impl Shape {
+    fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
+        match self {
+            Shape::Scalar { r#type } => Shape::Scalar {
+                r#type: Box::new(r#type.fill(fs)),
+            },
+            Shape::Record { name, fields } => Shape::Record {
+                name: name.clone(),
+                fields: fields
+                    .iter()
+                    .map(|(f, x)| (f.clone(), x.fill(fs)))
+                    .collect(),
+            },
+            Shape::Enum { name, variants } => Shape::Enum {
+                name: name.clone(),
+                variants: variants
+                    .iter()
+                    .map(|(f, x)| (f.clone(), x.fill(fs)))
+                    .collect(),
+            },
+        }
+    }
+
+    fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
+        match self {
+            Shape::Scalar { r#type } => r#type.holes_into(out),
+            Shape::Record { fields, .. }
+            | Shape::Enum {
+                variants: fields, ..
+            } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+        }
+    }
 }
 
 impl Shape {
@@ -428,6 +579,33 @@ impl LogicalTy {
             LogicalTy::Root { .. } => false,
             LogicalTy::None => false,
         }
+    }
+
+    /// Replace holes and current values by id (`Tm::fill`).
+    pub fn fill(&self, fs: &[(u32, Tm)]) -> LogicalTy {
+        match self {
+            LogicalTy::Ty { r#type } => LogicalTy::Ty {
+                r#type: r#type.fill(fs),
+            },
+            LogicalTy::Snap { s } => LogicalTy::Snap { s: s.fill(fs) },
+            LogicalTy::Perm { name, indices } => LogicalTy::Perm {
+                name: name.clone(),
+                indices: indices.iter().map(|t| t.fill(fs)).collect(),
+            },
+            t => t.clone(),
+        }
+    }
+
+    /// The holes and current values of the type (`Tm::holes`).
+    pub fn holes(&self) -> Vec<(u32, Option<String>)> {
+        let mut out = vec![];
+        match self {
+            LogicalTy::Ty { r#type } => r#type.holes_into(&mut out),
+            LogicalTy::Snap { s } => s.holes_into(&mut out),
+            LogicalTy::Perm { indices, .. } => indices.iter().for_each(|t| t.holes_into(&mut out)),
+            _ => {}
+        }
+        out
     }
 }
 
@@ -822,15 +1000,16 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
 }
 
-impl<'p> Kernel<'p> {
-    pub fn new(program: &'p Program) -> Kernel<'p> {
-        Kernel {
-            program,
-            env: RefCell::new(CheckedLogicEnv::new(program.definitions.clone())),
-            scope: vec![],
-        }
-    }
+/// Which implementation a trait at a type uses: the program's
+/// implementations and the type parameters in scope, with no logic
+/// environment, so erasure resolves members exactly as the checker does.
+#[derive(Clone, Copy)]
+pub struct Impls<'p, 's> {
+    pub program: &'p Program,
+    pub scope: &'s [TyParam],
+}
 
+impl<'p> Impls<'p, '_> {
     /// `T` implements `I`: a type parameter by its declared bound, any other
     /// type by an implementation.
     pub fn implements(&self, t: &Ty, i: &str) -> bool {
@@ -913,6 +1092,56 @@ impl<'p> Kernel<'p> {
             (Some(m), None) => Some(m),
             _ => None,
         }
+    }
+}
+
+impl<'p> Kernel<'p> {
+    pub fn new(program: &'p Program) -> Kernel<'p> {
+        Kernel {
+            program,
+            env: RefCell::new(CheckedLogicEnv::new(program.definitions.clone())),
+            scope: vec![],
+        }
+    }
+
+    /// The implementation-resolution view of this kernel, which needs no
+    /// logic environment ([`Impls`]).
+    pub fn impls(&self) -> Impls<'p, '_> {
+        Impls {
+            program: self.program,
+            scope: &self.scope,
+        }
+    }
+
+    /// `T` implements `I`: a type parameter by its declared bound, any other
+    /// type by an implementation.
+    pub fn implements(&self, t: &Ty, i: &str) -> bool {
+        self.impls().implements(t, i)
+    }
+
+    /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
+    pub fn bound_closure(&self, i: &str) -> Vec<String> {
+        self.impls().bound_closure(i)
+    }
+
+    /// [`Impls::impl_match`].
+    pub fn impl_match(
+        &self,
+        m: &super::Impl,
+        ts: &[Ty],
+        any_args: bool,
+    ) -> Option<Vec<(String, Ty)>> {
+        self.impls().impl_match(m, ts, any_args)
+    }
+
+    /// [`Impls::impl_at`].
+    pub fn impl_at(
+        &self,
+        recv: &Ty,
+        i: &str,
+        args: &[Ty],
+    ) -> Option<(&'p super::Impl, Vec<(String, Ty)>)> {
+        self.impls().impl_at(recv, i, args)
     }
 
     pub fn impl_of(&self, recv: &Ty, i: &str, args: &[Ty]) -> Option<&'p super::Impl> {
@@ -1038,7 +1267,10 @@ impl<'p> Kernel<'p> {
                 }
             }
             _ => {
-                lookup(&self.impl_of(recv, i, args)?.members, m)?;
+                let imp = self.impl_of(recv, i, args)?;
+                if lookup(&imp.members, m).is_none() && lookup(&t.defaults, m).is_none() {
+                    return None;
+                }
             }
         }
         let mut types = vec![("Self".to_string(), recv.clone())];
@@ -1669,9 +1901,6 @@ impl<'p> Kernel<'p> {
         self.array()
     }
 
-    // The propositions of element access and of places apart are not
-    // represented: no term has them.
-
     /// `@False`, what `absurd` takes a proof of (`core.check.absurd`).
     pub fn false_prop(&self) -> LogicalTy {
         LogicalTy::Ty {
@@ -1679,29 +1908,46 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    // The propositions of element access and of places apart, over the
+    // models of unsigned indices, naturals (`core.check.element`).
+
+    /// The model of a snapshot of the unsigned integer type of width `w`.
+    pub fn index_model(&self, w: u32, t: &Tm) -> Tm {
+        int_model_of(w, false, t.clone())
+    }
+
     /// `@(i < len)`
-    pub fn in_bounds(&self, _i: &Tm, _n: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn in_bounds(&self, i: &Tm, n: &Tm) -> LogicalTy {
+        prop(nat_lt(i.clone(), n.clone()))
     }
 
     /// `@(lo <= hi && hi <= len)`
-    pub fn range_in(&self, _lo: &Tm, _hi: &Tm, _n: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn range_in(&self, lo: &Tm, hi: &Tm, n: &Tm) -> LogicalTy {
+        prop(and_prop(
+            nat_le(lo.clone(), hi.clone()),
+            nat_le(hi.clone(), n.clone()),
+        ))
     }
 
     /// `@(i !== j)`
-    pub fn ne(&self, _i: &Tm, _j: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn ne(&self, i: &Tm, j: &Tm) -> LogicalTy {
+        prop(not_prop(eq(c("Nat", &[]), i.clone(), j.clone())))
     }
 
     /// `@(i < lo || hi <= i)`
-    pub fn outside(&self, _i: &Tm, _lo: &Tm, _hi: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn outside(&self, i: &Tm, lo: &Tm, hi: &Tm) -> LogicalTy {
+        prop(or_prop(
+            nat_lt(i.clone(), lo.clone()),
+            nat_le(hi.clone(), i.clone()),
+        ))
     }
 
     /// `@(hi1 <= lo2 || hi2 <= lo1)`
-    pub fn ranges_apart(&self, _lo1: &Tm, _hi1: &Tm, _lo2: &Tm, _hi2: &Tm) -> LogicalTy {
-        LogicalTy::None
+    pub fn ranges_apart(&self, lo1: &Tm, hi1: &Tm, lo2: &Tm, hi2: &Tm) -> LogicalTy {
+        prop(or_prop(
+            nat_le(hi1.clone(), lo2.clone()),
+            nat_le(hi2.clone(), lo1.clone()),
+        ))
     }
 
     // -- `Decls` ----------------------------------------------------------
@@ -2215,6 +2461,8 @@ fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Res
         Tm::Unrepresented { what } => {
             return Err(format!("{what} is not represented in the kernel logic"));
         }
+        Tm::Hole { .. } => return Err("a proof is left to find".to_string()),
+        Tm::Now { x, .. } => return Err(format!("the value of {x} here is left to fill in")),
     })
 }
 
