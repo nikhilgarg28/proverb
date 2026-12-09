@@ -1,0 +1,16 @@
+{
+  "question": "Is `+` on a struct rejected when nothing in scope proves its bound?",
+  "spec": [
+    "ops.trait.forms"
+  ],
+  "rfc": "0037",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::ops::Add;\nuse std::logical::pow2;\n\nstruct Meters { v: u32 }\n\nimpl Add for Meters {\n    type Out = Meters;\n    logic fn add_ok(a: Meters, b: Meters) -> Prop { a.v + b.v < pow2(32) }\n    logic fn add_value(a: Meters, b: Meters) -> Meters { Meters { v: a.v + b.v } }\n    fn add<A: Assurance = Proved>(self, rhs: Meters) -> (r: Meters)\n        needs(&A::Token, bound: @(A::exempt() || Self::add_ok(self, rhs)))\n        gives(@(Self::add_ok(self, rhs) && r === Self::add_value(self, rhs)))\n    {\n        Meters { v: self.v.add<A>(rhs.v) }\n    }\n}\n\nfn total(a: Meters, b: Meters) -> Meters {\n    a + b\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Meters::add_ok"
+  }
+}

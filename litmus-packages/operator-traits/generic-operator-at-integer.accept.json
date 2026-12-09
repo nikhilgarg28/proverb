@@ -1,0 +1,15 @@
+{
+  "question": "Does `std`'s `Add` for `u32` state the primitive's bound, so a generic sum at `u32` owes `a + b < pow2(32)`?",
+  "spec": [
+    "ops.trait.prim"
+  ],
+  "rfc": "0037",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::ops::Add;\nuse std::logical::pow2;\n\nfn sum<T: Add<Out = T>>(a: T, b: T) -> T needs(@(T::add_ok(a, b))) { a + b }\n\nfn small(a: u32, b: u32) -> u32 needs(@(a < 1000 && b < 1000)) {\n    sum(a, b)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a binding of an associated type in a bound, `Add<Out = T>` (gen.assoc), awaits the parser"
+  }
+}

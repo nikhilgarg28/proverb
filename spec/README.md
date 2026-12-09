@@ -41,6 +41,7 @@ predate numbered RFCs without changing their status.
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
 | [37-proposed-proof-slots](37-proposed-proof-slots.md) | Proposed proof slots on proved operations, `e by p` (RFC 0036) |
+| [38-proposed-operator-traits](38-proposed-operator-traits.md) | Proposed operator traits: operators on non-primitive types call `std::ops` and `std::cmp` members with an assurance (RFC 0037) |
 
 ## Conventions
 

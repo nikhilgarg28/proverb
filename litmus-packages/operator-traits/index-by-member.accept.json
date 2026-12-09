@@ -1,0 +1,13 @@
+{
+  "question": "Does `index_by` take the bound as an explicit proof?",
+  "spec": [
+    "ops.index.trait",
+    "ops.trait.given"
+  ],
+  "rfc": "0037",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::ops::Index;\n\nstruct Row { a: u32, b: u32 }\n\nimpl Index<usize> for Row {\n    type Out = u32;\n    logic fn in_bounds(v: Row, i: usize) -> Prop { i < 2 }\n    fn index<A: Assurance = Proved>(&self, i: usize) -> &u32\n        needs(&(), &A::Token, bound: @(A::exempt() || Self::in_bounds(self, i)))\n        gives(@(Self::in_bounds(self, i)))\n    {\n        if i == 0 { &self.a } else if i == 1 { &self.b } else { A::fail() }\n    }\n}\n\nfn pick(r: &Row, i: usize, h: @(Row::in_bounds(r, i))) -> u32 {\n    *r.index_by(i, h)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}
