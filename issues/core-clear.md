@@ -27,3 +27,13 @@ later. Names `discard` (a type class), `end`, `release` and `vacate` (a
 memory step of RFC 0023) were ruled out; the owner chose `clear`. Lowering:
 `clear` erases to nothing, so `clear p; p := r` is the assignment `p = r`
 in the IR and in generated C and Rust.
+
+### 2026-12-09, RFC 0032 review
+
+A fresh adversarial review found 10 issues, all fixed in the RFC: `clear`
+on an open place now requires its enclosing obligation consumed (as
+`end` does); clearable places are defined (no statics, elements or `&`
+roots); elements stay written by `elab.element`; a `&mut` parameter is
+written as `r = e`; the hold premise defers to `core.check.hold`; a plain
+local unavailable after a join is covered; field overwrites `unpack`
+first; the chapter 13 edits are listed. RFC marked proposed.
