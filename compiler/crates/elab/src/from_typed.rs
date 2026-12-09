@@ -72,6 +72,13 @@ pub struct Env {
     pub drop_fns: BTreeSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: BTreeMap<String, LogicalAdt>,
+    /// The models of runtime structs and enums, by the declaration's path:
+    /// an inductive type over the models of the type parameters, with the
+    /// declaration's variants (`mk` for a struct), each field's model in
+    /// place of the field (`logic.model`). A recursive declaration, or one
+    /// with a field whose model is not represented, has none.
+    pub models: BTreeMap<String, LogicalAdt>,
+    pub model_inductives: Vec<proverb_core::proof_kernel::Inductive>,
     /// Each logic fn's type and value as Core terms, by path, lowered once:
     /// its definition, and what `unfold!` of a call of it unfolds to
     /// (`logic.unfold`).
@@ -131,6 +138,10 @@ impl Interface {
 /// in order with their types, which name the parameters as variables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LogicalAdt {
+    /// The inductive type's name: the declaration's path for a logical
+    /// struct or enum, `T.model` for the model of a runtime one
+    /// (`logic.model`).
+    pub name: String,
     pub params: Vec<String>,
     pub ctors: Vec<LogicalCtor>,
 }
@@ -191,6 +202,8 @@ impl Env {
             adts: (vec![], vec![]),
             drop_fns: BTreeSet::new(),
             logical_adts: BTreeMap::new(),
+            models: BTreeMap::new(),
+            model_inductives: vec![],
             logic_fns: BTreeMap::new(),
             gives: BTreeMap::new(),
             interfaces: BTreeMap::new(),
@@ -230,11 +243,21 @@ impl Env {
                 }
                 t::DeclKind::Struct(s) if s.logical => {
                     env.logical_adts
-                        .insert(path, LogicalAdt::of(&s.type_params));
+                        .insert(path.clone(), LogicalAdt::of(&path, &s.type_params));
                 }
                 t::DeclKind::Enum(e) if e.logical => {
                     env.logical_adts
-                        .insert(path, LogicalAdt::of(&e.type_params));
+                        .insert(path.clone(), LogicalAdt::of(&path, &e.type_params));
+                }
+                t::DeclKind::Struct(s) if s.indices.is_empty() => {
+                    let name = format!("{path}.model");
+                    env.models
+                        .insert(path, LogicalAdt::of(&name, &s.type_params));
+                }
+                t::DeclKind::Enum(e) => {
+                    let name = format!("{path}.model");
+                    env.models
+                        .insert(path, LogicalAdt::of(&name, &e.type_params));
                 }
                 _ => {}
             }
@@ -254,6 +277,7 @@ impl Env {
                 a.ctors = cs;
             }
         }
+        env.declare_models(decls);
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
@@ -619,8 +643,11 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
+            // A type's own model replaces its structural one wherever the
+            // type is modeled, which elaboration does not do yet: refused,
+            // never ignored.
             if tys.path(tr.r#trait) == MODEL {
-                return Ok(Elaborated::Nothing);
+                return unsupported(d.node, "a type's own `Model` implementation");
             }
             let r#trait = tys.path(tr.r#trait);
             let witness = match (env.interfaces.get(&r#trait), env.witnesses.get(&name)) {
@@ -763,6 +790,7 @@ pub fn elaborate_program_with_origins(
         }
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
+    p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     // In the order the trait declares them.
     for d in decls {

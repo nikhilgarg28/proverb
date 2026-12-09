@@ -92,6 +92,25 @@ pub enum Tm {
     ShapeTy {
         s: Shape,
     },
+    /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
+    /// into the type `r`: each arm, in variant order, a function of its
+    /// variant's payload to `r`.
+    Cases {
+        s: Shape,
+        t: Box<Tm>,
+        r: Box<Tm>,
+        arms: Vec<Tm>,
+    },
+    /// `model t : r`, the model of `t`, a snapshot of a struct or enum
+    /// value, as a value of `r`, an inductive type whose constructors
+    /// correspond to the variants in order (one for a struct), each taking
+    /// the models of the variant's fields: an integer's value, any other
+    /// scalar itself, a struct or enum field's model at the constructor's
+    /// field type.
+    Model {
+        t: Box<Tm>,
+        r: Box<Tm>,
+    },
     /// A term of a type that is not represented.
     Unrepresented {
         what: String,

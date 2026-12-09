@@ -89,6 +89,8 @@ partial def raw : KTm → String
   | .variant s v vs => shape s ++ "::" ++ v ++ "(" ++ commas (vs.toList.map term) ++ ")"
   | .isBool t b => "@(" ++ term t ++ " === " ++ toString b ++ ")"
   | .shapeTy s => "Snap(" ++ shape s ++ ")"
+  | .cases _ t R arms => "cases " ++ atom t ++ " : " ++ atom R ++ " {" ++ commas (arms.toList.map term) ++ "}"
+  | .model t R => "model " ++ atom t ++ " : " ++ atom R
   | .unrepresented w => "unrepresented(" ++ w ++ ")"
   | .hole i => s!"?{i}"
   | .now i x => s!"now{i}({x})"

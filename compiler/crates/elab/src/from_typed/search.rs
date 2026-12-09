@@ -47,6 +47,31 @@ fn fact(
         .map(|(x, _)| c::Tm::Var { x: x.clone() })
 }
 
+/// Reflexivity: an equation whose sides are the same up to conversion.
+fn reflexivity(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let ("Eq", levels, args) = spine(goal)? else {
+        return None;
+    };
+    let [ty, x, _] = args.as_slice() else {
+        return None;
+    };
+    if levels != [1] {
+        return None;
+    }
+    let refl = c::LogicalTy::Ty {
+        r#type: c::kernel::eq((*ty).clone(), (*x).clone(), (*x).clone()),
+    };
+    let a = c::LogicalTy::Ty {
+        r#type: goal.clone(),
+    };
+    k.conv(l, &a, &refl)
+        .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
+}
+
 fn derive(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
@@ -60,6 +85,8 @@ fn derive(
         .or_else(|| bool_branch(k, l, goal))
         .or_else(|| double_negation(k, l, goal))
         .or_else(|| rewrite(k, l, goal))
+        .or_else(|| congruence(k, l, goal))
+        .or_else(|| refine(k, l, goal))
         .or_else(|| complete(k, l, goal))
         .or_else(|| intro(k, l, goal))
     {
@@ -70,16 +97,9 @@ fn derive(
     {
         return Some(t);
     }
-    let (head, levels, args) = spine(goal)?;
+    let (head, _, args) = spine(goal)?;
     match (head, args.as_slice()) {
-        // Reflexivity: both sides are the same up to conversion.
-        ("Eq", [ty, x, _]) if levels == [1] => {
-            let refl = c::LogicalTy::Ty {
-                r#type: c::kernel::eq((*ty).clone(), (*x).clone(), (*x).clone()),
-            };
-            k.conv(l, a, &refl)
-                .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
-        }
+        ("Eq", _) => reflexivity(k, l, goal),
         ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH),
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
@@ -339,28 +359,39 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
         let [ty, c::Tm::Var { x }, v] = args.as_slice() else {
             continue;
         };
-        if levels != [1] || !closed(v) || !goal.any_var(&|y| y == x) {
+        if levels != [1] || v.any_var(&|y| y == x) || !goal.any_var(&|y| y == x) {
             continue;
         }
         let at = goal.subst(&[(x.clone(), (*v).clone())]);
-        if !closed(&at) {
-            continue;
-        }
-        let Some(p) = derive(k, l, &c::LogicalTy::Ty { r#type: at }) else {
+        // Along a closed value, any derivation of the closed goal; along
+        // one that names other variables (a variant's payload), only
+        // reflexivity, so rewriting never chains through facts.
+        let p = if closed(v) && closed(&at) {
+            derive(k, l, &c::LogicalTy::Ty { r#type: at })
+        } else {
+            reflexivity(k, l, &at).or_else(|| trivial(k, l, &at))
+        };
+        let Some(p) = p else {
             continue;
         };
         let Some(body) = abstract_var(goal, x, 1) else {
             continue;
         };
-        let (ty, v) = ((*ty).clone(), (*v).clone());
         let var = c::Tm::Var { x: x.clone() };
-        let eq = |a: c::Tm, b: c::Tm| c::kernel::eq(ty.clone(), a, b);
-        let rec = |motive_eq: c::Tm,
-                   motive_body: c::Tm,
-                   minor: c::Tm,
-                   from: c::Tm,
-                   to: c::Tm,
-                   h: c::Tm| {
+        let h = c::Tm::Var { x: h.clone() };
+        return Some(transport(ty, &var, v, &h, body, p));
+    }
+    None
+}
+
+/// A proof of `body` at `t` from `p`, a proof of it at `v`, and `h`, a
+/// proof of `t = v` at `ty`: `Eq.rec` along `v = t`, which is `h` turned
+/// around by `Eq.rec`. `body` is the motive's body, under the binders of
+/// the value (index 1) and of its equation.
+fn transport(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm) -> c::Tm {
+    let eq = |a: c::Tm, b: c::Tm| c::kernel::eq(ty.clone(), a, b);
+    let rec =
+        |motive_eq: c::Tm, motive_body: c::Tm, minor: c::Tm, from: c::Tm, to: c::Tm, h: c::Tm| {
             let motive = c::Tm::Lam {
                 domain: Box::new(ty.clone()),
                 body: Box::new(c::Tm::Lam {
@@ -373,25 +404,194 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
                 [ty.clone(), from, motive, minor, to, h],
             )
         };
-        // `c = x`, from the fact `x = c`.
-        let back = rec(
-            eq(var.clone(), c::Tm::Bound { i: 0 }),
-            eq(c::Tm::Bound { i: 1 }, var.clone()),
-            apps(c::kernel::c("Eq.refl", &[1]), [ty.clone(), var.clone()]),
-            var.clone(),
-            v.clone(),
-            c::Tm::Var { x: h.clone() },
-        );
-        return Some(rec(
-            eq(v.clone(), c::Tm::Bound { i: 0 }),
-            body,
-            p,
-            v,
-            var,
-            back,
-        ));
+    // `v = t`, from `h : t = v`.
+    let back = rec(
+        eq(t.clone(), c::Tm::Bound { i: 0 }),
+        eq(c::Tm::Bound { i: 1 }, t.clone()),
+        apps(c::kernel::c("Eq.refl", &[1]), [ty.clone(), t.clone()]),
+        t.clone(),
+        v.clone(),
+        h.clone(),
+    );
+    rec(
+        eq(v.clone(), c::Tm::Bound { i: 0 }),
+        body,
+        p,
+        v.clone(),
+        t.clone(),
+        back,
+    )
+}
+
+/// `logic.match.refine`: a fact that names a variable `x` with a known
+/// `x = v`, `v` a constructor applied to terms, is also known at `v`: the
+/// goal is that fact at `v`, or the fact at `v` is `False`.
+fn refine(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    let ty_of = |t: &c::Tm| c::LogicalTy::Ty { r#type: t.clone() };
+    let want = ty_of(goal);
+    let falsity = ty_of(&konst("False"));
+    for (h, b) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = b else {
+            continue;
+        };
+        let Some(("Eq", levels, args)) = spine(r#type) else {
+            continue;
+        };
+        let [ty, c::Tm::Var { x }, v] = args.as_slice() else {
+            continue;
+        };
+        if levels != [1] || v.any_var(&|y| y == x) || !constructor_headed(v) {
+            continue;
+        }
+        for (g, f) in l.iter().rev() {
+            let c::LogicalTy::Ty { r#type: f } = f else {
+                continue;
+            };
+            if g == h || !f.any_var(&|y| y == x) {
+                continue;
+            }
+            let Some(body) = abstract_var(f, x, 1) else {
+                continue;
+            };
+            let at = ty_of(&f.subst(&[(x.clone(), (*v).clone())]));
+            let var = c::Tm::Var { x: x.clone() };
+            let p = forward(
+                ty,
+                &var,
+                v,
+                &c::Tm::Var { x: h.clone() },
+                body,
+                c::Tm::Var { x: g.clone() },
+            );
+            if k.conv(l, &at, &want) {
+                return Some(p);
+            }
+            if k.conv(l, &at, &falsity) {
+                return Some(apps(c::kernel::c("False.elim", &[0]), [goal.clone(), p]));
+            }
+        }
     }
     None
+}
+
+/// A struct or variant value, or a constant applied to terms.
+fn constructor_headed(v: &c::Tm) -> bool {
+    let mut head = v;
+    while let c::Tm::App { f, .. } = head {
+        head = f;
+    }
+    matches!(
+        head,
+        c::Tm::Const { .. } | c::Tm::Record { .. } | c::Tm::Variant { .. }
+    )
+}
+
+/// A proof of `body` at `v` from `p`, a proof of it at `t`, and `h`, a
+/// proof of `t = v` at `ty`: `Eq.rec` along `h`.
+fn forward(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm) -> c::Tm {
+    let motive = c::Tm::Lam {
+        domain: Box::new(ty.clone()),
+        body: Box::new(c::Tm::Lam {
+            domain: Box::new(c::kernel::eq(ty.clone(), t.clone(), c::Tm::Bound { i: 0 })),
+            body: Box::new(body),
+        }),
+    };
+    apps(
+        c::kernel::c("Eq.rec", &[0, 1]),
+        [ty.clone(), t.clone(), motive, p, v.clone(), h.clone()],
+    )
+}
+
+/// A goal that converts to `True`.
+fn trivial(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    let a = c::LogicalTy::Ty {
+        r#type: goal.clone(),
+    };
+    let t = c::LogicalTy::Ty {
+        r#type: konst("True"),
+    };
+    k.conv(l, &a, &t).then(|| konst("True.intro"))
+}
+
+/// The facts `t = v` with `v` closed, each with its type and proof: an
+/// equation, or a `bool` place's test.
+fn equations(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm, c::Tm, c::Tm)> {
+    let mut out = vec![];
+    for (h, b) in l.iter().rev() {
+        let h = c::Tm::Var { x: h.clone() };
+        match b {
+            c::LogicalTy::Ty {
+                r#type: c::Tm::IsBool { t, value },
+            } => out.push((konst("Bool"), (**t).clone(), bool_const(*value), h)),
+            c::LogicalTy::Ty { r#type } => {
+                if let Some(("Eq", levels, args)) = spine(r#type)
+                    && levels == [1]
+                    && let [ty, t, v] = args.as_slice()
+                    && closed(v)
+                {
+                    out.push(((*ty).clone(), (*t).clone(), (*v).clone(), h));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `C t1 .. tn = C v1 .. vn` where the goal's left side converts to
+/// `C t1 .. tn`: each `vi` that a fact `ti = vi` gives is replaced by its
+/// `ti`, the others kept, and the facts transport `C v1 .. vn = C v1 .. vn`
+/// to it one at a time. A struct's model meets a pattern with literal
+/// fields this way (`ops.match.named`).
+fn congruence(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let ("Eq", levels, args) = spine(goal)? else {
+        return None;
+    };
+    let [ty, _, rhs] = args.as_slice() else {
+        return None;
+    };
+    if levels != [1] {
+        return None;
+    }
+    let mut parts = vec![];
+    let mut head = *rhs;
+    while let c::Tm::App { f, a } = head {
+        parts.push((**a).clone());
+        head = f;
+    }
+    if !matches!(head, c::Tm::Const { .. }) || parts.is_empty() {
+        return None;
+    }
+    parts.reverse();
+    let facts = equations(l);
+    let mut state = parts.clone();
+    let mut proof = apps(
+        c::kernel::c("Eq.refl", &[1]),
+        [(*ty).clone(), (*rhs).clone()],
+    );
+    let mut any = false;
+    for i in 0..parts.len() {
+        let Some((fty, t, v, h)) = facts.iter().find(|f| f.2 == parts[i] && f.1 != parts[i]) else {
+            continue;
+        };
+        let mut with = state.clone();
+        with[i] = c::Tm::Bound { i: 1 };
+        let body = c::kernel::eq((*ty).clone(), apps(head.clone(), with), (*rhs).clone());
+        proof = transport(fty, t, v, h, body, proof);
+        state[i] = t.clone();
+        any = true;
+    }
+    let unfolded = c::LogicalTy::Ty {
+        r#type: c::kernel::eq((*ty).clone(), apps(head.clone(), state), (*rhs).clone()),
+    };
+    let a = c::LogicalTy::Ty {
+        r#type: goal.clone(),
+    };
+    (any && k.conv(l, &a, &unfolded)).then_some(proof)
 }
 
 /// `t` with the variable `x` replaced by the binder index `depth` (counted
@@ -414,6 +614,10 @@ pub(super) fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
         c::Tm::Pi { domain, body } => c::Tm::Pi {
             domain: Box::new(abstract_var(domain, x, depth)?),
             body: Box::new(abstract_var(body, x, depth + 1)?),
+        },
+        c::Tm::Model { t, r } => c::Tm::Model {
+            t: Box::new(abstract_var(t, x, depth)?),
+            r: Box::new(abstract_var(r, x, depth)?),
         },
         _ => return None,
     })
