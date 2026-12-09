@@ -636,11 +636,23 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
 }
 
 /// What elaboration knows of the locals at a point: those in scope, in
-/// declaration order, and those whole there.
+/// declaration order, those whole there, and those open
+/// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
     scope: Vec<String>,
     whole: BTreeSet<String>,
+    open: BTreeMap<String, Opened>,
+}
+
+/// The fields of an open place that are not whole; the others are.
+type Opened = BTreeMap<String, Part>;
+
+/// A field of an open place that is not whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    Moved,
+    Open(Opened),
 }
 
 /// The statements of one path through a body, from its start or from an
@@ -705,6 +717,31 @@ struct Body<'a> {
     owned: BTreeMap<String, c::Ty>,
 }
 
+/// The state of the locals `scope` that every flow in `arrivals` agrees on:
+/// whole at each, or open the same way at each. Any other is unavailable.
+fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
+    let whole = scope
+        .iter()
+        .filter(|x| arrivals.iter().all(|a| a.whole.contains(*x)))
+        .cloned()
+        .collect();
+    let open = scope
+        .iter()
+        .filter_map(|x| {
+            let (first, rest) = arrivals.split_first()?;
+            let o = first.open.get(x)?;
+            rest.iter()
+                .all(|a| a.open.get(x) == Some(o))
+                .then(|| (x.clone(), o.clone()))
+        })
+        .collect();
+    Flow {
+        scope: scope.to_vec(),
+        whole,
+        open,
+    }
+}
+
 /// Temporaries and elaboration's own names start with `$`, which no source
 /// name does.
 fn is_temp(x: &str) -> bool {
@@ -738,6 +775,7 @@ impl<'a> Body<'a> {
         let flow = Flow {
             whole: params.iter().cloned().collect(),
             scope: params,
+            open: BTreeMap::new(),
         };
         Ok(Body {
             tys,
@@ -821,6 +859,7 @@ impl<'a> Body<'a> {
             let x = x.to_string();
             if matches!(p, c::Place::Loc { .. }) {
                 self.seg.flow.whole.insert(x.clone());
+                self.seg.flow.open.remove(&x);
             }
             self.seg.written.insert(x);
         }
@@ -843,6 +882,13 @@ impl<'a> Body<'a> {
     /// Drop `x` if it is an owned local, whole, of a type that is not plain
     /// (`elab.table`: a place going out of scope).
     fn drop_local(&mut self, x: &str) -> R<()> {
+        if let Some(fs) = self.seg.flow.open.remove(x) {
+            // `values.open.owned`: the initialized fields, one by one.
+            return match self.owned.get(x).cloned() {
+                Some(ty) => self.drop_open(c::Place::Loc { x: x.to_string() }, &ty, &fs),
+                None => Ok(()),
+            };
+        }
         if !self.seg.flow.whole.contains(x) {
             return Ok(());
         }
@@ -891,16 +937,9 @@ impl<'a> Body<'a> {
                 });
                 self.end(&u)
             }
-            c::Ty::Tuple { elems } => {
+            c::Ty::Tuple { .. } => {
                 self.push(Frame::Unpack { p: p.clone() });
-                for (i, u) in elems.iter().enumerate() {
-                    let f = c::Place::Field {
-                        p: Box::new(p.clone()),
-                        f: i.to_string(),
-                    };
-                    self.drop_value(f, u)?;
-                }
-                Ok(())
+                self.drop_open(p, ty, &Opened::new())
             }
             c::Ty::Named { name, args, .. }
                 if self.tys.env.adts.1.iter().any(|e| e.name == *name) =>
@@ -935,6 +974,22 @@ impl<'a> Body<'a> {
                     .collect();
                 self.drop_enum(p, &e, &sigma)
             }
+            c::Ty::Named { .. } => {
+                self.push(Frame::Unpack { p: p.clone() });
+                self.drop_open(p, ty, &Opened::new())
+            }
+            _ => unsupported(self.at, "dropping a value of this type"),
+        }
+    }
+
+    /// The fields of a struct or tuple type, with their types.
+    fn fields_of(&self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
+        match ty {
+            c::Ty::Tuple { elems } => Ok(elems
+                .iter()
+                .enumerate()
+                .map(|(i, u)| (i.to_string(), u.clone()))
+                .collect()),
             c::Ty::Named { name, args, .. } => {
                 let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
                     return unsupported(self.at, "dropping a value of this type");
@@ -945,23 +1000,88 @@ impl<'a> Body<'a> {
                     .map(|q| q.name.clone())
                     .zip(args.iter().cloned())
                     .collect();
-                let fields: Vec<(String, c::Ty)> = d
-                    .fields
+                Ok(d.fields
                     .iter()
                     .map(|(f, u)| (f.clone(), u.subst(&sigma, &[])))
-                    .collect();
-                self.push(Frame::Unpack { p: p.clone() });
-                for (f, u) in fields {
-                    let fp = c::Place::Field {
-                        p: Box::new(p.clone()),
-                        f,
-                    };
-                    self.drop_value(fp, &u)?;
-                }
-                Ok(())
+                    .collect())
             }
             _ => unsupported(self.at, "dropping a value of this type"),
         }
+    }
+
+    /// The drops of the fields of the open place `p` that are still
+    /// initialized (`values.open.owned`), in declaration order.
+    fn drop_open(&mut self, p: c::Place, ty: &c::Ty, open: &Opened) -> R<()> {
+        for (f, u) in self.fields_of(ty)? {
+            let fp = c::Place::Field {
+                p: Box::new(p.clone()),
+                f: f.clone(),
+            };
+            match open.get(&f) {
+                None => self.drop_value(fp, &u)?,
+                Some(Part::Moved) => {}
+                Some(Part::Open(inner)) => self.drop_open(fp, &u, inner)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Record a move out of `p` (`values.open.move`). A move of a field
+    /// opens the owned local it is in, and each enclosing field, with
+    /// `unpack` where it is whole. Anything else the move breaks, Core
+    /// rejects; the flow then only stops tracking the local.
+    fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
+        fn path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
+            match p {
+                c::Place::Loc { x } => Some(x),
+                c::Place::Field { p, f } => {
+                    let x = path(p, out)?;
+                    out.push(f);
+                    Some(x)
+                }
+                _ => None,
+            }
+        }
+        let mut fs = Vec::new();
+        let Some(x) = path(p, &mut fs).map(str::to_string) else {
+            return unsupported(node, "moving out of this place");
+        };
+        let Some((last, inner)) = fs.split_last() else {
+            self.seg.flow.whole.remove(&x);
+            self.seg.flow.open.remove(&x);
+            return Ok(());
+        };
+        if !self.owned.contains_key(&x) {
+            return Ok(());
+        }
+        let mut at = c::Place::Loc { x: x.clone() };
+        let mut unpacks = Vec::new();
+        if self.seg.flow.whole.remove(&x) {
+            self.seg.flow.open.insert(x.clone(), Opened::new());
+            unpacks.push(at.clone());
+        }
+        let Some(mut open) = self.seg.flow.open.get_mut(&x) else {
+            return Ok(());
+        };
+        for f in inner {
+            at = c::Place::Field {
+                p: Box::new(at),
+                f: f.to_string(),
+            };
+            let part = open.entry(f.to_string()).or_insert_with(|| {
+                unpacks.push(at.clone());
+                Part::Open(Opened::new())
+            });
+            match part {
+                Part::Open(next) => open = next,
+                Part::Moved => return Ok(()),
+            }
+        }
+        open.insert(last.to_string(), Part::Moved);
+        for p in unpacks {
+            self.push(Frame::Unpack { p });
+        }
+        Ok(())
     }
 
     /// The drop of an enum value in `p` (`elab.table`, RFC 0034): a `case`
@@ -1008,7 +1128,7 @@ impl<'a> Body<'a> {
             self.end_with(case, children);
             return Ok(());
         }
-        let (whole, listed) = self.merge(&base.scope, &arrivals, &written);
+        let (flow, listed) = self.merge(&base.scope, &arrivals, &written);
         let rest = (
             case,
             vec![Origin {
@@ -1017,10 +1137,7 @@ impl<'a> Body<'a> {
             }],
         );
         self.push(Frame::Join { j, listed, rest });
-        self.seg.flow = Flow {
-            scope: base.scope,
-            whole,
-        };
+        self.seg.flow = flow;
         Ok(())
     }
 
@@ -1079,25 +1196,23 @@ impl<'a> Body<'a> {
         Ok((close(child.frames, tail), arrives, child.written))
     }
 
-    /// The locals of `base` that every arrival has whole, and of those
-    /// the ones written on the way, each with a fresh name for its value.
+    /// The flow after a join of `arrivals` over the locals `base`: those
+    /// whole at every arrival, and those open the same way at each
+    /// (`values.open.join`); with the whole ones written on the way, each
+    /// with a fresh name for its value.
     fn merge(
         &mut self,
         base: &[String],
         arrivals: &[Flow],
         written: &BTreeSet<String>,
-    ) -> (BTreeSet<String>, Vec<(String, String)>) {
-        let whole: BTreeSet<String> = base
-            .iter()
-            .filter(|x| arrivals.iter().all(|a| a.whole.contains(*x)))
-            .cloned()
-            .collect();
+    ) -> (Flow, Vec<(String, String)>) {
+        let flow = agree(base, arrivals);
         let listed = base
             .iter()
-            .filter(|x| whole.contains(*x) && written.contains(*x))
+            .filter(|x| flow.whole.contains(*x) && written.contains(*x))
             .map(|x| (x.clone(), self.fresh("v")))
             .collect();
-        (whole, listed)
+        (flow, listed)
     }
 
     // -- statements ---------------------------------------------------------
@@ -1352,7 +1467,7 @@ impl<'a> Body<'a> {
             self.end_with(case, children);
             return Ok(());
         }
-        let (whole, listed) = self.merge(&base.scope, &arrivals, &written);
+        let (flow, listed) = self.merge(&base.scope, &arrivals, &written);
         let rest = (
             case,
             vec![Origin {
@@ -1361,10 +1476,7 @@ impl<'a> Body<'a> {
             }],
         );
         self.push(Frame::Join { j, listed, rest });
-        self.seg.flow = Flow {
-            scope: base.scope,
-            whole,
-        };
+        self.seg.flow = flow;
         Ok(())
     }
 
@@ -1380,7 +1492,7 @@ impl<'a> Body<'a> {
         let l = self.fresh("l");
         let base = self.seg.flow.clone();
         let fresh = self.fresh;
-        let mut head = base.whole.clone();
+        let mut head = base.clone();
         let (stmt, cx, written) = loop {
             self.fresh = fresh;
             self.loops.push(LoopCx {
@@ -1392,21 +1504,15 @@ impl<'a> Body<'a> {
                 breaks: vec![],
             });
             let i = self.loops.len() - 1;
-            let flow = Flow {
-                scope: base.scope.clone(),
-                whole: head.clone(),
-            };
-            let child = Seg::new(flow);
+            let child = Seg::new(head.clone());
             let parent = mem::replace(&mut self.seg, child);
             let r = body(self, i);
             let mut child = mem::replace(&mut self.seg, parent);
             let cx = self.loops.pop().expect("the loop's context");
             r?;
-            let next: BTreeSet<String> = head
-                .iter()
-                .filter(|x| cx.conts.iter().all(|a| a.whole.contains(*x)))
-                .cloned()
-                .collect();
+            let mut seen = vec![head.clone()];
+            seen.extend(cx.conts.iter().cloned());
+            let next = agree(&base.scope, &seen);
             if next == head {
                 let tail = child.tail.take().expect("a loop body ends");
                 break (close(child.frames, tail), cx, child.written);
@@ -1417,20 +1523,17 @@ impl<'a> Body<'a> {
         let listed: Vec<(String, String)> = base
             .scope
             .iter()
-            .filter(|x| head.contains(*x) && written.contains(*x))
+            .filter(|x| head.whole.contains(*x) && written.contains(*x))
             .map(|x| (x.clone(), self.fresh("v")))
             .collect();
-        let (whole, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
+        let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
         self.push(Frame::Loop {
             l,
             listed,
             exit_listed,
             body: stmt,
         });
-        self.seg.flow = Flow {
-            scope: base.scope,
-            whole,
-        };
+        self.seg.flow = flow;
         if cx.breaks.is_empty() {
             self.end_with(c::Stmt::Abort, vec![]);
         }
@@ -1496,12 +1599,7 @@ impl<'a> Body<'a> {
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
                     t::UseMode::Move => {
-                        match &p {
-                            c::Place::Loc { x } => {
-                                self.seg.flow.whole.remove(x);
-                            }
-                            _ => return unsupported(e.node, "moving out of a field"),
-                        }
+                        self.moved(e.node, &p)?;
                         c::Operand::Move { p }
                     }
                 })
@@ -1896,11 +1994,7 @@ impl<'a> Body<'a> {
                 .filter(|(a, _)| a == j)
                 .map(|(_, f)| f.clone())
                 .collect();
-            let (whole, listed) = self.merge(&inner.scope, &entries, &written);
-            let flow = Flow {
-                scope: inner.scope.clone(),
-                whole,
-            };
+            let (flow, listed) = self.merge(&inner.scope, &entries, &written);
             let at = self.at;
             let child = Seg::new(flow);
             let parent = mem::replace(&mut self.seg, child);
@@ -1942,16 +2036,13 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(rest);
             return Ok(());
         }
-        let (whole, listed) = self.merge(&base.scope, &ends, &written);
+        let (flow, listed) = self.merge(&base.scope, &ends, &written);
         self.push(Frame::Join {
             j: end,
             listed,
             rest,
         });
-        self.seg.flow = Flow {
-            scope: base.scope,
-            whole,
-        };
+        self.seg.flow = flow;
         Ok(())
     }
 

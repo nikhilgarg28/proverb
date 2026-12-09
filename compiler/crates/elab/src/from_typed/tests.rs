@@ -124,6 +124,28 @@ impl B {
         )
     }
 
+    /// `move x.f.g..`, where `tys` are the types of `x.f`, `x.f.g`, ...
+    fn field_move(&mut self, x: LocalId, fs: &[&str], tys: &[TyId]) -> Expr {
+        let mut place = self.place(x);
+        for (f, ty) in fs.iter().zip(tys) {
+            place = self.e(
+                *ty,
+                K::Field {
+                    base: Box::new(place),
+                    field: (*f).into(),
+                },
+            );
+        }
+        let ty = *tys.last().expect("a field");
+        self.e(
+            ty,
+            K::Use {
+                mode: t::UseMode::Move,
+                place: Box::new(place),
+            },
+        )
+    }
+
     fn mov(&mut self, x: LocalId) -> Expr {
         let ty = self.locals[x.0 as usize].ty;
         let place = Box::new(self.place(x));
@@ -1157,4 +1179,160 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
     let p = checks(&[d]);
     let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
     assert!(!text.contains(DROP), "{text}");
+}
+
+fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    }];
+    d
+}
+
+/// `fn second<T>(t: (T, T)) -> T { t.1 }`: `t` is opened, its second
+/// field moved out, and its first dropped at the return
+/// (`values.open.move`, `values.open.owned`).
+#[test]
+fn moving_a_field_out_drops_the_others_at_the_return() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let x = b.local("t", pair);
+    let tail = b.field_move(x, &["1"], &[tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::second").to_string();
+    assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
+    assert!(text.contains("move t.0"), "{text}");
+    assert!(text.contains("move t.1"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `fn inner<T>(t: ((T, T), T)) -> T { t.0.1 }`: both levels are opened,
+/// and the two fields left are dropped.
+#[test]
+fn moving_a_nested_field_out_opens_each_level() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let outer = b.ty(t::Ty::Tuple(vec![pair, tp]));
+    let x = b.local("t", outer);
+    let tail = b.field_move(x, &["0", "1"], &[pair, tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::inner", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::inner").to_string();
+    assert!(text.contains("unpack t;"), "{text}");
+    assert!(text.contains("unpack t.0;"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn both<T>(t: (T, T)) -> (T, T) { let a = t.0; let b = t.1; (b, a) }`:
+/// once every field is moved out, nothing is left to drop.
+#[test]
+fn a_place_with_every_field_moved_out_drops_nothing() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let x = b.local("t", pair);
+    let l = b.local("a", tp);
+    let r = b.local("b", tp);
+    let m0 = b.field_move(x, &["0"], &[tp]);
+    let m1 = b.field_move(x, &["1"], &[tp]);
+    let let_a = b.let_(l, Some(m0));
+    let let_b = b.let_(r, Some(m1));
+    let ma = b.mov(l);
+    let mb = b.mov(r);
+    let tail = b.e(pair, K::Tuple(vec![mb, ma]));
+    let body = b.block(pair, vec![let_a, let_b], Some(tail));
+    let d = generic(b.func("app::both", vec![(x, t::Mode::Val)], pair, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::both").to_string();
+    assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
+    assert!(!text.contains(DROP), "{text}");
+}
+
+/// `fn pick<T>(c: bool, t: (T, T)) -> T { if c { t.0 } else { t.1 } }`:
+/// the arms leave `t` open in different ways, so the join is rejected
+/// (`values.open.join`, P0305): there are no run-time drop flags.
+#[test]
+fn fields_moved_out_differently_on_two_paths_do_not_join() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let bool_ = b.bool();
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let c_ = b.local("c", bool_);
+    let x = b.local("t", pair);
+    let m0 = b.field_move(x, &["0"], &[tp]);
+    let m1 = b.field_move(x, &["1"], &[tp]);
+    let then = b.block(tp, vec![], Some(m0));
+    let els = b.block_e(tp, vec![], Some(m1));
+    let cond = b.copy(c_);
+    let iff = b.if_(tp, cond, then, Some(els));
+    let body = b.block(tp, vec![], Some(iff));
+    let d = generic(b.func(
+        "app::pick",
+        vec![(c_, t::Mode::Val), (x, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = elaborated(&[d]);
+    let e = check_program(&p).expect_err("rejected");
+    assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{p}");
+}
+
+/// `struct Two<T> { first: T, second: T }` and
+/// `fn second<T>(t: Two<T>) -> T { t.second }`.
+#[test]
+fn moving_a_struct_field_out_drops_the_others() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let two = b.path("app::Two");
+    let param = t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    };
+    let st = t::TypedDecl {
+        path: two,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![param],
+            indices: vec![],
+            fields: ["first", "second"]
+                .map(|f| t::FieldDecl {
+                    name: f.into(),
+                    ty: tp,
+                    public: true,
+                })
+                .to_vec(),
+            tuple: false,
+            logical: false,
+        }),
+    };
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Two");
+    let two_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let x = b.local("t", two_t);
+    let tail = b.field_move(x, &["second"], &[tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[st, d]);
+    let text = body_of(&p, "app::second").to_string();
+    assert!(text.contains("move t.first"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
 }
