@@ -40,12 +40,6 @@
   "paths": [
     "plain_functions::f",
     "plain_functions::P",
-    "std::ops::Add",
-    "std::ops::Add::add",
-    "std::ops::Mul",
-    "std::ops::Mul::mul",
-    "std::cmp::PartialOrd",
-    "std::cmp::PartialOrd::gt",
     "plain_functions::g"
   ],
   "file": 0,
@@ -142,23 +136,8 @@
                 "ty": 0,
                 "role": "runtime",
                 "kind": {
-                  "call": {
-                    "callee": {
-                      "item": 3,
-                      "types": [
-                        0,
-                        0
-                      ],
-                      "logical": [],
-                      "impls": [
-                        {
-                          "builtin": {
-                            "trait": 2,
-                            "ty": 0
-                          }
-                        }
-                      ]
-                    },
+                  "prim": {
+                    "op": "add",
                     "args": [
                       {
                         "node": 55,
@@ -233,23 +212,8 @@
                     "ty": 0,
                     "role": "runtime",
                     "kind": {
-                      "call": {
-                        "callee": {
-                          "item": 5,
-                          "types": [
-                            0,
-                            0
-                          ],
-                          "logical": [],
-                          "impls": [
-                            {
-                              "builtin": {
-                                "trait": 4,
-                                "ty": 0
-                              }
-                            }
-                          ]
-                        },
+                      "prim": {
+                        "op": "mul",
                         "args": [
                           {
                             "node": 73,
@@ -299,23 +263,8 @@
                     "ty": 3,
                     "role": "runtime",
                     "kind": {
-                      "call": {
-                        "callee": {
-                          "item": 7,
-                          "types": [
-                            0,
-                            0
-                          ],
-                          "logical": [],
-                          "impls": [
-                            {
-                              "builtin": {
-                                "trait": 6,
-                                "ty": 0
-                              }
-                            }
-                          ]
-                        },
+                      "prim": {
+                        "op": "gt",
                         "args": [
                           {
                             "node": 84,
@@ -458,7 +407,7 @@
           "kind": {
             "call": {
               "callee": {
-                "item": 8,
+                "item": 2,
                 "types": [],
                 "logical": [],
                 "impls": []

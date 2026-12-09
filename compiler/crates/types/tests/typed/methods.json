@@ -363,9 +363,7 @@
   "path": 0,
   "paths": [
     "methods::Counter::bump",
-    "methods::Counter",
-    "std::ops::Add",
-    "std::ops::Add::add"
+    "methods::Counter"
   ],
   "file": 0,
   "node": 71,
@@ -459,23 +457,8 @@
                     "ty": 1,
                     "role": "runtime",
                     "kind": {
-                      "call": {
-                        "callee": {
-                          "item": 3,
-                          "types": [
-                            1,
-                            1
-                          ],
-                          "logical": [],
-                          "impls": [
-                            {
-                              "builtin": {
-                                "trait": 2,
-                                "ty": 1
-                              }
-                            }
-                          ]
-                        },
+                      "prim": {
+                        "op": "add",
                         "args": [
                           {
                             "node": 100,
@@ -727,8 +710,6 @@
     "methods::Counter::get",
     "methods::Size::size",
     "methods::impl#1",
-    "std::ops::Add",
-    "std::ops::Add::add",
     "methods::Counter::into_inner"
   ],
   "file": 0,
@@ -1012,46 +993,16 @@
           "ty": 1,
           "role": "runtime",
           "kind": {
-            "call": {
-              "callee": {
-                "item": 8,
-                "types": [
-                  1,
-                  1
-                ],
-                "logical": [],
-                "impls": [
-                  {
-                    "builtin": {
-                      "trait": 7,
-                      "ty": 1
-                    }
-                  }
-                ]
-              },
+            "prim": {
+              "op": "add",
               "args": [
                 {
                   "node": 285,
                   "ty": 1,
                   "role": "runtime",
                   "kind": {
-                    "call": {
-                      "callee": {
-                        "item": 8,
-                        "types": [
-                          1,
-                          1
-                        ],
-                        "logical": [],
-                        "impls": [
-                          {
-                            "builtin": {
-                              "trait": 7,
-                              "ty": 1
-                            }
-                          }
-                        ]
-                      },
+                    "prim": {
+                      "op": "add",
                       "args": [
                         {
                           "node": 286,
@@ -1117,7 +1068,7 @@
                   "kind": {
                     "call": {
                       "callee": {
-                        "item": 9,
+                        "item": 7,
                         "types": [],
                         "logical": [],
                         "impls": []

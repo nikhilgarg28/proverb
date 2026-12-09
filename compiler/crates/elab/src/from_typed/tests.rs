@@ -1402,9 +1402,14 @@ fn generic_choice() -> t::TypedDecl {
                 name: "T".into(),
                 bounds: vec![],
                 default: None,
+                maybe_linear: false,
+                copy: false,
             }],
             variants,
             logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
         }),
     }
 }
