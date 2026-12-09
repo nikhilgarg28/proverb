@@ -900,6 +900,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  for (name, sig) in P.fns do
+    if let some i := sig.intrinsic then
+      unless intrinsicOk i sig do
+        throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
+      if (P.bodies.lookup name).isSome then
+        throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do
