@@ -18,7 +18,7 @@ operator to a trait member of `std` that follows the same pattern.
 | # | Question | Options | Decided |
 |---|---|---|---|
 | O1 | Which traits take an assurance | (a) every operator trait, including `&`, `\|`, `^`, `>>`, `!`, whose integer implementations owe `true`; comparisons take none; (b) only those whose integer operation can fail | (a) |
-| O2 | What a trait says of the result | (a) the logic's own operator, through logic traits of `std::logical` named for the result (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`) that `Add` requires of its models, with `widen` for `Nat - Nat = Int`; (b) a logic member on each operator trait (`add_value`), meant by logic `a + b` on a runtime-typed operand; (c) a relation; (d) nothing | (a): `+` then works on every logical value, and laws can be stated once. Bit and shift operations keep a `_value` member until the logic has those operators |
+| O2 | What a trait says of the result | (a) the logic's own operator, through logic traits of `std::logical` named for the result (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`) that `Add` requires of its models, with `widen` for `Nat - Nat = Int`; (b) a logic member on each operator trait (`add_value`), meant by logic `a + b` on a runtime-typed operand; (c) a relation; (d) nothing | (a): `+` then works on every logical value, and laws can be stated once. The logic gains `&`, `\|`, `^`, `<<`, `>>` (traits `Intersection`, `Union`, `SymmetricDifference`, `ShiftLeft`, `ShiftRight`) and `!` (`Complement`); only `Not` keeps a `not_value` member, since the model of an unsigned integer is a `Nat`, which has no complement |
 | O3 | How an explicit proof is given | (a) RFC 0003's `Assurance` gets `type Bound<p: Prop>` (`@p` at `Proved`, `@true` at `Asserted`), so `a.add(b) # {bound: h}`; (b) a `_by` member per trait over the old disjunction | (a), amending RFC 0003 |
 | O4 | Operand types | (a) `Add<Rhs = Self>` with an associated output type, as Rust; (b) `Self` only | (a) |
 | O5 | Compound assignment | (a) ten `OpAssign` traits, as Rust, taking `&mut self`; (b) `x = x op e`, no trait | (a): it is compatible, and serves a non-`Copy` value behind `&mut` |
@@ -87,4 +87,11 @@ structural ones included (`ops.trait.model`), and may implement `Model`
 itself. The owner named the traits for the result (O11). Rust's
 `std::iter::Sum` and `Product` use the same names; std's iterator traits
 will need other names.
+
+The owner then asked for the bit and shift operators in the logic too:
+`Nat` implements all but `!`, `Int` all, and the bounded types `!` and
+the others that stay within the width. `Not` keeps `not_value`, the
+recommendation given to the owner, since `ModelOf<u16>` is `Nat`; the
+alternative, bounded models for the integer types, reaches much
+further.
 

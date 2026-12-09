@@ -13,8 +13,10 @@ trait of `std`: `a + b` calls `Add::add`, `x += e` calls
 0003 set for the integer methods. It states when the operation is
 defined (`add_ok`) as a logic member, and states its result with the
 logic's own `+`. Logic operators are traits of `std::logical` (`Sum`,
-`Difference`, `Product`, `Quotient`, `Remainder`, `Negation`), which
-`Nat` and `Int` implement and a type's model may implement. Its runtime
+`Difference`, `Product`, `Quotient`, `Remainder`, `Negation`,
+`Intersection`, `Union`, `SymmetricDifference`, `ShiftLeft`,
+`ShiftRight`, `Complement`), which `Nat` and `Int` implement and a
+type's model may implement. The logic gains the bit operators. Its runtime
 member takes an assurance whose default is `Proved`, and gives back the
 bound and the result:
 
@@ -114,10 +116,12 @@ every type and the inclusion of `Nat` in `Int`, so the trait states
 `widen(r) === self - rhs`. At a concrete type where the two are the
 same, a caller writes `r === a + b`.
 
-The logic has no bitwise or shift operators, and `!` on `u32` depends on
-the width. So `Shl`, `Shr`, `BitAnd`, `BitOr`, `BitXor` and `Not` keep a
-named logic member for their result (`bitand_value`, ...) until the
-logic has those operators.
+The logic gains `&`, `|`, `^`, `<<` and `>>` on `Nat` and `Int`, as set
+operations on bit positions (infinite two's complement for `Int`), and
+`!` on `Int` (`-a - 1`) and on the bounded types within their width. A
+`Nat` has no complement. Since the model of `u32` is `Nat`, `Not` alone
+keeps a named member, `not_value`, for its result; the other bit and
+shift traits require their logic traits as `Add` does.
 
 **Assurance with a bound type.** RFC 0003's entry was
 `@(A::exempt() || p)`. A caller with a proof `h` of `p` could not pass it
@@ -157,8 +161,7 @@ impl Add for u32 {
 it (`logic.unfold.lookup`, RFC 0008): `unfold!` opens them only in the
 implementation's own context. A caller therefore states its needs as
 `Meters::add_ok(a, b)`, or rewrites with an equation the implementation
-exports. `std` exports `<op>_ok_eq`, and `<op>_value_eq` for the bit
-operations, for every
+exports. `std` exports `<op>_ok_eq`, and `not_value_eq`, for every
 integer implementation.
 
 **Compound assignment** (`ops.trait.assign`) has ten `OpAssign` traits,
@@ -226,8 +229,8 @@ examples are RFC 0003's, rewritten to `Bound`, and so is RFC 0003's
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Twenty-three operator traits in `std::ops` (thirteen operators and ten `OpAssign`) and seven logic traits in `std::logical` (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`, `Widen`), each a language item; a package may implement traits for its types' models; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. `Assurance` gains `Bound<p>` and `weaken`, loses `exempt`, and `fail` takes the bound and its negation. Type checking types an operator on a non-integer operand, in runtime code, as a call of the member, and a logic operator on a logical type other than `Nat` and `Int` as a call of the logic trait's member |
-| Contracts, logic and proofs | Each operator trait has a logic `_ok` member (and the bit operations a `_value` member), and each logic trait one member, all opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry, at the normalized type `A::Bound<p>`. The integer `_ok_eq` and `_value_eq` lemmas and each `weaken` are proved, not trusted |
+| Types and interfaces | Twenty-three operator traits in `std::ops` (thirteen operators and ten `OpAssign`) and thirteen logic traits in `std::logical` (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`, `Intersection`, `Union`, `SymmetricDifference`, `ShiftLeft`, `ShiftRight`, `Complement`, `Widen`); the logic gains bit and shift operators, each a language item; a package may implement traits for its types' models; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. `Assurance` gains `Bound<p>` and `weaken`, loses `exempt`, and `fail` takes the bound and its negation. Type checking types an operator on a non-integer operand, in runtime code, as a call of the member, and a logic operator on a logical type other than `Nat` and `Int` as a call of the logic trait's member |
+| Contracts, logic and proofs | Each operator trait has a logic `_ok` member (and `Not` a `not_value` member), and each logic trait one member, all opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry, at the normalized type `A::Bound<p>`. The integer `_ok_eq` and `not_value_eq` lemmas and each `weaken` are proved, not trusted |
 | Ownership and permissions | Operands are taken by value, except that comparison borrows both, indexing borrows `v` and compound assignment borrows `x` mutably, as in Rust. `Index::Needs` is found by type, as any permission |
 | Erasure and runtime behavior | A trait call is an ordinary call: specialized or through a dictionary (`gen.compile`). `Bound<p>` is a proof type and erases. At `Proved` the integer implementations compile to the primitive with no test |
 | Modules, compilation and caching | None beyond RFC 0018's table |

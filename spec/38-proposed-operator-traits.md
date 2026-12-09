@@ -48,6 +48,12 @@ with one logic function:
 | `a / b` | `Quotient<Rhs = Self>` | `quotient` |
 | `a % b` | `Remainder<Rhs = Self>` | `remainder` |
 | `-a` | `Negation` | `negation(a: Self) -> Output` |
+| `a & b` | `Intersection<Rhs = Self>` | `intersection` |
+| `a \| b` | `Union<Rhs = Self>` | `union` |
+| `a ^ b` | `SymmetricDifference<Rhs = Self>` | `symmetric_difference` |
+| `a << n` | `ShiftLeft<Rhs = Self>` | `shift_left` |
+| `a >> n` | `ShiftRight<Rhs = Self>` | `shift_right` |
+| `!a` | `Complement` | `complement(a: Self) -> Output` |
 
 ```
 pub trait Sum<Rhs = Self> {
@@ -56,16 +62,25 @@ pub trait Sum<Rhs = Self> {
 }
 ```
 
-`Nat` and `Int` implement them with the meanings of `logic.ops.total`,
-and `Nat - Nat` is `Int`. On any other logical type, the operator is a
+`Nat` and `Int` implement the arithmetic traits with the meanings of
+`logic.ops.total`, and `Nat - Nat` is `Int`. On bits, a `Nat` is the set
+of positions of its one bits, and an `Int` the same in infinite two's
+complement. `Nat` and `Int` implement `Intersection`, `Union` and
+`SymmetricDifference` as those set operations, `ShiftLeft` as
+`a * pow2(n)` and `ShiftRight` as the floor of `a / pow2(n)`, with a
+`Nat` count. `Int` implements `Complement` as `-a - 1`; `Nat` does not,
+since a complement of a `Nat` is not a `Nat`. A bounded integer type
+`NatW` or `IntW` (`types.logical.snapshot.int`) implements
+`Intersection`, `Union`, `SymmetricDifference`, `ShiftRight` and
+`Complement` within its width, and not `ShiftLeft`, which can leave it.
+`Bool` keeps its `!`. On any other logical type, the operator is a
 call of the member: `a + b` is `Sum::sum(a, b)`, as `a == b` is the
 type's `PartialEquiv` relation (`logic.eq.equiv`). A runtime value in
 logic code stands for its model (`logic.capture`), so `self + rhs` with
 runtime operands is the sum of their models. `std::logical` also has
 `Widen<T>`, with `logic fn widen(a: Self) -> T`, implemented by every
 logical type for itself as the identity and by `Nat` for `Int` as the
-inclusion. The logic has no bitwise or shift operators, so `&`, `|`,
-`^`, `<<`, `>>` and `!` have no trait here.
+inclusion.
 
 r[ops.trait.model]
 A package may implement a trait for the model of a type it declares,
@@ -97,18 +112,20 @@ where
 }
 ```
 
-`Sub`, `Mul`, `Div`, `Rem` and `Neg` have the same shape with
-`Difference`, `Product`, `Quotient`, `Remainder` and `Negation`. `widen`
+`Sub`, `Mul`, `Div`, `Rem`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`
+and `Shr` have the same shape with `Difference`, `Product`, `Quotient`,
+`Remainder`, `Negation`, `Intersection`, `Union`, `SymmetricDifference`,
+`ShiftLeft` and `ShiftRight`. `widen`
 is the identity unless the logic result is wider than the output's
 model, as `u32 - u32`, whose model is `Nat` and whose logic difference
 is an `Int`. A bound `T: Add<R>` implies the trait's `where` clauses, so
 generic code writes only `T: Add<R>` and may use `+` on `T`'s models.
 
-`Shl`, `Shr`, `BitAnd`, `BitOr`, `BitXor` and `Not` have no logic
-operator to state their result with. Each has a logic member in its
-place, named after the operation (`shl_value`, `bitand_value`,
-`not_value`, ...), of type `ModelOf<Self>, ModelOf<Rhs> -> ModelOf<Output>`,
-and gives `@(r === Self::bitand_value(self, rhs))`. `Neg` and `Not` have
+`Not` alone states its result with a logic member,
+`not_value(a: ModelOf<Self>) -> ModelOf<Output>`, and gives
+`@(r === Self::not_value(self))`: the model of an unsigned integer is a
+`Nat`, which has no `Complement`, so `Not` cannot require one of its
+models. `Neg` and `Not` have
 no `Rhs`, and their members take `self` alone. An implementation states
 its members' signatures as the trait does, the default `= Proved`
 included (`gen.trait.contract`). An implementation whose operation
@@ -138,10 +155,14 @@ is `u32`. The models are `Nat` and `Int`, whose logic operators are
 built in, so the result is the operation's exact value, widened to
 `Int` for an unsigned `-`. The `_ok` member of an operation with a row
 in `ops.by.prop` is that row's proposition, and `true` for `&`, `|`,
-`^`, `>>` and `!`. The `_value` members of the bit operations are their
-results in logic (`ops.int.bits`). Each implementation also declares the
-public lemma `<op>_ok_eq(a, b) -> @(Self::<op>_ok(a, b) === p)`, where
-`p` is that proposition, and each bit operation `<op>_value_eq`, so that
+`^`, `>>` and `!`. For `&`, `|`, `^`, `<<` and `>>` the logic
+operators on `Nat` and `Int` give the result of `ops.int.bits` exactly:
+on a signed operand the infinite two's complement result is the `W`-bit
+one, and on an unsigned one the result is in range. `not_value` is
+`pow2(W) - 1 - a` for an unsigned type and `!a` for a signed one. Each
+implementation also declares the public lemma
+`<op>_ok_eq(a, b) -> @(Self::<op>_ok(a, b) === p)`, where `p` is that
+proposition, and `Not` declares `not_value_eq`, so that
 code which cannot open the bodies (`logic.unfold.lookup`) can rewrite
 with them. Each runtime member calls the method of the integer type with
 the same assurance (`ops.assurance`), whose body is a primitive. So code
@@ -181,8 +202,8 @@ where
 
 The traits are `AddAssign`, `SubAssign`, `MulAssign`, `DivAssign`,
 `RemAssign`, `ShlAssign`, `ShrAssign`, `BitAndAssign`, `BitOrAssign` and
-`BitXorAssign`; those of the bit operations state their result with a
-`_value` member as their operator's trait does. An `OpAssign` trait does
+`BitXorAssign`, each requiring the logic trait its operator's trait
+requires. An `OpAssign` trait does
 not require the operator's trait, as in Rust. The three forms of
 `ops.trait.forms` apply: `x += e`, `x.add_assign<Asserted>(e)`, and
 `x.add_assign(e) # {bound: h}`. `x` is any place that may be borrowed
@@ -245,6 +266,8 @@ until the owner decides the RFC.
 |---|---|
 | `ops.assurance` (RFC 0003, accepted) | `Assurance` states a bound with an associated proof type in place of the disjunction with `exempt()`, and a method gives back the bound it was called with. See below |
 | `ops.index` | Replaced by `ops.index.trait`: the member `at` becomes `index`, with an assurance; the parameter `P` becomes the associated type `Needs`; `index_value` and `IndexMut` are added |
+| `logic.ops.total` | Logic `&`, `\|`, `^`, `<<`, `>>` on `Nat` and `Int`, and `!` on `Int`, are added with the meanings of `ops.trait.logic`; each logic operator other than on `Nat`, `Int` and `Bool` is a call of its trait. `logic.prop.forms` is unchanged: these operators build values, not propositions |
+| `types.logical.snapshot.int` | A bounded integer type has `&`, `\|`, `^`, `>>` and `!` within its width, as `ops.trait.logic` states. It still has no arithmetic |
 | `ops.by.ops` (RFC 0036, accepted) | The explicit form of an operation that is a library member passes the bound by name, as `v.index(i) # {bound: h}` or `a.add(b) # {bound: h}`, not positionally as `v.index(i) # (h)`, since a positional `#` must supply every entry (`fn.contract.explicit.named`). P0323's help shows the named form |
 
 The revised `ops.assurance`:
