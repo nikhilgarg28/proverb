@@ -1,11 +1,17 @@
-trees: 58
-455: a function with `needs` or `gives`
-31: a function whose body was not checked
-28: a logic function
-7: a declaration with a logical or const parameter
+trees: 274
+82: a value whose model is not computed yet
+72: a result with more than one name
+72: this logical expression (IndexExpr)
+45: a logic function
+19: a declaration with a logical or const parameter
 4: a `match` with nothing to match
+4: a function whose body was not checked
+4: a type of the standard library's permissions
+2: a call of a runtime function in logical code
+2: a proposition named by its declaration
+2: a type parameter out of place
+2: an associated type
 1: a declaration with bounds on its parameters
-1: a proof type, whose proposition is not typed yet
 1: a struct with logical, proof or permission fields
-1: an associated type
+1: an accessor
 1: an associated type with bounds or indices

@@ -310,6 +310,16 @@ pub enum LogicOp {
     Not,
     Implies,
     Iff,
+    /// `&`, `|`, `^` on `Nat` and `Int`: the set operations on their bits
+    /// (`ops.trait.logic`)
+    BitAnd,
+    BitOr,
+    BitXor,
+    /// `a << n` is `a * pow2(n)`, `a >> n` the floor of `a / pow2(n)`
+    Shl,
+    Shr,
+    /// `!a` on an `Int`: `-a - 1`
+    Complement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

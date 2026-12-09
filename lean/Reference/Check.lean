@@ -269,6 +269,16 @@ partial def standsFor (found expected : Ty) : B Bool := do
   | .array .., _ | .slice _, _ | .param _, _ | .assoc .., _ => return true
   | _, _ => return false
 
+/-- A runtime value whose model is not computed here yet: a struct, enum,
+array, slice or parameter (as `standsFor` takes them). -/
+def modelPending (t : Ty) : B Bool := do
+  match t with
+  | .adt k _ =>
+    let w := (← read).w
+    return (w.adts[k]?).any fun a => !hasClass w a.file a.node "Logical"
+  | .array .. | .slice _ | .param _ | .assoc .. => return true
+  | _ => return false
+
 /-- What an expression is found to be, against what it is expected to be
 (`P0200`). An expression that does not return agrees with any. -/
 partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
@@ -1023,7 +1033,7 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
       let _ ← expr r (some .prop)
       expect n .prop exp
       return .prop
-    if ["+", "-", "*", "/", "%"].contains op then
+    if ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains op then
       let lt ← expr l none
       let rt ← expr r none
       let (lt', rt') := (← shallow lt, ← shallow rt)
@@ -1031,6 +1041,11 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
         expect n .error exp
         return .error
       if lt' == .unknown || rt' == .unknown then
+        expect n .unknown exp
+        return .unknown
+      -- on a model not computed here, the operator is its trait's member
+      -- (`ops.trait.logic`), not checked yet
+      if (← modelPending lt') || (← modelPending rt') then
         expect n .unknown exp
         return .unknown
       let some t ← numbers lt rt | do
@@ -1167,7 +1182,20 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let inner := (f.nodes n)[0]!
   let isIntLit := f.kind inner == "Lit" && ((f.children inner).any fun c => f.kind c == "Int")
   if (← get).logic && op == "!" then
-    let _ ← expr inner (some .prop)
+    let t ← expr inner none
+    -- on an `Int`, `!` is its complement (`ops.trait.logic`)
+    if let some num ← number t then
+      if (← shallow num) == .nat then
+        report "P0206" n
+        expect n .error exp
+        return .error
+      if let .var _ ← shallow num then let _ ← unify num .logicInt
+      expect n .logicInt exp
+      return .logicInt
+    if ← modelPending (← shallow t) then
+      expect n .unknown exp
+      return .unknown
+    expect inner t (some .prop)
     expect n .prop exp
     return .prop
   if (← get).logic && op == "-" && !isIntLit then
