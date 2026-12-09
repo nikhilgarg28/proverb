@@ -453,28 +453,17 @@ fn std::logical::widen	elaboration: a generic logic fn is not supported yet
 fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
-fn std::logical::impl#3::sum	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#4::difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#5::product	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#6::quotient	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#7::remainder	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#8::intersection	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#9::unite	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#10::symmetric_difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#11::shift_left	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#12::shift_right	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#13::sum	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#14::difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#15::product	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#16::quotient	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#17::remainder	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#18::negation	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#19::intersection	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#20::unite	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#21::symmetric_difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#22::shift_left	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#23::shift_right	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#24::complement	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#8::intersection	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#9::unite	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#10::symmetric_difference	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#11::shift_left	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#12::shift_right	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#19::intersection	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#20::unite	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#21::symmetric_difference	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#22::shift_left	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#23::shift_right	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#24::complement	elaboration: a bit operation in logic is not supported yet
 fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::Add::add_ok	typed trees: a type this stage does not check yet

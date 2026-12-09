@@ -84,6 +84,48 @@ std/logical/mod.prvb:
   121:42 a: Nat
   122:42 a: Int
   123:42 a: Nat
+  127:52 a: Nat
+  127:60 b: Nat
+  128:66 a: Nat
+  128:74 b: Nat
+  129:60 a: Nat
+  129:68 b: Nat
+  130:62 a: Nat
+  130:70 b: Nat
+  131:64 a: Nat
+  131:72 b: Nat
+  132:70 a: Nat
+  132:78 b: Nat
+  133:56 a: Nat
+  133:64 b: Nat
+  134:85 a: Nat
+  134:93 b: Nat
+  136:65 a: Nat
+  136:73 n: Nat
+  138:67 a: Nat
+  138:75 n: Nat
+  141:52 a: Int
+  141:60 b: Int
+  142:66 a: Int
+  142:74 b: Int
+  143:60 a: Int
+  143:68 b: Int
+  144:62 a: Int
+  144:70 b: Int
+  145:64 a: Int
+  145:72 b: Int
+  146:62 a: Int
+  147:70 a: Int
+  147:78 b: Int
+  148:56 a: Int
+  148:64 b: Int
+  149:85 a: Int
+  149:93 b: Int
+  150:70 a: Int
+  150:78 n: Nat
+  151:72 a: Int
+  151:80 n: Nat
+  153:66 a: Int
 std/ops/ops.prvb:
   8:20 p: @(..)
   38:39 b: @(..)

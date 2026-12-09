@@ -124,30 +124,30 @@ impl Widen<Int> for Nat { logic fn widen(a: Nat) -> Int { a } }
 
 // `Nat`: every operator but `!`, since a complement of a `Nat` is not a
 // `Nat`. `Nat - Nat` is an `Int`. A shift count is a `Nat`.
-impl Sum for Nat { type Output = Nat; logic fn sum(a: Nat, b: Nat) -> Nat { .. } }
-impl Difference for Nat { type Output = Int; logic fn difference(a: Nat, b: Nat) -> Int { .. } }
-impl Product for Nat { type Output = Nat; logic fn product(a: Nat, b: Nat) -> Nat { .. } }
-impl Quotient for Nat { type Output = Nat; logic fn quotient(a: Nat, b: Nat) -> Nat { .. } }
-impl Remainder for Nat { type Output = Nat; logic fn remainder(a: Nat, b: Nat) -> Nat { .. } }
-impl Intersection for Nat { type Output = Nat; logic fn intersection(a: Nat, b: Nat) -> Nat { .. } }
-impl Union for Nat { type Output = Nat; logic fn unite(a: Nat, b: Nat) -> Nat { .. } }
-impl SymmetricDifference for Nat { type Output = Nat; logic fn symmetric_difference(a: Nat, b: Nat) -> Nat { .. } }
+impl Sum for Nat { type Output = Nat; logic fn sum(a: Nat, b: Nat) -> Nat { a + b } }
+impl Difference for Nat { type Output = Int; logic fn difference(a: Nat, b: Nat) -> Int { a - b } }
+impl Product for Nat { type Output = Nat; logic fn product(a: Nat, b: Nat) -> Nat { a * b } }
+impl Quotient for Nat { type Output = Nat; logic fn quotient(a: Nat, b: Nat) -> Nat { a / b } }
+impl Remainder for Nat { type Output = Nat; logic fn remainder(a: Nat, b: Nat) -> Nat { a % b } }
+impl Intersection for Nat { type Output = Nat; logic fn intersection(a: Nat, b: Nat) -> Nat { a & b } }
+impl Union for Nat { type Output = Nat; logic fn unite(a: Nat, b: Nat) -> Nat { a | b } }
+impl SymmetricDifference for Nat { type Output = Nat; logic fn symmetric_difference(a: Nat, b: Nat) -> Nat { a ^ b } }
 // `a * pow2(n)`
-impl ShiftLeft for Nat { type Output = Nat; logic fn shift_left(a: Nat, n: Nat) -> Nat { .. } }
+impl ShiftLeft for Nat { type Output = Nat; logic fn shift_left(a: Nat, n: Nat) -> Nat { a << n } }
 // the floor of `a / pow2(n)`
-impl ShiftRight for Nat { type Output = Nat; logic fn shift_right(a: Nat, n: Nat) -> Nat { .. } }
+impl ShiftRight for Nat { type Output = Nat; logic fn shift_right(a: Nat, n: Nat) -> Nat { a >> n } }
 
 // `Int`: every operator, on bits in infinite two's complement.
-impl Sum for Int { type Output = Int; logic fn sum(a: Int, b: Int) -> Int { .. } }
-impl Difference for Int { type Output = Int; logic fn difference(a: Int, b: Int) -> Int { .. } }
-impl Product for Int { type Output = Int; logic fn product(a: Int, b: Int) -> Int { .. } }
-impl Quotient for Int { type Output = Int; logic fn quotient(a: Int, b: Int) -> Int { .. } }
-impl Remainder for Int { type Output = Int; logic fn remainder(a: Int, b: Int) -> Int { .. } }
-impl Negation for Int { type Output = Int; logic fn negation(a: Int) -> Int { .. } }
-impl Intersection for Int { type Output = Int; logic fn intersection(a: Int, b: Int) -> Int { .. } }
-impl Union for Int { type Output = Int; logic fn unite(a: Int, b: Int) -> Int { .. } }
-impl SymmetricDifference for Int { type Output = Int; logic fn symmetric_difference(a: Int, b: Int) -> Int { .. } }
-impl ShiftLeft<Nat> for Int { type Output = Int; logic fn shift_left(a: Int, n: Nat) -> Int { .. } }
-impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n: Nat) -> Int { .. } }
+impl Sum for Int { type Output = Int; logic fn sum(a: Int, b: Int) -> Int { a + b } }
+impl Difference for Int { type Output = Int; logic fn difference(a: Int, b: Int) -> Int { a - b } }
+impl Product for Int { type Output = Int; logic fn product(a: Int, b: Int) -> Int { a * b } }
+impl Quotient for Int { type Output = Int; logic fn quotient(a: Int, b: Int) -> Int { a / b } }
+impl Remainder for Int { type Output = Int; logic fn remainder(a: Int, b: Int) -> Int { a % b } }
+impl Negation for Int { type Output = Int; logic fn negation(a: Int) -> Int { -a } }
+impl Intersection for Int { type Output = Int; logic fn intersection(a: Int, b: Int) -> Int { a & b } }
+impl Union for Int { type Output = Int; logic fn unite(a: Int, b: Int) -> Int { a | b } }
+impl SymmetricDifference for Int { type Output = Int; logic fn symmetric_difference(a: Int, b: Int) -> Int { a ^ b } }
+impl ShiftLeft<Nat> for Int { type Output = Int; logic fn shift_left(a: Int, n: Nat) -> Int { a << n } }
+impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n: Nat) -> Int { a >> n } }
 // `-a - 1`
-impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { .. } }
+impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { !a } }
