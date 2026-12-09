@@ -15,3 +15,20 @@ logic fn positive(n: Int) -> Prop { n > 0 }
 
 
 fn caller(x: u32) -> u32 needs(@(double(x) < 100)) { x }
+
+pub trait Grow<T> {
+    logic fn grow(a: Self) -> T;
+}
+impl Grow<Nat> for Nat { logic fn grow(a: Nat) -> Nat { a } }
+pub logic fn grow<A: Grow<B>, B>(a: A) -> B { A::grow(a) }
+
+// a runtime value passed for a generic parameter is its model: `A` is `Nat`
+fn grown(x: u8) -> u8 gives(@(grow(x) === x)) { x }
+
+// `unfold!(f(args))` proves `f(args)` equal to its body at the arguments
+logic fn double_eq(n: Nat) -> @(double(n) === n + n) { unfold!(double(n)) }
+
+// a `bool` where a proposition is expected is `b === true`: at a result,
+// and at each branch of a conditional proposition
+logic fn always(a: Nat) -> Prop { true }
+logic fn zero_or(a: Nat, b: bool) -> Prop { if a === 0 { b } else { false } }

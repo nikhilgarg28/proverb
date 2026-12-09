@@ -141,13 +141,57 @@ private partial def containsAssociated : Ty → Bool
   | .arrow a b => containsAssociated a || containsAssociated b
   | _ => false
 
+/-- The value an implementation gives its associated member `member`, read
+in the implementation's scope. -/
+def implAssociatedValue (w : World) (i : TraitInstance) (member : String) : Option Ty := do
+  let f := w.files[i.file]!.src
+  let items ← f.child i.node "ItemList"
+  let m ← (f.nodes items).find? fun m => f.kind m == "TypeItem" &&
+    (f.child m "Ident").map f.text == some member
+  let v ← (f.nodes m).find? fun c => isType (f.kind c)
+  return readTy w {file := i.file, generics := i.generics, selfTy := some i.application.receiver} v
+
+/-- Each projection in a type whose implementation is a single
+non-generic one, or the one the function is in, replaced by the value
+that implementation gives it: what the trait solver cannot represent (a
+logical associated type) still has the value of an exactly known
+implementation. -/
+partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
+  | 0, t => t
+  | fuel+1, t =>
+    let go := directProjection w s fuel
+    match t with
+    | .assoc key member args =>
+      let args := args.map go
+      match args with
+      | receiver :: rest =>
+        let goal : TraitApplication := {key, receiver, arguments := rest.toArray}
+        let own (i : TraitInstance) : Bool := i.file == s.file && i.node < s.node &&
+          s.node < w.files[i.file]!.src.elems[i.node]!.next
+        let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
+        match heads.toList with
+        | [i] => match implAssociatedValue w i member with
+          | some v => go v
+          | none => .assoc key member args
+        | _ => .assoc key member args
+      | [] => .assoc key member args
+    | .adt n ts => .adt n (ts.map go)
+    | .tuple ts => .tuple (ts.map go)
+    | .ptr e => .ptr (go e)
+    | .slice e => .slice (go e)
+    | .array e n => .array (go e) n
+    | .arrow a b => .arrow (go a) (go b)
+    | t => t
+
 def resolvedType (t : Ty) : B Ty := do
   let t ← zonk t
   if !containsAssociated t then return t
   let cx ← read
   if hasInvalidAssociated cx.w t then return .error
   if (cx.w.files[cx.sig.file]!.src.child cx.sig.node "WhereClause").isSome then return t
-  return (Queries.normalize cx.w cx.sc cx.sig.bounds t).toOption.getD t
+  match Queries.normalize cx.w cx.sc cx.sig.bounds t with
+  | .ok r => return r
+  | .error _ => return directProjection cx.w cx.sig 65 t
 
 /-- Whether two types agree, binding variables so that they do. A type
 not known here, or not found, agrees with every type. -/
@@ -295,6 +339,17 @@ def modelPending (t : Ty) : B Bool := do
 (`P0200`). An expression that does not return agrees with any. -/
 partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   let some e := exp | return
+  -- in logical code a runtime value is its model: where an unknown type is
+  -- expected, as a generic parameter's, it is the model's
+  -- (`types.logical.model.structural`)
+  let unknownVar ← match ← shallow e with
+    | .var i => pure ((← get).vkinds[i]! == .any)
+    | _ => pure false
+  let found ← if (← get).logic && unknownVar then
+      match ← shallow found with
+      | .int _ | .char => pure ((← number found).getD found)
+      | _ => pure found
+    else pure found
   if (← shallow found) == .never then return
   if byModel (← shallow found) (← shallow e) then return
   let logic := (← get).logic
@@ -1217,6 +1272,14 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     byCheck parts[0]! parts[1]?
     return t
   | "Block" => block n exp res
+  -- `final!(x)`: what `x` holds when its exclusive borrow ends, of the
+  -- type it holds (`logic.forms`)
+  | "FinalExpr" =>
+    let t ← match parts[0]? with
+      | some e => expr e none
+      | none => pure .unknown
+    expect n t exp
+    return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
     let t ← pathValue n
@@ -1392,6 +1455,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           if f.kind w != "ComputeProof" then let _ ← expr w (some .proof)
       else if f.kind n == "AssumeExpr" then
         if let some p := parts[0]? then let _ ← expr p (some .prop)
+      -- `unfold!(f(args))`: the call is logical code
+      else if let some c := parts[0]? then let _ ← expr c none
     -- The proof stage checks its proposition. A proof cannot supply a
     -- concrete runtime value, even when its enclosing body is trusted.
     if let some t := exp then
@@ -3205,6 +3270,73 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
       | _ => pure ()
   return out
 
+/-- Whether a type holds something not understood here. -/
+partial def unclearTy : Ty → Bool
+  | .unknown | .error | .var _ => true
+  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any unclearTy
+  | .array e _ | .slice e | .ptr e => unclearTy e
+  | .arrow a b => unclearTy a || unclearTy b
+  | _ => false
+
+/-- An implementation's members against their trait's declarations
+(`gen.trait.contract`): own parameters of the same kinds, the same
+receiver, parameters and result, modes and types, with `Self` and the
+trait's parameters in place, the member's own renamed in order, and the
+projections of exactly known implementations taken. The first difference
+of each member, as (file, code, node). -/
+def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
+  let mut out := #[]
+  for i in w.instances do
+    let key := i.application.key
+    let some (tfi, tdecl) := w.locate key | continue
+    let traitGenerics := genericsIn w.files[tfi]!.src tdecl
+    if traitGenerics.any (·.kind != .type) || i.application.arguments.size != traitGenerics.size then continue
+    let declaredFns := ((w.traitMembers[key]?).getD #[]).map (w.fns[·]!)
+    let f := w.files[i.file]!.src
+    let some items := f.child i.node "ItemList" | continue
+    for m in f.nodes items do
+      if f.kind m != "FnItem" then continue
+      let some own := w.fns.find? (fun s => s.file == i.file && s.node == m) | continue
+      let some declared := declaredFns.find? (·.name == own.name) | continue
+      let nameAt := (f.child m "Ident").getD m
+      if own.logic != declared.logic then
+        out := out.push (i.file, "P0200", nameAt); continue
+      let implCount := i.generics.size
+      let ownGenerics := own.generics.extract implCount own.generics.size
+      let declaredGenerics := declared.generics.extract (1 + traitGenerics.size) declared.generics.size
+      if ownGenerics.map (·.kind) != declaredGenerics.map (·.kind) then
+        out := out.push (i.file, "P0201", nameAt); continue
+      let args := #[i.application.receiver] ++ i.application.arguments ++
+        (Array.range ownGenerics.size).map (fun j => Ty.param (implCount + j))
+      let same (a b : Ty) : Bool :=
+        let a := directProjection w own 65 a
+        let b := directProjection w own 65 (b.subst args)
+        a == b || unclearTy a || unclearTy b
+      match own.receiver, declared.receiver with
+      | some (a, _), some (b, _) =>
+        if a != b then out := out.push (i.file, "P0202", nameAt); continue
+      | some _, none | none, some _ => out := out.push (i.file, "P0201", nameAt); continue
+      | none, none => pure ()
+      if let (some a, some b) := (own.writtenReceiver, declared.writtenReceiver) then
+        if !same a b then out := out.push (i.file, "P0200", nameAt); continue
+      if own.params.size != declared.params.size then
+        out := out.push (i.file, "P0201", nameAt); continue
+      -- where each parameter's type is written, as the parameters are read
+      let typeNodes := ((f.child m "Params").map f.nodes).getD #[] |>.filterMap fun p =>
+        if f.kind p == "SelfParam" || (f.child p "Ident").isNone then none
+        else (f.nodes p).find? (fun c => isType (f.kind c))
+      let mut found := false
+      for j in [:own.params.size] do
+        let (a, b) := (own.params[j]!, declared.params[j]!)
+        let pos := (typeNodes[j]?).getD nameAt
+        if a.mode != b.mode then out := out.push (i.file, "P0202", pos); found := true; break
+        if !same a.ty b.ty then out := out.push (i.file, "P0200", pos); found := true; break
+      if found then continue
+      let retAt := ((f.child m "Ret").bind fun r => (f.nodes r)[0]?).getD nameAt
+      if own.retMode != declared.retMode then out := out.push (i.file, "P0202", retAt); continue
+      if !same own.ret declared.ret then out := out.push (i.file, "P0200", retAt)
+  return out
+
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
@@ -3310,6 +3442,40 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
     for (code, pos) in defaultErrors w sc (s.generics.size - own) s.bounds s.traitOwner.isSome do
       out := out.modify s.file fun r => {r with errors := r.errors.push (code, w.files[s.file]!.src.line pos)}
+  -- an implementation's associated value has the classes its trait
+  -- declares for it (`gen.assoc.discard`)
+  for i in w.instances do
+    let some (tfi, tdecl) := w.locate i.application.key | continue
+    let ttf := w.files[tfi]!
+    let some titems := ttf.src.child tdecl "ItemList" | continue
+    let f := w.files[i.file]!.src
+    let some items := f.child i.node "ItemList" | continue
+    for m in f.nodes items do
+      if f.kind m != "TypeItem" then continue
+      let some name := (f.child m "Ident").map f.text | continue
+      let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
+      let some d := (ttf.src.nodes titems).find? (fun d => ttf.src.kind d == "TypeItem" &&
+        (ttf.src.child d "Ident").map ttf.src.text == some name) | continue
+      let mut copy := false
+      let mut discard := true
+      for b in ((ttf.src.child d "Bounds").map ttf.src.nodes).getD #[] do
+        if ttf.src.kind b != "Bound" then continue
+        let some path := ttf.src.child b "PathType" | continue
+        let some tok := (segments ttf.src path).1.back? | continue
+        match ttf.names[tok]? with
+        | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
+        | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
+          if ttf.src.has b "Question" then discard := false
+        | _ => pure ()
+      if !copy && !discard then continue
+      let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
+      let ty := readTy w sc v
+      match Queries.checkRequirements w sc (boundsOf w sc) [(ty, copy, discard)] #[] with
+      | .ok (some (.copy _)) | .ok (some (.discard _)) =>
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
+      | _ => pure ()
+  for (fi, code, pos) in memberErrors w do
+    out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
   for s in w.fns do

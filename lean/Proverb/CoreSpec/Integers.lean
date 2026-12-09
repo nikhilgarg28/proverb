@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.NatLemmas
 
 /-!
 # Integer order and arithmetic in the model's logic
@@ -161,6 +162,50 @@ def shl : ProofKernel.Definition :=
 def shr : ProofKernel.Definition :=
   defn "shr" (.pi "_" nat (.pi "_" nat nat)) <|
     .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.div") [.v "a", .app (.c "pow2") (.v "n")]
+
+/-! ## Bit operations
+
+`&`, `|` and `^` on `Nat` are the kernel's `Nat.land`, `Nat.lor` and
+`Nat.xor`. On `Int` they act on the infinite two's complement bits, where
+`Int.negSucc n` is `!n`, as Lean's `Int.land` and the rest do;
+`m & !n` is `m - (m & n)`. `!a` is `-a - 1`; `a << n` is `a * 2^n` and
+`a >> n` the floor of `a / 2^n`. -/
+
+def natBit (op : String) (a b : N) : N := ap (.c op) [a, b]
+def ldiff (a b : N) : N := ap (.c "Nat.sub") [a, natBit "Nat.land" a b]
+
+/-- A bit operation on `Int` by the signs of its operands. -/
+def intBit (name : String) (pp pn np nn : N → N → N) : ProofKernel.Definition :=
+  defn name (binary int) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt int (.v "a") "m"
+        (casesInt int (.v "b") "n" (pp (.v "m") (.v "n")) (pn (.v "m") (.v "n")))
+        (casesInt int (.v "b") "n" (np (.v "m") (.v "n")) (nn (.v "m") (.v "n")))
+
+def intLand : ProofKernel.Definition :=
+  intBit "Int.land" (fun m n => ofNat (natBit "Nat.land" m n)) (fun m n => ofNat (ldiff m n))
+    (fun m n => ofNat (ldiff n m)) (fun m n => negSucc (natBit "Nat.lor" m n))
+
+def intLor : ProofKernel.Definition :=
+  intBit "Int.lor" (fun m n => ofNat (natBit "Nat.lor" m n)) (fun m n => negSucc (ldiff n m))
+    (fun m n => negSucc (ldiff m n)) (fun m n => negSucc (natBit "Nat.land" m n))
+
+def intXor : ProofKernel.Definition :=
+  intBit "Int.xor" (fun m n => ofNat (natBit "Nat.xor" m n)) (fun m n => negSucc (natBit "Nat.xor" m n))
+    (fun m n => negSucc (natBit "Nat.xor" m n)) (fun m n => ofNat (natBit "Nat.xor" m n))
+
+def intLnot : ProofKernel.Definition :=
+  defn "Int.lnot" (.pi "_" int int) <|
+    .lam "a" int <| casesInt int (.v "a") "m" (negSucc (.v "m")) (ofNat (.v "m"))
+
+def intShl : ProofKernel.Definition :=
+  defn "Int.shl" (.pi "_" int (.pi "_" nat int)) <|
+    .lam "a" int <| .lam "n" nat <| ap (.c "Int.mul") [.v "a", ofNat (.app (.c "pow2") (.v "n"))]
+
+def intShr : ProofKernel.Definition :=
+  defn "Int.shr" (.pi "_" int (.pi "_" nat int)) <|
+    .lam "a" int <| .lam "n" nat <|
+      casesInt int (.v "a") "m" (ofNat (ap (.c "shr") [.v "m", .v "n"])) (negSucc (ap (.c "shr") [.v "m", .v "n"]))
 
 def bool : N := .c "Bool"
 def no : N := .c "Bool.false"
@@ -325,11 +370,143 @@ def intOrderSound (strict : Bool) : ProofKernel.Definition :=
           (.lam "h" (isTrue (dec (negSucc (.v "m")) (negSucc (.v "n"))))
             (ap (.c "Nat.ble.sound") [lo (.v "n"), .v "m", .v "h"])))
 
+/-! ## Completeness lemmas
+
+The converse: a proposition true makes its decider `true`, so a decider
+returning `false` refutes it (`D.refute a b : D a b = false -> !P a b`),
+which proves `!=` and the negation of a comparison by computation. -/
+
+def notT (P : N) : N := .pi "_" P (.c "False")
+
+/-- `D n n = true`, for `Nat.beq` and `Nat.ble`, by recursion on `n`. -/
+def natRefl (d : String) : ProofKernel.Definition :=
+  let goal (n : N) := isTrue (ap (.c d) [n, n])
+  defn (d ++ ".refl") (.pi "n" nat (goal (.v "n"))) <|
+    .lam "n" nat <| recNat (.lam "n" nat (goal (.v "n"))) (.v "n") (reflT bool yes) "k" "ih" (.v "ih")
+
+/-- `a = b -> Nat.beq a b = true`. -/
+def beqComplete : ProofKernel.Definition :=
+  let goal (a b : N) := isTrue (ap (.c "Nat.beq") [a, b])
+  defn "Nat.beq.complete" (.pi "a" nat (.pi "b" nat (.pi "_" (eqT nat (.v "a") (.v "b")) (goal (.v "a") (.v "b"))))) <|
+    .lam "a" nat <| .lam "b" nat <| .lam "h" (eqT nat (.v "a") (.v "b")) <|
+      ap (.c "Eq.rec" [0, 1])
+        [nat, .v "a", .lam "x" nat (.lam "_" (eqT nat (.v "a") (.v "x")) (goal (.v "a") (.v "x"))),
+         .app (.c "Nat.beq.refl") (.v "a"), .v "b", .v "h"]
+
+/-- `Nat.ble a m = true -> Nat.ble a (m + 1) = true`. -/
+def bleStep : ProofKernel.Definition :=
+  let ble (a b : N) := isTrue (ap (.c "Nat.ble") [a, b])
+  let goal (a m : N) := .pi "_" (ble a m) (ble a (succ m))
+  defn "Nat.ble.step" (.pi "a" nat (.pi "m" nat (goal (.v "a") (.v "m")))) <|
+    .lam "a" nat <|
+      recNat (.lam "a" nat (.pi "m" nat (goal (.v "a") (.v "m")))) (.v "a")
+        (.lam "m" nat (.lam "h" (ble zero (.v "m")) (reflT bool yes)))
+        "n" "ih"
+        (.lam "m" nat <| recNat (.lam "m" nat (goal (succ (.v "n")) (.v "m"))) (.v "m")
+          (.lam "h" (ble (succ (.v "n")) zero) (absurdT (ble (succ (.v "n")) (succ zero)) (.v "h")))
+          "k" "_" (.lam "h" (ble (succ (.v "n")) (succ (.v "k"))) (ap (.v "ih") [.v "k", .v "h"])))
+
+/-- `a <= b -> Nat.ble a b = true`. -/
+def bleComplete : ProofKernel.Definition :=
+  let ble (a b : N) := isTrue (ap (.c "Nat.ble") [a, b])
+  defn "Nat.ble.complete" (.pi "a" nat (.pi "b" nat (.pi "_" (natLe (.v "a") (.v "b")) (ble (.v "a") (.v "b"))))) <|
+    .lam "a" nat <| .lam "b" nat <| .lam "h" (natLe (.v "a") (.v "b")) <|
+      ap (.c "Nat.le.rec")
+        [.v "a", .lam "m" nat (.lam "_" (natLe (.v "a") (.v "m")) (ble (.v "a") (.v "m"))),
+         .app (.c "Nat.ble.refl") (.v "a"),
+         .lam "m" nat (.lam "_" (natLe (.v "a") (.v "m")) (.lam "ih" (ble (.v "a") (.v "m"))
+           (ap (.c "Nat.ble.step") [.v "a", .v "m", .v "ih"]))),
+         .v "b", .v "h"]
+
+/-- `a = b -> Int.beq a b = true`. -/
+def intBeqComplete : ProofKernel.Definition :=
+  let goal (a b : N) := isTrue (ap (.c "Int.beq") [a, b])
+  let refl := recInt (.lam "a" int (goal (.v "a") (.v "a"))) (.v "a") "m"
+    (.app (.c "Nat.beq.refl") (.v "m")) (.app (.c "Nat.beq.refl") (.v "m"))
+  defn "Int.beq.complete" (.pi "a" int (.pi "b" int (.pi "_" (eqT int (.v "a") (.v "b")) (goal (.v "a") (.v "b"))))) <|
+    .lam "a" int <| .lam "b" int <| .lam "h" (eqT int (.v "a") (.v "b")) <|
+      ap (.c "Eq.rec" [0, 1])
+        [int, .v "a", .lam "x" int (.lam "_" (eqT int (.v "a") (.v "x")) (goal (.v "a") (.v "x"))),
+         refl, .v "b", .v "h"]
+
+/-- `Int.le a b -> Int.ble a b = true`, or `Int.lt` and `Int.blt`. -/
+def intOrderComplete (strict : Bool) : ProofKernel.Definition :=
+  let (d, r) := if strict then ("Int.blt", "Int.lt") else ("Int.ble", "Int.le")
+  let dec (a b : N) := isTrue (ap (.c d) [a, b])
+  let goal (a b : N) := .pi "_" (ap (.c r) [a, b]) (dec a b)
+  let lo (a : N) := if strict then succ a else a
+  defn (d ++ ".complete") (.pi "a" int (.pi "b" int (goal (.v "a") (.v "b")))) <|
+    .lam "a" int <|
+      recInt (.lam "a" int (.pi "b" int (goal (.v "a") (.v "b")))) (.v "a") "m"
+        (.lam "b" int <| recInt (.lam "b" int (goal (ofNat (.v "m")) (.v "b"))) (.v "b") "n"
+          (.lam "h" (ap (.c r) [ofNat (.v "m"), ofNat (.v "n")])
+            (ap (.c "Nat.ble.complete") [lo (.v "m"), .v "n", .v "h"]))
+          (.lam "h" (ap (.c r) [ofNat (.v "m"), negSucc (.v "n")])
+            (ap (.c "False.elim" [0]) [dec (ofNat (.v "m")) (negSucc (.v "n")), .v "h"])))
+        (.lam "b" int <| recInt (.lam "b" int (goal (negSucc (.v "m")) (.v "b"))) (.v "b") "n"
+          (.lam "h" (ap (.c r) [negSucc (.v "m"), ofNat (.v "n")]) (reflT bool yes))
+          (.lam "h" (ap (.c r) [negSucc (.v "m"), negSucc (.v "n")])
+            (ap (.c "Nat.ble.complete") [lo (.v "n"), .v "m", .v "h"])))
+
+/-- `D a b = false -> !P a b`, from `D.complete` at the type `T` of the
+operands and the proposition `P`. -/
+def refute (d : String) (T : N) (P : N → N → N) : ProofKernel.Definition :=
+  let dab := ap (.c d) [.v "a", .v "b"]
+  defn (d ++ ".refute") (.pi "a" T (.pi "b" T (.pi "_" (eqT bool dab no) (notT (P (.v "a") (.v "b")))))) <|
+    .lam "a" T <| .lam "b" T <| .lam "f" (eqT bool dab no) <| .lam "h" (P (.v "a") (.v "b")) <|
+      falseNeTrue <| ap (.c "Eq.rec" [0, 1])
+        [bool, dab, .lam "x" bool (.lam "_" (eqT bool dab (.v "x")) (isTrue (.v "x"))),
+         ap (.c (d ++ ".complete")) [.v "a", .v "b", .v "h"], no, .v "f"]
+
+/-- `False` from `h : true = false`. -/
+def trueNeFalse (h : N) : N :=
+  ap (.c "Eq.rec" [0, 1])
+    [bool, yes, .lam "x" bool (.lam "_" (eqT bool yes (.v "x")) (casesBool prop (.v "x") (.c "False") (.c "True"))),
+     .c "True.intro", no, h]
+
+/-- `Bool.not b = v -> b = !v`, for `v` `true` (`Bool.not.true`) or
+`false` (`Bool.not.false`): what a branch on `!=` knows of `==`'s
+decider. -/
+def notEq (v : Bool) : ProofKernel.Definition :=
+  let (val, other) := if v then (yes, no) else (no, yes)
+  let goal (b : N) := .pi "_" (eqT bool (.app (.c "Bool.not") b) val) (eqT bool b other)
+  -- The case where `b` is `other` holds by reflexivity; in the other case
+  -- the hypothesis computes to `!other = val`, which is `val = val`'s
+  -- opposite.
+  let bad (b : N) := .lam "h" (eqT bool (.app (.c "Bool.not") b) val)
+    (ap (.c "False.elim" [0]) [eqT bool b other, if v then falseNeTrue (.v "h") else trueNeFalse (.v "h")])
+  let good (b : N) := .lam "h" (eqT bool (.app (.c "Bool.not") b) val) (reflT bool other)
+  defn (if v then "Bool.not.true" else "Bool.not.false") (.pi "b" bool (goal (.v "b"))) <|
+    .lam "b" bool <|
+      ap (.c "Bool.rec" [0]) [.lam "b" bool (goal (.v "b")),
+        if v then good no else bad no, if v then bad yes else good yes, .v "b"]
+
+/-- `b = v -> b = !v -> False` on `Bool`, for `v` `false`
+(`Bool.eq_false.ne`) or `true` (`Bool.eq_true.ne`): a branch on a `bool`
+place refutes the other outcome. The second equation is moved along the
+first, giving `false = true` or `true = false`. -/
+def eqNe (v : Bool) : ProofKernel.Definition :=
+  let (val, other) := if v then (yes, no) else (no, yes)
+  defn (if v then "Bool.eq_true.ne" else "Bool.eq_false.ne")
+    (.pi "b" bool (.pi "_" (eqT bool (.v "b") val) (notT (eqT bool (.v "b") other)))) <|
+      .lam "b" bool <| .lam "f" (eqT bool (.v "b") val) <| .lam "t" (eqT bool (.v "b") other) <|
+        let moved := ap (.c "Eq.rec" [0, 1])
+          [bool, .v "b", .lam "x" bool (.lam "_" (eqT bool (.v "b") (.v "x")) (eqT bool (.v "x") other)),
+           .v "t", val, .v "f"]
+        if v then trueNeFalse moved else falseNeTrue moved
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
   [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr,
+   intLand, intLor, intXor, intLnot, intShl, intShr,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
-   beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true]
+   beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
+   natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
+   intOrderComplete false, intOrderComplete true,
+   refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
+   refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
+   refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
+   eqNe true, eqNe false] ++ NatLemmas.definitions
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

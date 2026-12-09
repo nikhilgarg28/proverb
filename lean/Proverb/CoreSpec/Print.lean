@@ -89,6 +89,8 @@ partial def raw : KTm → String
   | .variant s v vs => shape s ++ "::" ++ v ++ "(" ++ commas (vs.toList.map term) ++ ")"
   | .isBool t b => "@(" ++ term t ++ " === " ++ toString b ++ ")"
   | .shapeTy s => "Snap(" ++ shape s ++ ")"
+  | .cases _ t R arms => "cases " ++ atom t ++ " : " ++ atom R ++ " {" ++ commas (arms.toList.map term) ++ "}"
+  | .model t R => "model " ++ atom t ++ " : " ++ atom R
   | .unrepresented w => "unrepresented(" ++ w ++ ")"
   | .hole i => s!"?{i}"
   | .now i x => s!"now{i}({x})"
@@ -281,9 +283,13 @@ where
   arm (head : String) (s : Stmt KTm KTy) : String :=
     indent (d + 1) ++ head ++ " => {\n" ++ stmt (d + 2) s ++ indent (d + 1) ++ "}\n"
 
-def tyParam (p : CoreSpec.TyParam) : String :=
+/-- `I`, or `I<T, ..>` with its arguments. -/
+def bound (b : Kernel.Bound) : String :=
+  if b.args.isEmpty then b.trait else b.trait ++ "<" ++ commas (b.args.map ty) ++ ">"
+
+def tyParam (p : Kernel.TyParam) : String :=
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
-    ++ p.bounds
+    ++ p.bounds.map bound
   match bounds with
   | [] => p.name
   | _ => p.name ++ ": " ++ " + ".intercalate bounds
@@ -367,7 +373,7 @@ def enumDecl (e : Kernel.EnumDecl) : String :=
 
 def traitDecl (t : Kernel.TraitDecl) : String :=
   "trait " ++ t.name ++ generics t.params []
-    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate t.supers) ++ " {\n"
+    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate (t.supers.map bound)) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n => indent 1 ++ "type " ++ n ++ ";\n")
     ++ String.join (t.members.map fun (m, s) =>

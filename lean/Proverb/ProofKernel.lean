@@ -62,7 +62,7 @@ structure Request where
 /-- Only the fixed logical prelude and checked request definitions may be named.
 A source spelling cannot grant access to an arbitrary constant in Lean's import. -/
 def primitives : List String := [
-  "Nat", "Nat.zero", "Nat.succ", "Nat.pred", "Nat.rec", "Nat.add", "Nat.mul", "Nat.sub", "Nat.div", "Nat.mod", "Nat.beq", "Nat.ble",
+  "Nat", "Nat.zero", "Nat.succ", "Nat.pred", "Nat.rec", "Nat.add", "Nat.mul", "Nat.sub", "Nat.div", "Nat.mod", "Nat.land", "Nat.lor", "Nat.xor", "Nat.beq", "Nat.ble",
   "Int", "Int.ofNat", "Int.negSucc", "Int.rec",
   "Bool", "Bool.false", "Bool.true", "Bool.rec",
   "PUnit", "PUnit.unit", "PUnit.rec",
@@ -123,8 +123,8 @@ private def admittedInductives (initial : Environment) (inductives : List Induct
     known := known ++ names ++ [i.name ++ ".rec"]
   return (env, known)
 
-private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition) :
-    Except String (Environment × List String) := do
+private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
+    (named : Bool := false) : Except String (Environment × List String) := do
   let (env0, known0) ← admittedInductives initial inductives
   let mut env := env0
   let mut known := known0
@@ -138,9 +138,20 @@ private def admitted (initial : Environment) (inductives : List Inductive) (defi
       else Declaration.defnDecl {
         name := declName d.name, levelParams := [], type := ty, value,
         hints := .regular 0, safety := .safe }
-    env ← kernelError (env.addDeclCore 0 0 decl none)
+    env ← match env.addDeclCore 0 0 decl none with
+      | .ok e => pure e
+      | .error _ =>
+        throw (if named then s!"`{d.name}` is not admitted"
+          else "Lean kernel rejected the declaration, term, or type")
     known := known ++ [d.name]
   return (env,known)
+
+/-- The program's logical types and definitions are admitted, in order; an
+error names the first definition that is not (`core.syntax.decls`). -/
+def admits (initial : Environment) (inductives : List Inductive) (definitions : List Definition) :
+    Except String Unit := do
+  let _ ← admitted initial inductives definitions (named := true)
+  return ()
 
 private def numeral (u : Level) : Except String Nat := do
   let some n := u.normalize.toNat | throw "inferred universe is not a represented numeral"

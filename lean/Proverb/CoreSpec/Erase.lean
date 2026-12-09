@@ -495,7 +495,7 @@ def EraseError.child (e : EraseError) (i : Nat) : EraseError :=
 
 abbrev FxM := StateT Fx (Except EraseError)
 
-def bindTypes' (params : List TyParam) (args : List Kernel.Ty) :
+def bindTypes' (params : List Kernel.TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
   if params.length != args.length then .error (unsupported "a type argument list of the wrong length")
   else pure ((params.map TyParam.name).zip args)
@@ -699,8 +699,8 @@ def traitDecl (I : String) : Except String Kernel.TraitDecl :=
 /-- The traits whose member tables a shared body takes for the type
 parameter `p`: each bound and, transitively, its supertraits, first
 occurrence first. -/
-def boundTables (p : TyParam) : List String :=
-  (p.bounds.flatMap P.boundClosure).eraseDups
+def boundTables (p : Kernel.TyParam) : List String :=
+  (p.bounds.flatMap (P.boundClosure ·.trait)).eraseDups
 
 /-- The function a member call of `I` at the concrete `args` (receiver
 first) runs, and its type arguments, given the call's own `types`
@@ -1353,7 +1353,7 @@ def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty)) :
    | .owned t => .owned (c t)
    | .places cs => .places (cs.map fun (m, t) => (m, c t)))
 
-def bindTypes (params : List TyParam) (args : List Kernel.Ty) :
+def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
   if params.length != args.length then .error (unsupported "a type argument list of the wrong length")
   else pure ((params.map TyParam.name).zip args)

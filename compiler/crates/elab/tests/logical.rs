@@ -244,7 +244,7 @@ fn logical_associated_outputs_follow_the_selected_witness() {
     );
     let (_, diagnostics) = elaborate(&wrong_output);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("signature does not match"),
+        diagnostics.contains("P0200") && diagnostics.contains("returns `Nat` here, and `bool`"),
         "{diagnostics}"
     );
 
@@ -3160,10 +3160,7 @@ fn the_standard_unit_fungible_witness_is_checked() {
 
     let bad_borrow = source.replace("same(&left, &right)", "same(left, &right)");
     let (_, diagnostics) = elaborate(&bad_borrow);
-    assert!(
-        diagnostics.contains("expected a shared borrow"),
-        "{diagnostics}"
-    );
+    assert!(diagnostics.contains("takes `a` by `&`"), "{diagnostics}");
 }
 
 #[test]
@@ -3192,16 +3189,13 @@ fn a_pure_fungible_implementation_proves_snapshot_equality() {
     let wrong_mode = source.replace("a: &Self", "a: Self");
     let (_, diagnostics) = elaborate(&wrong_mode);
     assert!(
-        diagnostics.contains("borrowed Self signature"),
+        diagnostics.contains("takes `a` by value here, and by `&`"),
         "{diagnostics}"
     );
 
     let omitted_borrow = source.replace("same(&m, &m)", "same(m, &m)");
     let (_, diagnostics) = elaborate(&omitted_borrow);
-    assert!(
-        diagnostics.contains("expected a shared borrow"),
-        "{diagnostics}"
-    );
+    assert!(diagnostics.contains("takes `a` by `&`"), "{diagnostics}");
 }
 
 #[test]
@@ -5763,7 +5757,7 @@ fn main() -> u32 { 42 }
 
     for (bad, expected) in [
         ("logic fn bad() -> Key { Key { number: true } }", "P0200"),
-        ("logic fn bad() -> Key { Key {} }", "P0200"),
+        ("logic fn bad() -> Key { Key {} }", "P0205"),
         ("logic fn bad(k: Other) -> Key { k }", "P0200"),
         (
             "logic fn wrong(n: Nat) -> @((Key { number: n }).number === n + 1) { _ }",
@@ -6600,7 +6594,7 @@ fn logical_enum_matches_reject_missing_wrong_or_leaked_evidence() {
         ("logic fn f()->@(E::Some(1) === E::Other(1)) { _ }", "P0312"),
         ("logic fn f()->@(E::Some(1) === E::Some(2)) { _ }", "P0312"),
         ("logic fn f()->ModelOf<E> { E::Some(true) }", "P0200"),
-        ("logic fn f()->ModelOf<E> { E::Some }", "P0201"),
+        ("logic fn f()->ModelOf<E> { E::Some }", "P0209"),
     ] {
         let (_, diagnostics) = elaborate(&format!("{prefix}{body}"));
         assert!(
@@ -6663,7 +6657,7 @@ fn logical_conditionals_cannot_exchange_or_export_branch_facts() {
             "logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } }",
             "P0300",
         ),
-        ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0300"),
+        ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0200"),
         (
             "logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { rewrite same(n) => (n === n) using unfold!(same(n)); prove(same(n)); n } else { n }; _ }",
             "P0312",
@@ -7802,12 +7796,17 @@ fn rejected(text: &str) -> String {
     proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
 }
 
+/// The elaborated program and its diagnostics. Where type checking
+/// rejects the program (logic bodies are type checked too), the diagnostics
+/// are type checking's.
 fn elaborate(text: &str) -> (proverb_elab::Elaborated, String) {
     let resolved = resolve(PackageSource::from_example(text));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    if checked.errors() > 0 {
+        return (elaborated, checked.render(&resolved));
+    }
     let diagnostics = elaborated.render(&resolved);
     (elaborated, diagnostics)
 }
@@ -8144,13 +8143,9 @@ fn a_final_semicolon_does_not_return_a_logical_value_or_proof() {
         "logic fn bad(n: Nat) -> Nat { n; }",
         "logic fn bad(n: Nat) -> @(n === n) { _; }",
     ] {
-        let (core, diagnostics) = elaborate(source);
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
-        assert!(
-            diagnostics.contains("semicolon discards this value"),
-            "{diagnostics}"
-        );
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains("P0200"), "{diagnostics}");
+        assert!(diagnostics.contains("remove the `;`"), "{diagnostics}");
     }
 }
 
@@ -8640,7 +8635,7 @@ fn a_logical_context_cannot_remove_runtime_candidates() {
     let source = "trait A { logic fn value() -> Nat; } trait B { fn value() -> u32; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl B for S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() }";
     let (_, diagnostics) = elaborate(source);
     assert!(
-        diagnostics.contains("more than one method"),
+        diagnostics.contains("methods named `value`"),
         "{diagnostics}"
     );
     let source = source.replace("S::value()", "<S as A>::value()");
@@ -8654,7 +8649,7 @@ fn a_logical_context_cannot_remove_ordinary_own_candidates() {
     let source = "trait A { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() }";
     let (_, diagnostics) = elaborate(source);
     assert!(
-        diagnostics.contains("more than one method"),
+        diagnostics.contains("methods named `value`"),
         "{diagnostics}"
     );
 }
@@ -8697,7 +8692,7 @@ fn concrete_self_uses_all_visible_candidates_and_can_qualify_another_trait() {
     let source = "trait A { logic fn value() -> Nat; logic fn choose() -> Nat; } trait B { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } logic fn choose() -> Nat { Self::value() } } impl B for S { logic fn value() -> Nat { 8 } }";
     let (_, diagnostics) = elaborate(source);
     assert!(
-        diagnostics.contains("more than one method"),
+        diagnostics.contains("methods named `value`"),
         "{diagnostics}"
     );
     let source = source.replace("Self::value()", "<Self as B>::value()");

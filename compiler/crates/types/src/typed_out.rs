@@ -984,7 +984,14 @@ impl<'a> Emit<'a> {
     // ---- statements and blocks ---------------------------------------
 
     fn block(&mut self, n: Node<'a>) -> R<t::Block> {
-        let ty = self.expr_ty(n)?;
+        // a block that gives a proof has the type of its tail, which names
+        // the proposition
+        let proof = self
+            .body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof);
+        let ty = if proof { None } else { Some(self.expr_ty(n)?) };
         let mut stmts = Vec::new();
         let mut tail = None;
         let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
@@ -1008,6 +1015,22 @@ impl<'a> Emit<'a> {
                 _ => return unsupported(*s, "this statement"),
             }
         }
+        let ty = match (ty, &tail) {
+            (Some(ty), _) => ty,
+            (None, Some(tail)) => tail.ty,
+            (None, None) => return unsupported(n, "a proof block with no final expression"),
+        };
+        // a `bool` block whose tail is coerced to a proposition is one
+        // (`types.logical.bool`)
+        let ty = if tail
+            .as_ref()
+            .is_some_and(|t| self.tys[t.ty.0 as usize] == t::Ty::Prop)
+            && self.tys[ty.0 as usize] == t::Ty::Bool
+        {
+            self.intern(t::Ty::Prop)
+        } else {
+            ty
+        };
         Ok(t::Block {
             node: t::NodeId(n.index()),
             ty,
@@ -1510,8 +1533,8 @@ impl<'a> Emit<'a> {
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
         let e = self.expr(n)?;
-        // a proof is not moved or copied: it is a term
-        if !self.place_expr(n) || e.role == t::Role::Proof {
+        // a proof is not moved or copied, nor a proposition: each is a term
+        if !self.place_expr(n) || matches!(e.role, t::Role::Proof | t::Role::Prop) {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
@@ -1583,6 +1606,9 @@ impl<'a> Emit<'a> {
         // a proof in a runtime body: its type names its proposition
         if matches!(n.kind(), K::ProveExpr | K::AssumeExpr) {
             return self.prove(n);
+        }
+        if n.kind() == K::UnfoldExpr {
+            return self.unfold(n);
         }
         if n.kind() == K::PathExpr
             && self
@@ -1763,7 +1789,30 @@ impl<'a> Emit<'a> {
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
+        let ty = self.coerced_whole(ty, &kind);
         Ok(self.node_expr(n, ty, kind))
+    }
+
+    /// A `bool` conditional or block whose every branch was coerced to a
+    /// proposition is one (`types.logical.bool`).
+    fn coerced_whole(&mut self, ty: t::TyId, kind: &t::ExprKind) -> t::TyId {
+        if self.tys[ty.0 as usize] != t::Ty::Bool {
+            return ty;
+        }
+        let prop = |s: &Self, t: t::TyId| s.tys[t.0 as usize] == t::Ty::Prop;
+        let all = match kind {
+            t::ExprKind::If {
+                then,
+                els: Some(els),
+                ..
+            } => prop(self, then.ty) && prop(self, els.ty),
+            t::ExprKind::Match { arms, .. } => {
+                !arms.is_empty() && arms.iter().all(|a| prop(self, a.body.ty))
+            }
+            t::ExprKind::Block(b) => prop(self, b.ty),
+            _ => false,
+        };
+        if all { self.intern(t::Ty::Prop) } else { ty }
     }
 
     fn lit(&mut self, n: Node<'a>) -> R<t::Lit> {

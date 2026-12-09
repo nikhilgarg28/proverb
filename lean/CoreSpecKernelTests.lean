@@ -54,7 +54,52 @@ def main : IO UInt32 := do
       | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
       | .error e => toString e
     IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length
+  -- `cases` on an enum value reduces to its variant's arm on the payload,
+  -- and on a variable it is a term of the result type.
+  let nat := KTm.const "Nat" []
+  let opt := Shape.enum "Opt" (.cons "None" (.record "Opt::None" .nil)
+    (.cons "Some" (.record "Opt::Some" (.cons "0" (.scalar nat) .nil)) .nil))
+  let casesOf (t : KTm) := KTm.cases opt t nat
+    (.cons (.nat 0) (.cons (.lam nat (.app (.app (.const "Nat.add" []) (.bound 0)) (.nat 1))) .nil))
+  let eqTy (a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) nat) a) b)
+  let refl (a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) nat) a
+  let some5 := KTm.variant opt "Some" (.cons (.nat 5) .nil)
+  let none := KTm.variant opt "None" .nil
+  let casesChecks : List (String × Bool) := [
+    ("cases on Some", (check P [] (refl (.nat 6)) (eqTy (casesOf some5) (.nat 6))).toBool),
+    ("cases on None", (check P [] (refl (.nat 0)) (eqTy (casesOf none) (.nat 0))).toBool),
+    ("cases on Some is not 5", !(check P [] (refl (.nat 5)) (eqTy (casesOf some5) (.nat 5))).toBool),
+    ("cases on a variable", (check P [("o", .snap opt)] (casesOf (.var "o")) (.ty nat)).toBool)]
+  -- `model t : R` of struct and enum values reduces to the model
+  -- inductive's constructors at the fields' models, nested ones too.
+  let kpi (d b : Proverb.ProofKernel.Term) := Proverb.ProofKernel.Term.pi d b
+  let kapp (f a : Proverb.ProofKernel.Term) := Proverb.ProofKernel.Term.app f a
+  let kc (n : String) := Proverb.ProofKernel.Term.constant n []
+  let optT (t : Proverb.ProofKernel.Term) := kapp (kc "Opt.model") t
+  let Pm := { P with inductives := P.inductives ++ [
+    { name := "Opt.model", params := 1, type := kpi (.sort 1) (.sort 1),
+      ctors := [{ name := "Opt.model.None", type := kpi (.sort 1) (optT (.bound 0)) },
+        { name := "Opt.model.Some", type := kpi (.sort 1) (kpi (.bound 0) (optT (.bound 1))) }] },
+    { name := "Pair.model", params := 0, type := .sort 1,
+      ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] }] }
+  let pair := Shape.record "Pair" (.cons "a" (.scalar nat) (.cons "b" opt .nil))
+  let optNat := KTm.app (.const "Opt.model" []) nat
+  let pairM := KTm.const "Pair.model" []
+  let someM (v : KTm) := KTm.app (.app (.const "Opt.model.Some" []) nat) v
+  let eqAt (T a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) T) a) b)
+  let reflAt (T a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) T) a
+  let pairV := KTm.record pair (.cons (.nat 1) (.cons some5 .nil))
+  let pairWant := KTm.app (.app (.const "Pair.model.mk" []) (.nat 1)) (someM (.nat 5))
+  let casesChecks := casesChecks ++ [
+    ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
+    ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
+    ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
+    ("model under a binder", (check Pm [] (.lam (.shapeTy pair) (.model (.bound 0) pairM)) (.ty (.pi (.shapeTy pair) pairM))).toBool),
+    ("model at the wrong type", !(check Pm [("o", .snap pair)] (.model (.var "o") optNat) (.ty optNat)).toBool)]
+  for (name, ok) in casesChecks do
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + 9
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.

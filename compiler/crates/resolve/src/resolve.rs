@@ -1217,7 +1217,7 @@ impl<'w> R<'w> {
                 self.w.visibility_reach(item.vis, item.file)
             ),
             at.span(),
-            "used here, outside it",
+            format!("`{}` is not visible here", item.name),
         );
         let label = match item.vis {
             Vis::File if self.w.organized_modules.contains_key(&item.module) => {

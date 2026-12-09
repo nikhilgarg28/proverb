@@ -205,6 +205,10 @@ pub struct Body {
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub lends: FastMap<u32, Lending>,
+    /// The expressions of logical code whose `bool` value stands where a
+    /// proposition is expected, and is the proposition `b === true`
+    /// (`types.logical.bool`), sorted.
+    pub props: Vec<u32>,
 }
 
 impl CallImpl {
@@ -369,6 +373,8 @@ struct Fcx<'c, 'r> {
     contract_call: bool,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
+    /// where a `bool` stands for a proposition
+    props: Vec<u32>,
     lending_blocks: FastMap<u32, Span>,
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
     lexical_block: Option<Span>,
@@ -543,6 +549,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         contract_call: false,
         call_input_indices: FastMap::default(),
         lends: FastMap::default(),
+        props: Vec::new(),
         lending_blocks: FastMap::default(),
         named_scope_keys: FastMap::default(),
         lexical_block: None,
@@ -818,7 +825,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.normalizations.insert(t, result);
                 result
             }
-            Err(_) => t,
+            // the trait solver cannot represent every projection (a
+            // logical associated type, a trait whose `Self` must have a
+            // model); a projection whose implementation is known exactly,
+            // as for `direct_evidence`, still has that implementation's value
+            Err(_) => {
+                let result =
+                    crate::projection::direct(self.cx.sigs, &mut self.tys, self.f.owner, t);
+                self.normalizations.insert(t, result);
+                result
+            }
         }
     }
 
@@ -1194,6 +1210,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
+        // in logical code a runtime value is its model: where an unknown
+        // type is expected, as a generic parameter's, it is the model's
+        // (`types.logical.model.structural`)
+        let found = match exp {
+            Some(exp) if self.logic && self.unknown_var(exp.ty) => {
+                self.scalar_model(found).unwrap_or(found)
+            }
+            _ => found,
+        };
+        if let Some(exp) = exp
+            && self.logic
+            && self.kind(found) == Kind::Bool
+            && self.kind(exp.ty) == Kind::Prop
+        {
+            self.props.push(n.index());
+        }
         if let Some(exp) = exp
             && self.shallow(found) != self.common.never
             && !self.by_model(found, exp.ty)
@@ -1474,6 +1506,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..), _) => true,
             _ => false,
+        }
+    }
+
+    /// Whether `t` is a type still to be found, of any kind.
+    fn unknown_var(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        matches!(self.tys.kind(t), Kind::Var(i) if self.vars[i as usize].kind == VarKind::Any)
+    }
+
+    /// The model of a runtime scalar: `Int` for a signed integer, `Nat`
+    /// for an unsigned one and a `char`; `None` for any other type.
+    fn scalar_model(&mut self, t: Ty) -> Option<Ty> {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Int(_) | Kind::Char => self.number(t),
+            _ => None,
         }
     }
 
@@ -1951,6 +1999,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
+                props: {
+                    let mut props = self.props;
+                    props.sort_unstable();
+                    props.dedup();
+                    props
+                },
             }),
             logical: None,
         }
@@ -3023,8 +3077,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             s.check(*p, Some(&exp));
                         }
                     }
-                    // `unfold!(call)`: the call is checked with proofs
-                    _ => {}
+                    // `unfold!(f(args))`: the call is logical code; the
+                    // equation it proves is the proof stage's
+                    _ => {
+                        if let Some(c) = parts.first() {
+                            s.check(*c, None);
+                        }
+                    }
                 });
                 // The logical checker verifies which proposition the proof
                 // inhabits. Concrete runtime contexts can already reject it.
@@ -3129,6 +3188,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Lit => self.lit(n),
             // a bare name written as an index term, `A::Bound<p>`
             K::PathExpr | K::PathType => self.path_value(n),
+            // `final!(x)`: what `x` holds when its exclusive borrow ends,
+            // of the type it holds (`logic.forms`)
+            K::FinalExpr => match first_expr(n) {
+                Some(e) => self.check(e, None),
+                None => self.unknown(),
+            },
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {
@@ -4961,7 +5026,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .visibility_reach(f.vis, f.visibility_file)
                         ),
                         at.span(),
-                        "used here, outside it",
+                        format!("`{name}` is not visible here"),
                     );
                     let d = self.point(d, f.file, f.name_span, "declared here".to_string());
                     self.report(d);
@@ -5070,7 +5135,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .visibility_reach(f.vis, f.visibility_file)
                 ),
                 at.span(),
-                "used here, outside it",
+                format!("`{name}` is not visible here"),
             ));
         }
         Method::Fn(fid, owner)
@@ -5373,7 +5438,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .visibility_reach(f.vis, adt.file)
             ),
             at.span(),
-            "used here, outside it",
+            format!("`{}` is not visible here", f.name),
         );
         let label = match f.vis {
             Vis::File

@@ -3483,3 +3483,100 @@ fn a_false_closed_condition_is_reported() {
     let e = fill_holes(&mut p).expect_err("false");
     assert_eq!(e.rule, c::error::Rule::ElabHole);
 }
+
+/// `prove!(3 != 4)`: a negated comparison is refuted by its decider.
+#[test]
+fn a_closed_inequality_is_proved_by_computation() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (three, four) = (b.nat_lit(3), b.nat_lit(4));
+        b.op(prop, t::LogicOp::Ne, vec![three, four])
+    });
+    let p = checks(&[d]);
+    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+        panic!("a fact")
+    };
+    let mut f = value;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    assert_eq!(f, &c::kernel::c("Nat.beq.refute", &[]));
+}
+
+/// `prove!(12 & 10 == 8 && (5 ^ 3) | 1 == 7 && 1 << 4 == 16 >> 0)`: bit
+/// operations on `Nat` are the kernel's, and compute.
+#[test]
+fn nat_bit_operations_compute() {
+    use t::LogicOp as O;
+    let d = proving_closed(|b| {
+        let (prop, nat) = (b.prop(), b.nat());
+        let eq = |b: &mut B, l: Expr, r: u64| {
+            let r = b.nat_lit(r);
+            b.op(prop, O::Eq, vec![l, r])
+        };
+        let (x, y) = (b.nat_lit(12), b.nat_lit(10));
+        let and = b.op(nat, O::BitAnd, vec![x, y]);
+        let first = eq(b, and, 8);
+        let (x, y, z) = (b.nat_lit(5), b.nat_lit(3), b.nat_lit(1));
+        let xor = b.op(nat, O::BitXor, vec![x, y]);
+        let or = b.op(nat, O::BitOr, vec![xor, z]);
+        let second = eq(b, or, 7);
+        let (x, n) = (b.nat_lit(1), b.nat_lit(4));
+        let shl = b.op(nat, O::Shl, vec![x, n]);
+        let (y, m) = (b.nat_lit(16), b.nat_lit(0));
+        let shr = b.op(nat, O::Shr, vec![y, m]);
+        let third = b.op(prop, O::Eq, vec![shl, shr]);
+        let rest = b.op(prop, O::And, vec![second, third]);
+        b.op(prop, O::And, vec![first, rest])
+    });
+    checks(&[d]);
+}
+
+/// `fn g(b: i32) -> i32 needs h: @(!b === (b & b) | (b ^ b) >> 1 << 2) { b }`:
+/// on `Int` the bit operations are the prelude's two's complement ones.
+#[test]
+fn int_bit_operations_are_the_preludes() {
+    use c::kernel as k;
+    use t::LogicOp as O;
+    let mut b = B::default();
+    let (i32, prop) = (b.i32(), b.prop());
+    let int = b.ty(t::Ty::IntLogic);
+    let x = b.local("b", i32);
+    let m: Vec<Expr> = (0..5).map(|_| b.model(x, int)).collect();
+    let [m0, m1, m2, m3, m4] = <[Expr; 5]>::try_from(m).unwrap();
+    let not = b.op(int, O::Complement, vec![m0]);
+    let and = b.op(int, O::BitAnd, vec![m1, m2]);
+    let xor = b.op(int, O::BitXor, vec![m3, m4]);
+    let one = b.nat_lit(1);
+    let shr = b.op(int, O::Shr, vec![xor, one]);
+    let two = b.nat_lit(2);
+    let shl = b.op(int, O::Shl, vec![shr, two]);
+    let or = b.op(int, O::BitOr, vec![and, shl]);
+    let goal = b.op(prop, O::StrictEq, vec![not, or]);
+    let h_ty = b.proof_of(goal);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![], Some(tail));
+    let mut d = b.func("app::g", vec![(x, t::Mode::Val)], i32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let mb = k::int_model(32, true, "b");
+    let shr = k::nat_op(
+        "Int.shr",
+        k::nat_op("Int.xor", mb.clone(), mb.clone()),
+        k::nat(1),
+    );
+    let rhs = k::nat_op(
+        "Int.lor",
+        k::nat_op("Int.land", mb.clone(), mb.clone()),
+        k::nat_op("Int.shl", shr, k::nat(2)),
+    );
+    let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}

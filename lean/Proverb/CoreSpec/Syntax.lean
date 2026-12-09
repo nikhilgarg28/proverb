@@ -225,10 +225,19 @@ structure NeedsParam (LT : Type) where
   perm : Bool := false
   after : Option LT := none
 
+/-- A bound `I<U..>`: a trait and its arguments after the receiver, which
+may name the bounded parameter and the others in scope (`core.check.trait`). -/
+structure Bound (Tm LT : Type) where
+  trait : String
+  args : List (CTy Tm LT) := []
+  deriving Inhabited
+
+instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
+
 /-- A type parameter with the traits that bound it. -/
-structure TyParam where
+structure TyParam (Tm LT : Type) where
   name : String
-  bounds : List String := []
+  bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
@@ -309,7 +318,7 @@ def Intrinsic.proved : Intrinsic → Bool
 `Scope::exit` says so (`core.check.enter`), and so does a function with the
 C ABI (`core.check.fn-address`, `core.check.foreign`). -/
 structure FnSig (Tm LT : Type) where
-  typeParams : List TyParam := []
+  typeParams : List (TyParam Tm LT) := []
   generic : List (String × LT) := []
   params : List (String × Mode × CTy Tm LT) := []
   needs : List (NeedsParam LT) := []

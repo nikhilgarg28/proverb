@@ -92,6 +92,25 @@ pub enum Tm {
     ShapeTy {
         s: Shape,
     },
+    /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
+    /// into the type `r`: each arm, in variant order, a function of its
+    /// variant's payload to `r`.
+    Cases {
+        s: Shape,
+        t: Box<Tm>,
+        r: Box<Tm>,
+        arms: Vec<Tm>,
+    },
+    /// `model t : r`, the model of `t`, a snapshot of a struct or enum
+    /// value, as a value of `r`, an inductive type whose constructors
+    /// correspond to the variants in order (one for a struct), each taking
+    /// the models of the variant's fields: an integer's value, any other
+    /// scalar itself, a struct or enum field's model at the constructor's
+    /// field type.
+    Model {
+        t: Box<Tm>,
+        r: Box<Tm>,
+    },
     /// A term of a type that is not represented.
     Unrepresented {
         what: String,
@@ -574,11 +593,84 @@ pub struct NeedsParam {
     pub after: Option<LogicalTy>,
 }
 
+/// A bound `I<U..>`: a trait and its arguments after the receiver, which
+/// may name the bounded parameter and the others in scope
+/// (`core.check.trait`). One with no arguments is written as the trait's
+/// name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    pub r#trait: String,
+    pub args: Vec<Ty>,
+}
+
+impl Bound {
+    pub fn new(r#trait: impl Into<String>) -> Bound {
+        Bound {
+            r#trait: r#trait.into(),
+            args: vec![],
+        }
+    }
+
+    /// The bound with type parameters in its arguments replaced.
+    pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+        }
+    }
+}
+
+impl std::fmt::Display for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&print::bound(self))
+    }
+}
+
+impl From<&str> for Bound {
+    fn from(t: &str) -> Bound {
+        Bound::new(t)
+    }
+}
+
+impl From<String> for Bound {
+    fn from(t: String) -> Bound {
+        Bound::new(t)
+    }
+}
+
+impl Serialize for Bound {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        if self.args.is_empty() {
+            return s.serialize_str(&self.r#trait);
+        }
+        let mut st = s.serialize_struct("Bound", 2)?;
+        st.serialize_field("trait", &self.r#trait)?;
+        st.serialize_field("args", &self.args)?;
+        st.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Bound {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Bound, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Name(String),
+            Full { r#trait: String, args: Vec<Ty> },
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::Name(t) => Bound::new(t),
+            Form::Full { r#trait, args } => Bound { r#trait, args },
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
-    pub bounds: Vec<String>,
+    pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
     pub maybe_linear: bool,
@@ -804,7 +896,7 @@ pub struct TraitDecl {
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
-    pub supers: Vec<String>,
+    pub supers: Vec<Bound>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]

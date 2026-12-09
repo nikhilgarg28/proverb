@@ -42,7 +42,22 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
     throw "not a constant"
 
-deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy, Place, Operand, Arg, LArg, Callee,
+deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
+
+/-- A bound with no arguments is written as its trait's name. -/
+instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
+  toJson b := if b.args.isEmpty then Lean.toJson b.trait
+    else Lean.Json.mkObj [("trait", Lean.toJson b.trait), ("args", Lean.toJson b.args)]
+
+instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
+  fromJson? j := match j.getStr? with
+    | .ok trait => pure { trait }
+    | .error _ => do
+      let trait ← j.getObjValAs? String "trait"
+      let args ← j.getObjValAs? (List (CTy Tm L)) "args"
+      pure { trait, args }
+
+deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel
@@ -74,6 +89,10 @@ partial def KTm.toJson : KTm → Json
     tagged "variant" [("s", s.toJson), ("v", v), ("values", Json.arr (vs.toList.map KTm.toJson).toArray)]
   | .isBool t b => tagged "isBool" [("t", t.toJson), ("value", b)]
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
+  | .cases s t R arms =>
+    tagged "cases" [("s", s.toJson), ("t", t.toJson), ("r", R.toJson),
+      ("arms", Json.arr (arms.toList.map KTm.toJson).toArray)]
+  | .model t R => tagged "model" [("t", t.toJson), ("r", R.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
   | .hole id => tagged "hole" [("id", id)]
   | .now id x => tagged "now" [("id", id), ("x", x)]
@@ -114,6 +133,10 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
     return .variant (← Shape.fromJson (← v.getObjVal? "s")) (← v.getObjValAs? String "v") (.ofList values)
   | "isBool" => return .isBool (← tm "t") (← v.getObjValAs? Bool "value")
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
+  | "cases" =>
+    let arms ← (← v.getObjValAs? (Array Json) "arms").toList.mapM KTm.fromJson
+    return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") (.ofList arms)
+  | "model" => return .model (← tm "t") (← tm "r")
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
   | "hole" => return .hole (← v.getObjValAs? Nat "id")
   | "now" => return .now (← v.getObjValAs? Nat "id") (← v.getObjValAs? String "x")
