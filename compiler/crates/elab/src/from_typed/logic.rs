@@ -135,6 +135,11 @@ impl Types<'_> {
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
             t::Ty::Param(_) => Sort::Other(ty),
+            t::Ty::Assoc { args, .. }
+                if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_))) =>
+            {
+                Sort::Other(ty)
+            }
             t::Ty::Adt { path, .. }
                 if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
             {
@@ -157,6 +162,19 @@ impl Types<'_> {
     fn type_term(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
         match self.d.ty(ty) {
             t::Ty::Param(n) => Ok(c::Tm::Var { x: n.clone() }),
+            // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
+            // for it (`core.ty.assoc`).
+            t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } => match args.first().map(|a| self.d.ty(*a)) {
+                Some(t::Ty::Param(a)) => Ok(c::Tm::Var {
+                    x: k::assoc_name(a, self.d.path_of(*r#trait), name),
+                }),
+                _ => unsupported(node, "an associated type of a concrete type in logic"),
+            },
             t::Ty::Adt { indices, .. } if !indices.is_empty() => {
                 unsupported(node, "a logical type with indices")
             }
@@ -367,8 +385,229 @@ impl Types<'_> {
         let Some(at) = fields.iter().position(|(f, _)| f == field) else {
             return unsupported(e.node, "this field in logic");
         };
-        let inst: Vec<(String, c::Tm)> = adt.params.iter().cloned().zip(args.clone()).collect();
         let field_ty = self.logical_type(e.node, e.ty)?;
+        let b = self.term(base, s)?;
+        Ok(project_field(
+            path,
+            &adt.params,
+            fields,
+            args,
+            at,
+            field_ty,
+            b,
+        ))
+    }
+
+    /// The function a call of the logical member `m` names
+    /// (`core.check.trait`): at a known implementation, the logic fn that
+    /// implements it; through a bound `a: I`, that member of the bound's
+    /// witness, the variable Core gives it, at `a`, the trait's arguments
+    /// and the bound's associated types.
+    fn member_at(
+        &self,
+        node: t::NodeId,
+        m: &super::Member,
+        iface: &super::Interface,
+        callee: &t::Callee,
+    ) -> R<c::Tm> {
+        if callee.types.len() != m.trait_arity {
+            return unsupported(node, "a logical member with type parameters of its own");
+        }
+        let Some(at) = iface.members.iter().position(|(n, _)| *n == m.name) else {
+            return unsupported(node, "this logical member");
+        };
+        match callee.impls.first() {
+            Some(t::ImplRef::Impl { path, args, .. }) => {
+                if !args.is_empty() {
+                    return unsupported(node, "a logical member of a generic implementation");
+                }
+                let f = self
+                    .env
+                    .impl_members
+                    .get(self.d.path_of(*path))
+                    .and_then(|ms| ms.get(&m.name));
+                match f {
+                    Some(f) => Ok(k::c(f, &[])),
+                    None => unsupported(node, "an implementation without this logical member"),
+                }
+            }
+            Some(t::ImplRef::Bound(_, ty)) => {
+                let t::Ty::Param(a) = self.d.ty(*ty) else {
+                    return unsupported(node, "a bound on something other than a type parameter");
+                };
+                let mut args = vec![c::Tm::Var { x: a.clone() }];
+                for u in &callee.types[1..] {
+                    args.push(self.image(node, *u)?);
+                }
+                let iface_params = iface.params.len();
+                let assocs = iface_params - callee.types.len();
+                let assoc_names = &iface.params[iface_params - assocs..];
+                for n in assoc_names {
+                    // `Self::I::N` in the interface is `a::I::N` here.
+                    let n = n.rsplit("::").next().unwrap_or(n);
+                    args.push(c::Tm::Var {
+                        x: k::assoc_name(a, &m.r#trait, n),
+                    });
+                }
+                let inst: Vec<(String, c::Tm)> =
+                    iface.params.iter().cloned().zip(args.clone()).collect();
+                let field_ty = iface.members[at].1.subst(&inst);
+                let dict = c::Tm::Var {
+                    x: k::dict_name(a, &m.r#trait),
+                };
+                Ok(project_field(
+                    &iface.name,
+                    &iface.params,
+                    &iface.members,
+                    args,
+                    at,
+                    field_ty,
+                    dict,
+                ))
+            }
+            _ => unsupported(node, "a logical member met by a built-in implementation"),
+        }
+    }
+
+    /// The snapshot type of a type argument, as a term: a logical type's
+    /// own, or a type parameter's variable.
+    pub(super) fn image(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
+        match self.d.ty(ty) {
+            t::Ty::Param(n) => Ok(c::Tm::Var { x: n.clone() }),
+            _ => match self.sort(node, ty) {
+                Ok(_) => self.logical_type(node, ty),
+                Err(_) => unsupported(node, "a logical member at a run-time type"),
+            },
+        }
+    }
+
+    /// A logical member's type: a function from its parameters' types to
+    /// its result's, over `Self`, the trait's parameters and associated
+    /// types as variables.
+    pub(super) fn member_type(&self, f: &t::FnDecl) -> R<c::Tm> {
+        let node = self.d.node;
+        if !f.needs.is_empty() || !f.gives.is_empty() || !f.generic.is_empty() {
+            return unsupported(
+                node,
+                "a logical member with `needs`, `gives` or logical parameters",
+            );
+        }
+        let domains = f
+            .params
+            .iter()
+            .map(|q| self.logical_type(node, q.ty))
+            .collect::<R<Vec<_>>>()?;
+        Ok(domains
+            .iter()
+            .rev()
+            .fold(self.logical_type(node, f.ret)?, |r, d| pi(d.clone(), r)))
+    }
+
+    /// An implementation's witness (`core.check.trait`): its trait's
+    /// interface built at its receiver, arguments and associated types from
+    /// the logic fns that implement each member.
+    pub(super) fn witness(
+        &self,
+        node: t::NodeId,
+        iface: &super::Interface,
+        i: &t::ImplDecl,
+        tr: &t::TraitRef,
+    ) -> R<c::Tm> {
+        if !i.type_params.is_empty() {
+            return unsupported(
+                node,
+                "a generic implementation of a trait with logical members",
+            );
+        }
+        let mut args = vec![self.image(node, i.self_ty)?];
+        for a in &tr.args {
+            args.push(self.image(node, *a)?);
+        }
+        for n in &iface.params[args.len()..] {
+            let n = n.rsplit("::").next().unwrap_or(n);
+            let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) else {
+                return unsupported(node, "an implementation without an associated type");
+            };
+            args.push(self.image(node, *u)?);
+        }
+        let mut fields = vec![];
+        for (m, _) in &iface.members {
+            let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
+                return unsupported(node, "an implementation without a logical member");
+            };
+            fields.push(k::c(self.d.path_of(*f), &[]));
+        }
+        Ok(k::apps(
+            k::c(&format!("{}.mk", iface.name), &[]),
+            args.into_iter().chain(fields),
+        ))
+    }
+
+    /// An inductive type of the kernel with the parameters `params`, each in
+    /// `Type`, and the constructors `ctors` (`core.decl.inductive`).
+    pub(super) fn inductive_from(
+        &self,
+        name: &str,
+        params: &[String],
+        ctors: Vec<super::LogicalCtor>,
+    ) -> R<proverb_core::proof_kernel::Inductive> {
+        use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+        let node = self.d.node;
+        let sort1 = || Term::Sort { level: 1 };
+        let over_params = |mut t: Term| {
+            for _ in params {
+                t = Term::Pi {
+                    domain: Box::new(sort1()),
+                    body: Box::new(t),
+                };
+            }
+            t
+        };
+        let whole = k::apps(
+            k::c(name, &[]),
+            params.iter().map(|p| c::Tm::Var { x: p.clone() }),
+        );
+        let ctors = ctors
+            .into_iter()
+            .map(|(c, fields)| {
+                let ty = fields
+                    .iter()
+                    .rev()
+                    .fold(whole.clone(), |body, (_, f)| c::Tm::Pi {
+                        domain: Box::new(f.clone()),
+                        body: Box::new(body),
+                    });
+                let ty = k::lower_under(params, &ty).or_else(|_| {
+                    unsupported(node, "a logical type the kernel does not represent")
+                })?;
+                Ok(Ctor {
+                    name: format!("{name}.{c}"),
+                    r#type: over_params(ty),
+                })
+            })
+            .collect::<R<Vec<_>>>()?;
+        Ok(Inductive {
+            name: name.to_string(),
+            params: params.len() as u32,
+            r#type: over_params(sort1()),
+            ctors,
+        })
+    }
+}
+
+/// The field `at` of `b`, a value of the logical structure `path` at
+/// `args`, by its recursor, whose one minor premise returns that field.
+fn project_field(
+    path: &str,
+    params: &[String],
+    fields: &[(String, c::Tm)],
+    args: Vec<c::Tm>,
+    at: usize,
+    field_ty: c::Tm,
+    b: c::Tm,
+) -> c::Tm {
+    let inst: Vec<(String, c::Tm)> = params.iter().cloned().zip(args.clone()).collect();
+    {
         let mut minor = c::Tm::Bound {
             i: (fields.len() - 1 - at) as u32,
         };
@@ -383,13 +622,14 @@ impl Types<'_> {
             domain: Box::new(whole),
             body: Box::new(field_ty),
         };
-        let b = self.term(base, s)?;
-        Ok(k::apps(
+        k::apps(
             k::c(&format!("{path}.rec"), &[1]),
             args.into_iter().chain([motive, minor, b]),
-        ))
+        )
     }
+}
 
+impl Types<'_> {
     /// The Core type of a logical local, a `needs` or `gives` entry or a
     /// generic parameter, and whether it is a permission: a proposition's
     /// proof has the proposition as its type; a root permission is the
@@ -501,6 +741,10 @@ impl Types<'_> {
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
                 self.project(e, base, field, s)
+            }
+            // A value of a type parameter is its snapshot, its model.
+            K::Use { place, .. } if matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
+                self.snapshot(place, s)
             }
             _ => unsupported(e.node, "this logical form"),
         }
@@ -643,6 +887,20 @@ impl Types<'_> {
         needs: &[t::Entry],
         s: &mut Scope,
     ) -> R<c::Tm> {
+        let path = self.d.path_of(callee.item);
+        if let Some(m) = self.env.members.get(path)
+            && let Some(iface) = self.env.interfaces.get(&m.r#trait)
+        {
+            if !needs.is_empty() || !callee.logical.is_empty() {
+                return unsupported(e.node, "a logical member with `needs` or logical arguments");
+            }
+            let f = self.member_at(e.node, m, iface, callee)?;
+            let args = args
+                .iter()
+                .map(|a| self.term(a, s))
+                .collect::<R<Vec<_>>>()?;
+            return Ok(k::apps(f, args));
+        }
         if !callee.types.is_empty() || !callee.logical.is_empty() || !callee.impls.is_empty() {
             return unsupported(e.node, "a call of a generic logic fn");
         }
@@ -971,9 +1229,20 @@ impl Types<'_> {
                     p
                 }
             }
+            // On `bool` values, the prelude's `Bool` operations.
+            O::And | O::Or if result == Sort::Bool => {
+                let (a, b) = two(s, Sort::Bool)?;
+                k::nat_op(if op == O::And { "Bool.and" } else { "Bool.or" }, a, b)
+            }
             O::And | O::Or => {
                 let (a, b) = two(s, Sort::Prop)?;
                 k::apps(k::c(if op == O::And { "And" } else { "Or" }, &[]), [a, b])
+            }
+            O::Not if result == Sort::Bool => {
+                if args.len() != 1 {
+                    return unsupported(node, "an operator with this many operands");
+                }
+                k::app(k::c("Bool.not", &[]), at(s, 0, Sort::Bool)?)
             }
             O::Not => {
                 if args.len() != 1 {
@@ -1113,48 +1382,8 @@ impl Types<'_> {
     /// one constructor `T.c` per variant (`T.mk` for a struct) taking the
     /// parameters, then one argument per field, in order.
     pub(super) fn inductive(&self, name: &str) -> R<proverb_core::proof_kernel::Inductive> {
-        use proverb_core::proof_kernel::{Ctor, Inductive, Term};
-        let node = self.d.node;
         let ctors = self.logical_ctors().expect("a logical struct or enum")?;
         let params = &self.env.logical_adts[name].params;
-        let sort1 = || Term::Sort { level: 1 };
-        let over_params = |mut t: Term| {
-            for _ in params {
-                t = Term::Pi {
-                    domain: Box::new(sort1()),
-                    body: Box::new(t),
-                };
-            }
-            t
-        };
-        let whole = k::apps(
-            k::c(name, &[]),
-            params.iter().map(|p| c::Tm::Var { x: p.clone() }),
-        );
-        let ctors = ctors
-            .into_iter()
-            .map(|(c, fields)| {
-                let ty = fields
-                    .iter()
-                    .rev()
-                    .fold(whole.clone(), |body, (_, f)| c::Tm::Pi {
-                        domain: Box::new(f.clone()),
-                        body: Box::new(body),
-                    });
-                let ty = k::lower_under(params, &ty).or_else(|_| {
-                    unsupported(node, "a logical type the kernel does not represent")
-                })?;
-                Ok(Ctor {
-                    name: format!("{name}.{c}"),
-                    r#type: over_params(ty),
-                })
-            })
-            .collect::<R<Vec<_>>>()?;
-        Ok(Inductive {
-            name: name.to_string(),
-            params: params.len() as u32,
-            r#type: over_params(sort1()),
-            ctors,
-        })
+        self.inductive_from(name, params, ctors)
     }
 }
