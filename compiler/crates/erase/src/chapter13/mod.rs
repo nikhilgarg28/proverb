@@ -154,7 +154,25 @@ pub(crate) enum Kind {
     /// `&mut` parameter that ends the value it points to
     /// (`core.ctx.drop`).
     Glue,
+    /// The drop entry of the type record of the concrete type `types[0]`,
+    /// `fn(record: *u8, value: *u8)`: its drop glue on the value; with no
+    /// types, the entry of every type with no cleanup, which does nothing.
+    RecordDrop,
 }
+
+/// A static the lowered function refers to by the key the linker makes it
+/// from: a trait's member table, or a type record, at a concrete type.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Table {
+    Members(String),
+    Record,
+}
+
+/// The name of the drop entry of the records of types with no cleanup.
+pub(crate) const RECORD_DROP_NONE: &str = "$drop.none";
+
+/// The name of the drop entry of a concrete type's record.
+pub(crate) const RECORD_DROP: &str = "$drop.record";
 
 /// The name of every drop glue instance; `$` keeps it apart from source
 /// names, and its type argument tells the instances apart.
