@@ -5,7 +5,8 @@
 none is implemented.** If the RFC is accepted, these rules move to
 chapter 6 after `ops.no-test`
 ([18-proposed-fungible-contracts](18-proposed-fungible-contracts.md)), and
-`ops.precedence` gains the row given in `ops.by.group`.
+`ops.precedence` gains the row given in `ops.by.group`. `ops.split`'s
+phrases for indexing and slicing are stated exactly by `ops.by.prop`.
 
 ## The form
 
@@ -38,20 +39,27 @@ fn mid(lo: u32, hi: u32) -> u32 needs(@(lo <= hi)) {
 ```
 
 r[ops.by.ops]
-The operations that take `by` are those with an obligation:
+`by` is the proof slot of the built-in operations on built-in types, the
+operations that are primitives of the core. They are:
 
 | Operation | Obligation |
 |---|---|
 | `a + b`, `a - b`, `a * b`, `-a`, `a << n` on integers | The result is a value of the type (`ops.no-test`) |
 | `a / b`, `a % b` on integers | `b != 0`; on a signed type also that the result is a value of the type |
 | `x as T`, where `T` does not hold every value of the source type | `x` is a value of `T` (`ops.as.value`) |
-| The compound assignments `+=`, `-=`, `*=`, `/=`, `%=`, `<<=` | Those of the operation they assign |
-| `v[i]`, `v[a..b]` | The proof entries of the `Index` member they call (`ops.index`) |
-| An operator on a type that implements the operator's interface | The proof entries of the member it calls |
+| The compound assignments `+=`, `-=`, `*=`, `/=`, `%=`, `<<=` on integers | Those of the operation they assign |
+| `v[i]` and `v[a..b]` where `v` is an array `[T; N]` or a slice `[T]`, or a reference to one | The index or range is in bounds |
 
-`by` after any other operation is an error, P0323: a comparison, `&`,
-`|`, `^`, `>>`, `!`, a `wrapping_*` or `overflowing_*` method, logical
-arithmetic, a call, a field access, a literal, a place.
+Every other operation with an obligation is a call of an interface or
+library member whose `needs` states it: indexing any other type
+(`ops.index`), slicing a `str`, and an operator on a type that is not
+built in. Its operator form searches for the proof, and its proof is given
+explicitly by writing the method call with `#`
+(`fn.contract.explicit`), as `v.at(i) # (h)`. `by` after such an
+operation is an error, P0323, whose help gives the method form. `by`
+after an operation with no obligation is the same error: a comparison,
+`&`, `|`, `^`, `>>`, `!`, logical arithmetic, a call, a field access, a
+literal, a place.
 
 r[ops.by.prop]
 The obligation of a built-in operation on an integer type `T` of width
@@ -73,12 +81,14 @@ evaluation, as for an explicit `needs` entry (`fn.contract.explicit`).
 
 For a narrowing `as` from a signed type to an unsigned one the
 proposition is `0 <= x && x < pow2(W)`. `W` of `usize` and `isize` is
-the target's width, written `usize::BITS`. For an operation that calls
-an interface member, the obligation is that member's proof entries, in
-order, and `p` is one proof when there is one entry and a tuple of
-proofs when there are several. Its permission entries are found as at
-any call (`fn.contract.discharge`); a call that must pass a permission
-explicitly is written as the method with `#`.
+the target's width, written `usize::BITS`. For an array or slice `v`:
+
+| Operation | Obligation |
+|---|---|
+| `v[i]` | `i < v.len()` |
+| `v[a..b]` | `a <= b && b <= v.len()` |
+
+where `v.len()` of an array `[T; N]` is `N`.
 
 r[ops.by.operands]
 The proposition names each operand by its meaning in logic. A place,
