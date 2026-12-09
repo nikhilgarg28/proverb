@@ -115,6 +115,46 @@ fn names_const(t: &c::Tm, name: &str) -> bool {
     }
 }
 
+/// Matches `pattern`, whose variables in `solved` stand for what is to be
+/// found, against `given`, recording what each stands for where `given`
+/// has the same shape: first-order, with no unfolding. A variable met
+/// again must match what it was found to be; a mismatch leaves it as is,
+/// and the kernel reports the call.
+fn first_order_match(pattern: &c::Tm, given: &c::Tm, solved: &mut Vec<(String, Option<c::Tm>)>) {
+    match_under(pattern, given, 0, solved)
+}
+
+/// [`first_order_match`] under `depth` binders of both.
+fn match_under(
+    pattern: &c::Tm,
+    given: &c::Tm,
+    depth: u32,
+    solved: &mut Vec<(String, Option<c::Tm>)>,
+) {
+    use c::Tm as T;
+    match (pattern, given) {
+        (T::Var { x }, _) if solved.iter().any(|(y, _)| y == x) => {
+            let slot = solved
+                .iter_mut()
+                .find(|(y, _)| y == x)
+                .expect("a variable to find");
+            if slot.1.is_none() {
+                slot.1 = super::holes::unshift(given, depth);
+            }
+        }
+        (T::App { f, a }, T::App { f: g, a: b }) => {
+            match_under(f, g, depth, solved);
+            match_under(a, b, depth, solved);
+        }
+        (T::Pi { domain: d, body: p }, T::Pi { domain: e, body: q })
+        | (T::Lam { domain: d, body: p }, T::Lam { domain: e, body: q }) => {
+            match_under(d, e, depth, solved);
+            match_under(p, q, depth + 1, solved);
+        }
+        _ => {}
+    }
+}
+
 /// The local an expression names, read in place or moved out.
 fn named_local(a: &t::Expr) -> Option<t::LocalId> {
     match &a.kind {
@@ -1119,15 +1159,15 @@ impl Types<'_> {
                 .collect::<R<Vec<_>>>()?;
             return Ok(k::apps(f, args));
         }
-        if !callee.logical.is_empty() {
-            return unsupported(e.node, "a call of a logic fn with logical arguments");
-        }
         let path = self.d.path_of(callee.item);
         if let Some((this, params, _)) = &s.this
             && this == path
         {
-            if !needs.is_empty() {
-                return unsupported(e.node, "a recursive call of a logic fn with `needs`");
+            if !needs.is_empty() || !callee.logical.is_empty() {
+                return unsupported(
+                    e.node,
+                    "a recursive call of a logic fn with `needs` or logical parameters",
+                );
             }
             if !self.at_own_generics(path, callee) {
                 return unsupported(
@@ -1140,32 +1180,80 @@ impl Types<'_> {
         let generic = self.generic_args(e.node, path, callee)?;
         let f = k::c(path, &[]);
         let mut lowered = generic;
+        // The callee's type at the arguments so far: each binder's domain
+        // is in the caller's terms.
         let mut ty = self.env.logic_types.get(path).cloned();
-        for _ in 0..lowered.len() {
-            ty = match ty {
-                Some(c::Tm::Pi { body, .. }) => Some(*body),
-                _ => None,
+        let next = |ty: Option<c::Tm>, v: &c::Tm| match ty {
+            Some(c::Tm::Pi { body, .. }) => Some(super::holes::instantiate(&body, v)),
+            _ => None,
+        };
+        for g in lowered.clone() {
+            ty = next(ty, &g);
+        }
+        // A logical argument written is taken; one left out is found from
+        // the types of the arguments after it, by matching (`logic.fn`).
+        let mut solved: Vec<(String, Option<c::Tm>)> = vec![];
+        for (i, l) in callee.logical.iter().enumerate() {
+            let v = match &l.kind {
+                t::ExprKind::Hole => {
+                    let x = format!("?logical{i}");
+                    solved.push((x.clone(), None));
+                    c::Tm::Var { x }
+                }
+                _ => self.term(l, s)?,
             };
+            ty = next(ty, &v);
+            lowered.push(v);
         }
         for a in args {
             let mut t = self.term(a, s)?;
-            // A `Nat` where the callee takes an `Int` is that `Int`.
-            if let Some(c::Tm::Pi { domain, body }) = ty {
-                if *domain == k::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
+            if let Some(c::Tm::Pi { domain, .. }) = &ty {
+                // A `Nat` where the callee takes an `Int` is that `Int`.
+                if **domain == k::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
                     t = k::int_of_nat(t);
                 }
-                ty = Some(*body);
-            } else {
-                ty = None;
+                if !solved.is_empty() {
+                    let given = self.arg_type(a, &t, s)?;
+                    first_order_match(domain, &given, &mut solved);
+                }
             }
+            ty = next(ty, &t);
             lowered.push(t);
         }
-        let args = lowered;
+        let mut found = vec![];
+        for (x, v) in solved {
+            let Some(v) = v else {
+                return unsupported(e.node, "a logical argument its arguments do not determine");
+            };
+            found.push((x, v));
+        }
+        let args: Vec<c::Tm> = lowered
+            .into_iter()
+            .map(|t| if found.is_empty() { t } else { t.subst(&found) })
+            .collect();
         if needs.is_empty() {
             return Ok(k::apps(f, args));
         }
         let proofs = self.needs_at(e, path, &args, needs, s)?;
         Ok(k::apps(f, args.into_iter().chain(proofs)))
+    }
+
+    /// The type of a call's argument `a`, lowered to `t`, in the caller's
+    /// terms: a proof's proposition (a lemma's, from its signature), or a
+    /// value's logical type.
+    fn arg_type(&self, a: &t::Expr, t: &c::Tm, s: &mut Scope) -> R<c::Tm> {
+        match self.d.ty(a.ty) {
+            t::Ty::Proof(p) => match (&self.d.term(*p).kind, &a.kind) {
+                (t::ExprKind::Hole, t::ExprKind::Call { callee, .. }) => self
+                    .call_result(self.d.path_of(callee.item), t)
+                    .map_or_else(
+                        || unsupported(a.node, "a lemma whose result is not known yet"),
+                        Ok,
+                    ),
+                _ => self.term(self.d.term(*p), s),
+            },
+            _ => self.logical_type(a.node, a.ty),
+        }
     }
 
     /// The proofs a call passes for its callee's `needs` (`fn.contract`):
@@ -1583,21 +1671,38 @@ impl Types<'_> {
         with_body: bool,
     ) -> R<super::LogicDef> {
         let node = self.d.node;
-        if !f.generic.is_empty() {
-            return unsupported(node, "a logic fn with logical parameters");
+        if f.generic.iter().any(|(_, default)| default.is_some()) {
+            return unsupported(node, "a logical parameter with a default in a logic fn");
         }
         let binders = self.generic_binders(node, &f.type_params)?;
         if !f.gives.is_empty() {
             return unsupported(node, "a logic fn with `gives`");
         }
-        let mut domains = f
-            .params
+        // The logical parameters first, then the parameters, each a binder
+        // over those before it (`logic.fn`).
+        let mut domains = vec![];
+        let mut locals: Vec<t::LocalId> = vec![];
+        for x in f
+            .generic
             .iter()
-            .map(|q| self.logical_type(node, q.ty))
-            .collect::<R<Vec<_>>>()?;
+            .map(|(x, _)| *x)
+            .chain(f.params.iter().map(|q| q.local))
+        {
+            let l = self.d_fn_local(node, x)?;
+            let mut scope = Scope::new(&[], &[], names);
+            // a proof parameter's type is its proposition
+            let d = self.under_all(&locals, &mut scope, |s| match self.d.ty(l.ty) {
+                t::Ty::Proof(_) => match self.entry_type(node, l.ty, s)? {
+                    (c::LogicalTy::Ty { r#type }, false) => Ok(r#type),
+                    _ => unsupported(node, "a logic fn taking a permission"),
+                },
+                _ => self.logical_type(node, l.ty),
+            })?;
+            domains.push(d);
+            locals.push(x);
+        }
         // Each `needs` a proof binder after the parameters, its
         // proposition over them and the proofs before it (`fn.contract`).
-        let mut locals: Vec<t::LocalId> = f.params.iter().map(|q| q.local).collect();
         for n in &f.needs {
             let mut scope = Scope::new(&[], &[], names);
             let (a, perm) =
