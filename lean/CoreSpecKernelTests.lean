@@ -70,10 +70,35 @@ def main : IO UInt32 := do
     ("cases on None", (check P [] (refl (.nat 0)) (eqTy (casesOf none) (.nat 0))).toBool),
     ("cases on Some is not 5", !(check P [] (refl (.nat 5)) (eqTy (casesOf some5) (.nat 5))).toBool),
     ("cases on a variable", (check P [("o", .snap opt)] (casesOf (.var "o")) (.ty nat)).toBool)]
+  -- `model t : R` of struct and enum values reduces to the model
+  -- inductive's constructors at the fields' models, nested ones too.
+  let kpi (d b : Proverb.ProofKernel.Term) := Proverb.ProofKernel.Term.pi d b
+  let kapp (f a : Proverb.ProofKernel.Term) := Proverb.ProofKernel.Term.app f a
+  let kc (n : String) := Proverb.ProofKernel.Term.constant n []
+  let optT (t : Proverb.ProofKernel.Term) := kapp (kc "Opt.model") t
+  let Pm := { P with inductives := P.inductives ++ [
+    { name := "Opt.model", params := 1, type := kpi (.sort 1) (.sort 1),
+      ctors := [{ name := "Opt.model.None", type := kpi (.sort 1) (optT (.bound 0)) },
+        { name := "Opt.model.Some", type := kpi (.sort 1) (kpi (.bound 0) (optT (.bound 1))) }] },
+    { name := "Pair.model", params := 0, type := .sort 1,
+      ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] }] }
+  let pair := Shape.record "Pair" (.cons "a" (.scalar nat) (.cons "b" opt .nil))
+  let optNat := KTm.app (.const "Opt.model" []) nat
+  let pairM := KTm.const "Pair.model" []
+  let someM (v : KTm) := KTm.app (.app (.const "Opt.model.Some" []) nat) v
+  let eqAt (T a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) T) a) b)
+  let reflAt (T a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) T) a
+  let pairV := KTm.record pair (.cons (.nat 1) (.cons some5 .nil))
+  let pairWant := KTm.app (.app (.const "Pair.model.mk" []) (.nat 1)) (someM (.nat 5))
+  let casesChecks := casesChecks ++ [
+    ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
+    ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
+    ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
+    ("model at the wrong type", !(check Pm [("o", .snap pair)] (.model (.var "o") optNat) (.ty optNat)).toBool)]
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + 4
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + 8
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
