@@ -11,9 +11,11 @@ the forms the language already has for branches and functions:
 
 - `while h: c { .. }` names the condition, as `if h: c` does: `h` proves
   `c` in the body, and `!c` after a loop that no `break` leaves.
-- A loop may carry a `gives(h: @Q)` block, as a function does. Every exit
-  (the false condition, and each `break`) must prove `Q`, as a hole or
-  explicitly with `break # (p)`, and `h` proves `Q` after the loop.
+- A loop may carry a `gives(..)` block, as a function does, with proofs
+  and permissions. Every exit (the false condition, and each `break`)
+  must provide each entry, as a hole or by type, or explicitly with
+  `break # (p)`. The loop is then an expression with a contract, bound as
+  a call is: `let r # (e) = loop gives(@Q) { .. };`.
 
 Today `logic.facts.loop-exit` gives the negated condition only after a
 loop with no `break`; with one, a fact must be threaded through a kept
@@ -43,10 +45,10 @@ fn find(v: &[u32], k: u32) -> (i: usize) gives(@(i < v.len() ==> v[i] === k)) {
 With this RFC:
 
 ```
-    while h: i < v.len() gives(e: @(i < v.len() ==> v[i] === k)) {
-        if v[i] == k { break; }       // proves e: v[i] === k is known here
+    let _ # (e) = while h: i < v.len() gives(@(i < v.len() ==> v[i] === k)) {
+        if v[i] == k { break; }       // proves it: v[i] === k is known here
         i = i + 1;                    // h: i < v.len() makes v[i] in bounds
-    }                                 // the false condition proves e: i < v.len() is false
+    };                                // the false condition proves it: i < v.len() is false
     i # (e)
 ```
 
@@ -68,16 +70,26 @@ With this RFC:
   a proof term, so an explicit proof there is written by making that exit
   a `break`: `loop { if h: !c { break # (p); } .. }`, which means the same
   loop (L6). Nothing is known after a loop that cannot be named.
+- **A loop binds like a call** (L7). A loop with a `gives` is an
+  expression with a contract: `let r # (e) = loop ..;` binds the value
+  and the proofs, `let _ # (e) = while ..;` the proofs, and unbound
+  entries enter the scope unnamed, as a call's do
+  (`fn.contract.explicit`). The block's own names label entries, for
+  `break # {h: p}`, as a function's do (`fn.contract.scope`).
+- **What `gives` holds** (L5). What a function's holds
+  (`fn.contract.only`): proofs and permissions. Logical values are not
+  contract entries for functions either; a function returns them as
+  results, and a loop as its `break` value.
+- **No invariant construct.** The owner's direction: kept proof bindings
+  (`logic.kept`) are the invariants, re-proved where they are assigned,
+  and in scope at every exit. Chapter 40 shows the sum, the search, a
+  `for` over a range, `while let` over an iterator, nested loops and
+  `continue`.
 - **Scope and versions.** `gives` entries are templates over the exit's
-  versions, as kept bindings are; they name only what is in scope before
-  the loop; their names bind after the loop, as a call's `# h` does, and
-  hide outer names there. The condition-false exit knows only `!C`, kept
+  versions, as kept bindings are, and name only what is in scope before
+  the loop. The condition-false exit knows only `!C`, kept
   bindings and facts about places the loop does not write
   (`core.check.loop`).
-- **No loop invariant construct.** Kept bindings (`logic.kept`) are
-  already in scope at every exit, so they can prove a `gives` (example
-  `kept-at-exit`). `logic.kept`'s statement that there is no invariant
-  construct stands.
 
 ### Core and elaboration
 
@@ -110,7 +122,7 @@ exists. This is `core.check.loop` as it stands.
 |---|---|
 | Types and interfaces | `gives` entries are proof types, checked as a function's are. |
 | Contracts, logic and proofs | New facts after loops; each is a proof passed at an exit, discharged as a hole or explicitly. No new axiom. |
-| Ownership and permissions | `gives` holds proofs only in this RFC; permissions across loop exits stay with kept bindings (L5). |
+| Ownership and permissions | A permission entry is passed at each exit, found by exact type or explicitly, as at a `return`; the code after the loop binds it as a call's (L5, L7). |
 | Erasure and runtime behavior | Proofs are erased; no run-time effect. |
 | Modules, compilation and caching | None. |
 | C interoperability | None. |
@@ -138,7 +150,7 @@ loop; a `break` must establish what the loop's caller expects. Lean's
 
 ## Unresolved questions
 
-Decisions L1 to L6 are on [loop-exits](../../issues/loop-exits.md), each
+Decisions L1 to L7 are on [loop-exits](../../issues/loop-exits.md), each
 with a recommendation, awaiting the owner; they block the build. A
 `gives` cannot name the value a `break v` gives the loop (there is no
 result name for a loop); a later RFC may add one. Loop labels do not
