@@ -1,0 +1,17 @@
+{
+  "question": "Is a name rejected on an arm whose guard states no proposition?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn ok(x: u32) -> bool { x > 3 }\nfn f(m: Option<u32>) -> u32 {\n    match m {\n        h: Some(x) if ok(x) => x,\n        _ => 0,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "states no proposition"
+  }
+}
