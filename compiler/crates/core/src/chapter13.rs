@@ -626,6 +626,10 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+    /// plain when this holds and every payload is plain.
+    #[serde(default)]
+    pub plain: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -636,7 +640,13 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+    /// plain when this holds and every field is plain.
     pub plain: bool,
+    /// Declared `!Discard`: an open place of it keeps an enclosing
+    /// obligation until `destruct`.
+    #[serde(default)]
+    pub linear: bool,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical

@@ -218,6 +218,9 @@ structure Decls (Tm LT : Type) where
   dependedOn : CTy Tm LT → String → Prop
   /-- The fields may be taken apart here (`core.check.destruct`). -/
   destructible : CTy Tm LT → Prop
+  /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
+  until `destruct` consumes it (`core.ctx.own`, `core.check.destruct`). -/
+  linear : CTy Tm LT → Bool := fun _ => false
   /-- The variants of an enum type with their payloads; `true` and `false`
   for `bool`. -/
   variants : CTy Tm LT → Option (List (String × List (CTy Tm LT)))

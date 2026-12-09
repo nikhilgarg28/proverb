@@ -820,11 +820,9 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     };
     assert_eq!(arms[0].1.0.len(), 1, "Dot binds its payload");
     assert!(arms[1].1.0.is_empty(), "Empty binds nothing");
-    // `s` is moved in the `Dot` arm only. Until elaboration writes the drop
-    // of `s` in the `Empty` arm (no drop flags, `values.open.join`), the
-    // join after the match is rejected.
-    let e = check_program(&p).expect_err("the arms disagree on `s`");
-    assert_eq!(e.rule, Rule::CheckJoin);
+    // `s` is moved in the `Dot` arm only; its enum is plain, so the join
+    // after the match takes it as unavailable (`values.open.join`).
+    check_program(&p).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.

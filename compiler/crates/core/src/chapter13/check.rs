@@ -2305,7 +2305,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                                     )
                                 })
                                 .collect(),
-                            true,
+                            k.linear(&t),
                         )
                     }
                     Content::Moved => Content::Opened(
