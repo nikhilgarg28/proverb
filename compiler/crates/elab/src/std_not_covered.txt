@@ -2,52 +2,25 @@ type std::lifetime::Lifetime	typed trees: a struct with logical, proof or permis
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::class::Drop	elaboration: this kind of declaration is not supported yet
-trait std::clone::Clone	elaboration: this kind of declaration is not supported yet
-trait std::cmp::PartialEq	elaboration: this kind of declaration is not supported yet
-trait std::cmp::Eq	elaboration: this kind of declaration is not supported yet
-trait std::cmp::PartialOrd	elaboration: this kind of declaration is not supported yet
-trait std::cmp::Ord	elaboration: this kind of declaration is not supported yet
-trait std::iter::Iterator	elaboration: this kind of declaration is not supported yet
+trait std::clone::Clone	elaboration: a trait with supertraits is not supported yet
+trait std::cmp::PartialEq	elaboration: a trait with supertraits is not supported yet
+trait std::cmp::Eq	elaboration: a trait with supertraits is not supported yet
+trait std::cmp::PartialOrd	elaboration: a trait with supertraits is not supported yet
+trait std::cmp::Ord	elaboration: a trait with supertraits is not supported yet
 trait std::iter::Consume	typed trees: an associated type with bounds or indices
-trait std::logical::Model	elaboration: this kind of declaration is not supported yet
-trait std::perm::Fungible	elaboration: this kind of declaration is not supported yet
-trait std::perm::Charter	elaboration: this kind of declaration is not supported yet
-trait std::test::Termination	elaboration: this kind of declaration is not supported yet
-trait std::test::IntoTestFailure	elaboration: this kind of declaration is not supported yet
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
-impl std::lifetime::State	elaboration: this kind of declaration is not supported yet
-impl std::lifetime::impl#4	elaboration: this kind of declaration is not supported yet
-impl std::option::Option	elaboration: this kind of declaration is not supported yet
-impl std::option::impl#1	elaboration: this kind of declaration is not supported yet
-impl std::option::impl#2	elaboration: this kind of declaration is not supported yet
-impl std::option::impl#3	elaboration: this kind of declaration is not supported yet
-impl std::option::impl#4	elaboration: this kind of declaration is not supported yet
-impl std::perm::impl#0	elaboration: this kind of declaration is not supported yet
+impl std::option::impl#1	elaboration: a generic implementation is not supported yet
+impl std::option::impl#2	elaboration: a generic implementation is not supported yet
+impl std::option::impl#3	elaboration: a generic implementation is not supported yet
+impl std::option::impl#4	elaboration: a generic implementation is not supported yet
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#0	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#1	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#2	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#3	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#4	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#5	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#6	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#7	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#8	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#9	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#10	elaboration: this kind of declaration is not supported yet
-impl std::prim::impl#11	elaboration: this kind of declaration is not supported yet
-impl std::result::Result	elaboration: this kind of declaration is not supported yet
-impl std::result::impl#1	elaboration: this kind of declaration is not supported yet
-impl std::result::impl#2	elaboration: this kind of declaration is not supported yet
-impl std::result::impl#3	elaboration: this kind of declaration is not supported yet
-impl std::result::impl#4	elaboration: this kind of declaration is not supported yet
-impl std::test::impl#0	elaboration: this kind of declaration is not supported yet
-impl std::test::impl#1	elaboration: this kind of declaration is not supported yet
-impl std::test::impl#2	elaboration: this kind of declaration is not supported yet
-impl std::test::impl#3	elaboration: this kind of declaration is not supported yet
+impl std::result::impl#1	elaboration: a generic implementation is not supported yet
+impl std::result::impl#2	elaboration: a generic implementation is not supported yet
+impl std::result::impl#3	elaboration: a generic implementation is not supported yet
+impl std::result::impl#4	elaboration: a generic implementation is not supported yet
+impl std::test::impl#3	elaboration: a generic implementation is not supported yet
 fn std::clone::Clone::clone	typed trees: a function with `needs` or `gives`
 fn std::cmp::PartialEq::eq	typed trees: a function with `needs` or `gives`
 fn std::cmp::Ord::cmp	typed trees: a function with `needs` or `gives`
