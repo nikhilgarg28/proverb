@@ -6580,7 +6580,7 @@ fn logical_enum_matches_reject_missing_wrong_or_leaked_evidence() {
             "P0200",
         ),
         (
-            // the type checker finds the second arm unreachable first
+            // the type checker finds the repeated arm unreachable first
             "logic fn f(x:ModelOf<E>)->Nat { match x { E::Some(n)=>n, E::Some(m)=>m, _=>0 } }",
             "P0241",
         ),
