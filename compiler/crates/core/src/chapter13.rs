@@ -721,6 +721,17 @@ pub struct PermRecord {
     pub fields: Vec<(String, LogicalTy)>,
 }
 
+/// The kernel's prelude as the Lean model exports it
+/// (`litmus-chapter13/prelude.json`): what every program is checked after
+/// (`Program::after`).
+pub fn prelude() -> &'static Program {
+    static PRELUDE: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+    PRELUDE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+            .expect("the exported prelude reads as a program")
+    })
+}
+
 /// A program, without the kernel's own prelude (`Kernel.Exported`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
