@@ -9,11 +9,9 @@
   "files": {
     "app/main.prvb": "struct Seat(row: Nat) { held: Nat }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
-    "contains": "P0017: a record with indices is a permission, declared with `perm`"
+    "stage": "syntax",
+    "contains": "a record with indices is a permission, declared with `perm`"
   }
 }
