@@ -1475,6 +1475,9 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  -- Every logical declaration is admitted before anything uses it.
+  if let .error e := ProofKernel.admits P.env P.inductives P.definitions then
+    throw { decl := "", rule := "core.syntax.decls", detail := e }
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then

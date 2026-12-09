@@ -3906,6 +3906,9 @@ pub fn check_program(p: &Program) -> Chk<()> {
 pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super::Fills> {
     let mut out = vec![];
     let mut k = Kernel::new(p);
+    if let Some(e) = k.admission_error() {
+        return Err(CoreError::new(Rule::SyntaxDecls, e));
+    }
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {

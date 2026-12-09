@@ -727,6 +727,19 @@ pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
 
 const FUEL: u32 = 64;
 
+/// The kernel environment of a program's inductive types and definitions,
+/// in order; an error names the first declaration not admitted.
+fn admit(program: &Program) -> Result<CheckedLogicEnv, String> {
+    let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![])
+        .map_err(|e| format!("the logical types are not admitted: {e}"))?;
+    for d in &program.definitions {
+        env = env
+            .with_definition(d.clone())
+            .map_err(|e| format!("`{}` is not admitted: {e}", d.name))?;
+    }
+    Ok(env)
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -1175,12 +1188,15 @@ impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: RefCell::new(CheckedLogicEnv::with_inductives(
-                &program.inductives,
-                program.definitions.clone(),
-            )),
+            env: RefCell::new(admit(program)),
             scope: vec![],
         }
+    }
+
+    /// Why the program's logical declarations are not admitted, and the
+    /// declaration that is not (`core.syntax.decls`).
+    pub fn admission_error(&self) -> Option<String> {
+        self.env.borrow().as_ref().err().cloned()
     }
 
     /// The implementation-resolution view of this kernel, which needs no
