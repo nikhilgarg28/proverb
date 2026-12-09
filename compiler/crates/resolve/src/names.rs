@@ -70,6 +70,9 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("snap", "logical"),
     ("final", "logical"),
     ("Lifetime", "lifetime"),
+    ("Abort", "perm"),
+    ("Heap", "perm"),
+    ("Globals", "perm"),
 ];
 
 /// `mod.std.builtin`: a name, its module of `std`, and what it is.

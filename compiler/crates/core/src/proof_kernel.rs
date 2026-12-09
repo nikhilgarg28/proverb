@@ -503,6 +503,20 @@ impl Kernel {
                 return Ok(Some(self.intern(Node::Nat(v))));
             }
         }
+        // The deciders of equality and order compute on numerals only, as
+        // Lean's kernel does.
+        if matches!(name.as_str(), "Nat.beq" | "Nat.ble") && args.len() == 2 {
+            let a = self.whnf(context, args[0])?;
+            let b = self.whnf(context, args[1])?;
+            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
+                let yes = if name == "Nat.beq" { a == b } else { a <= b };
+                return Ok(Some(self.constant(if yes {
+                    "Bool.true"
+                } else {
+                    "Bool.false"
+                })));
+            }
+        }
         if matches!(name.as_str(), "PSigma.fst" | "PSigma.snd") && args.len() >= 3 {
             let pair = self.whnf(context, args[2])?;
             let (constructor, fields) = self.spine(pair);

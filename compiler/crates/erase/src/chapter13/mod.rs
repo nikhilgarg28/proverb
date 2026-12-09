@@ -64,6 +64,18 @@ impl<'p> Checked13<'p> {
         Ok(Checked13 { program })
     }
 
+    /// Check a program whose holes elaboration's `search` fills, in one
+    /// pass, and write what each resolved to in (`elab.hole`): the program
+    /// left is the one that pass checked.
+    pub fn filling(
+        program: &'p mut c::Program,
+        search: &dyn c::check::Search,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        let fills = c::check::check_program_with(program, Some(search))?;
+        *program = std::mem::take(program).filled(&fills);
+        Ok(Checked13 { program })
+    }
+
     pub fn program(&self) -> &'p c::Program {
         self.program
     }

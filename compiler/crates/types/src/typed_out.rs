@@ -37,6 +37,18 @@ pub struct Unsupported {
 
 type R<T> = Result<T, Unsupported>;
 
+/// An operand of a comparison: written, or bound to a local before.
+#[derive(Clone, Copy)]
+enum Operand<'a> {
+    Node(Node<'a>),
+    Temp {
+        local: t::LocalId,
+        ty: Ty,
+        ty_id: t::TyId,
+        at: Node<'a>,
+    },
+}
+
 fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported {
         node: node.index(),
@@ -112,11 +124,13 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     let path = e.path(fn_path(resolved, sigs, id));
-    if f.logic && !f.permission_step {
-        return unsupported(decl, "a logic function");
-    }
     let kind = e.fn_decl(decl, f)?;
-    Ok(e.finish(path, f.file, f.node, t::DeclKind::Fn(kind)))
+    let kind = if f.logic && !f.permission_step {
+        t::DeclKind::LogicFn(kind)
+    } else {
+        t::DeclKind::Fn(kind)
+    };
+    Ok(e.finish(path, f.file, f.node, kind))
 }
 
 /// The typed tree of a trait declaration. Its type parameters are the
@@ -247,6 +261,9 @@ struct Emit<'a> {
     moves: bool,
     /// inside logical code: expressions are terms and propositions
     logic: bool,
+    /// The call of `f(..) # (..)` being emitted, with what is written for
+    /// each entry of its `needs`.
+    givens: Option<(u32, Vec<Option<Node<'a>>>)>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -344,6 +361,7 @@ impl<'a> Emit<'a> {
             local_index: HashMap::new(),
             moves: false,
             logic: false,
+            givens: None,
         }
     }
 
@@ -456,10 +474,27 @@ impl<'a> Emit<'a> {
                 }
                 t::Ty::Param(g.name.clone())
             }
+            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => t::Ty::Adt {
+                path: self.path(format!("std::perm::{}", s.name())),
+                args: Vec::new(),
+                indices: Vec::new(),
+            },
             Kind::Std(..) => {
                 return unsupported(at, "a type of the standard library's permissions");
             }
-            Kind::Associated(..) => return unsupported(at, "an associated type"),
+            // `<T as Trait<..>>::Name`: the receiver first, then the trait's
+            // arguments
+            Kind::Associated(item, member, l) => {
+                let parts = self.view.list(l).to_vec();
+                let trait_file = self.resolved.world.item(item).file;
+                let file = self.resolved.world.file(trait_file);
+                let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                t::Ty::Assoc {
+                    r#trait: self.path(item_path(self.resolved, item)),
+                    name,
+                    args: self.ty_list_in(at, &parts, args)?,
+                }
+            }
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
@@ -563,10 +598,17 @@ impl<'a> Emit<'a> {
         if f.ret_mode != Mode::Val {
             return unsupported(decl, "an accessor");
         }
-        let ret = self.ty(decl, f.ret)?;
-        let needs = self.needs(decl)?;
-        let result = self.result(decl, ret)?;
-        let gives = self.gives(decl)?;
+        // a written result type: a proof type takes its proposition from it
+        let written_ret = decl
+            .child(K::Ret)
+            .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
+        let ret = match written_ret {
+            Some(written) => self.written_ty(written, f.ret)?,
+            None => self.ty(decl, f.ret)?,
+        };
+        let needs = self.needs(decl, f)?;
+        let (result, result_parts) = self.result(decl, ret)?;
+        let gives = self.gives(decl, f)?;
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
             Some(block) => return unsupported(block, "the body of a logic function"),
@@ -579,19 +621,58 @@ impl<'a> Emit<'a> {
             needs,
             ret,
             result,
+            result_parts,
             gives,
-            attrs: t::FnAttrs::default(),
+            attrs: t::FnAttrs {
+                lang: self.lang_item(decl),
+                ..t::FnAttrs::default()
+            },
             locals: std::mem::take(&mut self.locals),
             body,
         })
     }
 
+    /// `#[attr(Lang { item: "name" })]` on a declaration of the standard
+    /// library: the language item it is (RFC 0018).
+    fn lang_item(&self, decl: Node<'_>) -> Option<String> {
+        let world = &self.resolved.world;
+        if !world.in_std(world.file(self.file).module) {
+            return None;
+        }
+        decl.children()
+            .filter(|c| c.kind() == K::Attr)
+            .find_map(|attr| {
+                let toks: Vec<Node<'_>> = attr.children().collect();
+                let words = [
+                    (1, K::LBracket, None),
+                    (2, K::Ident, Some("attr")),
+                    (3, K::LParen, None),
+                    (4, K::Ident, Some("Lang")),
+                    (5, K::LBrace, None),
+                    (6, K::Ident, Some("item")),
+                    (7, K::Colon, None),
+                    (9, K::RBrace, None),
+                    (10, K::RParen, None),
+                    (11, K::RBracket, None),
+                ];
+                if toks.len() != 12
+                    || !words.iter().all(|&(i, k, text)| {
+                        toks[i].kind() == k && text.is_none_or(|w| toks[i].text(self.text) == w)
+                    })
+                    || toks[8].kind() != K::Str
+                {
+                    return None;
+                }
+                proverb_syntax::lex::string_value(toks[8].text(self.text))
+            })
+    }
+
     /// The entries of `needs`, each a local: a proof of a proposition, or
     /// a root permission.
-    fn needs(&mut self, decl: Node<'a>) -> R<Vec<t::Need>> {
+    fn needs(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Need>> {
         let mut out = Vec::new();
         for entry in crate::items::contract_entries(decl, K::Needs) {
-            let (local, mode, ty) = self.contract_entry(entry)?;
+            let (local, mode, ty) = self.contract_entry(entry, f)?;
             out.push(t::Need {
                 local,
                 mode,
@@ -602,10 +683,10 @@ impl<'a> Emit<'a> {
         Ok(out)
     }
 
-    fn gives(&mut self, decl: Node<'a>) -> R<Vec<t::Give>> {
+    fn gives(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Give>> {
         let mut out = Vec::new();
         for entry in crate::items::contract_entries(decl, K::Gives) {
-            let (local, mode, ty) = self.contract_entry(entry)?;
+            let (local, mode, ty) = self.contract_entry(entry, f)?;
             if mode != t::Mode::Val {
                 return unsupported(entry, "a borrowed entry in `gives`");
             }
@@ -614,24 +695,43 @@ impl<'a> Emit<'a> {
         Ok(out)
     }
 
-    /// The named result, `-> (r: T)`, a local the `gives` entries may use.
-    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<Option<t::LocalId>> {
+    /// The named result, `-> (r: T)`, or its named parts, `-> (q: u32,
+    /// rem: u32)`: locals the `gives` entries may use.
+    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<(Option<t::LocalId>, Vec<t::LocalId>)> {
         let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let names: Vec<Node<'a>> = named
             .children()
             .filter(|c| c.kind() == K::Param)
             .filter_map(|p| p.child(K::Ident))
             .collect();
-        match names[..] {
-            [name] => Ok(Some(self.declare(name, name.text(self.text), ret, false))),
-            _ => unsupported(named, "a result with more than one name"),
+        if let [name] = names[..] {
+            return Ok((
+                Some(self.declare(name, name.text(self.text), ret, false)),
+                Vec::new(),
+            ));
         }
+        let t::Ty::Tuple(parts) = self.tys[ret.0 as usize].clone() else {
+            return unsupported(named, "a result with names for parts it does not have");
+        };
+        if parts.len() != names.len() {
+            return unsupported(named, "a result with names for parts it does not have");
+        }
+        let locals = names
+            .iter()
+            .zip(parts)
+            .map(|(name, ty)| self.declare(*name, name.text(self.text), ty, false))
+            .collect();
+        Ok((None, locals))
     }
 
     /// One entry of `needs` or `gives`: its local, mode and type.
-    fn contract_entry(&mut self, entry: Node<'a>) -> R<(t::LocalId, t::Mode, t::TyId)> {
+    fn contract_entry(
+        &mut self,
+        entry: Node<'a>,
+        f: &'a FnSig,
+    ) -> R<(t::LocalId, t::Mode, t::TyId)> {
         if entry.child(K::If).is_some() {
             return unsupported(entry, "a conditional entry");
         }
@@ -643,24 +743,7 @@ impl<'a> Emit<'a> {
         };
         let (mode, ty) = match written.kind() {
             K::ProofType => (t::Mode::Val, self.proof_ty(written)?),
-            K::RefType => {
-                let mode = if written.child(K::Mut).is_some() {
-                    t::Mode::Mut
-                } else {
-                    t::Mode::Shr
-                };
-                let Some(inner) = written
-                    .children()
-                    .find(|c| crate::items::is_type_node(c.kind()))
-                else {
-                    return unsupported(written, "a borrow of nothing");
-                };
-                (mode, self.permission_ty_in(written, self.file, inner)?)
-            }
-            _ => (
-                t::Mode::Val,
-                self.permission_ty_in(written, self.file, written)?,
-            ),
+            _ => self.permission_ty(written, f, entry, None)?,
         };
         let (token, name) = match entry.child(K::Ident) {
             Some(name) => (name, name.text(self.text)),
@@ -669,34 +752,23 @@ impl<'a> Emit<'a> {
         Ok((self.declare(token, name, ty, false), mode, ty))
     }
 
-    /// A permission written in a contract in `file`: for now, the root
-    /// permissions (`perm.root`), as the declarations `std::perm` holds
-    /// them by. Reported at `at`.
-    fn permission_ty_in(&mut self, at: Node<'_>, file: FileId, written: Node<'_>) -> R<t::TyId> {
-        if written.kind() == K::PathType
-            && let Some(Def::Builtin(i)) = self.def_of_type_path(file, written)
-        {
-            let name = proverb_resolve::names::BUILTIN[i as usize].0;
-            if ["Abort", "Heap", "Globals"].contains(&name) {
-                let path = self.path(format!("std::perm::{name}"));
-                return Ok(self.intern(t::Ty::Adt {
-                    path,
-                    args: Vec::new(),
-                    indices: Vec::new(),
-                }));
-            }
+    /// The permission of contract entry `entry` of `f`: the type the
+    /// signature gives it, with `f`'s parameters replaced by `args` at a
+    /// call. Reported at `at`.
+    fn permission_ty(
+        &mut self,
+        at: Node<'_>,
+        f: &FnSig,
+        entry: Node<'_>,
+        args: Option<&[t::TyId]>,
+    ) -> R<(t::Mode, t::TyId)> {
+        let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
+            return unsupported(at, "a permission this stage did not type");
+        };
+        match self.view.kind(e.ty) {
+            Kind::Unknown | Kind::Error => unsupported(at, "a permission this stage did not type"),
+            _ => Ok((mode(e.mode), self.ty_in(at, e.ty, args)?)),
         }
-        unsupported(at, "a permission other than a root in a contract")
-    }
-
-    /// What the last name of a path type in `file` refers to.
-    fn def_of_type_path(&self, file: FileId, n: Node<'_>) -> Option<Def> {
-        let seg = n.children().filter(|c| c.kind() == K::PathSeg).last()?;
-        let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-        let uses = &self.resolved.files[file.0 as usize].uses;
-        uses.binary_search_by_key(&tok.index(), |u| u.at)
-            .ok()
-            .map(|i| uses[i].def)
     }
 
     /// The type parameters in scope, each with the bounds whose receiver
@@ -804,11 +876,28 @@ impl<'a> Emit<'a> {
     /// What a call passes for each entry of the callee's `needs`
     /// (`fn.contract`): a hole for a proposition, a permission at its
     /// exact type.
-    fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig) -> R<Vec<t::Entry>> {
+    fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig, types: &[t::TyId]) -> R<Vec<t::Entry>> {
         let file = self.resolved.world.file(sig.file);
         let callee_decl = file.parsed.tree.node(sig.node);
         let mut out = Vec::new();
-        for entry in crate::items::contract_entries(callee_decl, K::Needs) {
+        let givens = match self.givens.take() {
+            Some((at, slots)) if at == n.index() => slots,
+            other => {
+                self.givens = other;
+                Vec::new()
+            }
+        };
+        for (i, entry) in crate::items::contract_entries(callee_decl, K::Needs).enumerate() {
+            if let Some(&Some(given)) = givens.get(i) {
+                if entry.child(K::ProofType).is_none() {
+                    return unsupported(given, "a permission passed with `#`");
+                }
+                out.push(match given.kind() {
+                    K::Hole => t::Entry::Hole,
+                    _ => t::Entry::Given(Box::new(self.expr(given)?)),
+                });
+                continue;
+            }
             if entry.child(K::If).is_some() {
                 return unsupported(n, "a call of a function with a conditional entry");
             }
@@ -820,27 +909,10 @@ impl<'a> Emit<'a> {
             };
             out.push(match written.kind() {
                 K::ProofType => t::Entry::Hole,
-                K::RefType => {
-                    let mode = if written.child(K::Mut).is_some() {
-                        t::Mode::Mut
-                    } else {
-                        t::Mode::Shr
-                    };
-                    let Some(inner) = written
-                        .children()
-                        .find(|c| crate::items::is_type_node(c.kind()))
-                    else {
-                        return unsupported(n, "a call of a function with a borrow of nothing");
-                    };
-                    t::Entry::Perm {
-                        ty: self.permission_ty_in(n, sig.file, inner)?,
-                        mode,
-                    }
+                _ => {
+                    let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
+                    t::Entry::Perm { ty, mode }
                 }
-                _ => t::Entry::Perm {
-                    ty: self.permission_ty_in(n, sig.file, written)?,
-                    mode: t::Mode::Val,
-                },
             });
         }
         Ok(out)
@@ -943,7 +1015,16 @@ impl<'a> Emit<'a> {
             Some(e) => Some(self.value(e)?),
             None => None,
         };
-        let pat = self.pattern(pattern)?;
+        // a proof local takes its type, with its proposition, from its
+        // initializer
+        let proof = init
+            .as_ref()
+            .filter(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)))
+            .map(|e| e.ty);
+        let pat = match proof {
+            Some(ty) => self.proof_pattern(pattern, ty)?,
+            None => self.pattern(pattern)?,
+        };
         Ok(t::Stmt::Let {
             pat,
             init,
@@ -1066,6 +1147,25 @@ impl<'a> Emit<'a> {
         Ok(t::Pat {
             node: t::NodeId(p.index()),
             ty: pat_ty,
+            kind,
+        })
+    }
+
+    /// A pattern binding a proof of type `ty`: a name or `_`.
+    fn proof_pattern(&mut self, p: Node<'a>, ty: t::TyId) -> R<t::Pat> {
+        let kind = match p.kind() {
+            K::WildPat => t::PatKind::Wild,
+            K::IdentPat => match p.child(K::Ident) {
+                Some(name) if p.children().filter(|c| !c.is_token()).count() == 0 => {
+                    self.binding(name, ty)?
+                }
+                _ => return unsupported(p, "this pattern for a proof"),
+            },
+            _ => return unsupported(p, "this pattern for a proof"),
+        };
+        Ok(t::Pat {
+            node: t::NodeId(p.index()),
+            ty,
             kind,
         })
     }
@@ -1194,7 +1294,8 @@ impl<'a> Emit<'a> {
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
         let e = self.expr(n)?;
-        if !self.place_expr(n) {
+        // a proof is not moved or copied: it is a term
+        if !self.place_expr(n) || e.role == t::Role::Proof {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
@@ -1255,6 +1356,25 @@ impl<'a> Emit<'a> {
 
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
+            return self.term(n);
+        }
+        if n.kind() == K::WithPerms {
+            return self.with_givens(n);
+        }
+        if n.kind() == K::Hole {
+            return self.hole(n);
+        }
+        // a proof in a runtime body: its type names its proposition
+        if matches!(n.kind(), K::ProveExpr | K::AssumeExpr) {
+            return self.prove(n);
+        }
+        if n.kind() == K::PathExpr
+            && self
+                .body
+                .exprs
+                .get(&n.index())
+                .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+        {
             return self.term(n);
         }
         self.expr_inner(n)
@@ -1380,7 +1500,9 @@ impl<'a> Emit<'a> {
                 t::ExprKind::Return(value)
             }
             K::AssignExpr => self.assign(n)?,
+            K::ByExpr => return self.by_expr(n),
             K::BinExpr => self.binary(n)?,
+            K::ChainExpr => self.chain(n)?,
             K::PrefixExpr => match self.negative_lit(n) {
                 Some(lit) => t::ExprKind::Lit(lit?),
                 None => self.prefix(n)?,
@@ -1442,6 +1564,71 @@ impl<'a> Emit<'a> {
             return unsupported(at, "`-` before a literal that is not a number");
         }
         Ok(lit)
+    }
+
+    /// `f(..) # (..)`: the call, with the entries written for its `needs`
+    /// (`fn.contract`).
+    fn with_givens(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(call) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`#` with no call");
+        };
+        if !matches!(call.kind(), K::CallExpr | K::MethodCall) {
+            return unsupported(n, "`#` after something that is not a call");
+        }
+        let Some(target) = self.body.calls.get(&call.index()).map(|c| c.function) else {
+            return unsupported(call, "a call this stage did not resolve");
+        };
+        let sig = &self.sigs.fns[target.0 as usize];
+        let file = self.resolved.world.file(sig.file);
+        let decl = file.parsed.tree.node(sig.node);
+        let slots = if let Some(list) = n.child(K::Args) {
+            list.children()
+                .filter(|c| !c.is_token())
+                .map(Some)
+                .collect()
+        } else if let Some(list) = n.child(K::NamedPerms) {
+            let labels: Vec<Option<&str>> = crate::items::contract_entries(decl, K::Needs)
+                .map(|e| e.child(K::Ident).map(|l| l.text(&file.text)))
+                .collect();
+            match crate::items::contract_labels(list, self.text, &labels) {
+                Ok(slots) => slots
+                    .into_iter()
+                    .map(|s| s.and_then(|e| e.children().find(|c| !c.is_token())))
+                    .collect(),
+                Err(_) => return unsupported(n, "`#` entries with wrong labels"),
+            }
+        } else {
+            return unsupported(n, "`#` with no entries");
+        };
+        let was = self.givens.replace((call.index(), slots));
+        let e = self.expr(call);
+        self.givens = was;
+        e
+    }
+
+    /// `e by p` (RFC 0036): the operation with its proof; `by _` is the
+    /// same as no `by`.
+    fn by_expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let (Some(e), Some(p)) = (parts.next(), parts.next()) else {
+            return unsupported(n, "`by` with a missing part");
+        };
+        let mut target = self.expr(e)?;
+        match p.kind() {
+            K::Hole => return Ok(target),
+            K::ComputeProof => return unsupported(p, "a proof by a named procedure"),
+            _ => {}
+        }
+        // the operation `p` proves, through parentheses
+        let was = std::mem::replace(&mut self.logic, true);
+        let proof = self.term(p);
+        self.logic = was;
+        let proof = proof?;
+        match &mut target.kind {
+            t::ExprKind::Prim { proof: slot, .. } => *slot = Some(Box::new(proof)),
+            _ => return unsupported(n, "a proof given with `by` to this operation"),
+        }
+        Ok(target)
     }
 
     /// `-N`, a negative literal: checking types it as one value.
@@ -1546,43 +1733,238 @@ impl<'a> Emit<'a> {
                     els: Some(Box::new(els)),
                 })
             }
-            _ if self.body.calls.contains_key(&n.index()) => {
-                // `==` or `!=` of a type with its own `eq`
-                let (sig, callee) = self.callee(n)?;
-                let modes = Self::modes(sig);
-                if modes.len() != 2 {
-                    return unsupported(n, format!("`{op}` through a member with other arguments"));
-                }
-                let args = vec![self.argument(a, modes[0])?, self.argument(b, modes[1])?];
-                let call = t::ExprKind::Call {
-                    callee,
-                    args,
-                    needs: Vec::new(),
-                };
-                match (op, sig.name.as_str()) {
-                    ("==", "eq") | ("!=", "ne") => Ok(call),
-                    ("!=", "eq") => {
-                        let bool_ty = self.bool();
-                        let eq = self.node_expr(n, bool_ty, call);
-                        Ok(t::ExprKind::Prim {
-                            op: t::PrimOp::Not,
-                            args: vec![eq],
-                            proof: None,
-                        })
-                    }
-                    _ => unsupported(n, format!("`{op}` through the member `{}`", sig.name)),
-                }
-            }
-            _ => {
-                let lhs_ty = match self.body.exprs.get(&a.index()) {
-                    Some(&ty) => ty,
-                    None => return unsupported(a, "an operand this stage did not type"),
-                };
-                let lhs = self.value(a)?;
-                let rhs = self.value(b)?;
-                self.operator_call(n, op, lhs, rhs, lhs_ty)
-            }
+            _ => self.comparison(n, n, op, Operand::Node(a), Operand::Node(b)),
         }
+    }
+
+    /// A comparison, alone or as a link of a chain keyed by `key`: a call
+    /// of the operand type's `eq` where checking found one, else the
+    /// primitive operator.
+    fn comparison(
+        &mut self,
+        at: Node<'a>,
+        key: Node<'a>,
+        op: &str,
+        a: Operand<'a>,
+        b: Operand<'a>,
+    ) -> R<t::ExprKind> {
+        if self.body.calls.contains_key(&key.index()) {
+            // `==` or `!=` of a type with its own `eq`
+            let (sig, callee) = self.callee(key)?;
+            let modes = Self::modes(sig);
+            if modes.len() != 2 {
+                return unsupported(at, format!("`{op}` through a member with other arguments"));
+            }
+            let args = vec![self.operand(a, modes[0])?, self.operand(b, modes[1])?];
+            let call = t::ExprKind::Call {
+                callee,
+                args,
+                needs: Vec::new(),
+            };
+            return match (op, sig.name.as_str()) {
+                ("==", "eq") | ("!=", "ne") => Ok(call),
+                ("!=", "eq") => {
+                    let bool_ty = self.bool();
+                    let eq = self.node_expr(at, bool_ty, call);
+                    Ok(t::ExprKind::Prim {
+                        op: t::PrimOp::Not,
+                        args: vec![eq],
+                        proof: None,
+                    })
+                }
+                _ => unsupported(at, format!("`{op}` through the member `{}`", sig.name)),
+            };
+        }
+        let lhs_ty = match a {
+            Operand::Node(a) => match self.body.exprs.get(&a.index()) {
+                Some(&ty) => ty,
+                None => return unsupported(a, "an operand this stage did not type"),
+            },
+            Operand::Temp { ty, .. } => ty,
+        };
+        let lhs = self.operand(a, Mode::Val)?;
+        let rhs = self.operand(b, Mode::Val)?;
+        self.operator_call(at, op, lhs, rhs, lhs_ty)
+    }
+
+    /// An operand passed in mode `m`, as [`Self::argument`] passes one.
+    fn operand(&mut self, o: Operand<'a>, m: Mode) -> R<t::Expr> {
+        let Operand::Temp {
+            local,
+            ty,
+            ty_id,
+            at,
+        } = o
+        else {
+            let Operand::Node(n) = o else { unreachable!() };
+            return self.argument(n, m);
+        };
+        let place = self.node_expr(at, ty_id, t::ExprKind::Local(local));
+        let kind = match m {
+            Mode::Val => t::ExprKind::Use {
+                mode: if self.is_copy(ty) {
+                    t::UseMode::Copy
+                } else {
+                    t::UseMode::Move
+                },
+                place: Box::new(place),
+            },
+            m => t::ExprKind::Borrow {
+                mode: mode(m),
+                place: Box::new(place),
+            },
+        };
+        Ok(self.node_expr(at, ty_id, kind))
+    }
+
+    /// Whether evaluating an operand twice is evaluating it once: a
+    /// literal, or a place reached by fields and built-in indexing with
+    /// such operands.
+    fn pure(&self, n: Node<'_>) -> bool {
+        fn inner(n: Node<'_>) -> Vec<Node<'_>> {
+            n.children().filter(|c| !c.is_token()).collect()
+        }
+        match n.kind() {
+            K::Lit => true,
+            K::PathExpr => matches!(self.def_of_path(n), Some(Def::Local(_))),
+            K::ParenExpr | K::FieldExpr => inner(n).first().is_some_and(|b| self.pure(*b)),
+            K::IndexExpr => {
+                let parts = inner(n);
+                !self.body.calls.contains_key(&n.index())
+                    && parts.len() == 2
+                    && parts[1].kind() != K::RangeExpr
+                    && parts.iter().all(|p| self.pure(*p))
+            }
+            _ => false,
+        }
+    }
+
+    /// A comparison chain (`ops.compare.chain.eval`), written out: each
+    /// link is the comparison it is alone, joined as `&&` joins them, and
+    /// each operand is evaluated at most once and in order. An operand
+    /// that a later link reads again, and that evaluating twice would not
+    /// leave the same, is first bound to a local, which is dropped where
+    /// the chain ends.
+    fn chain(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (operands, links) = crate::check::chain::parts(n, self.text);
+        if operands.len() != links.len() + 1 || links.is_empty() {
+            return unsupported(n, "a chain with a missing operand");
+        }
+        let keys: Vec<Node<'a>> = links
+            .iter()
+            .map(|l| {
+                n.children()
+                    .find(|c| c.index() == l.key)
+                    .expect("a link's key is a token of its chain")
+            })
+            .collect();
+        let ops: Vec<String> = links.into_iter().map(|l| l.op).collect();
+        let mut stmts = Vec::new();
+        let first = if !self.pure(operands[0]) && !self.pure(operands[1]) {
+            self.bind_operand(operands[0], &mut stmts)?
+        } else {
+            Operand::Node(operands[0])
+        };
+        let e = self.links(n, &operands, &keys, &ops, 0, first, stmts)?;
+        Ok(e.kind)
+    }
+
+    /// The links from `i` on, with operand `i` evaluated as `lhs`, after
+    /// the statements `stmts`.
+    #[allow(clippy::too_many_arguments)]
+    fn links(
+        &mut self,
+        n: Node<'a>,
+        operands: &[Node<'a>],
+        keys: &[Node<'a>],
+        ops: &[String],
+        i: usize,
+        lhs: Operand<'a>,
+        mut stmts: Vec<t::Stmt>,
+    ) -> R<t::Expr> {
+        let bool_ty = self.bool();
+        let last = i + 1 == ops.len();
+        let rhs = if last || self.pure(operands[i + 1]) {
+            Operand::Node(operands[i + 1])
+        } else {
+            self.bind_operand(operands[i + 1], &mut stmts)?
+        };
+        let link = self.comparison(n, keys[i], &ops[i], lhs, rhs)?;
+        let mut e = self.node_expr(n, bool_ty, link);
+        if !last {
+            let rest = self.links(n, operands, keys, ops, i + 1, rhs, Vec::new())?;
+            let block = |e: t::Expr| t::Block {
+                node: e.node,
+                ty: e.ty,
+                stmts: Vec::new(),
+                tail: Some(Box::new(e)),
+            };
+            let no = self.node_expr(n, bool_ty, t::ExprKind::Lit(t::Lit::Bool(false)));
+            e = self.node_expr(
+                n,
+                bool_ty,
+                t::ExprKind::If {
+                    cond: Box::new(e),
+                    then: block(rest),
+                    els: Some(Box::new(no)),
+                },
+            );
+        }
+        if stmts.is_empty() {
+            return Ok(e);
+        }
+        Ok(self.node_expr(
+            n,
+            bool_ty,
+            t::ExprKind::Block(t::Block {
+                node: t::NodeId(n.index()),
+                ty: bool_ty,
+                stmts,
+                tail: Some(Box::new(e)),
+            }),
+        ))
+    }
+
+    /// Binds an operand's value to a new local, read in place of it.
+    fn bind_operand(&mut self, o: Node<'a>, stmts: &mut Vec<t::Stmt>) -> R<Operand<'a>> {
+        let Some(&ty) = self.body.exprs.get(&o.index()) else {
+            return unsupported(o, "an operand this stage did not type");
+        };
+        if self.place_expr(o) && !self.is_copy(ty) {
+            // a place is borrowed by its links, never moved out
+            return unsupported(
+                o,
+                "a chain operand that is a place reached through a call or an index computed in place",
+            );
+        }
+        let ty_id = self.ty(o, ty)?;
+        let init = self.value(o)?;
+        let local = t::LocalId(self.locals.len() as u32);
+        self.locals.push(t::LocalDecl {
+            name: "$chain".to_string(),
+            ty: ty_id,
+            mutable: false,
+            node: t::NodeId(o.index()),
+        });
+        stmts.push(t::Stmt::Let {
+            pat: t::Pat {
+                node: t::NodeId(o.index()),
+                ty: ty_id,
+                kind: t::PatKind::Bind {
+                    local,
+                    mode: t::BindMode::ByValue,
+                    sub: None,
+                },
+            },
+            init: Some(init),
+            els: None,
+        });
+        Ok(Operand::Temp {
+            local,
+            ty,
+            ty_id,
+            at: o,
+        })
     }
 
     fn prefix(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -1701,7 +2083,7 @@ impl<'a> Emit<'a> {
             .zip(modes)
             .map(|(a, m)| self.argument(a, m))
             .collect::<R<Vec<_>>>()?;
-        let needs = self.call_needs(n, sig)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
@@ -1734,7 +2116,7 @@ impl<'a> Emit<'a> {
         for (a, p) in written.into_iter().zip(&sig.params) {
             args.push(self.argument(a, p.mode)?);
         }
-        let needs = self.call_needs(n, sig)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,

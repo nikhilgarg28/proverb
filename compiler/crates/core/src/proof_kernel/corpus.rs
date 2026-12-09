@@ -474,6 +474,22 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             true,
         );
     }
+    for (operation, a, b2, value) in [
+        ("Nat.beq", 7, 7, true),
+        ("Nat.beq", 7, 8, false),
+        ("Nat.ble", 7, 8, true),
+        ("Nat.ble", 8, 7, false),
+    ] {
+        let value = if value { "Bool.true" } else { "Bool.false" };
+        add(
+            &format!("numeral {operation} {a} {b2} decides"),
+            r(
+                refl(c("Bool"), c(value)),
+                eq(c("Bool"), apps(c(operation), [n(a), n(b2)]), c(value)),
+            ),
+            true,
+        );
+    }
     for operation in ["Nat.add", "Nat.mul", "Nat.sub"] {
         let recursive = apps(c(operation), [b(1), b(0)]);
         let lhs = apps(c(operation), [b(1), a(c("Nat.succ"), b(0))]);
@@ -1139,6 +1155,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.sub",
         "Nat.div",
         "Nat.mod",
+        "Nat.beq",
+        "Nat.ble",
         "Bool",
         "Bool.false",
         "Bool.true",
@@ -1423,6 +1441,38 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         ),
         true,
     );
+    // Pair := mk (a b : Nat): a structure; its recursor projects a field.
+    let pair = Inductive {
+        name: "Pair".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: vec![Ctor {
+            name: "Pair.mk".into(),
+            r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))),
+        }],
+    };
+    let first = |p: Term| {
+        apps(
+            cu("Pair.rec", vec![1]),
+            [
+                lam(c("Pair"), c("Nat")),
+                lam(c("Nat"), lam(c("Nat"), b(1))),
+                p,
+            ],
+        )
+    };
+    let made = apps(c("Pair.mk"), [n(3), n(4)]);
+    for (value, accept) in [(3, true), (4, false)] {
+        add(
+            &format!("a structure's recursor projects its first field, {value}"),
+            with(
+                vec![pair.clone()],
+                refl(c("Nat"), n(value)),
+                eq(c("Nat"), first(made.clone()), n(value)),
+            ),
+            accept,
+        );
+    }
     add(
         "iota computes the length, not another",
         with(

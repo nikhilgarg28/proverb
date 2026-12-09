@@ -121,10 +121,8 @@ pub fn pipeline(root: &Path) -> bool {
             .to_string();
         let result = elaborate_source(&text).and_then(|p| {
             let mut joined = p.clone().after(&prelude);
-            proverb_elab::from_typed::fill_holes(&mut joined)
-                .map_err(|e| ("filling holes", e.to_string()))?;
-            let checked =
-                Checked13::new(&joined).map_err(|e| ("the chapter 13 checker", e.to_string()))?;
+            let checked = Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
+                .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
             for (policy, _, _, _) in compared_policies() {
                 erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
             }

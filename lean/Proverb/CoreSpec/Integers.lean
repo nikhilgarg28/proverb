@@ -162,9 +162,50 @@ def shr : ProofKernel.Definition :=
   defn "shr" (.pi "_" nat (.pi "_" nat nat)) <|
     .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.div") [.v "a", .app (.c "pow2") (.v "n")]
 
+def bool : N := .c "Bool"
+def no : N := .c "Bool.false"
+def yes : N := .c "Bool.true"
+
+/-- By cases on a `Bool` `x`, to a value of the type `R`. -/
+def casesBool (R : N) (x : N) (falseCase trueCase : N) : N :=
+  ap (.c "Bool.rec" [1]) [.lam "_" bool R, falseCase, trueCase, x]
+
+/-- The deciders of the logic's conditions (`logic.if`): a proposition
+`if` tests is lowered to its decider, a `Bool`. -/
+def boolNot : ProofKernel.Definition :=
+  defn "Bool.not" (.pi "_" bool bool) <| .lam "a" bool (casesBool bool (.v "a") yes no)
+
+def boolAnd : ProofKernel.Definition :=
+  defn "Bool.and" (.pi "_" bool (.pi "_" bool bool)) <|
+    .lam "a" bool <| .lam "b" bool (casesBool bool (.v "a") no (.v "b"))
+
+def boolOr : ProofKernel.Definition :=
+  defn "Bool.or" (.pi "_" bool (.pi "_" bool bool)) <|
+    .lam "a" bool <| .lam "b" bool (casesBool bool (.v "a") (.v "b") yes)
+
+/-- `Int` equality decided: the same constructor and equal naturals. -/
+def intBeq : ProofKernel.Definition :=
+  let beq (a b : N) := ap (.c "Nat.beq") [a, b]
+  defn "Int.beq" (binary bool) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt bool (.v "a") "m"
+        (casesInt bool (.v "b") "n" (beq (.v "m") (.v "n")) no)
+        (casesInt bool (.v "b") "n" no (beq (.v "m") (.v "n")))
+
+/-- The order on `Int` decided, `Int.ble` or `Int.blt` as `strict` says;
+it agrees with `Int.le` and `Int.lt`. -/
+def intOrder (strict : Bool) : ProofKernel.Definition :=
+  let ble (a b : N) := ap (.c "Nat.ble") [if strict then succ a else a, b]
+  defn (if strict then "Int.blt" else "Int.ble") (binary bool) <|
+    .lam "a" int <| .lam "b" int <|
+      casesInt bool (.v "a") "m"
+        (casesInt bool (.v "b") "n" (ble (.v "m") (.v "n")) no)
+        (casesInt bool (.v "b") "n" yes (ble (.v "n") (.v "m")))
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr]
+  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr,
+   boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

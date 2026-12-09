@@ -65,7 +65,21 @@ pub struct Env {
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: BTreeSet<String>,
+    /// The logical structs and enums, by path (`core.decl.inductive`).
+    pub logical_adts: BTreeMap<String, LogicalAdt>,
 }
+
+/// A logical struct or enum (`core.decl.inductive`): its type parameters
+/// and, per constructor (`mk` for a struct, else each variant), its fields
+/// in order with their types, which name the parameters as variables.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogicalAdt {
+    pub params: Vec<String>,
+    pub ctors: Vec<LogicalCtor>,
+}
+
+/// A constructor's name and its fields with their types.
+pub type LogicalCtor = (String, Vec<(String, c::Tm)>);
 
 /// The trait `Model` (`types.logical.model`). Every type has a model,
 /// its structural one unless it implements `Model`, so a `Model` bound or
@@ -119,10 +133,38 @@ impl Env {
             enums: BTreeMap::new(),
             adts: (vec![], vec![]),
             drop_fns: BTreeSet::new(),
+            logical_adts: BTreeMap::new(),
         };
         for d in decls {
-            if let t::DeclKind::Perm(_) = d.kind {
-                env.perms.insert(d.path_of(d.path).to_string());
+            let path = d.path_of(d.path).to_string();
+            match &d.kind {
+                t::DeclKind::Perm(_) => {
+                    env.perms.insert(path);
+                }
+                t::DeclKind::Struct(s) if s.logical => {
+                    env.logical_adts
+                        .insert(path, LogicalAdt::of(&s.type_params));
+                }
+                t::DeclKind::Enum(e) if e.logical => {
+                    env.logical_adts
+                        .insert(path, LogicalAdt::of(&e.type_params));
+                }
+                _ => {}
+            }
+        }
+        // The fields' types name other logical types, so all are known
+        // first; a declaration whose fields do not lower keeps none, and
+        // its own elaboration reports why.
+        let mut ctors = vec![];
+        for d in decls {
+            let tys = Types { env: &env, d };
+            if let Some(Ok(cs)) = tys.logical_ctors() {
+                ctors.push((d.path_of(d.path).to_string(), cs));
+            }
+        }
+        for (path, cs) in ctors {
+            if let Some(a) = env.logical_adts.get_mut(&path) {
+                a.ctors = cs;
             }
         }
         for d in decls {
@@ -195,7 +237,10 @@ impl Env {
     fn logical(&self, d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Proof(_) => true,
-            t::Ty::Adt { path, .. } => self.perms.contains(d.path_of(*path)),
+            t::Ty::Adt { path, .. } => {
+                let path = d.path_of(*path);
+                self.perms.contains(path) || self.logical_adts.contains_key(path)
+            }
             _ => false,
         }
     }
@@ -234,6 +279,9 @@ pub enum Elaborated {
     Impl(c::Impl),
     /// A `logic fn`: a definition of the kernel (`logic.fn`).
     Definition(proverb_core::proof_kernel::Definition),
+    /// A logical struct or enum: an inductive type of the kernel
+    /// (`core.decl.inductive`).
+    Inductive(proverb_core::proof_kernel::Inductive),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -300,6 +348,13 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 },
             ))
         }
+        t::DeclKind::Struct(s) if s.logical => {
+            if !s.indices.is_empty() {
+                return unsupported(d.node, "a logical struct with indices");
+            }
+            Ok(Elaborated::Inductive(tys.inductive(&name)?))
+        }
+        t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
             if !s.indices.is_empty() {
                 return unsupported(d.node, "a struct with indices");
@@ -423,13 +478,32 @@ pub struct FnOrigins {
 }
 
 /// Elaborate a set of declarations into one program, in their order.
-/// Write in what the checker's fill pass finds for each body's holes and
-/// current values (`elab.hole`): run after a program is elaborated with
-/// the declarations it calls, and before it is checked.
+/// Check a program, filling each body's holes and current values by
+/// elaboration's search in the same pass, and write what each resolved to
+/// in (`elab.hole`): the program it leaves is the one that pass checked.
 pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
-    let fs = c::check::fill_program(p)?;
+    let fs = c::check::check_program_with(p, Some(&FactSearch))?;
     *p = mem::take(p).filled(&fs);
     Ok(())
+}
+
+/// Elaboration's search for a hole's proof (`elab.hole`): the newest fact
+/// in scope whose type converts to the proposition. The checker checks
+/// what it returns where the hole stands.
+pub struct FactSearch;
+
+impl c::check::Search for FactSearch {
+    fn solve(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Option<c::Tm> {
+        l.iter()
+            .rev()
+            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
+            .map(|(x, _)| c::Tm::Var { x: x.clone() })
+    }
 }
 
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
@@ -495,10 +569,12 @@ pub fn elaborate_program_with_origins(
             Elaborated::Trait(t) => p.traits.push(t),
             Elaborated::Impl(i) => p.impls.push(i),
             Elaborated::Definition(def) => p.definitions.push(def),
+            Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Nothing => {}
         }
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
+    p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -561,6 +637,28 @@ fn constants(t: &proverb_core::proof_kernel::Term) -> BTreeSet<&str> {
 /// Definitions each after those it names (the kernel admits them in
 /// order); among those free to go, in the order given. Recursive ones
 /// are refused before this, so the order exists.
+/// Inductive types, each after the others its constructors name.
+fn inductives_in_order(
+    mut rest: Vec<proverb_core::proof_kernel::Inductive>,
+) -> Vec<proverb_core::proof_kernel::Inductive> {
+    let mut done = Vec::new();
+    while !rest.is_empty() {
+        let names: BTreeSet<String> = rest.iter().map(|i| i.name.clone()).collect();
+        let ready = rest
+            .iter()
+            .position(|i| {
+                i.ctors.iter().all(|c| {
+                    constants(&c.r#type)
+                        .iter()
+                        .all(|n| *n == i.name || !names.contains(*n))
+                })
+            })
+            .unwrap_or(0);
+        done.push(rest.remove(ready));
+    }
+    done
+}
+
 fn in_dependency_order(
     mut rest: Vec<proverb_core::proof_kernel::Definition>,
 ) -> Vec<proverb_core::proof_kernel::Definition> {
@@ -898,6 +996,20 @@ impl Types<'_> {
         let mut gives = vec![];
         for g in &f.gives {
             let mut s = logic::Scope::new(&logical, &modeled, names);
+            s.parts = f
+                .result_parts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        *p,
+                        c::Tm::Field {
+                            t: Box::new(c::Tm::Var { x: result.clone() }),
+                            f: i.to_string(),
+                        },
+                    )
+                })
+                .collect();
             gives.push((
                 names[g.local.0 as usize].clone(),
                 self.entry_type(node, g.ty, &mut s)?.0,

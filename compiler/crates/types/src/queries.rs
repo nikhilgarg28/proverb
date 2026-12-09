@@ -68,6 +68,9 @@ fn logical_atom(kind: Kind) -> &'static str {
 fn atom_name(name: &str) -> String {
     format!("source primitive {name}")
 }
+fn root_name(name: &str) -> String {
+    format!("source root {name}")
+}
 fn parameter(trait_scope: bool, n: u32) -> String {
     if trait_scope && n == 0 {
         "Self".into()
@@ -76,13 +79,38 @@ fn parameter(trait_scope: bool, n: u32) -> String {
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Dependency {
+pub(crate) enum Dependency {
     Trait(ItemId),
     Data(ItemId),
     Tuple(usize),
     Atom(String),
+    /// a root permission: neither `Copy` nor `Discard` (`perm.root`)
+    Root(&'static str),
     Arrow,
 }
+impl Dependency {
+    /// A total order, for a canonical list of a program's declarations.
+    fn rank(&self) -> (u8, u64, &str) {
+        match self {
+            Dependency::Trait(id) => (0, id.0.into(), ""),
+            Dependency::Data(id) => (1, id.0.into(), ""),
+            Dependency::Tuple(n) => (2, *n as u64, ""),
+            Dependency::Atom(n) => (3, 0, n),
+            Dependency::Root(n) => (4, 0, n),
+            Dependency::Arrow => (5, 0, ""),
+        }
+    }
+}
+
+/// The trait solver's programs that a package's queries have found
+/// coherent, terminating and well formed, each by the declarations it
+/// holds. A program is made of those declarations alone, so the verdict
+/// is the same for every query that builds it: checked once, not at
+/// every call. Only a success is kept, so a failure is reported the same
+/// way whichever query meets it first.
+#[derive(Default)]
+pub(crate) struct CheckedPrograms(std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>);
+
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
@@ -272,6 +300,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     name,
                     vec![],
                 )
+            }
+            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
+                self.require(Dependency::Root(s.name()));
+                core::Ty::Named(root_name(s.name()))
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => core::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
@@ -566,6 +598,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .structs
                     .push(structure(atom_name(&n), vec![], true, false))
             }
+            Dependency::Root(n) => {
+                self.program
+                    .structs
+                    .push(structure(root_name(n), vec![], false, true))
+            }
             Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| core::TypeParameter {
@@ -602,9 +639,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn finish(&mut self) -> Result<()> {
         self.assemble()?;
+        let mut key = self.seen.clone();
+        key.sort_by(|a, b| a.rank().cmp(&b.rank()));
+        let checked = &self.sigs.checked_programs.0;
+        if checked.lock().is_ok_and(|c| c.contains(&key)) {
+            return Ok(());
+        }
         matching::check_coherence(&self.program.generics.impls)?;
         termination::check(&self.program)?;
-        declarations::check(&self.program)
+        declarations::check(&self.program)?;
+        if let Ok(mut c) = checked.lock() {
+            c.insert(key);
+        }
+        Ok(())
     }
 }
 /// Complete metadata and coherence precede the termination verdict. An
@@ -671,7 +718,12 @@ pub(crate) fn nonterminating_components(reader: &Reader<'_>, sigs: &Sigs) -> Vec
     // unsupported or incoherent component cannot conceal another one's cycle.
     // Atoms/tuple layouts are terminal leaves shared by otherwise unrelated
     // components; they do not join those components together.
-    let terminal = |i: usize| matches!(keys[i], Dependency::Atom(_) | Dependency::Tuple(_));
+    let terminal = |i: usize| {
+        matches!(
+            keys[i],
+            Dependency::Atom(_) | Dependency::Root(_) | Dependency::Tuple(_)
+        )
+    };
     let mut visited = vec![false; pieces.len()];
     let mut failures = Vec::new();
     for start in 0..pieces.len() {

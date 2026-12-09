@@ -1,0 +1,30 @@
+error[P0201]: `d2` expects two contract arguments
+ --> app/main.prvb:8:35
+  |
+8 | fn count(y: u32) -> u32 { d2(y) # (_) }
+  |                                   ^^^ expected two contract arguments, got 1
+help: supply every entry in declaration order in a positional list
+
+error[P0200]: expected `@(..)`, found `u32`
+ --> app/main.prvb:9:39
+  |
+1 | fn d(y: u32) -> u32 needs(@(y > 0)) { y }
+  |                           -------- the parameter `proof` is `@(..)`
+...
+9 | fn not_proof(y: u32) -> u32 { d(y) # (y) }
+  |                                       ^ this is `u32`
+
+error[P0202]: `d` takes `proof` by value, and the argument is passed by `&`
+  --> app/main.prvb:10:61
+   |
+ 1 | fn d(y: u32) -> u32 needs(@(y > 0)) { y }
+   |                           -------- taken by value
+...
+10 | fn borrowed(y: u32) -> u32 { let p = prove!(y > 0); d(y) # (&p) }
+   |                                                             ^^ passed by `&`
+   |
+   = an argument is written with the mode of its parameter
+help: pass the value
+   |
+10 | fn borrowed(y: u32) -> u32 { let p = prove!(y > 0); d(y) # (p) }
+

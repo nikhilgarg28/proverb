@@ -2351,6 +2351,12 @@ pub fn lower_closed(t: &Tm) -> Result<Term, String> {
     lower(&[], &[], 0, t)
 }
 
+/// A term under binders named `names`, outermost first: a variable named
+/// by one of them is that binder's index.
+pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
+    lower(&[], names, 0, t)
+}
+
 fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Result<Term, String> {
     let lo = |t: &Tm| lower(l, names, depth, t).map(Box::new);
     let under = |t: &Tm| lower(l, names, depth + 1, t).map(Box::new);

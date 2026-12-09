@@ -332,6 +332,16 @@ def comparisonTraitName (w : World) (d : RDef) : Option String := do
     let name := tf.src.text token
     if ["PartialEq", "Eq", "PartialOrd", "Ord"].contains name then some name else none
 
+/-- Whether a name is the library's `Model`, the derive that generates a
+type (`gen.derive.args`). -/
+def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
+  let .item key := d | return false
+  let some (fi, n) := w.locate key | return false
+  let tf := w.files[fi]!
+  if !tf.standard || tf.path != "logical/mod.prvb" || tf.src.kind n != "TraitItem" then return false
+  let some token := tf.src.child n "Ident" | return false
+  return tf.src.text token == "Model"
+
 /-- Logical value indices are not runtime type parameters. The reference's
 current `Ty` representation cannot compare their identities. -/
 partial def hasLogicalIndices (w : World) : Ty → Bool
@@ -672,6 +682,8 @@ where
       | .builtin "logical" "Nat" => .nat
       | .builtin "logical" "Int" => .logicInt
       | .builtin "logical" "Prop" => .prop
+      -- the root permissions (`perm.root`), by their bare names
+      | .builtin "perm" name => .adt name []
       | .builtin _ _ => .unknown
       | .planned _ _ => .unknown
       | .loc _ "associated" | .member =>
