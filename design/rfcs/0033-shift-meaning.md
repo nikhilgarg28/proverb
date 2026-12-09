@@ -1,4 +1,4 @@
-# RFC 0031: Shifts by their mathematical meaning
+# RFC 0033: Shifts by their mathematical meaning
 
 - **Status:** proposed
 - **Issue:** issues/shift-meaning.md

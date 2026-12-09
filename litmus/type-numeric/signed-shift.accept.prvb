@@ -1,6 +1,6 @@
 //~ question: Do signed shifts keep their mathematical meaning: right shift as floor division, left shift as an exact product?
 //~ spec: ops.int.bits
-//~ rfc: 0031
+//~ rfc: 0033
 
 fn right() -> (r: i8) gives(@(r === -2)) { -3i8 >> 1u32 }
 fn left() -> (r: i8) gives(@(r === -128)) { -64i8 << 1u32 }

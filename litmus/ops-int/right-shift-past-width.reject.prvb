@@ -1,6 +1,6 @@
 //~ question: Is a right shift past the width not reduced modulo the width?
 //~ spec: ops.int.bits
-//~ rfc: 0031
+//~ rfc: 0033
 
 fn masked() -> (r: u8) gives(@(r === 64)) {
     128u8 >> 9u32               //~ error[P0312]: cannot prove the result contract

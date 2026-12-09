@@ -1,6 +1,6 @@
 //~ question: Is the result of a left shift the exact product, not a truncation?
 //~ spec: ops.int.bits, ops.result-facts, logic.runtime-arith
-//~ rfc: 0031
+//~ rfc: 0033
 
 fn scale(x: u8) -> (r: u8) needs(@(x < 16)) gives(@(r === x * 8)) {
     x << 4u32                   //~ error[P0312]: cannot prove the result contract
