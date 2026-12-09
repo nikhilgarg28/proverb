@@ -1,0 +1,22 @@
+error[P0206]: `+` is not defined for `bool`
+  --> app/main.prvb:12:31
+   |
+12 | fn sum_bool(x: u32) needs(@(x + true > 0)) {}
+   |                               ^ `+` on `bool`
+   |
+   = in logical code, the arithmetic operators are defined on numbers
+
+error[P0200]: expected `Prop`, found `Nat`
+  --> app/main.prvb:14:38
+   |
+14 | fn not_a_proposition(x: u32) needs(@(x + 1)) {}
+   |                                    -------- a proposition is a `Prop`
+   |                                      ^^^^^ this is `Nat`
+
+error[P0200]: expected `@(..)`, found `{integer}`
+  --> app/main.prvb:17:30
+   |
+17 |     let k = prove!(x > 0) by 3;
+   |                              ^ this is `{integer}`
+   |                              - `by` gives a proof
+

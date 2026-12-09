@@ -1,0 +1,18 @@
+// Propositions are checked as logical code (`logic.prop.forms`): numbers
+// meet at `Nat` or `Int`, comparisons and connectives are `Prop`, and a
+// runtime value stands for its model.
+fn positive(x: u32, small: @(x < 100 && x + 1 > 0)) -> (r: i64)
+    needs(h: @(forall |i: Nat| i + x >= x))
+    gives(@(r === -1 && r - 1 < 0))
+{
+    let k: @(x - 5 < 200) = prove!(x - 5 < 200);
+    -1
+}
+
+fn sum_bool(x: u32) needs(@(x + true > 0)) {}
+
+fn not_a_proposition(x: u32) needs(@(x + 1)) {}
+
+fn not_a_proof(x: u32) {
+    let k = prove!(x > 0) by 3;
+}

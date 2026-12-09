@@ -493,7 +493,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                 ty_text(v, w, f.ret)
             ),
         );
-        let Some(body) = &checked.bodies[i] else {
+        let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
             continue;
         };
         let v = View {

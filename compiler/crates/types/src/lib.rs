@@ -49,6 +49,10 @@ pub struct Checked {
     /// one per function of `sigs`: the types found in its body, if they
     /// were kept and it has a body that was checked
     pub bodies: Vec<Option<Body>>,
+    /// one per function of `sigs`: for a function whose body is not checked
+    /// as runtime code, the types found in its signature's logical code,
+    /// if they were kept and it has any
+    pub logical: Vec<Option<Body>>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
 }
@@ -194,6 +198,7 @@ fn run(
         files[file.0 as usize].diags.push(d);
     }
     let mut bodies = Vec::with_capacity(results.len());
+    let mut logical = Vec::with_capacity(results.len());
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
         Vec::with_capacity(results.len())
@@ -212,6 +217,7 @@ fn run(
         }
         files[f.file.0 as usize].locals.extend(r.locals);
         bodies.push(r.body);
+        logical.push(r.logical);
     }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
@@ -224,6 +230,7 @@ fn run(
             files,
             sigs,
             bodies,
+            logical,
             revisions,
         },
         SourceReuse {

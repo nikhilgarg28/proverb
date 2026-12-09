@@ -258,10 +258,12 @@ fn logical_associated_outputs_follow_the_selected_witness() {
         "{diagnostics}"
     );
 
+    // the calls of `convert` that pass its result as an output are the
+    // type checker's to reject
     let wrong_abstract_type = source.replace("-> <T as Family>::Out", "-> Nat");
-    let (_, diagnostics) = elaborate(&wrong_abstract_type);
+    let diagnostics = rejected(&wrong_abstract_type);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("T::lift(a)"),
+        diagnostics.contains("P0200") && diagnostics.contains("convert<u32>(n)"),
         "{diagnostics}"
     );
 }
@@ -5819,7 +5821,7 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
 
     let private = "// file: library/store/value.prvb\npub struct Value { n: u32 }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x: &Value) -> (r: u32) gives(@(r === model(x.n))) { 0 }";
-    let (_, diagnostics) = elaborate(private);
+    let diagnostics = rejected(private);
     assert!(diagnostics.contains("P0204"), "{diagnostics}");
 }
 
@@ -7942,8 +7944,8 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
         "logic fn bad(x: Snap<@(7)>) -> Nat { x }",
         "logic fn bad<T: Copy>(x: Snap<T>) -> T { x }",
     ] {
-        let (core, diagnostics) = elaborate(source);
-        assert!(!core.diags.is_empty(), "accepted {source}: {diagnostics}");
+        let diagnostics = rejected(source);
+        assert!(!diagnostics.is_empty(), "accepted {source}");
     }
 }
 
@@ -8183,9 +8185,11 @@ fn biconditional_checks_both_directions_and_boolean_results() {
             unproved,
         ),
     ] {
-        let (out, diagnostics) = elaborate(bad);
-        assert_eq!(out.diags.len(), 1, "{bad}: {diagnostics}");
-        assert_eq!(out.diags[0].1.code, code, "{bad}: {diagnostics}");
+        let diagnostics = rejected(bad);
+        assert!(
+            diagnostics.contains(&format!("error[{code}]")),
+            "{bad}: {diagnostics}"
+        );
     }
 }
 
