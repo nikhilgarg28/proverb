@@ -48,6 +48,15 @@ inductive Ty where
   | var (i : Nat)
   | unknown
   | error
+  /-- the logical naturals, integers and propositions (`types.logical`) -/
+  | nat
+  | logicInt
+  | prop
+  /-- `@P`; the proposition is outside the type's identity, so every proof
+  type agrees with every other here -/
+  | proof
+  /-- `A -> B`, a logical function -/
+  | arrow (a b : Ty)
   deriving BEq, Inhabited, Repr
 
 def unit : Ty := .tuple []
@@ -98,6 +107,11 @@ partial def Ty.text : Ty → String
   | .var _ => "_"
   | .unknown => "unknown"
   | .error => "error"
+  | .nat => "Nat"
+  | .logicInt => "Int"
+  | .prop => "Prop"
+  | .proof => "proof"
+  | .arrow a b => s!"({a.text} -> {b.text})"
 
 /-- Replace each parameter by its argument. -/
 partial def Ty.subst (args : Array Ty) : Ty → Ty
@@ -108,6 +122,7 @@ partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .adt k as => .adt k (as.map (Ty.subst args))
   | .assoc k m as => .assoc k m (as.map (Ty.subst args))
   | .ptr t => .ptr (t.subst args)
+  | .arrow a b => .arrow (a.subst args) (b.subst args)
   | t => t
 
 /-! ## What resolution made of each name -/
@@ -602,6 +617,12 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- a mode is not part of a type (`values.modes.syntax`)
   | "RefType" => .error
+  -- the proposition is typed where the proof is checked
+  | "ProofType" => .proof
+  | "ArrowType" =>
+    match (f.nodes n).toList.filter (fun c => isType (f.kind c)) with
+    | a :: b :: _ => .arrow (readTy w sc a busy) (readTy w sc b busy)
+    | _ => .unknown
   | _ => .unknown
 where
   /-- The arguments of a reference, with the missing trailing ones taken
@@ -648,6 +669,9 @@ where
           | "f32" => .float 32 | "f64" => .float 64
           | _ => .unknown
       | .builtin "mem" "Ptr" => .ptr ((fit 1).head!)
+      | .builtin "logical" "Nat" => .nat
+      | .builtin "logical" "Int" => .logicInt
+      | .builtin "logical" "Prop" => .prop
       | .builtin _ _ => .unknown
       | .planned _ _ => .unknown
       | .loc _ "associated" | .member =>
@@ -758,6 +782,7 @@ partial def hasInvalidAssociated (w : World) : Ty → Bool
   | .assoc key _ args => w.invalidAssociated.contains key || args.any (hasInvalidAssociated w)
   | .adt _ args | .tuple args => args.any (hasInvalidAssociated w)
   | .ptr t | .slice t | .array t _ => hasInvalidAssociated w t
+  | .arrow a b => hasInvalidAssociated w a || hasInvalidAssociated w b
   | _ => false
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=

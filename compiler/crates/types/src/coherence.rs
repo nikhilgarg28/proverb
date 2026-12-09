@@ -27,6 +27,11 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Tuple(l) => ("tuple".into(), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
         Kind::Array(t, Some(n)) => (format!("array:{n}"), vec![t]),
         Kind::Slice(t) => ("slice".into(), vec![t]),
+        Kind::Nat => ("Nat".into(), vec![]),
+        Kind::LogicInt => ("Int".into(), vec![]),
+        Kind::Prop => ("Prop".into(), vec![]),
+        Kind::Proof => ("@".into(), vec![]),
+        Kind::Arrow(a, b) => ("arrow".into(), vec![a, b]),
         Kind::Std(s, l) => (
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),

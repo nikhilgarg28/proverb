@@ -51,6 +51,20 @@ fn trait_name(id: ItemId) -> String {
 fn data_name(id: ItemId) -> String {
     format!("source data {}", id.0)
 }
+/// The trait solver's name for the logical arrow `A -> B`.
+const ARROW: &str = "source arrow";
+
+/// The atom a logical type is to the trait solver: a logical value is
+/// copied and dropped freely, as a primitive is.
+fn logical_atom(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Nat => "Nat",
+        Kind::LogicInt => "Int",
+        Kind::Prop => "Prop",
+        _ => "@",
+    }
+}
+
 fn atom_name(name: &str) -> String {
     format!("source primitive {name}")
 }
@@ -67,6 +81,7 @@ enum Dependency {
     Data(ItemId),
     Tuple(usize),
     Atom(String),
+    Arrow,
 }
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
@@ -178,6 +193,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 core::Ty::Named(atom_name(n))
             }
             Kind::Bool => core::Ty::Bool,
+            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof => {
+                let n = logical_atom(self.store.read_kind(t));
+                self.require(Dependency::Atom(n.into()));
+                core::Ty::Named(atom_name(n))
+            }
+            Kind::Arrow(a, b) => {
+                self.require(Dependency::Arrow);
+                core::Ty::Apply(
+                    ARROW.into(),
+                    vec![self.encode(a, trait_scope)?, self.encode(b, trait_scope)?],
+                    vec![],
+                )
+            }
             Kind::Param(i) => core::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
                 let n = self.store.read_len(l);
@@ -538,6 +566,18 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .structs
                     .push(structure(atom_name(&n), vec![], true, false))
             }
+            Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
+                parameters: (0..2)
+                    .map(|i| core::TypeParameter {
+                        name: parameter(false, i),
+                        copy: false,
+                        discard: false,
+                    })
+                    .collect(),
+                indices: vec![],
+                bounds: vec![],
+                definition: structure(ARROW.into(), vec![], true, false),
+            }),
             Dependency::Tuple(n) => self.program.generics.structs.push(core::GenericStructDecl {
                 parameters: (0..n)
                     .map(|i| core::TypeParameter {
@@ -702,6 +742,10 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                     "!" => Kind::Never,
                     "f32" => Kind::Float(32),
                     "f64" => Kind::Float(64),
+                    "Nat" => Kind::Nat,
+                    "Int" => Kind::LogicInt,
+                    "Prop" => Kind::Prop,
+                    "@" => Kind::Proof,
                     _ => return Err("unknown source atom".into()),
                 }
             }
@@ -732,7 +776,12 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 .map(|t| decode(store, sigs, t, trait_scope))
                 .collect::<Result<Vec<_>>>()?;
             let list = store.mk_list(&ts);
-            if let Some(id) = n.strip_prefix("source data ") {
+            if n == ARROW {
+                let [a, b] = ts[..] else {
+                    return Err("wrong source arrow arity".into());
+                };
+                Kind::Arrow(a, b)
+            } else if let Some(id) = n.strip_prefix("source data ") {
                 Kind::Adt(ItemId(id.parse().map_err(|_| "unknown source data")?), list)
             } else if let Some(arity) = n.strip_prefix("source tuple ") {
                 if arity.parse::<usize>().ok() != Some(ts.len()) {
@@ -785,6 +834,7 @@ pub(crate) fn normalize(
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
             Kind::Array(t, _) | Kind::Slice(t) => rejected(sigs, store, t),
+            Kind::Arrow(a, b) => rejected(sigs, store, a) || rejected(sigs, store, b),
             _ => false,
         }
     }

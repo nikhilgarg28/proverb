@@ -1,7 +1,7 @@
-trees: 221
+trees: 222
 72: a function with `needs` or `gives`
 25: a declaration with a logical or const parameter
-15: a type this stage does not check yet
+14: a type this stage does not check yet
 6: a struct with logical, proof or permission fields
 6: an associated type
 5: a function whose body was not checked
