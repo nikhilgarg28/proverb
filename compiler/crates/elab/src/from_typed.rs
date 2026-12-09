@@ -79,6 +79,51 @@ pub struct Env {
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: BTreeMap<String, usize>,
+    /// The interface of each trait with logical members, by the trait's
+    /// path (`core.check.trait`).
+    pub interfaces: BTreeMap<String, Interface>,
+    /// The paths of the logic fns, a trait's logical members included.
+    pub logic_decls: BTreeSet<String>,
+    /// Each implementation's members, by its path: member name to the
+    /// path of the item that implements it.
+    pub impl_members: BTreeMap<String, BTreeMap<String, String>>,
+    /// Each implementation's witness and its associated types' snapshot
+    /// types, by its path, where its trait has logical members.
+    pub witnesses: BTreeMap<String, (c::Tm, Vec<c::Tm>)>,
+    /// Each logic fn's type parameters with their bounds' traits, in
+    /// order, by its path: what a call passes before its arguments.
+    pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
+}
+
+/// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
+/// logical structure `name` over the receiver `Self`, the trait's
+/// parameters and its associated types (named as Core names a bound's,
+/// `Self::I::N`), with one field per member, its type a function type
+/// over those.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interface {
+    pub name: String,
+    pub params: Vec<String>,
+    /// The trait's associated types, by their own names: the last
+    /// parameters.
+    pub assocs: Vec<String>,
+    pub members: Vec<(String, c::Tm)>,
+}
+
+impl Interface {
+    /// The interface as Core's family of types: a function of its
+    /// parameters, each in `Type`, to the structure at them.
+    fn family(&self) -> c::Tm {
+        let n = self.params.len() as u32;
+        let whole = c::kernel::apps(
+            c::kernel::c(&self.name, &[]),
+            (0..n).map(|j| c::Tm::Bound { i: n - 1 - j }),
+        );
+        (0..n).fold(whole, |body, _| c::Tm::Lam {
+            domain: Box::new(c::Tm::Sort { u: 1 }),
+            body: Box::new(body),
+        })
+    }
 }
 
 /// A logical struct or enum (`core.decl.inductive`): its type parameters
@@ -148,12 +193,37 @@ impl Env {
             logical_adts: BTreeMap::new(),
             logic_fns: BTreeMap::new(),
             gives: BTreeMap::new(),
+            interfaces: BTreeMap::new(),
+            logic_decls: BTreeSet::new(),
+            impl_members: BTreeMap::new(),
+            witnesses: BTreeMap::new(),
+            logic_generics: BTreeMap::new(),
         };
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
                 t::DeclKind::Fn(f) if !f.gives.is_empty() => {
                     env.gives.insert(path, f.gives.len());
+                }
+                t::DeclKind::LogicFn(f) => {
+                    let generics = f
+                        .type_params
+                        .iter()
+                        .map(|q| {
+                            let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                            (q.name.clone(), bounds.collect())
+                        })
+                        .collect();
+                    env.logic_generics.insert(path.clone(), generics);
+                    env.logic_decls.insert(path);
+                }
+                t::DeclKind::Impl(i) => {
+                    let members = i
+                        .members
+                        .iter()
+                        .map(|(m, f)| (m.clone(), d.path_of(*f).to_string()))
+                        .collect();
+                    env.impl_members.insert(path, members);
                 }
                 t::DeclKind::Perm(_) => {
                     env.perms.insert(path);
@@ -184,6 +254,75 @@ impl Env {
                 a.ctors = cs;
             }
         }
+        // A trait's logical members, from their declarations; a trait one
+        // of whose members does not lower has no interface, and the member
+        // reports why.
+        let by_path: BTreeMap<&str, &t::TypedDecl> =
+            decls.iter().map(|d| (d.path_of(d.path), d)).collect();
+        let mut interfaces = BTreeMap::new();
+        for d in decls {
+            let t::DeclKind::Trait(tr) = &d.kind else {
+                continue;
+            };
+            let path = d.path_of(d.path).to_string();
+            let mut members = vec![];
+            let mut lowered = true;
+            for (m, p) in &tr.members {
+                let Some(md) = by_path.get(d.path_of(*p)) else {
+                    continue;
+                };
+                let t::DeclKind::LogicFn(f) = &md.kind else {
+                    continue;
+                };
+                match (Types { env: &env, d: md }).member_type(f) {
+                    Ok(ty) => members.push((m.clone(), ty)),
+                    Err(_) => lowered = false,
+                }
+            }
+            if members.is_empty() || !lowered {
+                continue;
+            }
+            let params = std::iter::once("Self".to_string())
+                .chain(tr.type_params.iter().map(|q| q.name.clone()))
+                .chain(
+                    tr.assocs
+                        .iter()
+                        .map(|n| c::kernel::assoc_name("Self", &path, n)),
+                )
+                .collect();
+            let name = format!("{path}.interface");
+            let assocs = tr.assocs.clone();
+            interfaces.insert(
+                path,
+                Interface {
+                    name,
+                    params,
+                    assocs,
+                    members,
+                },
+            );
+        }
+        env.interfaces = interfaces;
+        // The witness of each implementation of a trait with logical members,
+        // with its associated types' snapshot types, for its declaration and
+        // for the calls that pass it.
+        let mut witnesses = BTreeMap::new();
+        for d in decls {
+            let t::DeclKind::Impl(i) = &d.kind else {
+                continue;
+            };
+            let Some(tr) = &i.r#trait else {
+                continue;
+            };
+            let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
+                continue;
+            };
+            let tys = Types { env: &env, d };
+            if let Ok(w) = tys.witness(d.node, iface, i, tr) {
+                witnesses.insert(d.path_of(d.path).to_string(), w);
+            }
+        }
+        env.witnesses = witnesses;
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -303,7 +442,7 @@ pub enum Elaborated {
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
     /// declarations (`core.syntax.decls`).
-    Trait(c::TraitDecl),
+    Trait(c::TraitDecl, Option<proverb_core::proof_kernel::Inductive>),
     /// An implementation of a trait.
     Impl(c::Impl),
     /// A `logic fn`: a definition of the kernel (`logic.fn`).
@@ -356,6 +495,13 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 origins,
                 prims,
             })))
+        }
+        // A trait's logical member is a field of its interface.
+        t::DeclKind::LogicFn(f) if env.members.contains_key(&name) => {
+            if f.body.is_some() {
+                return unsupported(d.node, "a logical member with a default body");
+            }
+            Ok(Elaborated::Nothing)
         }
         t::DeclKind::LogicFn(f) => {
             let (ty, value) = match env.logic_fns.get(&name) {
@@ -446,15 +592,28 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     })
                 })
                 .collect::<R<Vec<_>>>()?;
-            Ok(Elaborated::Trait(c::TraitDecl {
+            let iface = env.interfaces.get(&name);
+            let inductive = match iface {
+                Some(i) => {
+                    let fields = i.members.clone();
+                    Some(tys.inductive_from(&i.name, &i.params, vec![("mk".into(), fields)])?)
+                }
+                None => None,
+            };
+            let interface = match iface {
+                Some(i) => i.family(),
+                None => trivial_interface(1 + tr.type_params.len() + tr.assocs.len()),
+            };
+            let trait_decl = c::TraitDecl {
                 supers,
                 name,
-                interface: trivial_interface(),
+                interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
                 assocs: tr.assocs.clone(),
                 members: vec![],
                 defaults: vec![],
-            }))
+            };
+            Ok(Elaborated::Trait(trait_decl, inductive))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
@@ -463,13 +622,21 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if tys.path(tr.r#trait) == MODEL {
                 return Ok(Elaborated::Nothing);
             }
+            let r#trait = tys.path(tr.r#trait);
+            let witness = match (env.interfaces.get(&r#trait), env.witnesses.get(&name)) {
+                (Some(_), Some((w, _))) => w.clone(),
+                // Elaborated again to report why it does not lower.
+                (Some(iface), None) => tys.witness(d.node, iface, i, tr)?.0,
+                (None, _) => c::kernel::c("PUnit.unit", &[1]),
+            };
             // Its functions take its parameters first, as the typed tree
-            // declares them (`core.check.trait`).
+            // declares them (`core.check.trait`). Its logical members are
+            // in its witness.
             Ok(Elaborated::Impl(c::Impl {
                 type_params: tys.ty_params(d.node, &i.type_params)?,
                 ty: tys.ty(d.node, i.self_ty)?,
-                r#trait: tys.path(tr.r#trait),
-                witness: c::kernel::c("PUnit.unit", &[1]),
+                r#trait,
+                witness,
                 args: tr
                     .args
                     .iter()
@@ -484,6 +651,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .members
                     .iter()
                     .map(|(m, f)| (m.clone(), tys.path(*f)))
+                    .filter(|(_, f)| !env.logic_decls.contains(f))
                     .collect(),
             }))
         }
@@ -491,14 +659,15 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     }
 }
 
-/// The logical family of a trait with no logical members or laws: every
-/// type's interface is `PUnit`, and every implementation's witness is its
-/// one value.
-fn trivial_interface() -> c::Tm {
-    c::Tm::Lam {
+/// The logical family of a trait with no logical members or laws: over the
+/// receiver, the trait's arguments and its associated types (`arity` in
+/// all), every interface is `PUnit`, and every implementation's witness is
+/// its one value (`TraitDecl.dictTy`).
+fn trivial_interface(arity: usize) -> c::Tm {
+    (0..arity).fold(c::kernel::c("PUnit", &[1]), |body, _| c::Tm::Lam {
         domain: Box::new(c::Tm::Sort { u: 1 }),
-        body: Box::new(c::kernel::c("PUnit", &[1])),
-    }
+        body: Box::new(body),
+    })
 }
 
 /// Where the statements of one elaborated function come from: its file,
@@ -543,7 +712,9 @@ pub fn elaborate_program_with_origins(
     for d in decls {
         let path = d.path_of(d.path).to_string();
         let elaborated = elaborate(env, d)?;
-        if let Some(m) = env.members.get(&path) {
+        if let Some(m) = env.members.get(&path)
+            && !env.logic_decls.contains(&path)
+        {
             let Elaborated::Fn(f) = &elaborated else {
                 return unsupported(d.node, "this kind of trait member");
             };
@@ -581,7 +752,10 @@ pub fn elaborate_program_with_origins(
             }
             Elaborated::Struct(s) => p.structs.push(s),
             Elaborated::Enum(e) => p.enums.push(e),
-            Elaborated::Trait(t) => p.traits.push(t),
+            Elaborated::Trait(t, i) => {
+                p.traits.push(t);
+                p.inductives.extend(i);
+            }
             Elaborated::Impl(i) => p.impls.push(i),
             Elaborated::Definition(def) => p.definitions.push(def),
             Elaborated::Inductive(i) => p.inductives.push(i),

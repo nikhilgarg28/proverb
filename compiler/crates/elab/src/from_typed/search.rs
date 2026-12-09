@@ -2,8 +2,8 @@
 //! asks it at each hole and checks what it returns where the hole stands,
 //! so the search proposes terms and never decides validity itself.
 //!
-//! Three procedures, in order, then the forms below, reflexivity and `And`
-//! by its parts:
+//! Three procedures, in order, then the forms below, reflexivity, the
+//! order on `Nat` (`order`) and `And` by its parts:
 //!
 //! * facts: the newest fact in scope whose type converts to the goal;
 //! * reflect: a comparison, or its negation, from a fact that its decider
@@ -59,6 +59,9 @@ fn derive(
         .or_else(|| reflect(k, l, goal))
         .or_else(|| bool_branch(k, l, goal))
         .or_else(|| double_negation(k, l, goal))
+        .or_else(|| rewrite(k, l, goal))
+        .or_else(|| complete(k, l, goal))
+        .or_else(|| intro(k, l, goal))
     {
         return Some(t);
     }
@@ -77,6 +80,7 @@ fn derive(
             k.conv(l, a, &refl)
                 .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
         }
+        ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH),
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
             Some(apps(
@@ -86,6 +90,89 @@ fn derive(
         }
         _ => None,
     }
+}
+
+/// How many facts `order` chains through.
+const ORDER_DEPTH: u32 = 3;
+
+fn nat_le(x: &c::Tm, y: &c::Tm) -> c::LogicalTy {
+    c::LogicalTy::Ty {
+        r#type: apps(konst("Nat.le"), [x.clone(), y.clone()]),
+    }
+}
+
+/// `x <= y` on `Nat` from the prelude's order lemmas (`Nat.lt_le`,
+/// `Nat.le_trans`, `Nat.sub_le`, `Nat.le_add`) and the facts in scope:
+/// reflexivity, `x - b <= x`, `x <= x + b`, a fact `x <= y` or `x < y`,
+/// or a fact `x <= m` (or `x < m`) followed by `m <= y`, through at most
+/// `depth` facts. Each candidate's type is converted to the goal before it
+/// is proposed; the checker checks the term again where the hole stands.
+fn order(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    x: &c::Tm,
+    y: &c::Tm,
+    depth: u32,
+) -> Option<c::Tm> {
+    let goal = nat_le(x, y);
+    let fits = |t: &c::LogicalTy| k.conv(l, t, &goal);
+    if fits(&nat_le(x, x)) {
+        return Some(apps(konst("Nat.le.refl"), [x.clone()]));
+    }
+    if let Some(("Nat.sub", _, args)) = spine(x)
+        && let [a, b] = args.as_slice()
+        && fits(&nat_le(x, a))
+    {
+        return Some(apps(konst("Nat.sub_le"), [(*a).clone(), (*b).clone()]));
+    }
+    if let Some(("Nat.add", _, args)) = spine(y)
+        && let [a, b] = args.as_slice()
+        && fits(&nat_le(a, y))
+    {
+        return Some(apps(konst("Nat.le_add"), [(*a).clone(), (*b).clone()]));
+    }
+    // Facts `x <= m` and `x < m`, newest first, as a proof of `x <= m`.
+    let mut steps = vec![];
+    for (h, t) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = t else {
+            continue;
+        };
+        let Some(("Nat.le", _, args)) = spine(r#type) else {
+            continue;
+        };
+        let [lo, m] = args.as_slice() else {
+            continue;
+        };
+        let h = c::Tm::Var { x: h.clone() };
+        if k.conv(l, t, &nat_le(x, m)) {
+            steps.push(((*m).clone(), h));
+        } else if let Some(("Nat.succ", _, s)) = spine(lo)
+            && let [lo] = s.as_slice()
+            && k.conv(l, &nat_le(lo, m), &nat_le(x, m))
+        {
+            steps.push((
+                (*m).clone(),
+                apps(konst("Nat.lt_le"), [x.clone(), (*m).clone(), h]),
+            ));
+        }
+    }
+    for (m, h) in &steps {
+        if fits(&nat_le(x, m)) {
+            return Some(h.clone());
+        }
+    }
+    if depth == 0 {
+        return None;
+    }
+    for (m, h) in steps {
+        if let Some(rest) = order(k, l, &m, y, depth - 1) {
+            return Some(apps(
+                konst("Nat.le_trans"),
+                [x.clone(), m, y.clone(), h, rest],
+            ));
+        }
+    }
+    None
 }
 
 /// A comparison `goal`, or its negation, from a fact about its decider:
@@ -118,6 +205,70 @@ fn reflect(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
     let h = direct.or_else(through)?;
     let lemma = format!("{d}.{}", if negated { "refute" } else { "sound" });
     Some(apps(konst(&lemma), [x.clone(), y.clone(), h]))
+}
+
+/// `D x y = true` from a proof of the comparison `D` decides, by the
+/// decider's `complete` lemma.
+fn complete(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let (head, levels, args) = spine(goal)?;
+    let ("Eq", [ty, t, v]) = (head, args.as_slice()) else {
+        return None;
+    };
+    if levels != [1]
+        || !matches!(spine(ty), Some(("Bool", _, a)) if a.is_empty())
+        || **v != bool_const(true)
+    {
+        return None;
+    }
+    let (d, _, ds) = spine(t)?;
+    let [x, y] = ds.as_slice() else {
+        return None;
+    };
+    let (x, y) = ((*x).clone(), (*y).clone());
+    let comparison = match d {
+        "Nat.ble" => apps(konst("Nat.le"), [x.clone(), y.clone()]),
+        "Int.ble" => apps(konst("Int.le"), [x.clone(), y.clone()]),
+        "Int.blt" => apps(konst("Int.lt"), [x.clone(), y.clone()]),
+        "Nat.beq" => c::kernel::eq(konst("Nat"), x.clone(), y.clone()),
+        "Int.beq" => c::kernel::eq(konst("Int"), x.clone(), y.clone()),
+        _ => return None,
+    };
+    let p = derive(k, l, &c::LogicalTy::Ty { r#type: comparison })?;
+    Some(apps(konst(&format!("{d}.complete")), [x, y, p]))
+}
+
+/// An implication `P -> Q` whose `Q` does not mention its premise: `Q`
+/// with a proof of `P` in scope, abstracted over it.
+fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    let c::Tm::Pi { domain, body } = goal else {
+        return None;
+    };
+    if **body == konst("False") || loose_bound(body, 0) {
+        return None;
+    }
+    let h = format!("$intro{}", l.len());
+    let mut inner = l.to_vec();
+    inner.push((
+        h.clone(),
+        c::LogicalTy::Ty {
+            r#type: (**domain).clone(),
+        },
+    ));
+    let proof = derive(
+        k,
+        &inner,
+        &c::LogicalTy::Ty {
+            r#type: (**body).clone(),
+        },
+    )?;
+    Some(c::Tm::Lam {
+        domain: domain.clone(),
+        body: Box::new(abstract_var(&proof, &h, 0)?),
+    })
 }
 
 /// `!(b === v)` on a `bool` from the fact `b === !v`, which a branch on a
@@ -170,6 +321,101 @@ fn double_negation(
     Some(c::Tm::Lam {
         domain: Box::new(goal_domain(goal)?.clone()),
         body: Box::new(c::kernel::app(c::Tm::Bound { i: 0 }, proof)),
+    })
+}
+
+/// A goal about a variable whose value a fact gives (`x === c`, `c` with no
+/// variable): the goal at `c`, proved by the other procedures, moved back
+/// along the fact (`Eq.rec`), as a branch on a `bool` place needs for
+/// `!b`.
+fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    for (h, b) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = b else {
+            continue;
+        };
+        let Some(("Eq", levels, args)) = spine(r#type) else {
+            continue;
+        };
+        let [ty, c::Tm::Var { x }, v] = args.as_slice() else {
+            continue;
+        };
+        if levels != [1] || !closed(v) || !goal.any_var(&|y| y == x) {
+            continue;
+        }
+        let at = goal.subst(&[(x.clone(), (*v).clone())]);
+        if !closed(&at) {
+            continue;
+        }
+        let Some(p) = derive(k, l, &c::LogicalTy::Ty { r#type: at }) else {
+            continue;
+        };
+        let Some(body) = abstract_var(goal, x, 1) else {
+            continue;
+        };
+        let (ty, v) = ((*ty).clone(), (*v).clone());
+        let var = c::Tm::Var { x: x.clone() };
+        let eq = |a: c::Tm, b: c::Tm| c::kernel::eq(ty.clone(), a, b);
+        let rec = |motive_eq: c::Tm,
+                   motive_body: c::Tm,
+                   minor: c::Tm,
+                   from: c::Tm,
+                   to: c::Tm,
+                   h: c::Tm| {
+            let motive = c::Tm::Lam {
+                domain: Box::new(ty.clone()),
+                body: Box::new(c::Tm::Lam {
+                    domain: Box::new(motive_eq),
+                    body: Box::new(motive_body),
+                }),
+            };
+            apps(
+                c::kernel::c("Eq.rec", &[0, 1]),
+                [ty.clone(), from, motive, minor, to, h],
+            )
+        };
+        // `c = x`, from the fact `x = c`.
+        let back = rec(
+            eq(var.clone(), c::Tm::Bound { i: 0 }),
+            eq(c::Tm::Bound { i: 1 }, var.clone()),
+            apps(c::kernel::c("Eq.refl", &[1]), [ty.clone(), var.clone()]),
+            var.clone(),
+            v.clone(),
+            c::Tm::Var { x: h.clone() },
+        );
+        return Some(rec(
+            eq(v.clone(), c::Tm::Bound { i: 0 }),
+            body,
+            p,
+            v,
+            var,
+            back,
+        ));
+    }
+    None
+}
+
+/// `t` with the variable `x` replaced by the binder index `depth` (counted
+/// from where `t` stands), shifting under `t`'s own binders; `None` where
+/// `t` has a form this walk does not look into.
+pub(super) fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
+    Some(match t {
+        c::Tm::Var { x: y } if y == x => c::Tm::Bound { i: depth },
+        c::Tm::Var { .. } | c::Tm::Const { .. } | c::Tm::Nat { .. } | c::Tm::Sort { .. } => {
+            t.clone()
+        }
+        c::Tm::Bound { .. } => t.clone(),
+        c::Tm::App { f, a } => {
+            c::kernel::app(abstract_var(f, x, depth)?, abstract_var(a, x, depth)?)
+        }
+        c::Tm::Lam { domain, body } => c::Tm::Lam {
+            domain: Box::new(abstract_var(domain, x, depth)?),
+            body: Box::new(abstract_var(body, x, depth + 1)?),
+        },
+        c::Tm::Pi { domain, body } => c::Tm::Pi {
+            domain: Box::new(abstract_var(domain, x, depth)?),
+            body: Box::new(abstract_var(body, x, depth + 1)?),
+        },
+        _ => return None,
     })
 }
 

@@ -8,13 +8,13 @@ struct Pair { a: bool, b: bool }
 enum Opt { None, Some(bool) }
 
 trait Flag {
-    interface := fun _: Sort 1 => Bool;
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Out;
     fn get(x: &Self) -> (result: val bool);
 }
 
 trait Pick<R> {
-    interface := fun _: Sort 1 => Bool;
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     fn pick(x: &Self) -> (result: val bool);
 }
 

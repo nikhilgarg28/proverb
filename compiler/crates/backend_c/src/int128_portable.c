@@ -108,11 +108,11 @@ static inline pv_wide_quot_rem pv_wide_divmod(pv_u128 n, pv_u128 d) {
     return (pv_wide_quot_rem){q, n};
 }
 static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return pv_wide_divmod(a, b).quotient;
 }
 static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return pv_wide_divmod(a, b).remainder;
 }
 static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
@@ -137,7 +137,7 @@ static inline pv_i128 pv_bxor_i128(pv_i128 a, pv_i128 b) { return pv_bxor_u128(a
 
 /* Division by zero aborts in every mode (issues/ir-primitive-modes.md). */
 static inline pv_u128 pv_wide_nonzero(pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return b;
 }
 /* Wrapping: the result modulo 2^128. */
@@ -193,13 +193,13 @@ static inline bool pv_mul_o_i128(pv_i128 a, pv_i128 b) {
 }
 #define PV_WIDE_CHECKED(tag, ty) \
 static inline ty pv_add_##tag(ty a, ty b) { \
-    if (pv_add_o_##tag(a, b)) pv_abort("integer addition overflow"); return pv_add_w_##tag(a, b); \
+    if (pv_add_o_##tag(a, b)) { pv_abort("integer addition overflow"); } return pv_add_w_##tag(a, b); \
 } \
 static inline ty pv_sub_##tag(ty a, ty b) { \
-    if (pv_sub_o_##tag(a, b)) pv_abort("integer subtraction overflow"); return pv_sub_w_##tag(a, b); \
+    if (pv_sub_o_##tag(a, b)) { pv_abort("integer subtraction overflow"); } return pv_sub_w_##tag(a, b); \
 } \
 static inline ty pv_mul_##tag(ty a, ty b) { \
-    if (pv_mul_o_##tag(a, b)) pv_abort("integer multiplication overflow"); return pv_mul_w_##tag(a, b); \
+    if (pv_mul_o_##tag(a, b)) { pv_abort("integer multiplication overflow"); } return pv_mul_w_##tag(a, b); \
 }
 PV_WIDE_CHECKED(u128, pv_u128)
 PV_WIDE_CHECKED(i128, pv_i128)

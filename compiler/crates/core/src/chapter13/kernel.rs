@@ -48,6 +48,16 @@ impl Inst {
 /// The type parameters a trait's member signatures are written over:
 /// `Self`, bounded by the trait at its own parameters, then those
 /// parameters (`Kernel.TraitDecl.lead`).
+/// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
+/// interface applied to the receiver's snapshot type, then the snapshot
+/// types of the trait's arguments and of its associated types.
+pub fn dict_ty(t: &super::TraitDecl, me: Tm, args: Vec<Tm>, assocs: Vec<Tm>) -> Tm {
+    apps(
+        t.interface.clone(),
+        std::iter::once(me).chain(args).chain(assocs),
+    )
+}
+
 pub fn lead(t: &super::TraitDecl) -> Vec<TyParam> {
     std::iter::once(TyParam {
         name: "Self".to_string(),
@@ -717,6 +727,19 @@ pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
 
 const FUEL: u32 = 64;
 
+/// The kernel environment of a program's inductive types and definitions,
+/// in order; an error names the first declaration not admitted.
+fn admit(program: &Program) -> Result<CheckedLogicEnv, String> {
+    let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![])
+        .map_err(|e| format!("the logical types are not admitted: {e}"))?;
+    for d in &program.definitions {
+        env = env
+            .with_definition(d.clone())
+            .map_err(|e| format!("`{}` is not admitted: {e}", d.name))?;
+    }
+    Ok(env)
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -1165,12 +1188,15 @@ impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: RefCell::new(CheckedLogicEnv::with_inductives(
-                &program.inductives,
-                program.definitions.clone(),
-            )),
+            env: RefCell::new(admit(program)),
             scope: vec![],
         }
+    }
+
+    /// Why the program's logical declarations are not admitted, and the
+    /// declaration that is not (`core.syntax.decls`).
+    pub fn admission_error(&self) -> Option<String> {
+        self.env.borrow().as_ref().err().cloned()
     }
 
     /// The implementation-resolution view of this kernel, which needs no
@@ -1561,7 +1587,7 @@ impl<'p> Kernel<'p> {
         self.shape_of_ty_fuel(FUEL, t)
     }
 
-    fn image(&self, t: &Ty) -> Tm {
+    pub(crate) fn image(&self, t: &Ty) -> Tm {
         Shape::as_type(self.shape_of_ty(t))
     }
 
@@ -1596,20 +1622,24 @@ impl<'p> Kernel<'p> {
             for b in self.impls().brought_at(a, &[], &me) {
                 let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
-                    out.push((
-                        dict_name(&a.name, i),
-                        LogicalTy::Ty {
-                            r#type: app(t.interface.clone(), Tm::Var { x: a.name.clone() }),
-                        },
-                    ));
-                    for n in &t.assocs {
+                    let assocs: Vec<String> =
+                        t.assocs.iter().map(|n| assoc_name(&a.name, i, n)).collect();
+                    for n in &assocs {
                         out.push((
-                            assoc_name(&a.name, i, n),
+                            n.clone(),
                             LogicalTy::Ty {
                                 r#type: Tm::Sort { u: 1 },
                             },
                         ));
                     }
+                    let args = b.args.iter().map(|u| self.image(u)).collect();
+                    let assocs = assocs.into_iter().map(|x| Tm::Var { x }).collect();
+                    out.push((
+                        dict_name(&a.name, i),
+                        LogicalTy::Ty {
+                            r#type: dict_ty(t, Tm::Var { x: a.name.clone() }, args, assocs),
+                        },
+                    ));
                 }
             }
         }

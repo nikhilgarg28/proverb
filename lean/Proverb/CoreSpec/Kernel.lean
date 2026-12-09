@@ -346,8 +346,31 @@ def signedFits (w : Nat) (r : KTm) : KTm :=
 with the operands swapped, and `!=` as `Bool.not` of `==`; and `!` on a
 `bool` is `Bool.not`. The deciders agree with the propositions by the
 prelude's reflection lemmas (`D.sound`, `D.refute`), so a branch on the
-result knows the comparison or its negation. -/
-def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) : Option KTm :=
+result knows the comparison or its negation.
+
+A proved `+`, `*` or `<<` on unsigned operands, which owes that its exact
+result `e` is below `2^W`, gives the snapshot of `e` itself: its fit,
+`e <= 2^W - 1`, comes from the proof parameter `pf` through the prelude's
+`Nat.ble` lemmas (`Nat.ble (e + 1) 2^W` computes to `Nat.ble e (2^W - 1)`).
+Other operations' results stay fresh variables. -/
+def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : List String) :
+    Option KTm :=
+  let exactly (w : Nat) (e : KTm) (pf : String) : KTm :=
+    let (domain, range) := intParts w false
+    let lim := 2 ^ w
+    let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
+      apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, .var pf]]
+    apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
+  match i, ins, proofs with
+  | .arith .add .proved, [(a, .int w false), (b, .int w' false)], [pf] =>
+    if w != w' then none else
+    some (exactly w (apps (c "Nat.add") [intModel w false a, intModel w false b]) pf)
+  | .arith .mul .proved, [(a, .int w false), (b, .int w' false)], [pf] =>
+    if w != w' then none else
+    some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
+  | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], [pf] =>
+    some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+  | _, _, _ =>
   match i, ins with
   | .cmp op, [(a, .int w s), (b, .int w' s')] =>
     if w != w' || s != s' then none else
@@ -511,6 +534,13 @@ structure Impl where
   assocTys : List (String × Ty) := []
   /-- The function it names for each runtime member. -/
   members : List (String × String) := []
+
+/-- The type of a witness of the trait `t` (`core.check.trait`): its
+interface applied to the receiver's snapshot type `self`, then the
+snapshot types of the trait's arguments `args` and of its associated types
+`assocs`, in declaration order. -/
+def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm) : KTm :=
+  apps t.interface (self :: args ++ assocs)
 
 /-- The logical variable for the bound `a: I`. -/
 def dictName (a I : String) : String := a ++ "::" ++ I
@@ -780,8 +810,11 @@ def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
     (a.name, .ty (.sort 1)) :: (broughtAt P a [] (.param a.name)).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
-      | some t => (dictName a.name b.trait, .ty (.app t.interface (.var a.name))) ::
-          t.assocs.map fun N => (assocName a.name b.trait N, .ty (.sort 1))
+      | some t =>
+        let assocs := t.assocs.map (assocName a.name b.trait)
+        assocs.map (·, .ty (.sort 1)) ++
+          [(dictName a.name b.trait,
+            .ty (t.dictTy (.var a.name) (b.args.map (image P)) (assocs.map .var)))]
       | none => []
 
 /-- The type of a permission record at the given indices. -/
@@ -1394,6 +1427,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
     for N in t.assocs do
       if (i.assocTys.lookup N).isNone then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+    -- The witness has the trait's interface type at the implementation's
+    -- receiver, arguments and associated types, under its parameters.
+    let A := t.dictTy (image P i.ty) (i.args.map (image P))
+      (t.assocs.map fun N => image P ((i.assocTys.lookup N).getD .never))
+    unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
+      throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
     for (m, msig) in t.members do
       let some f := i.members.lookup m
         | if (t.defaults.lookup m).isSome then continue
@@ -1436,6 +1475,9 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  -- Every logical declaration is admitted before anything uses it.
+  if let .error e := ProofKernel.admits P.env P.inductives P.definitions then
+    throw { decl := "", rule := "core.syntax.decls", detail := e }
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then

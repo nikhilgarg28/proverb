@@ -180,7 +180,9 @@ r[core.syntax.decls]
 functions and trusted declarations; logic functions and logical types;
 traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
-and statics.
+and statics. The kernel admits the logical types and definitions in
+order before anything else is checked, so a program with one it does not
+admit is rejected at that declaration.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
@@ -720,7 +722,13 @@ holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
 `bool` is `Bool.not` of its operand, so each arm of a `case` on the result
 knows the comparison's outcome; the prelude's reflection lemmas turn such a
-fact into the comparison or its negation.
+fact into the comparison or its negation. The prelude's lemmas are checked
+definitions like any other: some are written as terms, and others are
+proved with Lean's tactics and exported with the library definitions they
+use, so both kernels check every term and no axiom enters. A proved `+`, `*` or `<<` on
+unsigned operands gives the snapshot of its exact result, whose fit in the
+type follows from the operation's proof parameter; the results of other
+operations are fresh variables for now.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of
@@ -793,9 +801,17 @@ each supertrait of `I` holds for `T` under the implementation's own
 parameters and bounds, and no trait is its own supertrait. A member with a
 default body names in the trait the function that is the body, over `Self: I`
 and the trait's parameters and then the member's own; an implementation that
-names no function for the member uses it at its receiver and arguments. The kernel checks logical calls
+names no function for the member uses it at its receiver and arguments.
+A trait's logical members are its interface, a family of types over the
+receiver's snapshot type, the snapshot types of the trait's arguments and
+of its associated types, in that order; a bound brings a variable of the
+interface at the bounded parameter, and an implementation gives a witness,
+which is checked to have the interface at its receiver, arguments and
+associated types. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
+The interface and its witnesses exist only in the core: a program never
+names them, and no diagnostic mentions them.
 
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its
