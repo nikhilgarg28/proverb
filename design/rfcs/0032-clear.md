@@ -153,7 +153,7 @@ PR does not touch `lean/`.
   same meaning. It mixes initialization with overwriting in one rule and
   leaves plain and non-plain overwrites with different shapes.
 - **Locals only, through `end` and `var`.** No new rule, but fields,
-  `elements and `&mut` targets of plain typesmut` parameters of plain types stay impossible to write.
+  elements and `&mut` parameters of plain types stay impossible to write.
 
 ## Prior art
 
