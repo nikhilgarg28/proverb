@@ -140,9 +140,21 @@ pub struct AssociatedSig {
     pub discard: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
+    /// The member's own logical parameters, `type Bound<p: Prop>`.
+    #[serde(default)]
+    pub indices: Vec<AssociatedIndex>,
     pub indexed: bool,
     pub bounds: Vec<TraitApplication>,
     pub value: Option<Ty>,
+}
+
+/// A logical parameter of an associated type member.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AssociatedIndex {
+    pub name: String,
+    /// the token that declares it
+    pub decl: u32,
+    pub ty: Ty,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1073,7 +1085,34 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             } else {
                 vec![]
             };
+            // the member's own logical parameters, `type Bound<p: Prop>`:
+            // each one's name, declaring token and type
+            let indices = member
+                .child(K::Generics)
+                .into_iter()
+                .flat_map(|g| g.children())
+                .filter(|c| !c.is_token())
+                .filter_map(|p| {
+                    let name = p.child(K::Ident)?;
+                    let ty = match p
+                        .child(K::Bounds)
+                        .into_iter()
+                        .flat_map(|b| b.children())
+                        .filter(|b| b.kind() == K::Bound)
+                        .find_map(|b| b.child(K::PathType))
+                    {
+                        Some(bound) => self.ty(bound),
+                        None => self.unknown(),
+                    };
+                    Some(AssociatedIndex {
+                        name: name.text(self.reader.text(self.file)).into(),
+                        decl: name.index(),
+                        ty,
+                    })
+                })
+                .collect();
             out.push(AssociatedSig {
+                indices,
                 name: token.text(self.reader.text(self.file)).into(),
                 node: member.index(),
                 token: token.index(),
@@ -2556,6 +2595,9 @@ fn merge(
                 }
                 for a in &mut imp.associated {
                     a.value = a.value.map(&mut mv);
+                    for index in &mut a.indices {
+                        index.ty = mv(index.ty);
+                    }
                     for b in &mut a.bounds {
                         b.receiver = mv(b.receiver);
                         for argument in &mut b.arguments {
@@ -2577,6 +2619,9 @@ fn merge(
                 }
                 for a in &mut tr.associated {
                     a.value = a.value.map(&mut mv);
+                    for index in &mut a.indices {
+                        index.ty = mv(index.ty);
+                    }
                     for b in &mut a.bounds {
                         b.receiver = mv(b.receiver);
                         for argument in &mut b.arguments {

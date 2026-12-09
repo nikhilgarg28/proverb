@@ -55,6 +55,10 @@ pub struct Checked {
     /// as runtime code, the types found in its signature's logical code,
     /// if they were kept and it has any
     pub logical: Vec<Option<Body>>,
+    /// one per implementation of `sigs`, one per associated type of it:
+    /// the types found in the logical code of its value, if they were kept
+    /// and it has any (`type Bound<p: Prop> = @p;`)
+    pub associated: Vec<Vec<Option<Body>>>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
 }
@@ -181,6 +185,11 @@ fn run(
         }
         (body, counted.then_some((key, Some(false))))
     });
+    let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
+        (0..sigs.impls[i].associated.len())
+            .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
+            .collect::<Vec<_>>()
+    });
     let mut files: Vec<FileTypes> = resolved
         .world
         .files
@@ -222,6 +231,17 @@ fn run(
         bodies.push(r.body);
         logical.push(r.logical);
     }
+    let mut associated = Vec::with_capacity(associated_results.len());
+    for results in associated_results {
+        let mut bodies = Vec::with_capacity(results.len());
+        for r in results {
+            for (file, d) in r.diags {
+                files[file.0 as usize].diags.push(d);
+            }
+            bodies.push(r.logical);
+        }
+        associated.push(bodies);
+    }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
         // a declaration's error is found at each use that expands it
@@ -234,6 +254,7 @@ fn run(
             sigs,
             bodies,
             logical,
+            associated,
             revisions,
         },
         SourceReuse {

@@ -1,0 +1,34 @@
+// An implementation's value of an associated type with indices is
+// logical code over its indices (`gen.assoc`).
+pub trait Assurance {
+    type Bound<p: Prop>;
+}
+
+pub struct Proved {}
+impl Assurance for Proved {
+    type Bound<p: Prop> = @p;
+}
+
+pub struct Both {}
+impl Assurance for Both {
+    type Bound<q: Prop> = @(q && true);
+}
+
+// a connective's operands are propositions
+pub struct Wrong {}
+impl Assurance for Wrong {
+    type Bound<q: Prop> = @(q && 5);
+}
+
+pub trait Counted {
+    type Bound<n: Nat>;
+}
+
+// a name after `@` is a proposition
+pub struct Named {}
+impl Counted for Named {
+    type Bound<n: Nat> = @n;
+}
+
+// so is a parameter's, in a signature
+fn holds(c: bool, n: u32) needs(@c, @n) {}
