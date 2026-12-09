@@ -1,0 +1,16 @@
+{
+  "question": "Is a binding through a shared scrutinee a borrow that cannot be moved out?",
+  "spec": [
+    "ops.pat.modes"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\nfn f(v: &[Ticket]) {\n    match v {\n        [t, ..] => consume(t),\n        [] => (),\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "moved out of a place held by `&`"
+  }
+}

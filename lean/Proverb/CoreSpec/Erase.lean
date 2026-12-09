@@ -226,8 +226,17 @@ def IOp.name : IOp → String
 operation are always `checked`, which for them tests nothing. -/
 abbrev IOverflow := Prim.Mode
 
+/-- A count of the bits of an unsigned integer (`ops.int.bit-methods`): its
+one bits, or the zero bits above its highest or below its lowest one bit
+(the width, for zero). -/
+inductive ICountOp where
+  | ones | leadingZeros | trailingZeros
+  deriving BEq, Inhabited, Repr
+
 inductive IValue where
   | use (o : IOperand)
+  /-- A count of the bits of an unsigned integer operand, a `u32`. -/
+  | count (op : ICountOp) (o : IOperand)
   | prim (op : IOp) (mode : IOverflow) (a b : IOperand)
   | not (o : IOperand)
   | neg (mode : IOverflow) (o : IOperand)
@@ -603,6 +612,21 @@ enum, that of the fields of the variant it holds. -/
 def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
   if let some (f, args) := dropFn P t then
     return ← glueCall (← callee P f args) p
+  if let .array elem len := t then
+    -- Each element's glue, first to last, in a loop over the index.
+    let .lit n := len | throw (EraseError.of (unsupported "an array whose length is a parameter"))
+    let g ← glue P elem
+    let i ← temp (.int 64 false)
+    let done ← temp .bool
+    let fx ← get
+    let label := fx.nextLabel
+    set { fx with nextLabel := label + 1 }
+    let drop ← glueCall g { p with path := p.path ++ [.element (.local i)] }
+    -- `i < n`, so `i + 1` fits.
+    let body := IStmt.block [.assign ⟨done, []⟩ (.prim .eq .checked (.read ⟨i, []⟩) (.integer 64 false n)),
+      .ite (.read ⟨done, []⟩) (.brk label) (.block []), drop,
+      .assign ⟨i, []⟩ (.prim .add .proved (.read ⟨i, []⟩) (.integer 64 false 1))]
+    return .block [.assign ⟨i, []⟩ (.use (.integer 64 false 0)), .loop label body]
   let calls ← match t with
     | .tuple ts => glueParts P p ts .field
     | .named n _ _ =>
@@ -710,8 +734,12 @@ def abiRty (t : Kernel.Ty) : Except String RTy :=
 /-- The function-pointer type of a member-table entry: the shared ABI of
 the member's signature, its receiver `Self` the one dynamic type. -/
 def thunkAbi (sig : FnSig KTm KTy) : Except String RTy := do
-  if !sig.typeParams.isEmpty then throw (unsupported "a generic trait member through a bound")
-  let mut ps := []
+  -- A generic member's entry takes its own type parameters as a shared body
+  -- does: their records, then their bounds' member tables.
+  let mut ps := sig.typeParams.map fun _ => (IMode.value, bytePtr)
+  for p in sig.typeParams do
+    for b in boundTables P p do
+      ps := ps ++ [(IMode.value, .ptr (.table b))]
   for (_, m, t) in sig.params do
     let rt ← abiRty P t
     if !rt.isRuntime then continue
@@ -1023,6 +1051,33 @@ def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
     pure (s!"{sharedGlueName}<tuple {es.length}>", .tuple ((List.range es.length).map fun i => .param s!"T{i}"))
   | _ => throw (unsupported "the drop of a value of this generic type")
 
+/-- The type parameters `t`'s declaration gives its arguments, with their
+bounds: a struct's or an enum's; none for a tuple. -/
+def declParams (t : Kernel.Ty) : List Kernel.TyParam :=
+  match t with
+  | .named n _ _ =>
+    match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
+    | some d, _ => d.typeParams
+    | none, some d => d.typeParams
+    | none, none => []
+  | _ => []
+
+/-- The member table of `I` at `u`, as a byte pointer made on entry: a type
+parameter's from its bound; a concrete type's static. -/
+def entryTable (I : String) (u : Kernel.Ty) : FxM IOperand := do
+  let v ← match u with
+    | .param n => do
+      let some l := (← sh).tables.lookup (n, I)
+        | throw (EraseError.of (unsupported "a bound the caller does not have"))
+      pure (IValue.use (.read ⟨l, []⟩))
+    | _ => do
+      if ← isDyn u then
+        throw (EraseError.of (unsupported "a bound at a type argument that is not a parameter"))
+      addTable (.members I) u
+      let rt ← rtyM P u
+      pure (IValue.address ⟨.static ((Table.members I).staticName rt), []⟩)
+  entryByteCast P v (.table I)
+
 /-- The value at `p`, of runtime type `rt`, read into a temporary on entry. -/
 def entryRead (p : IPlace) (rt : RTy) : FxM IOperand := do
   let t ← temp rt
@@ -1082,6 +1137,11 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
       let mut recs := []
       for u in args do
         recs := recs ++ [← record u]
+      -- After the records, the member tables of the bounds the type
+      -- declares on each parameter, which its shared glue needs.
+      for (p, u) in (declParams P t).zip args do
+        for b in boundTables P p do
+          recs := recs ++ [← entryTable P b u]
       let drop ← recordDropDyn P t
       let n := recs.length
       let rec ← temp (.record n)
@@ -1380,15 +1440,96 @@ def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy))
     out := out ++ (← arg P m t a)
   pure out
 
+/-- A total operation on an integer's bits or bytes (`ops.int.bit-methods`,
+`ops.int.rotate`, `ops.int.bytes`), on the unsigned value of the same bits:
+a count is the machine's; a rotation is two shifts joined by `|`; bytes are
+shifts and conversions to and from `u8` (the compiler's `bits_value`). -/
+def bitsValue (i : Intrinsic) (ins : List Kernel.Ty) (ret : Kernel.Ty) (os : List IOperand) : LM IValue := do
+  let int ← match i, ins with
+    | .bytes .fromLe, _ | .bytes .fromBe, _ => pure ret
+    | _, a :: _ => pure a
+    | _, _ => throwE (unsupported "a primitive operation with the wrong operands")
+  let .int w signed := int | throwE (unsupported "a primitive operation with the wrong operands")
+  let unsigned : RTy := .int w false
+  let ity (w : Nat) (s : Bool) : IType := if w == 32 && !s then .u32 else .int w s
+  let tmp (rt : RTy) (v : IValue) : LM IOperand := do
+    let t ← liftM (temp rt)
+    emit (.assign ⟨t, []⟩ v)
+    pure (.read ⟨t, []⟩)
+  -- `o` as the unsigned integer of its bits.
+  let bitsOf (o : IOperand) : LM IOperand :=
+    if !signed then pure o else tmp unsigned (.convert .wrapping o (ity w false))
+  -- The unsigned value `v` as the integer of the operation's type.
+  let ofBits (v : IValue) : LM IValue := do
+    if !signed then return v
+    let t ← tmp unsigned v
+    pure (.convert .wrapping t (ity w signed))
+  -- The bytes of the unsigned `u`, least significant first.
+  let toBytes (u : IOperand) : LM (List IOperand) :=
+    (List.range (w / 8)).mapM fun k => do
+      let sh ← tmp unsigned (.prim .shr .wrapping u (.u32 (8 * k)))
+      tmp (.int 8 false) (.convert .wrapping sh (ity 8 false))
+  -- The unsigned value whose bytes, least significant first, are `bs`.
+  let fromBytes (bs : List IOperand) : LM IValue := do
+    let mut acc : Option IOperand := none
+    for (b, k) in bs.zipIdx do
+      let t ← tmp unsigned (.convert .wrapping b (ity w false))
+      let sh ← tmp unsigned (.prim .shl .wrapping t (.u32 (8 * k)))
+      acc ← match acc with
+        | none => pure (some sh)
+        | some a => pure (some (← tmp unsigned (.prim .or .checked a sh)))
+    let some a := acc | throwE (unsupported "an integer with no byte")
+    pure (.use a)
+  let a :: rest := os | throwE (unsupported "a primitive operation with the wrong operands")
+  match i with
+  | .bits op => do
+    let u ← bitsOf a
+    match op with
+    | .countOnes => pure (.count .ones u)
+    | .countZeros => do
+      let n ← tmp (.int 32 false) (.count .ones u)
+      pure (.prim .sub .proved (.u32 w) n)
+    | .leadingZeros => pure (.count .leadingZeros u)
+    | .trailingZeros => pure (.count .trailingZeros u)
+    | .rotateLeft | .rotateRight => do
+      let [n] := rest | throwE (unsupported "a rotation with no count")
+      -- `k = n % W` and `W - k`; shifts are exact, so a shift by `W` gives
+      -- zero.
+      let k ← tmp (.int 32 false) (.prim .mod .wrapping n (.u32 w))
+      let j ← tmp (.int 32 false) (.prim .sub .proved (.u32 w) k)
+      let (first, second) : IOp × IOp := if op == .rotateLeft then (.shl, .shr) else (.shr, .shl)
+      let x ← tmp unsigned (.prim first .wrapping u k)
+      let y ← tmp unsigned (.prim second .wrapping u j)
+      ofBits (.prim .or .checked x y)
+    | .swapBytes => do
+      let bs ← toBytes u
+      ofBits (← fromBytes bs.reverse)
+  | .bytes op =>
+    match op with
+    | .toLe | .toBe => do
+      let u ← bitsOf a
+      let bs ← toBytes u
+      pure (.array (if op == .toBe then bs.reverse else bs))
+    | .fromLe | .fromBe => do
+      -- The array in a temporary, read byte by byte.
+      let t ← liftM (temp (.array (.int 8 false) (w / 8)))
+      emit (.assign ⟨t, []⟩ (.use a))
+      let bs := (List.range (w / 8)).map fun k => IOperand.read ⟨t, [.element (.literal k)]⟩
+      ofBits (← fromBytes (if op == .fromBe then bs.reverse else bs))
+  | _ => throwE (unsupported "a primitive operation with the wrong operands")
+
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing
 operation gives the pair of its wrapped result and whether the exact one
 did not fit: two machine operations, `wrapping` and `flag`, into
 temporaries. -/
-def intrinsic (i : Intrinsic) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
+def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
+  if i matches .bits _ | .bytes _ then
+    let .owned r := ret | throwE (unsupported "a primitive operation that returns places")
+    return ← bitsValue i ins r os
   let overflowing := match i with
     | .arith _ .overflowing | .neg .overflowing | .convert .overflowing => true
     | _ => false
@@ -1441,6 +1582,26 @@ def dynSource : Operand KTm KTy → LM Nat
     | _ => throwE (unsupported "a value of a generic type that is not a place")
   | _ => throwE (unsupported "a constant of a generic type")
 
+/-- `&p` for a concrete place, as a typed pointer. -/
+def addressOf (p : IPlace) (rt : RTy) : LM IPlace := do
+  let tmp ← liftM (temp (.ptr rt))
+  emit (.assign ⟨tmp, []⟩ (.address p))
+  pure ⟨tmp, []⟩
+
+/-- The address of a concrete place as a byte pointer. -/
+def byteAddress (p : IPlace) : LM IOperand := do
+  let it ← liftM (typeOf P bytePtr)
+  let tmp ← liftM (temp bytePtr)
+  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read p) it))
+  pure (.read ⟨tmp, []⟩)
+
+/-- A valid byte pointer for a value of a logical type, which has no bytes:
+the address of a byte of the frame. -/
+def noBytes : LM IOperand := do
+  let b ← liftM (temp (.int 8 false))
+  let p ← addressOf ⟨b, []⟩ (.int 8 false)
+  byteAddress P p
+
 /-- An argument for a parameter of the shared ABI. -/
 def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
   if !mentionsParam t then return ← arg P mode t a
@@ -1452,6 +1613,72 @@ def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) :
       | _ => throwE (unsupported "lending a place of a generic type")
     | _ => throwE (unsupported "a tuple of places of a generic type")
   pure [.value (.read ⟨l, []⟩)]
+
+/-- The address of the member table of trait `I` at concrete type `t`. -/
+def staticTable (k : Table) (t : Kernel.Ty) (pointee : RTy) : LM IOperand := do
+  liftM (addTable k t)
+  let rt ← liftE (rty P t)
+  let tmp ← liftM (temp (.ptr pointee))
+  emit (.assign ⟨tmp, []⟩ (.address ⟨.static (k.staticName rt), []⟩))
+  pure (.read ⟨tmp, []⟩)
+
+def tableAddress (I : String) (t : Kernel.Ty) : LM IOperand :=
+  staticTable P (.members I) t (.table I)
+
+/-- The member table of `I` at `u` for a call: a type parameter's from its
+bound; a concrete type's static. -/
+def tableOf (I : String) (u : Kernel.Ty) : LM IOperand := do
+  match u with
+  | .param name =>
+    let some table := (← liftM (sh)).tables.lookup (name, I)
+      | throwE (unsupported "a bound the caller does not have")
+    pure (.read ⟨table, []⟩)
+  | _ =>
+    if mentionsParam u then throwE (unsupported "a bound at a type argument that is not a parameter")
+    tableAddress P I u
+
+/-- The value of a call of the shared ABI made by `mk` from `args`, for a
+callee whose result is declared `decl` and closed at `ret`: where `decl` is
+generic, the result is written through an address passed last, `dest`
+when the result is dynamic, else a temporary's. -/
+def sharedResult (decl ret : Result KTm KTy) (dest : Option IOperand) (args : List IArg)
+    (mk : List IArg → IValue) : LM IValue := do
+  let (.owned decl, .owned ty) := (decl, ret) | return mk args
+  if !mentionsParam decl then return mk args
+  if mentionsParam ty then
+    let some d := dest | throwE (unsupported "a generic result with nowhere to go")
+    return mk (args ++ [.value d])
+  -- A concrete result written through its address.
+  let rt ← liftE (rty P ty)
+  let r ← liftM (temp rt)
+  let ptr ← addressOf ⟨.local r, []⟩ rt
+  let a ← byteAddress P ptr
+  let u ← liftM (temp (.tuple []))
+  emit (.assign ⟨u, []⟩ (mk (args ++ [.value a])))
+  pure (.use (.read ⟨.local r, []⟩))
+
+/-- An argument for a parameter declared at type `decl` and closed at `t`,
+of the shared ABI: as `arg` where `decl` is concrete; by address where it
+is generic, a concrete argument spilled to a temporary first when passed
+by value. -/
+def declaredArg (mode : Mode) (decl t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
+  if !mentionsParam decl then return ← arg P mode t a
+  if mentionsParam t then return ← sharedArg P mode t a
+  let rt ← liftE (rty P t)
+  if !rt.isRuntime then return [.value (← noBytes P)]
+  let q ← match a with
+    | .val o => do
+      let some v ← operand P o | throwE (unsupported "a value of a generic type with no content")
+      let tmp ← liftM (temp rt)
+      emit (.assign ⟨tmp, []⟩ (.use v))
+      pure (IPlace.mk (.local tmp) [])
+    | .shr p | .mut p => do
+      match ← place P p with
+      | .whole q _ => pure q.ir
+      | _ => throwE (unsupported "lending a place that is not whole")
+    | _ => throwE (unsupported "a tuple of places of a generic type")
+  let ptr ← addressOf q rt
+  pure [.value (← byteAddress P ptr)]
 
 /-- The end of the dynamic value at the address in `l`, of type `t`
 (`core.ctx.drop`): a call of the drop entry of `t`'s record. -/
@@ -1489,11 +1716,17 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
   if let some (f, args) := dropFn P t then
     let some sig := runtimeSig P f
       | throwE (unsupported "a call of a function the program does not declare")
-    if sig.typeParams.any fun p => !(boundTables P p).isEmpty then
-      throwE (unsupported "a Drop implementation with bounds, through a shared body")
     let mut out := []
     for u in args do
       out := out ++ [IArg.value (← liftM (record P u))]
+    -- The drop takes the type's own parameters with its bounds
+    -- (`core.check.drop-def`), whose tables the glue loaded.
+    for (p, u) in sig.typeParams.zip args do
+      for b in boundTables P p do
+        let .param name := u | throwE (unsupported "a bound at a type argument that is not a parameter")
+        let some table := (← liftM (sh)).tables.lookup (name, b)
+          | throwE (unsupported "a bound the caller does not have")
+        out := out ++ [.value (.read ⟨table, []⟩)]
     out := out ++ [.value (.read ⟨x, []⟩)]
     let g ← liftM (sharedCallee f)
     let u ← liftM (temp (.tuple []))
@@ -1543,15 +1776,21 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     let some k := members.findIdx? (·.1 == m)
       | throwE (unsupported "a member its trait does not declare")
     let some (_, msig) := members[k]? | throwE (unsupported "a member its trait does not declare")
-    let (params, ret) := closeSig P msig [("Self", targs[0]!)]
+    let own ← liftE (bindTypes msig.typeParams types)
+    let (params, ret) := closeSig P msig ([("Self", targs[0]!)] ++ own)
+    -- The member's own type arguments: records, then tables.
     let mut out := []
-    for ((_, mode, t), a) in params.zip as do
-      out := out ++ (← sharedArg P mode t a)
-    if let .owned ty := ret then
-      if mentionsParam ty then
-        let some d := dest | throwE (unsupported "a generic result with nowhere to go")
-        out := out ++ [.value d]
-    pure (some (.callPtr (.read ⟨table, [.deref, .field k]⟩) out))
+    for u in types do
+      out := out ++ [IArg.value (← liftM (record P u))]
+    for (p, u) in msig.typeParams.zip types do
+      for b in boundTables P p do
+        out := out ++ [.value (← tableOf P b u)]
+    if params.length != as.length then
+      throwE (unsupported "a call with the wrong number of arguments")
+    for (((_, _, d), (_, mode, t)), a) in (msig.params.zip params).zip as do
+      out := out ++ (← declaredArg P mode d t a)
+    let entry : IOperand := .read ⟨table, [.deref, .field k]⟩
+    pure (some (← sharedResult P msig.ret ret dest out (.callPtr entry)))
   | .fn g => do
     if !types.any mentionsParam then return none
     let some sig := runtimeSig P g
@@ -1570,20 +1809,16 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       out := out ++ [.value (← liftM (record P t))]
     for (p, t) in sig.typeParams.zip types do
       for b in boundTables P p do
-        let .param name := t
-          | throwE (unsupported "a bound at a type argument that is not a parameter")
-        let some table := (← liftM (sh)).tables.lookup (name, b)
-          | throwE (unsupported "a bound the caller does not have")
-        out := out ++ [.value (.read ⟨table, []⟩)]
+        out := out ++ [.value (← tableOf P b t)]
     if params.length != as.length then
       throwE (unsupported "a call with the wrong number of arguments")
-    for ((_, mode, t), a) in params.zip as do
-      out := out ++ (← sharedArg P mode t a)
-    if let .owned ty := ret then
-      if mentionsParam ty then
-        let some d := dest | throwE (unsupported "a generic result with nowhere to go")
-        out := out ++ [.value d]
-    pure (some (.call (← liftM (sharedCallee g)) out))
+    -- The shared body's ABI follows the declared types: a parameter of
+    -- generic type comes by address, even where this call's argument is of
+    -- a concrete type.
+    for (((_, _, decl), (_, mode, t)), a) in (sig.params.zip params).zip as do
+      out := out ++ (← declaredArg P mode decl t a)
+    let id ← liftM (sharedCallee g)
+    pure (some (← sharedResult P sig.ret ret dest out (.call id)))
 
 def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := do
   if let some v ← callShared P f as none then return some v
@@ -1597,7 +1832,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
     let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
     return some (.call (← liftM (glue P t)) [.mutable path.ir])
   let as ← args P params as
-  if let some i := i then return some (← intrinsic P i ret as)
+  if let some i := i then return some (← intrinsic P i (params.map (·.2.2)) ret as)
   pure (some (.call (← liftM (callee P g types)) as))
 
 /-- The one value of a type whose values exist only in checking. -/
@@ -2178,14 +2413,23 @@ def lowerSharedGlue (inst : Instance) : Except EraseError Lowered := do
     modify fun fx => { fx with shared := some state }
     entry (.assign ⟨mark, []⟩ .slotMark)
     let n := names.length
-    let rp ← temp (.ptr (.record n))
-    let it ← typeOf P (.ptr (.record n))
+    let bounds := (declParams P t).flatMap fun p => (boundTables P p).map (p.name, ·)
+    let rp ← temp (.ptr (.record (n + bounds.length)))
+    let it ← typeOf P (.ptr (.record (n + bounds.length)))
     entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
     for (p, i) in names.zipIdx do
       let r ← newLocal s!"{p}.record" bytePtr
       entry (.assign ⟨r, []⟩ (.use (.read ⟨rp, [.deref, .field 3, .element (.literal i)]⟩)))
       modifySh fun s => { s with records := s.records ++ [(p, r)] }
       loadWitness P p r
+    -- The member tables of the declared bounds, after the records.
+    for ((p, b), j) in bounds.zipIdx do
+      let tp : RTy := .ptr (.table b)
+      let tid ← typeOf P tp
+      let l ← newLocal s!"{p}.{b}" tp
+      let ent ← entryRead ⟨rp, [.deref, .field 3, .element (.literal (n + j))]⟩ bytePtr
+      entry (.assign ⟨l, []⟩ (.pointerCast ent tid))
+      modifySh fun s => { s with tables := s.tables ++ [((p, b), l)] }
     let (work, pre) ← (glueDyn P x t).run #[]
     let body := pre.toList ++ [work, .slotRelease (.read ⟨mark, []⟩), .ret .unit]
     pure ([(record, .value), (x, .value)], .block ((← sh).prologue.toList ++ body))
@@ -2194,30 +2438,6 @@ def lowerSharedGlue (inst : Instance) : Except EraseError Lowered := do
 
 section
 variable (inst : Instance)
-
-/-- The address of the member table of trait `I` at concrete type `t`. -/
-def staticTable (k : Table) (t : Kernel.Ty) (pointee : RTy) : LM IOperand := do
-  liftM (addTable k t)
-  let rt ← liftE (rty P t)
-  let tmp ← liftM (temp (.ptr pointee))
-  emit (.assign ⟨tmp, []⟩ (.address ⟨.static (k.staticName rt), []⟩))
-  pure (.read ⟨tmp, []⟩)
-
-def tableAddress (I : String) (t : Kernel.Ty) : LM IOperand :=
-  staticTable P (.members I) t (.table I)
-
-/-- `&p` for a concrete place, as a typed pointer. -/
-def addressOf (p : IPlace) (rt : RTy) : LM IPlace := do
-  let tmp ← liftM (temp (.ptr rt))
-  emit (.assign ⟨tmp, []⟩ (.address p))
-  pure ⟨tmp, []⟩
-
-/-- The address of a concrete place as a byte pointer. -/
-def byteAddress (p : IPlace) : LM IOperand := do
-  let it ← liftM (typeOf P bytePtr)
-  let tmp ← liftM (temp bytePtr)
-  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read p) it))
-  pure (.read ⟨tmp, []⟩)
 
 /-- A pointer of type `*rt` made from the byte pointer in `l`. -/
 def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
@@ -2233,13 +2453,6 @@ def staticRecord (t : Kernel.Ty) : LM IOperand := do
   let tmp ← liftM (temp bytePtr)
   emit (.assign ⟨tmp, []⟩ (.pointerCast a it))
   pure (.read ⟨tmp, []⟩)
-
-/-- A valid byte pointer for a value of a logical type, which has no bytes:
-the address of a byte of the frame. -/
-def noBytes : LM IOperand := do
-  let b ← liftM (temp (.int 8 false))
-  let p ← addressOf ⟨b, []⟩ (.int 8 false)
-  byteAddress P p
 
 end
 
@@ -2300,17 +2513,103 @@ def lowerAdapter (inst : Instance) : Except EraseError Lowered := do
   let (((ps, result), body), fx) ← (go.run #[]).run { types := s }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
 
+/-- The entry of a member table for a generic member: its own type
+parameters stay parameters, given by records and tables as in a shared
+body, and the implementation's function is called through its shared body
+at the implementation's arguments and those parameters. -/
+def lowerGenericThunk (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
+  let selfTy := inst.types[0]!
+  let s := [("Self", selfTy)]
+  let (closed, closedRet) := closeSig P sig s
+  let go : LM (List (Nat × IMode) × RTy × List IStmt) := do
+    let mut params := []
+    let mut records := []
+    let mut tables := []
+    for p in sig.typeParams do
+      let r ← liftM (newLocal s!"{p.name}.record" bytePtr)
+      params := params ++ [(r, IMode.value)]
+      records := records ++ [(p.name, r)]
+    for p in sig.typeParams do
+      for b in boundTables P p do
+        let l ← liftM (newLocal s!"{p.name}.{b}" (.ptr (.table b)))
+        params := params ++ [(l, IMode.value)]
+        tables := tables ++ [((p.name, b), l)]
+    let mut binds : List (String × Bind) := []
+    for ((x, mode, decl), (_, _, ct)) in sig.params.zip closed do
+      if !mentionsParam decl then
+        params := params ++ (← liftM (bindParam P x mode ct))
+        continue
+      let l ← liftM (newLocal x bytePtr)
+      params := params ++ [(l, IMode.value)]
+      if mentionsParam ct then
+        binds := binds ++ [(x, .dyn l ct)]
+        continue
+      let rt ← liftE (rty P ct)
+      if !rt.isRuntime then
+        binds := binds ++ [(x, .erased ct)]
+        continue
+      let q ← typedPointer P l rt
+      binds := binds ++ [(x, .place ⟨.local q, [.deref]⟩ ct)]
+    let (.owned declRet, .owned ret) := (sig.ret, closedRet)
+      | throwE (unsupported "a trait member that returns places, through a bound")
+    let out ← if mentionsParam declRet then do
+        let l ← liftM (newLocal "out" bytePtr)
+        params := params ++ [(l, IMode.value)]
+        pure (some l)
+      else pure none
+    let result ← if out.isSome then pure (RTy.tuple []) else liftE (resultRty P closedRet)
+    let mark ← liftM (newLocal "mark" u64R)
+    modifyThe Fx fun fx => { fx with shared := some { params := [], records, tables, out := none, mark, result } }
+    liftM (entry (.assign ⟨mark, []⟩ .slotMark))
+    for (name, r) in records do
+      liftM (loadWitness P name r)
+    for (x, b) in binds do
+      modifyThe Fx fun fx => { fx with names := (x, b) :: fx.names }
+    let own : List Kernel.Ty := sig.typeParams.map fun p => .param p.name
+    let some (g, types, _, _, _) ← target P { callee := .member I [selfTy] m, types := own }
+      | throwE (unsupported "a runtime member implemented by a logical function")
+    let call : Target KTm KTy := { callee := .fn g, types }
+    let args : List (Arg KTm KTy) := sig.params.map fun (x, mode, _) =>
+      match mode with
+      | .val => .val (.move (.loc x))
+      | .shr => .shr (.loc x)
+      | .mut => .mut (.loc x)
+    let notGeneric := unsupported "a call of a function that is not generic"
+    let value ← match out, mentionsParam ret with
+      | some o, false => do
+        -- A concrete result, written through the address it came with.
+        let some v ← callShared P call args none | throwE notGeneric
+        let dst ← typedPointer P o (← liftE (rty P ret))
+        emit (.assign ⟨.local dst, [.deref]⟩ v)
+        pure none
+      | some o, true => do
+        let some v ← callShared P call args (some (.read ⟨.local o, []⟩)) | throwE notGeneric
+        let u ← liftM (temp (.tuple []))
+        emit (.assign ⟨.local u, []⟩ v)
+        pure none
+      | none, _ => do
+        let some v ← callShared P call args none | throwE notGeneric
+        let r ← liftM (temp result)
+        emit (.assign ⟨.local r, []⟩ v)
+        pure (some r)
+    emit (.slotRelease (.read ⟨.local mark, []⟩))
+    emit (.ret (match value with | some r => .read ⟨.local r, []⟩ | none => .unit))
+    pure (params, result, (← liftM (sh)).prologue.toList)
+  let (((ps, result, prologue), body), fx) ← (go.run #[]).run { types := s }
+  pure (finish fx inst.key false ps result (some (.block (prologue ++ body.toList))))
+
 /-- The entry of a member table: member `member` of trait `I` at the
 concrete type `inst.types[0]`, taking and giving values of type `Self` by
 address. -/
 def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
   let members ← runtimeMembers P I
   let some (m, sig) := members[member]? | throw (EraseError.of (unsupported "a member its trait does not declare"))
+  if !sig.typeParams.isEmpty then return ← lowerGenericThunk P inst I m sig
   let selfTy := inst.types[0]!
   let s := [("Self", selfTy)]
   let (closed, closedRet) := closeSig P sig s
   let go : LM (List (Nat × IMode) × RTy) := do
-    let some (g, types, _, implRet, intr) ← target P { callee := .member I [selfTy] m }
+    let some (g, types, implParams, implRet, intr) ← target P { callee := .member I [selfTy] m }
       | throwE (unsupported "a runtime member implemented by a logical function")
     let mut params := []
     let mut args := []
@@ -2330,7 +2629,7 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
         | .mut => .mutable p]
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
     let value ← match intr with
-      | some i => intrinsic P i implRet args
+      | some i => intrinsic P i (implParams.map (·.2.2)) implRet args
       | none => do pure (IValue.call (← liftM (callee P g types)) args)
     let retRt ← liftE (resultRty P closedRet)
     if mentionsParam ret then
@@ -2565,6 +2864,9 @@ def IValue.json : IValue → Json
   | .len p b => tagged "len" (arr [p.json, toJson b])
   | .prim op m a b => tagged "prim" (arr [toJson op.name, toJson m.name, a.json, b.json])
   | .not o => tagged "not" o.json
+  | .count op o =>
+    let op := match op with | .ones => "ones" | .leadingZeros => "leadingZeros" | .trailingZeros => "trailingZeros"
+    tagged "count" (arr [toJson op, o.json])
   | .neg m o => tagged "neg" (arr [toJson m.name, o.json])
   | .convert m o t => tagged "convert" (arr [toJson m.name, o.json, t.json])
   | .offset a b => tagged "offset" (arr [a.json, b.json])

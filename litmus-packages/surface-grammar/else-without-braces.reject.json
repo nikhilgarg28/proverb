@@ -1,0 +1,17 @@
+{
+  "question": "Is an `else` branch that is neither a block nor an `if` rejected?",
+  "spec": [
+    "syntax.expr.if"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) -> u32 { if c { 1u32 } else 2u32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `{` and what to do otherwise",
+    "stage": "syntax"
+  }
+}

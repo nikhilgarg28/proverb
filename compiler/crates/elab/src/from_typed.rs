@@ -26,8 +26,10 @@ use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
 mod logic;
+mod ranges;
 mod search;
 
+use ranges::Values;
 pub use search::FactSearch;
 #[cfg(test)]
 mod tests;
@@ -2416,16 +2418,20 @@ impl<'a> Body<'a> {
                 self.fact(x, e)?;
             }
             t::Stmt::Let { pat, init, els } => {
-                if els.is_some() {
-                    return unsupported(pat.node, "`let .. else`");
-                }
                 let t::PatKind::Bind {
                     local,
                     mode: t::BindMode::ByValue,
                     sub: None,
                 } = &pat.kind
                 else {
-                    return unsupported(pat.node, "a pattern in `let`");
+                    let Some(e) = init else {
+                        return unsupported(pat.node, "a `let` pattern with no value");
+                    };
+                    self.let_pattern(pat, e, els.as_ref())?;
+                    if !self.ended() {
+                        self.end_temps(depth)?;
+                    }
+                    return Ok(());
                 };
                 let x = self.local(*local);
                 let ty = self.tys.ty(pat.node, pat.ty)?;
@@ -2487,6 +2493,15 @@ impl<'a> Body<'a> {
         match &e.kind {
             K::Block(b) => self.block(b, dest),
             K::If { cond, then, els } => self.if_(cond, then, els.as_deref(), dest),
+            K::IfLet { links, then, els } => self.if_let(links, then, els.as_deref(), dest),
+            K::WhileLet { label, links, body } => {
+                self.loop_(label, Dest::Discard, |fx, i| {
+                    let ce = ChainEnd::While { body, i };
+                    fx.chain(links, &ce, &mut vec![])
+                })?;
+                self.unit_into(dest);
+                Ok(())
+            }
             K::Loop { label, body } => self.loop_(label, dest, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -3292,6 +3307,9 @@ struct Col<'e> {
     by_value: bool,
     ty: t::TyId,
     pat: &'e t::Pat,
+    /// For an integer or `char` place tested by comparisons: the values it
+    /// may still hold on this path (`None`: all of its type).
+    known: Option<Values>,
 }
 
 #[derive(Debug, Clone)]
@@ -3300,6 +3318,49 @@ struct Row<'e> {
     /// Source locals and the place each is bound from.
     binds: Vec<(t::LocalId, c::Place, bool)>,
     arm: usize,
+}
+
+/// An arm of a decision tree: the pattern it was written with, its guard,
+/// and what it runs once it matches.
+struct ArmRef<'e> {
+    node: t::NodeId,
+    pat: Option<&'e t::Pat>,
+    guard: Option<&'e t::Expr>,
+    code: ArmCode<'e>,
+}
+
+/// What a matched arm runs.
+#[derive(Clone)]
+enum ArmCode<'e> {
+    /// A `match` arm's body, then the end of the match.
+    Expr(&'e t::Expr),
+    /// The links of a condition after a `let` link, then where the
+    /// condition leads.
+    Chain(&'e [t::Link], ChainEnd<'e>),
+    /// A link of the condition failed.
+    Fail(ChainEnd<'e>),
+    /// A `let` pattern matched: the path goes on after the `let`, by a
+    /// join point the arm's exit names.
+    Bound,
+    /// The `else` of `let .. else`, which does not finish.
+    Diverge(&'e t::Block),
+}
+
+/// Where the condition of an `if` or `while` with `let` links leads
+/// (`ops.match.if-let`).
+#[derive(Clone)]
+enum ChainEnd<'e> {
+    /// The first branch into `dest`, then the join point `end`; a failed
+    /// link jumps to the join point `els`, which runs the `else`.
+    If {
+        then: &'e t::Block,
+        dest: Dest,
+        end: String,
+        els: String,
+        depth: usize,
+    },
+    /// The body of loop `i`, then its head; a failed link leaves it.
+    While { body: &'e t::Block, i: usize },
 }
 
 /// How a matched path reaches its arm's body.
@@ -3313,8 +3374,42 @@ enum ArmExit {
 
 impl<'a> Body<'a> {
     fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        let (place, by_value) = self.matched(scrutinee)?;
+        if self.ended() {
+            return Ok(());
+        }
+        let refs: Vec<ArmRef> = arms
+            .iter()
+            .map(|a| ArmRef {
+                node: a.pat.node,
+                pat: Some(&a.pat),
+                guard: a.guard.as_ref(),
+                code: ArmCode::Expr(&a.body),
+            })
+            .collect();
+        let rows: Vec<Row> = arms
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Row {
+                cols: vec![Col {
+                    place: place.clone(),
+                    by_value,
+                    ty: scrutinee.ty,
+                    pat: &a.pat,
+                    known: None,
+                }],
+                binds: vec![],
+                arm: i,
+            })
+            .collect();
+        self.match_rows(rows, &refs, dest)
+    }
+
+    /// The place a `match` or a `let` takes apart, and whether it is the
+    /// matched value's own (a temporary, or a local moved in).
+    fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
-        let (place, by_value) = match &scrutinee.kind {
+        Ok(match &scrutinee.kind {
             // An owned `!Discard` struct taken apart by a pattern is taken
             // apart by value, which consumes it (`values.open.owned`).
             K::Local(x)
@@ -3340,25 +3435,14 @@ impl<'a> Body<'a> {
                 self.expr_into(scrutinee, Dest::Place(p.clone(), scrutinee.node))?;
                 (p, true)
             }
-        };
-        if self.ended() {
-            return Ok(());
-        }
-        let rows: Vec<Row> = arms
-            .iter()
-            .enumerate()
-            .map(|(i, a)| Row {
-                cols: vec![Col {
-                    place: place.clone(),
-                    by_value,
-                    ty: scrutinee.ty,
-                    pat: &a.pat,
-                }],
-                binds: vec![],
-                arm: i,
-            })
-            .collect();
+        })
+    }
+
+    /// The decision tree for `rows`, the code each arm runs, and the code
+    /// after them.
+    fn match_rows<'e>(&mut self, rows: Vec<Row<'e>>, arms: &[ArmRef<'e>], dest: Dest) -> R<()> {
         let rows = self.normalize(rows)?;
+        let rows = self.hoist(rows)?;
         let leaves = self.count_leaves(rows.clone(), arms)?;
 
         // The code after the match, and a join point for each arm reached
@@ -3369,8 +3453,8 @@ impl<'a> Body<'a> {
         let mut exits = vec![];
         for (i, a) in arms.iter().enumerate() {
             if leaves[i] > 1 {
-                for x in pat_locals(&a.pat) {
-                    let ty = self.tys.ty(a.pat.node, self.f_local_ty(x))?;
+                for x in a.pat.map(pat_locals).unwrap_or_default() {
+                    let ty = self.tys.ty(a.node, self.f_local_ty(x))?;
                     self.declare(self.local(x), ty);
                 }
                 exits.push(ArmExit::Join(self.fresh("j")));
@@ -3418,12 +3502,15 @@ impl<'a> Body<'a> {
                 let at = fx.at;
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
-                let r = (|| {
-                    fx.at = arms[i].body.node;
-                    fx.expr_into(&arms[i].body, dest.clone())?;
-                    fx.leave_to(inner_depth, depth, &end, &mut arrivals)?;
-                    Ok(())
-                })();
+                fx.at = arms[i].node;
+                let r = fx.arm_code(
+                    &arms[i].code,
+                    inner_depth,
+                    depth,
+                    &end,
+                    &dest,
+                    &mut arrivals,
+                );
                 let mut child = mem::replace(&mut fx.seg, parent);
                 fx.at = at;
                 r?;
@@ -3463,6 +3550,359 @@ impl<'a> Body<'a> {
             j: end,
             listed,
             rest,
+        });
+        self.seg.flow = flow;
+        Ok(())
+    }
+
+    /// The code of a matched arm, then the end of what the tree decides:
+    /// `inner` and `outer` are the depths `leave_to` ends to.
+    fn arm_code(
+        &mut self,
+        code: &ArmCode,
+        inner: usize,
+        outer: usize,
+        end: &str,
+        dest: &Dest,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) -> R<()> {
+        match code {
+            ArmCode::Expr(body) => {
+                self.expr_into(body, dest.clone())?;
+                self.leave_to(inner, outer, end, arrivals)
+            }
+            ArmCode::Chain(links, ce) => self.chain(links, ce, arrivals),
+            ArmCode::Fail(ce) => self.chain_fail(ce, arrivals),
+            ArmCode::Bound => unsupported(self.at, "a `let` whose pattern is matched inline"),
+            ArmCode::Diverge(b) => {
+                self.block(b, Dest::Discard)?;
+                if !self.ended() {
+                    return unsupported(b.node, "an `else` of `let` that finishes");
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// `if` with `let` links: the links on their own paths, each failure
+    /// jumping to one join point that runs the `else`, and the join point
+    /// after both branches.
+    fn if_let(
+        &mut self,
+        links: &[t::Link],
+        then: &t::Block,
+        els: Option<&t::Expr>,
+        dest: Dest,
+    ) -> R<()> {
+        let end = self.fresh("j");
+        let je = self.fresh("j");
+        let base = self.seg.flow.clone();
+        let depth = base.scope.len();
+        let ((rest, written), ends) = self.with_drops(&end, &base.scope, |fx| {
+            let ce = ChainEnd::If {
+                then,
+                dest: dest.clone(),
+                end: end.clone(),
+                els: je.clone(),
+                depth,
+            };
+            let ((chain, mut arrivals, mut written), entries) =
+                fx.with_drops(&je, &base.scope, |fx| {
+                    let mut arrivals = vec![];
+                    let (chain, written) = fx.path_w(|fx| fx.chain(links, &ce, &mut arrivals))?;
+                    let entries: Vec<Flow> = arrivals
+                        .iter()
+                        .filter(|(a, _)| *a == je)
+                        .map(|(_, f)| f.clone())
+                        .collect();
+                    Ok(((chain, arrivals, written), entries))
+                })?;
+            let rest = if entries.is_empty() {
+                chain
+            } else {
+                let (flow, listed) = fx.merge(&base.scope, &entries, &written);
+                let child = Seg::new(flow);
+                let parent = mem::replace(&mut fx.seg, child);
+                let r = (|| {
+                    match els {
+                        Some(e) => fx.expr_into(e, dest.clone())?,
+                        None => fx.unit_into(dest.clone()),
+                    }
+                    fx.leave_to(depth, depth, &end, &mut arrivals)
+                })();
+                let mut child = mem::replace(&mut fx.seg, parent);
+                r?;
+                written.extend(child.written.iter().cloned());
+                let tail = child.tail.take().expect("an `else` ends");
+                let body = close(child.frames, tail);
+                (
+                    c::Stmt::Join {
+                        j: je.clone(),
+                        listed,
+                        params: vec![],
+                        body: Box::new(body.0),
+                        rest: Box::new(chain.0),
+                    },
+                    vec![Origin {
+                        node: fx.at,
+                        children: vec![body.1, chain.1],
+                    }],
+                )
+            };
+            let ends: Vec<Flow> = arrivals
+                .iter()
+                .filter(|(a, _)| *a == end)
+                .map(|(_, f)| f.clone())
+                .collect();
+            Ok(((rest, written), ends))
+        })?;
+        self.seg.written.extend(written.iter().cloned());
+        if ends.is_empty() {
+            self.seg.tail = Some(rest);
+            return Ok(());
+        }
+        let (flow, listed) = self.merge(&base.scope, &ends, &written);
+        self.push(Frame::Join {
+            j: end,
+            listed,
+            rest,
+        });
+        self.seg.flow = flow;
+        Ok(())
+    }
+
+    /// The links of a condition from the first, then where it leads.
+    fn chain(
+        &mut self,
+        links: &[t::Link],
+        ce: &ChainEnd,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) -> R<()> {
+        if self.ended() {
+            return Ok(());
+        }
+        let Some((link, rest)) = links.split_first() else {
+            return match ce {
+                ChainEnd::If {
+                    then,
+                    dest,
+                    end,
+                    depth,
+                    ..
+                } => {
+                    self.block(then, dest.clone())?;
+                    self.leave_to(*depth, *depth, end, arrivals)
+                }
+                ChainEnd::While { body, i } => {
+                    self.block(body, Dest::Discard)?;
+                    self.continue_(*i)
+                }
+            };
+        };
+        match link {
+            t::Link::Test(cond) => {
+                let o = self.operand(cond)?;
+                if self.ended() {
+                    return Ok(());
+                }
+                let pass = self.path(|fx| fx.chain(rest, ce, arrivals))?;
+                let fail = self.path(|fx| fx.chain_fail(ce, arrivals))?;
+                let h = self.fresh("h");
+                let at = mem::replace(&mut self.at, cond.node);
+                self.end_with(
+                    c::Stmt::Case {
+                        o,
+                        h,
+                        arms: vec![
+                            ("true".into(), (None, pass.0)),
+                            ("false".into(), (None, fail.0)),
+                        ],
+                    },
+                    vec![pass.1, fail.1],
+                );
+                self.at = at;
+                Ok(())
+            }
+            t::Link::Let { pat, value } => {
+                let (place, by_value) = self.matched(value)?;
+                if self.ended() {
+                    return Ok(());
+                }
+                let arms = [
+                    ArmRef {
+                        node: pat.node,
+                        pat: Some(pat),
+                        guard: None,
+                        code: ArmCode::Chain(rest, ce.clone()),
+                    },
+                    ArmRef {
+                        node: pat.node,
+                        pat: None,
+                        guard: None,
+                        code: ArmCode::Fail(ce.clone()),
+                    },
+                ];
+                let rows = vec![
+                    Row {
+                        cols: vec![Col {
+                            place,
+                            by_value,
+                            ty: value.ty,
+                            pat,
+                            known: None,
+                        }],
+                        binds: vec![],
+                        arm: 0,
+                    },
+                    Row {
+                        cols: vec![],
+                        binds: vec![],
+                        arm: 1,
+                    },
+                ];
+                let rows = self.normalize(rows)?;
+                let leaves = self.count_leaves(rows.clone(), &arms)?;
+                if leaves[0] <= 1 {
+                    let depth = self.seg.flow.scope.len();
+                    let exits = [ArmExit::Inline, ArmExit::Inline];
+                    return self.tree(rows, &arms, &exits, "", depth, &Dest::Discard, arrivals);
+                }
+                // Reached on more than one path (alternatives): the rest of
+                // the chain is a join point, its bindings declared first.
+                let ty_of = |fx: &Self, x| fx.tys.ty(pat.node, fx.f_local_ty(x));
+                for x in pat_locals(pat) {
+                    let ty = ty_of(self, x)?;
+                    self.declare(self.local(x), ty);
+                }
+                let scope = self.seg.flow.scope.clone();
+                let depth = scope.len();
+                let jc = self.fresh("j");
+                let exits = [ArmExit::Join(jc.clone()), ArmExit::Inline];
+                let mut here = vec![];
+                let (tree, written) = self.path_w(|fx| {
+                    fx.tree(rows, &arms, &exits, "", depth, &Dest::Discard, &mut here)
+                })?;
+                let entries: Vec<Flow> = here
+                    .iter()
+                    .filter(|(a, _)| *a == jc)
+                    .map(|(_, f)| f.clone())
+                    .collect();
+                arrivals.extend(here.into_iter().filter(|(a, _)| *a != jc));
+                if entries.is_empty() {
+                    self.seg.tail = Some(tree);
+                    return Ok(());
+                }
+                let (flow, listed) = self.merge(&scope, &entries, &written);
+                self.push(Frame::Join {
+                    j: jc,
+                    listed,
+                    rest: tree,
+                });
+                self.seg.flow = flow;
+                self.chain(rest, ce, arrivals)
+            }
+        }
+    }
+
+    /// A link failed: to the `else`, or out of the loop.
+    fn chain_fail(&mut self, ce: &ChainEnd, arrivals: &mut Vec<(String, Flow)>) -> R<()> {
+        if self.ended() {
+            return Ok(());
+        }
+        match ce {
+            ChainEnd::If { els, depth, .. } => {
+                self.drop_doomed(els)?;
+                self.end_to(*depth)?;
+                arrivals.push((els.clone(), self.seg.flow.clone()));
+                self.end_with(
+                    c::Stmt::Jump {
+                        j: els.clone(),
+                        args: vec![],
+                    },
+                    vec![],
+                );
+            }
+            ChainEnd::While { i, .. } => {
+                self.end_to(self.loops[*i].depth)?;
+                self.loops[*i].breaks.push(self.seg.flow.clone());
+                let l = self.loops[*i].l.clone();
+                self.end_with(c::Stmt::Break { l, args: vec![] }, vec![]);
+            }
+        }
+        Ok(())
+    }
+
+    /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
+    /// a name: its bindings are declared first, the tree on a path of its
+    /// own, and the code after the `let` a join point a match jumps to.
+    fn let_pattern(&mut self, pat: &t::Pat, init: &t::Expr, els: Option<&t::Block>) -> R<()> {
+        let (place, by_value) = self.matched(init)?;
+        if self.ended() {
+            return Ok(());
+        }
+        for x in pat_locals(pat) {
+            let ty = self.tys.ty(pat.node, self.f_local_ty(x))?;
+            self.declare(self.local(x), ty);
+        }
+        let scope = self.seg.flow.scope.clone();
+        let depth = scope.len();
+        let jk = self.fresh("j");
+        let mut arms = vec![ArmRef {
+            node: pat.node,
+            pat: Some(pat),
+            guard: None,
+            code: ArmCode::Bound,
+        }];
+        let mut rows = vec![Row {
+            cols: vec![Col {
+                place,
+                by_value,
+                ty: init.ty,
+                pat,
+                known: None,
+            }],
+            binds: vec![],
+            arm: 0,
+        }];
+        if let Some(b) = els {
+            arms.push(ArmRef {
+                node: b.node,
+                pat: None,
+                guard: None,
+                code: ArmCode::Diverge(b),
+            });
+            rows.push(Row {
+                cols: vec![],
+                binds: vec![],
+                arm: 1,
+            });
+        }
+        let rows = self.normalize(rows)?;
+        let rows = self.hoist(rows)?;
+        let scope = self.seg.flow.scope.clone();
+        let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
+        let mut arrivals = vec![];
+        let (tree, written) = self.path_w(|fx| {
+            fx.tree(
+                rows,
+                &arms,
+                &exits,
+                "",
+                depth,
+                &Dest::Discard,
+                &mut arrivals,
+            )
+        })?;
+        let entries: Vec<Flow> = arrivals.into_iter().map(|(_, f)| f).collect();
+        if entries.is_empty() {
+            self.seg.tail = Some(tree);
+            return Ok(());
+        }
+        let (flow, listed) = self.merge(&scope, &entries, &written);
+        self.push(Frame::Join {
+            j: jk,
+            listed,
+            rest: tree,
         });
         self.seg.flow = flow;
         Ok(())
@@ -3531,16 +3971,12 @@ impl<'a> Body<'a> {
                         split = Some((i, alts));
                         break;
                     }
-                    t::PatKind::Lit(t::Lit::Bool(_))
+                    t::PatKind::Lit(_)
+                    | t::PatKind::Range { .. }
                     | t::PatKind::Variant { .. }
                     | t::PatKind::Tuple(_)
-                    | t::PatKind::Struct { .. } => i += 1,
-                    t::PatKind::Lit(_) | t::PatKind::Range { .. } => {
-                        return unsupported(col.pat.node, "a literal or range pattern");
-                    }
-                    t::PatKind::Slice { .. } => {
-                        return unsupported(col.pat.node, "a slice pattern");
-                    }
+                    | t::PatKind::Struct { .. }
+                    | t::PatKind::Slice { .. } => i += 1,
                 }
             }
             match split {
@@ -3559,7 +3995,7 @@ impl<'a> Body<'a> {
 
     /// How many paths of the tree reach each arm, found by building the
     /// tree's shape without writing it.
-    fn count_leaves(&self, rows: Vec<Row>, arms: &[t::Arm]) -> R<Vec<usize>> {
+    fn count_leaves(&self, rows: Vec<Row>, arms: &[ArmRef]) -> R<Vec<usize>> {
         let mut counts = vec![0; arms.len()];
         let mut work = vec![rows];
         while let Some(rows) = work.pop() {
@@ -3574,6 +4010,9 @@ impl<'a> Body<'a> {
             let col = first.cols[0].clone();
             match self.step(&col)? {
                 Step::Product(fields) => work.push(self.expand(rows, &col, &fields)?),
+                Step::Elems(n) => work.push(self.expand_elems(rows, &col, n, |i| {
+                    elem_place(&col.place, i, 0, c::Tm::Hole { id: 0 })
+                })?),
                 Step::Test(ctors) => {
                     for (v, n) in &ctors {
                         work.push(
@@ -3583,6 +4022,13 @@ impl<'a> Body<'a> {
                         );
                     }
                 }
+                Step::Compare => match self.compare_split(&rows, &col)? {
+                    Split::Matched(rows) => work.push(rows),
+                    Split::Test { yes, no, .. } => {
+                        work.push(yes);
+                        work.push(no);
+                    }
+                },
             }
         }
         Ok(counts)
@@ -3593,7 +4039,7 @@ impl<'a> Body<'a> {
     fn tree<'e>(
         &mut self,
         rows: Vec<Row<'e>>,
-        arms: &'e [t::Arm],
+        arms: &[ArmRef<'e>],
         exits: &[ArmExit],
         end: &str,
         depth: usize,
@@ -3612,30 +4058,80 @@ impl<'a> Body<'a> {
         match self.step(&col)? {
             Step::Product(fields) => {
                 if col.by_value {
-                    let at = mem::replace(&mut self.at, col.pat.node);
-                    // Taking a `!Discard` struct apart by value consumes
-                    // it (`core.check.destruct`); any other is opened.
-                    let p = col.place.clone();
-                    if self.linear_struct(&col.ty) {
-                        let c::Place::Loc { x } = &p else {
-                            return unsupported(
-                                col.pat.node,
-                                "taking apart a `!Discard` struct inside another value",
-                            );
-                        };
-                        // It is open now, every field whole.
-                        if self.seg.flow.whole.remove(x) {
-                            self.seg.flow.open.insert(x.clone(), Opened::new());
-                        }
-                        self.push(Frame::Destruct { p });
-                    } else {
-                        self.push(Frame::Unpack { p });
-                    }
-                    self.at = at;
+                    self.open_product(&col)?;
                 }
                 let rows = self.expand(rows, &col, &fields)?;
                 self.tree(rows, arms, exits, end, depth, dest, arrivals)
             }
+            Step::Elems(n) => {
+                let rows = self.copy_elems(rows, &col, n)?;
+                self.tree(rows, arms, exits, end, depth, dest, arrivals)
+            }
+            Step::Compare => match self.compare_split(&rows, &col)? {
+                Split::Matched(rows) => self.tree(rows, arms, exits, end, depth, dest, arrivals),
+                Split::Test { op, value, yes, no } => {
+                    let ty = self.tys.ty(col.pat.node, col.ty)?;
+                    let at = mem::replace(&mut self.at, col.pat.node);
+                    let r = (|| {
+                        let Some(k) = ranges::decode(&ty, value) else {
+                            return unsupported(col.pat.node, "a literal pattern of this type");
+                        };
+                        let Some((g, sig)) = prim_sig(op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
+                        else {
+                            return unsupported(col.pat.node, "a literal pattern of this type");
+                        };
+                        self.prims.insert(g.clone(), sig);
+                        let b = self.temp(c::Ty::Bool);
+                        self.write(
+                            c::Place::Loc { x: b.clone() },
+                            c::RVal::Call {
+                                f: c::Target {
+                                    callee: c::Callee::Fn { g },
+                                    types: vec![],
+                                    indices: vec![],
+                                },
+                                args: vec![
+                                    c::Arg::Val {
+                                        o: c::Operand::Copy {
+                                            p: col.place.clone(),
+                                        },
+                                    },
+                                    c::Arg::Val {
+                                        o: c::Operand::Const { c: k },
+                                    },
+                                ],
+                                largs: vec![],
+                                binds: vec![],
+                                apart: vec![],
+                            },
+                        );
+                        Ok(b)
+                    })();
+                    self.at = at;
+                    let b = r?;
+                    let pass =
+                        self.path(|fx| fx.tree(yes, arms, exits, end, depth, dest, arrivals))?;
+                    let fail =
+                        self.path(|fx| fx.tree(no, arms, exits, end, depth, dest, arrivals))?;
+                    let h = self.fresh("h");
+                    let at = mem::replace(&mut self.at, col.pat.node);
+                    self.end_with(
+                        c::Stmt::Case {
+                            o: c::Operand::Copy {
+                                p: c::Place::Loc { x: b },
+                            },
+                            h,
+                            arms: vec![
+                                ("true".into(), (None, pass.0)),
+                                ("false".into(), (None, fail.0)),
+                            ],
+                        },
+                        vec![pass.1, fail.1],
+                    );
+                    self.at = at;
+                    Ok(())
+                }
+            },
             Step::Test(ctors) => {
                 let ty = self.tys.ty(col.pat.node, col.ty)?;
                 let h = self.fresh("h");
@@ -3779,7 +4275,7 @@ impl<'a> Body<'a> {
     fn leaf<'e>(
         &mut self,
         rows: Vec<Row<'e>>,
-        arms: &'e [t::Arm],
+        arms: &[ArmRef<'e>],
         exits: &[ArmExit],
         end: &str,
         depth: usize,
@@ -3788,11 +4284,11 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let row = &rows[0];
         let arm = &arms[row.arm];
-        let at = mem::replace(&mut self.at, arm.pat.node);
+        let at = mem::replace(&mut self.at, arm.node);
         let bound_from = self.seg.flow.scope.len();
         for (x, place, by_value) in &row.binds {
             let name = self.local(*x);
-            let ty = self.tys.ty(arm.pat.node, self.f_local_ty(*x))?;
+            let ty = self.tys.ty(arm.node, self.f_local_ty(*x))?;
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *by_value {
@@ -3801,7 +4297,7 @@ impl<'a> Body<'a> {
                 }
                 c::Operand::Move { p: place.clone() }
             } else {
-                return unsupported(arm.pat.node, "moving a value out of a matched place");
+                return unsupported(arm.node, "moving a value out of a matched place");
             };
             if let ArmExit::Inline = exits[row.arm] {
                 self.declare(name.clone(), ty);
@@ -3812,8 +4308,7 @@ impl<'a> Body<'a> {
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
             match &exits[row.arm] {
                 ArmExit::Inline => {
-                    fx.expr_into(&arm.body, dest.clone())?;
-                    fx.leave_to(depth, depth, end, arrivals)?;
+                    fx.arm_code(&arm.code, depth, depth, end, dest, arrivals)?;
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
@@ -3831,7 +4326,7 @@ impl<'a> Body<'a> {
             }
             Ok(())
         };
-        let Some(guard) = &arm.guard else {
+        let Some(guard) = arm.guard else {
             return go(self, arrivals);
         };
         let o = self.operand(guard)?;
@@ -3877,6 +4372,140 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// Take apart a product the tree matches by value: a `!Discard`
+    /// struct is destructed, which consumes it (`core.check.destruct`);
+    /// any other is opened.
+    fn open_product(&mut self, col: &Col) -> R<()> {
+        let at = mem::replace(&mut self.at, col.pat.node);
+        let p = col.place.clone();
+        if self.linear_struct(&col.ty) {
+            let c::Place::Loc { x } = &p else {
+                self.at = at;
+                return unsupported(
+                    col.pat.node,
+                    "taking apart a `!Discard` struct inside another value",
+                );
+            };
+            // It is open now, every field whole.
+            if self.seg.flow.whole.remove(x) {
+                self.seg.flow.open.insert(x.clone(), Opened::new());
+            }
+            self.push(Frame::Destruct { p });
+        } else {
+            self.push(Frame::Unpack { p });
+        }
+        self.at = at;
+        Ok(())
+    }
+
+    /// Take apart, before the join points of a tree are declared, the
+    /// products its first row starts with: they are taken apart on every
+    /// path, so each arrival has them as the join point does.
+    fn hoist<'e>(&mut self, mut rows: Vec<Row<'e>>) -> R<Vec<Row<'e>>> {
+        loop {
+            let Some(col) = rows.first().and_then(|r| r.cols.first()).cloned() else {
+                return Ok(rows);
+            };
+            let Step::Product(fields) = self.step(&col)? else {
+                return Ok(rows);
+            };
+            if col.by_value {
+                self.open_product(&col)?;
+            }
+            rows = self.expand(rows, &col, &fields)?;
+        }
+    }
+
+    /// How the first row's literal or range at `col` splits `rows`: by
+    /// `==` for a literal, else by the end of its range that the values
+    /// still possible do not already meet.
+    fn compare_split<'e>(&self, rows: &[Row<'e>], col: &Col<'e>) -> R<Split<'e>> {
+        let ty = self.tys.ty(col.pat.node, col.ty)?;
+        let Some(all) = Values::of(&ty) else {
+            return unsupported(col.pat.node, "a literal pattern of this type");
+        };
+        let known = col.known.clone().unwrap_or_else(|| all.clone());
+        let Some((lo, hi)) = ranges::interval(&ty, &all, &col.pat.kind) else {
+            return unsupported(col.pat.node, "a literal pattern of this type");
+        };
+        if known.inside(lo, hi) {
+            return Ok(Split::Matched(self.refine(rows, col, &ty, &all, &known)?));
+        }
+        let (op, value, yes, no) = if lo == hi {
+            (
+                t::PrimOp::Eq,
+                lo,
+                known.within(lo, hi),
+                known.outside(lo, hi),
+            )
+        } else if known.min().is_some_and(|m| lo > m) {
+            (
+                t::PrimOp::Ge,
+                lo,
+                known.within(lo, u128::MAX),
+                known.outside(lo, u128::MAX),
+            )
+        } else {
+            (t::PrimOp::Le, hi, known.within(0, hi), known.outside(0, hi))
+        };
+        Ok(Split::Test {
+            op,
+            value,
+            yes: self.refine(rows, col, &ty, &all, &yes)?,
+            no: self.refine(rows, col, &ty, &all, &no)?,
+        })
+    }
+
+    /// The rows that may match where the place of `col` holds one of
+    /// `known`: a row whose literal or range there covers all of them no
+    /// longer tests it, one that covers none of them is dropped.
+    fn refine<'e>(
+        &self,
+        rows: &[Row<'e>],
+        col: &Col<'e>,
+        ty: &c::Ty,
+        all: &Values,
+        known: &Values,
+    ) -> R<Vec<Row<'e>>> {
+        let mut out = vec![];
+        for row in rows {
+            let mut row = row.clone();
+            if let Some(i) = row.cols.iter().position(|c| c.place == col.place) {
+                let p = row.cols[i].pat;
+                let Some((a, b)) = ranges::interval(ty, all, &p.kind) else {
+                    return unsupported(p.node, "a literal pattern of this type");
+                };
+                if known.within(a, b).is_empty() {
+                    continue;
+                }
+                if known.inside(a, b) {
+                    row.cols.remove(i);
+                } else {
+                    row.cols[i].known = Some(known.clone());
+                }
+            }
+            out.push(row);
+        }
+        Ok(out)
+    }
+
+    /// Run `f` on a path of its own from the current flow, which it ends.
+    fn path(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<Closed> {
+        Ok(self.path_w(f)?.0)
+    }
+
+    /// The same, with the locals of enclosing scopes the path writes.
+    fn path_w(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<(Closed, BTreeSet<String>)> {
+        let child = Seg::new(self.seg.flow.clone());
+        let parent = mem::replace(&mut self.seg, child);
+        let r = f(self);
+        let mut child = mem::replace(&mut self.seg, parent);
+        r?;
+        self.seg.written.extend(child.written.iter().cloned());
+        let tail = child.tail.take().expect("a path ends");
+        Ok((close(child.frames, tail), child.written))
+    }
+
     /// What the column's pattern asks of its place.
     fn step(&self, col: &Col) -> R<Step> {
         Ok(match &col.pat.kind {
@@ -3890,9 +4519,27 @@ impl<'a> Body<'a> {
                 };
                 Step::Product(d.fields.iter().map(|f| f.0.clone()).collect())
             }
+            t::PatKind::Slice { .. } => {
+                let t::Ty::Array {
+                    elem,
+                    len: t::LenKey::Lit(n),
+                } = self.tys.d.ty(col.ty)
+                else {
+                    return unsupported(col.pat.node, "a slice pattern on a slice");
+                };
+                let elem = self.tys.ty(col.pat.node, *elem)?;
+                if !self.tys.env.classes(&self.scope).copy(&elem) {
+                    return unsupported(
+                        col.pat.node,
+                        "a slice pattern on an array whose elements are not `Copy`",
+                    );
+                }
+                Step::Elems(*n)
+            }
             t::PatKind::Lit(t::Lit::Bool(_)) => {
                 Step::Test(vec![("true".into(), 0), ("false".into(), 0)])
             }
+            t::PatKind::Lit(_) | t::PatKind::Range { .. } => Step::Compare,
             t::PatKind::Variant { .. } => {
                 let c::Ty::Named { name, .. } = self.tys.ty(col.pat.node, col.ty)? else {
                     return unsupported(col.pat.node, "a variant pattern of this type");
@@ -3934,6 +4581,7 @@ impl<'a> Body<'a> {
                             by_value: col.by_value,
                             ty: p.ty,
                             pat: p,
+                            known: None,
                         });
                     }
                 }
@@ -3942,6 +4590,103 @@ impl<'a> Body<'a> {
             out.push(row);
         }
         self.normalize(out)
+    }
+
+    /// The indices of an array of `n` elements that the slice patterns at
+    /// the place of `col` name, each with the pattern a row gives it.
+    fn elem_subs<'e>(
+        &self,
+        row: &Row<'e>,
+        col: &Col<'e>,
+        n: u64,
+    ) -> R<Option<Vec<(u64, &'e t::Pat)>>> {
+        let Some(c0) = row.cols.iter().find(|c| c.place == col.place) else {
+            return Ok(None);
+        };
+        let t::PatKind::Slice {
+            prefix,
+            rest,
+            suffix,
+        } = &c0.pat.kind
+        else {
+            return unsupported(c0.pat.node, "this pattern");
+        };
+        if let Some(r) = rest
+            && !matches!(r.kind, t::PatKind::Wild)
+        {
+            return unsupported(r.node, "binding the rest of an array");
+        }
+        let after = n - suffix.len() as u64;
+        Ok(Some(
+            (0..).zip(prefix).chain((after..).zip(suffix)).collect(),
+        ))
+    }
+
+    /// Split the array place of `col` into the elements at `place(i)`.
+    fn expand_elems<'e>(
+        &self,
+        rows: Vec<Row<'e>>,
+        col: &Col<'e>,
+        n: u64,
+        place: impl Fn(u64) -> c::Place,
+    ) -> R<Vec<Row<'e>>> {
+        let mut out = vec![];
+        for mut row in rows {
+            if let Some(subs) = self.elem_subs(&row, col, n)? {
+                let i = row
+                    .cols
+                    .iter()
+                    .position(|c| c.place == col.place)
+                    .expect("found");
+                row.cols.remove(i);
+                let new = subs.into_iter().map(|(k, p)| Col {
+                    place: place(k),
+                    by_value: true,
+                    ty: p.ty,
+                    pat: p,
+                    known: None,
+                });
+                row.cols.splice(i..i, new);
+            }
+            out.push(row);
+        }
+        self.normalize(out)
+    }
+
+    /// Copy each element some row names out of the array place of `col`
+    /// into a temporary of its own, its bound a hole
+    /// (`core.check.element`), and split the rows onto them: an element
+    /// place is only ever copied, so what the rows test or bind is a
+    /// copy.
+    fn copy_elems<'e>(&mut self, rows: Vec<Row<'e>>, col: &Col<'e>, n: u64) -> R<Vec<Row<'e>>> {
+        let mut named = BTreeSet::new();
+        for row in &rows {
+            if let Some(subs) = self.elem_subs(row, col, n)? {
+                named.extend(subs.iter().map(|s| s.0));
+            }
+        }
+        let t::Ty::Array { elem, .. } = self.tys.d.ty(col.ty) else {
+            return unsupported(col.pat.node, "a slice pattern on a slice");
+        };
+        let elem = self.tys.ty(col.pat.node, *elem)?;
+        let width = self.tys.env.pointer_width;
+        let at = mem::replace(&mut self.at, col.pat.node);
+        let mut temps = BTreeMap::new();
+        for k in named {
+            let x = self.temp(elem.clone());
+            let id = self.next_id;
+            self.next_id += 1;
+            let p = elem_place(&col.place, k, width, c::Tm::Hole { id });
+            self.write(
+                c::Place::Loc { x: x.clone() },
+                c::RVal::Use {
+                    o: c::Operand::Copy { p },
+                },
+            );
+            temps.insert(k, c::Place::Loc { x });
+        }
+        self.at = at;
+        self.expand_elems(rows, col, n, |k| temps[&k].clone())
     }
 
     /// The rows that agree with variant `v` at the place of `col`, its
@@ -3981,6 +4726,7 @@ impl<'a> Body<'a> {
                                 by_value,
                                 ty: p.ty,
                                 pat: p,
+                                known: None,
                             })
                             .collect();
                         row.cols.splice(i..i, new);
@@ -3996,12 +4742,45 @@ impl<'a> Body<'a> {
 
 enum Step {
     Product(Vec<String>),
+    /// A slice pattern on an array of `n` `Copy` elements: the elements it
+    /// names are copied out, each at an index shown in bounds.
+    Elems(u64),
     Test(Vec<(String, usize)>),
+    /// A literal or range on an integer or `char`: tested by comparisons.
+    Compare,
+}
+
+/// What a comparison column does with the rows: the first row's pattern
+/// holds of every value the place may still have, or one comparison of
+/// the place with `value` splits them.
+enum Split<'e> {
+    Matched(Vec<Row<'e>>),
+    Test {
+        op: t::PrimOp,
+        value: u128,
+        yes: Vec<Row<'e>>,
+        no: Vec<Row<'e>>,
+    },
 }
 
 /// The place is the local `x` or a part of it.
 fn mentions(p: &c::Place, x: &str) -> bool {
     root(p) == Some(x)
+}
+
+/// `p[i; proof]`, `i` a `usize` of `width` bits.
+fn elem_place(p: &c::Place, i: u64, width: u32, proof: c::Tm) -> c::Place {
+    c::Place::Elem {
+        p: Box::new(p.clone()),
+        index: Box::new(c::Operand::Const {
+            c: c::Const::Int {
+                value: c::Integer::new(false, i.into()).expect("an index fits"),
+                width,
+                signed: false,
+            },
+        }),
+        proof,
+    }
 }
 
 fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {

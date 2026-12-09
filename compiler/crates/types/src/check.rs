@@ -10,11 +10,14 @@ use crate::codes;
 
 mod by;
 pub(crate) mod chain;
+mod patterns;
+pub(crate) mod usefulness;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
+pub(crate) use patterns::{ConstValue, const_value};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
@@ -347,6 +350,15 @@ struct Fcx<'c, 'r> {
     /// Each runtime comparison: its key, the comparison or chain it is a
     /// link of, the operator and the operands' type.
     comparisons: Vec<(u32, u32, Span, Ty)>,
+    /// the string and float literals patterns compare against, by text
+    pattern_literals: Vec<String>,
+    /// the type each `let` link takes apart, by the link's node
+    link_types: Vec<(u32, Ty)>,
+    /// inside a guard: the locals it may not change, the scrutinee's
+    /// and the arm's bindings (`ops.match.order`)
+    /// what a guard may not change: the scrutinee place, as its root and
+    /// field path, and the arm's bindings, whole (`ops.match.order`)
+    guarded: Vec<(u32, Vec<String>)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -419,6 +431,11 @@ fn is_pattern(k: K) -> bool {
             | K::StructPat
             | K::RestPat
             | K::WitnessPat
+            | K::BindPat
+            | K::OrPat
+            | K::RangePat
+            | K::SlicePat
+            | K::ParenPat
     )
 }
 
@@ -441,6 +458,26 @@ fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// The first expression directly inside a node.
+/// The names a pattern binds, by their tokens.
+pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
+    if p.kind() == K::IdentPat
+        && let Some(n) = p.child(K::Ident)
+    {
+        out.push(n.index());
+    }
+    for c in p.children() {
+        if is_pattern(c.kind()) {
+            binders(c, out);
+        } else if c.kind() == K::FieldPat {
+            // `name` alone binds the field to `name`
+            match c.children().find(|f| is_pattern(f.kind())) {
+                Some(sub) => binders(sub, out),
+                None => out.extend(c.child(K::Ident).map(|n| n.index())),
+            }
+        }
+    }
+}
+
 fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
     n.children().find(|c| is_expr(c.kind()))
 }
@@ -501,6 +538,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         diags: Vec::new(),
         literals: Vec::new(),
         comparisons: Vec::new(),
+        pattern_literals: Vec::new(),
+        link_types: Vec::new(),
+        guarded: Vec::new(),
         negations: Vec::new(),
         result: false,
         exprs: Vec::new(),
@@ -2523,6 +2563,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             if let Some(p) = pat {
                 self.pattern(p, ty, if mutable { Mode::Mut } else { Mode::Shr });
+                self.require_irrefutable(p, ty, "`let`");
                 if let Some(name) = p.child(K::Ident)
                     && let Some(local) = self.locals.get_mut(&name.index())
                 {
@@ -2546,8 +2587,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // initializer finish. Preserve that control fact before coercion.
         let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
         let ty = exp.as_ref().map_or(ty, |e| e.ty);
+        // `let p = e else { b };` (`ops.match.let-else`): `b` must not finish
+        let otherwise = s
+            .children()
+            .skip_while(|c| c.kind() != K::Else)
+            .find(|c| is_expr(c.kind()));
+        if let Some(b) = otherwise {
+            let t = self.check(b, None);
+            if !matches!(self.kind(t), Kind::Never | Kind::Error) {
+                let shown = self.show(t);
+                let end = b.children().last().map_or(b.span(), |c| c.span());
+                self.report(
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "the `else` block of `let .. else` must not finish",
+                        end,
+                        format!("the block can finish here, with a `{shown}`"),
+                    )
+                    .note("it runs when the pattern does not match, so there is nothing to bind after it")
+                    .help("end it with `return`, `break`, `continue` or a call that does not return"),
+                );
+            }
+        }
         if let Some(p) = pat {
             self.pattern(p, ty, Mode::Val);
+            self.require_consumed_kept(init, Mode::Val, p, ty);
+            if otherwise.is_some() {
+                self.require_refutable(p, ty, "the `else` of this `let`");
+            } else {
+                self.require_irrefutable(p, ty, "`let`");
+            }
             if init.is_none()
                 && p.kind() == K::IdentPat
                 && let Some(name) = p.child(K::Ident)
@@ -2671,6 +2740,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.locals.get(&local.decl).map(|l| (local.decl, l))
     }
 
+    /// The fields a place selects from its root, outermost last; an index
+    /// selects an unknown part, so the path stops before it.
+    fn field_path(&self, mut e: Node<'r>) -> Vec<String> {
+        let mut path = Vec::new();
+        loop {
+            match e.kind() {
+                K::FieldExpr => {
+                    if let Some(tok) = e
+                        .children()
+                        .skip_while(|c| c.kind() != K::Dot)
+                        .find(|c| matches!(c.kind(), K::Ident | K::Int))
+                    {
+                        path.push(tok.text(self.text).to_string());
+                    }
+                }
+                K::IndexExpr => path.clear(),
+                K::ParenExpr | K::WithPerms | K::ByExpr => {}
+                _ => break,
+            }
+            match first_expr(e) {
+                Some(inner) => e = inner,
+                None => break,
+            }
+        }
+        path.reverse();
+        path
+    }
+
     fn place_base(mut base: Node<'r>) -> Node<'r> {
         while matches!(
             base.kind(),
@@ -2772,6 +2869,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((decl, local)) = self.root(e) else {
             return;
         };
+        let path = self.field_path(e);
+        if self
+            .guarded
+            .iter()
+            .any(|(d, held)| *d == decl && (held.starts_with(&path) || path.starts_with(held)))
+        {
+            let name = local.name.clone();
+            self.report(
+                Diagnostic::new(
+                    codes::GUARD_CHANGES,
+                    format!("a guard cannot change `{name}`"),
+                    e.span(),
+                    format!("{doing} in a guard"),
+                )
+                .note("a guard only tests: the arms after it match the scrutinee as it was, and the arm's bindings are borrowed from it")
+                .help("change it in the arm's body, or before the `match`"),
+            );
+            return;
+        }
         // a local declared without a value is given one by assignment;
         // whether it is given one twice is for the stage that follows moves
         let whole = e.kind() == K::PathExpr;
@@ -2886,6 +3002,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.block(body, exp, false)
             }
             K::IfExpr => self.if_expr(n, exp, result),
+            K::LetExpr => self.let_link(n, exp),
             K::MatchExpr => self.match_expr(n, exp, result),
             // what each `break` gives is checked against what is expected
             K::LoopExpr => self.loop_body(n, LoopKind::Loop, exp),
@@ -3146,6 +3263,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         why: self.why(kw, Reason::Said("the condition of `while` is a `bool`")),
                     };
                     self.check(*c, Some(&exp));
+                    self.condition_links(n, *c, "the end of this `while let`");
                 }
                 self.loop_body(n, LoopKind::While, None);
                 self.unit()
@@ -3155,6 +3273,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 for p in n.children().filter(|c| is_pattern(c.kind())) {
                     let ty = elem.unwrap_or_else(|| self.unknown());
                     self.pattern(p, ty, Mode::Val);
+                    self.require_kept(p, ty, true);
+                    self.require_irrefutable(p, ty, "`for`");
                 }
                 self.loop_body(n, LoopKind::For, None);
                 self.unit()
@@ -6456,6 +6576,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `at_result`: the `if` is the function's result, and so are its
     /// branches.
+    /// `let p = e` as a link of a condition (`ops.match.if-let`): a `bool`
+    /// that is true when `e` matches `p`, binding `p`'s names.
+    fn let_link(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let value = n.children().find(|c| is_expr(c.kind()));
+        let (ty, mode) = self.scrutinee(value);
+        if let Some(p) = n.children().find(|c| is_pattern(c.kind())) {
+            self.pattern(p, ty, mode);
+            self.require_consumed_kept(value, mode, p, ty);
+            self.link_types.push((n.index(), ty));
+        }
+        let b = self.bool();
+        self.expect(n, b, exp);
+        b
+    }
+
+    /// After a condition is checked: a condition that is one `let` link
+    /// can fail (`ops.pat.refutable`), and `if h: c` names a proof of `c`
+    /// (`ops.match.named`; the grammar keeps `let` links out of a named
+    /// condition).
+    fn condition_links(&mut self, n: Node<'r>, cond: Node<'r>, what: &str) {
+        if cond.kind() == K::LetExpr
+            && let Some(p) = cond.children().find(|c| is_pattern(c.kind()))
+            && let Some(&(_, ty)) = self
+                .link_types
+                .iter()
+                .rev()
+                .find(|(k, _)| *k == cond.index())
+        {
+            self.require_refutable(p, ty, what);
+        }
+        let Some(h) = n.child(K::Ident) else {
+            return;
+        };
+        let proof = self.mk(Kind::Proof);
+        self.bind(h, proof, false, Mode::Val);
+    }
+
     fn if_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
         let Some((cond, then, els)) = n.conditional_parts() else {
             return self.unknown();
@@ -6478,6 +6635,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         self.check(cond, Some(&cexp));
+        self.condition_links(n, cond, "the `else` of this `if let`");
         match els {
             None => {
                 // no `else`: the value is `()`
@@ -6521,9 +6679,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn match_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
-        let scrut = n.children().find(|c| is_expr(c.kind()));
-        let (sty, mode) = match scrut {
+    /// What a `match` or a `let` link takes apart: `&e` and `&mut e` hold
+    /// `e` in that mode, anything else is held by value.
+    fn scrutinee(&mut self, scrut: Option<Node<'r>>) -> (Ty, Mode) {
+        match scrut {
             Some(s) if s.kind() == K::RefExpr => {
                 let mode = if s.child(K::Mut).is_some() {
                     Mode::Mut
@@ -6542,13 +6701,57 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Some(s) => (self.check(s, None), Mode::Val),
             None => (self.unknown(), Mode::Val),
+        }
+    }
+
+    /// `let p = e` and a `let` link: `p` consumes `e` when `e` is a value,
+    /// or a place it moves a part out of.
+    fn require_consumed_kept(&mut self, value: Option<Node<'r>>, mode: Mode, p: Node<'r>, ty: Ty) {
+        let Some(e) = value else {
+            return;
         };
+        if self.held_mode(Some(e), mode) != Mode::Val {
+            return;
+        }
+        let consumed = !self.is_place(e) || self.binds_owned(p);
+        self.require_kept(p, ty, consumed);
+    }
+
+    /// How a scrutinee's value is held: a place reached through a local
+    /// held by `&` or `&mut` is matched in that mode, so a pattern drops
+    /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
+    fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
+        match scrut {
+            Some(s) if mode == Mode::Val && self.is_place(s) => {
+                self.root(s).map_or(Mode::Val, |(_, l)| l.mode)
+            }
+            _ => mode,
+        }
+    }
+
+    fn match_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
+        let scrut = n.children().find(|c| is_expr(c.kind()));
+        let (sty, mode) = self.scrutinee(scrut);
         let arms: Vec<Node<'r>> = n.children().filter(|c| c.kind() == K::MatchArm).collect();
+        let inner = scrut.map(|s| {
+            if s.kind() == K::RefExpr {
+                first_expr(s).unwrap_or(s)
+            } else {
+                s
+            }
+        });
+        let place = inner.is_some_and(|s| self.is_place(s));
+        let scrut_root = inner.and_then(|s| Some((self.root(s)?.0, self.field_path(s))));
         let mut result: Option<(Ty, Option<Why>)> = exp.map(|e| (e.ty, e.why.clone()));
         let mut out = None;
         for arm in &arms {
-            if let Some(p) = arm.children().find(|c| is_pattern(c.kind())) {
+            let pat = arm.children().find(|c| is_pattern(c.kind()));
+            if let Some(p) = pat {
                 self.pattern(p, sty, mode);
+            }
+            // `h: p =>` (`ops.match.named`)
+            if let Some(h) = arm.child(K::Ident) {
+                self.named_arm(h, pat, sty, place);
             }
             let mut es = arm
                 .children()
@@ -6560,7 +6763,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let g = es.remove(0);
                 let b = self.bool();
                 let gexp = Exp { ty: b, why: None };
+                let outer = std::mem::take(&mut self.guarded);
+                self.guarded = scrut_root.iter().cloned().collect();
+                if let Some(p) = pat {
+                    let mut names = Vec::new();
+                    binders(p, &mut names);
+                    self.guarded
+                        .extend(names.into_iter().map(|d| (d, Vec::new())));
+                }
                 self.check(g, Some(&gexp));
+                self.guarded = outer;
             }
             let Some(body) = es.first().copied() else {
                 continue;
@@ -6584,7 +6796,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(o) => self.join(o, t),
             });
         }
-        self.exhaustive(n, sty, &arms);
+        self.check_arms(n, sty, &arms);
+        // a by-value arm consumes a value, and a place when the arm moves
+        // out of it; an arm that moves nothing leaves the place whole, so
+        // its body may still use it (`values.match.move`)
+        let pats: Vec<Node<'r>> = arms
+            .iter()
+            .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
+            .collect();
+        if self.held_mode(inner, mode) == Mode::Val {
+            for p in pats {
+                let consumed = !place || self.binds_owned(p);
+                self.require_kept(p, sty, consumed);
+            }
+        }
         match (out, result) {
             (_, Some((t, _))) if exp.is_none() => t,
             (Some(o), _) => o,
@@ -6628,6 +6853,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return;
                 };
                 match self.cx.reader.def(self.file, name.index()) {
+                    // a later alternative's name for the first's local
+                    // (`ops.pat.or`): the same type in each
+                    Some(Def::Local(l)) => {
+                        if let Some(first) = self.locals.get(&l.decl).map(|x| x.ty) {
+                            let why = self.why(
+                                self.cx.reader.tree(self.file).node(l.decl).span(),
+                                Reason::Said("bound by the first alternative"),
+                            );
+                            let exp = Exp { ty: first, why };
+                            self.expect(name, ty, Some(&exp));
+                        }
+                    }
                     // a constant or a variant matched against
                     Some(Def::Item(id)) => {
                         if let Some(&t) = self.cx.sigs.values.get(&id) {
@@ -6722,8 +6959,136 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.pattern(inner, ty, mode);
                 }
             }
+            K::ParenPat | K::OrPat => {
+                for s in p.children().filter(|c| is_pattern(c.kind())) {
+                    self.pattern(s, ty, mode);
+                }
+            }
+            K::BindPat => self.bind_pattern(p, ty, mode),
+            K::RangePat => self.range_pattern(p, ty, mode),
+            K::SlicePat => self.slice_pattern(p, ty, mode),
             // `&p`: through a library reference
             _ => {}
+        }
+    }
+
+    /// `x @ p` (`ops.pat.bind`), or the proof pattern `Arm @ h`.
+    fn bind_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        let Some(&first) = subs.first() else {
+            return;
+        };
+        let name = first.child(K::Ident);
+        let def = name.and_then(|n| self.cx.reader.def(self.file, n.index()));
+        if matches!(def, None | Some(Def::Local(_))) {
+            // the name binds, or is a later alternative's name for the
+            // first's local
+            self.pattern(first, ty, mode);
+            if let Some(&sub) = subs.get(1) {
+                self.pattern(sub, ty, mode);
+            }
+            return;
+        }
+        // a constructor of a proposition, then the proof's name
+        self.pattern(first, ty, mode);
+        if let Some(h) = subs.get(1).and_then(|s| s.child(K::Ident)) {
+            let proof = self.mk(Kind::Proof);
+            self.bind(h, proof, false, Mode::Val);
+        }
+    }
+
+    /// `a..=b` and the other ranges (`ops.pat.range`): integers or
+    /// characters, each end of the scrutinee's type.
+    fn range_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        let ranged = matches!(
+            self.kind(ty),
+            Kind::Int(_) | Kind::Char | Kind::Var(_) | Kind::Unknown | Kind::Error
+        );
+        for end in p.children().filter(|c| is_pattern(c.kind())) {
+            let t = if ranged { ty } else { self.unknown() };
+            self.pattern(end, t, mode);
+        }
+        if !ranged {
+            let shown = self.show(ty);
+            self.report(
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    format!("a range pattern, where the value is `{shown}`"),
+                    p.span(),
+                    "a range of values",
+                )
+                .note("a range pattern matches integers or characters"),
+            );
+        }
+    }
+
+    /// `[p, .., q]` (`ops.pat.slice`): the parts of an array or a slice;
+    /// `rest @ ..` binds those under `..`.
+    fn slice_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        let is_rest = |s: &Node<'_>| {
+            s.kind() == K::RestPat
+                || (s.kind() == K::BindPat && s.children().any(|c| c.kind() == K::RestPat))
+        };
+        let rest = subs.iter().find(|s| is_rest(s)).copied();
+        let written = subs.len() - usize::from(rest.is_some());
+        let (elem, len) = match self.kind(ty) {
+            Kind::Array(e, n) => (e, n),
+            Kind::Slice(e) => (e, None),
+            Kind::Unknown | Kind::Error | Kind::Var(_) => {
+                for s in subs.iter().filter(|s| !is_rest(s)) {
+                    let u = self.unknown();
+                    self.pattern(*s, u, mode);
+                }
+                return;
+            }
+            _ => {
+                let shown = self.show(ty);
+                self.report(
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        format!("a slice pattern, where the value is `{shown}`"),
+                        p.span(),
+                        "a slice pattern",
+                    )
+                    .note("a slice pattern matches the parts of an array or a slice"),
+                );
+                return;
+            }
+        };
+        if let Some(n) = len {
+            let n = n as usize;
+            if (rest.is_none() && written != n) || written > n {
+                let shown = self.show(ty);
+                self.report(Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!(
+                        "the pattern has {written} part{}{}, and `{shown}` has {n}",
+                        if written == 1 { "" } else { "s" },
+                        if rest.is_some() { " and `..`" } else { "" }
+                    ),
+                    p.span(),
+                    format!("{written} parts"),
+                ));
+            }
+        }
+        for s in subs.iter().filter(|s| !is_rest(s)) {
+            self.pattern(*s, elem, mode);
+        }
+        // `rest @ ..`: an array of what is left when an array is matched
+        // by value, else a slice
+        if let Some(r) = rest
+            && r.kind() == K::BindPat
+            && let Some(name_pat) = r.children().find(|c| c.kind() == K::IdentPat)
+            && let Some(name) = name_pat.child(K::Ident)
+        {
+            let t = match (len, mode) {
+                (Some(n), Mode::Val) => {
+                    self.mk(Kind::Array(elem, Some(n.saturating_sub(written as u64))))
+                }
+                _ => self.mk(Kind::Slice(elem)),
+            };
+            self.bind(name, t, name_pat.child(K::Mut).is_some(), mode);
         }
     }
 
@@ -6885,6 +7250,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .filter(|a| a.kind == AdtKind::Struct),
             _ => None,
         };
+        if let (Some(Def::Variant(..)), Some(last)) = (def, names.last()) {
+            // a variant's payload is positional (`types.enum`)
+            let name = last.text(self.text);
+            self.report(
+                Diagnostic::new(
+                    codes::STRUCT_FIELDS,
+                    format!("`{name}` is a variant, and its payload has no field names"),
+                    p.span(),
+                    "fields of a variant",
+                )
+                .help(format!("match the payload by position: `{name}(..)`")),
+            );
+        }
         let Some(adt) = adt else {
             for f in fields {
                 let u = self.unknown();
@@ -6969,352 +7347,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.bind(name, ty, f.child(K::Mut).is_some(), mode);
                 }
             }
-        }
-    }
-
-    // ---- exhaustiveness --------------------------------------------------
-
-    /// Whether a pattern matches every value of its type.
-    fn irrefutable(&self, p: Node<'_>) -> bool {
-        match p.kind() {
-            K::WildPat | K::RestPat => true,
-            K::IdentPat => {
-                // a binding, not a constant or a variant matched against
-                p.child(K::Ident).is_some_and(|n| {
-                    !matches!(
-                        self.cx.reader.def(self.file, n.index()),
-                        Some(Def::Item(_)) | Some(Def::Variant(..))
-                    )
-                })
-            }
-            K::TuplePat | K::StructPat => p
-                .children()
-                .filter(|c| is_pattern(c.kind()) || c.kind() == K::FieldPat)
-                .all(|c| {
-                    if c.kind() == K::FieldPat {
-                        c.children()
-                            .find(|x| is_pattern(x.kind()))
-                            .is_none_or(|x| self.irrefutable(x))
-                    } else {
-                        self.irrefutable(c)
-                    }
-                }),
-            K::WitnessPat => p
-                .children()
-                .find(|c| is_pattern(c.kind()))
-                .is_some_and(|c| self.irrefutable(c)),
-            // a tuple struct has one shape
-            K::TupleStructPat => {
-                self.tuple_struct_named(p).is_some()
-                    && p.children()
-                        .filter(|c| is_pattern(c.kind()))
-                        .all(|c| self.irrefutable(c))
-            }
-            _ => false,
-        }
-    }
-
-    /// The tuple struct a `Name(..)` pattern names, if it names one.
-    fn tuple_struct_named(&self, p: Node<'_>) -> Option<ItemId> {
-        if p.kind() != K::TupleStructPat {
-            return None;
-        }
-        let name = p
-            .children()
-            .take_while(|c| c.kind() != K::LParen)
-            .filter(|c| c.kind() == K::Ident)
-            .last()?;
-        match self.cx.reader.def(self.file, name.index())? {
-            Def::Item(id) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => Some(id),
-            _ => None,
-        }
-    }
-
-    /// The parts of a variant or tuple struct pattern of `len` values, one
-    /// per value, `None` where the part matches every value; `..` stands
-    /// for as many as it covers. `None` if the counts do not fit.
-    fn payload_row(&self, p: Node<'r>, len: usize) -> Option<Vec<Option<Node<'r>>>> {
-        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
-        let rest = subs.iter().position(|s| s.kind() == K::RestPat);
-        let named = subs.len() - usize::from(rest.is_some());
-        if named > len || (rest.is_none() && named != len) {
-            return None;
-        }
-        let mut row = Vec::with_capacity(len);
-        for (i, s) in subs.iter().enumerate() {
-            if Some(i) == rest {
-                row.resize(row.len() + len - named, None);
-            } else {
-                row.push((!self.irrefutable(*s)).then_some(*s));
-            }
-        }
-        Some(row)
-    }
-
-    fn variant_index(&self, pattern: Node<'_>, subject: Kind) -> Option<usize> {
-        if !matches!(pattern.kind(), K::TupleStructPat | K::PathPat | K::IdentPat) {
-            return None;
-        }
-        let name = pattern.children().filter(|c| c.kind() == K::Ident).last()?;
-        let Def::Variant(owner, index) = self.cx.reader.def(self.file, name.index())? else {
-            return None;
-        };
-        matches!(subject, Kind::Adt(id, _) if id == owner).then_some(index as usize)
-    }
-
-    /// Check the remaining pattern columns together. Specializing a row on
-    /// one constructor keeps all its sibling constraints in the same row.
-    /// None is a wildcard introduced when specializing an irrefutable head.
-    fn payload_matrix_covers(&mut self, types: &[Ty], rows: &[Vec<Option<Node<'r>>>]) -> bool {
-        if rows.is_empty() {
-            return false;
-        }
-        if rows.iter().any(|row| row.iter().all(Option::is_none)) {
-            return true;
-        }
-        let Some(column) = (0..types.len()).find(|&i| rows.iter().any(|row| row[i].is_some()))
-        else {
-            return false;
-        };
-        let subject = self.kind(types[column]);
-        let tag_count = match subject {
-            Kind::Bool => 2,
-            Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].kind == AdtKind::Enum => {
-                self.cx.sigs.adts[&owner].variants.len()
-            }
-            Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].tuple => 1,
-            _ => 0,
-        };
-        let mut remaining = types.to_vec();
-        remaining.remove(column);
-        // Infinite or unsupported pattern domains can only contribute through
-        // a wildcard. The other columns still have to cover every value.
-        if tag_count == 0 {
-            let defaults = rows
-                .iter()
-                .filter(|row| row[column].is_none())
-                .map(|row| {
-                    let mut rest = row.clone();
-                    rest.remove(column);
-                    rest
-                })
-                .collect::<Vec<_>>();
-            return self.payload_matrix_covers(&remaining, &defaults);
-        }
-        for tag in 0..tag_count {
-            let fields = self.payload_field_types(subject, tag);
-            let mut specialized = Vec::new();
-            for row in rows {
-                let mut next = row.clone();
-                let head = next.remove(column);
-                if head.is_none() {
-                    next.resize(next.len() + fields.len(), None);
-                } else if let Some(pattern) = head {
-                    if self.pattern_tag(pattern, subject) != Some(tag) {
-                        continue;
-                    }
-                    let Some(parts) = self.payload_row(pattern, fields.len()) else {
-                        continue;
-                    };
-                    next.extend(parts);
-                }
-                specialized.push(next);
-            }
-            let mut next_types = remaining.clone();
-            next_types.extend(fields);
-            if !self.payload_matrix_covers(&next_types, &specialized) {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn pattern_tag(&self, pattern: Node<'_>, subject: Kind) -> Option<usize> {
-        if subject == Kind::Bool {
-            pattern.children().find_map(|p| match p.kind() {
-                K::True => Some(0),
-                K::False => Some(1),
-                _ => None,
-            })
-        } else if let (Some(id), Kind::Adt(of, _)) = (self.tuple_struct_named(pattern), subject) {
-            (id == of).then_some(0)
-        } else {
-            self.variant_index(pattern, subject)
-        }
-    }
-
-    fn payload_field_types(&mut self, subject: Kind, tag: usize) -> Vec<Ty> {
-        let Kind::Adt(owner, arguments) = subject else {
-            return Vec::new();
-        };
-        let args = self.tys.list(arguments).to_vec();
-        let adt = &self.cx.sigs.adts[&owner];
-        if adt.tuple {
-            return adt
-                .fields
-                .iter()
-                .map(|f| self.tys.subst(f.ty, &args))
-                .collect();
-        }
-        adt.variants[tag]
-            .payload
-            .iter()
-            .map(|&ty| self.tys.subst(ty, &args))
-            .collect()
-    }
-
-    fn exhaustive(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
-        let unguarded: Vec<Node<'r>> = arms
-            .iter()
-            .filter(|a| a.child(K::If).is_none())
-            .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
-            .filter_map(|p| {
-                if p.kind() == K::WitnessPat {
-                    p.children().find(|c| is_pattern(c.kind()))
-                } else {
-                    Some(p)
-                }
-            })
-            .collect();
-        if unguarded.iter().any(|p| self.irrefutable(*p)) {
-            return;
-        }
-        let subject = self.kind(sty);
-        // which arms a proof has is its proposition's, and the proposition
-        // is outside its type (`logic.prop.match.proof`)
-        if subject == Kind::Proof {
-            return;
-        }
-        let variants: Vec<&str> = match subject {
-            Kind::Adt(id, _) => match self.cx.sigs.adts.get(&id) {
-                Some(a) if a.kind == AdtKind::Enum && a.variants.is_empty() => return,
-                Some(a) if a.kind != AdtKind::Struct => {
-                    a.variants.iter().map(|v| v.name.as_str()).collect()
-                }
-                Some(a) if a.tuple => vec![a.name.as_str()],
-                _ => Vec::new(),
-            },
-            Kind::Bool => vec!["true", "false"],
-            Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => return,
-            _ => Vec::new(),
-        };
-        if variants.is_empty() {
-            let shown = self.show(sty);
-            self.report(
-                Diagnostic::new(
-                    codes::NOT_EXHAUSTIVE,
-                    format!("the `match` on `{shown}` does not match every value"),
-                    n.children().next().map_or(n.span(), |m| m.span()),
-                    "some values match no arm",
-                )
-                .help("add an arm `_ => ..` for the values not matched"),
-            );
-            return;
-        }
-        let mut covered = vec![false; variants.len()];
-        let mut partial = FastMap::<usize, Vec<_>>::default();
-        for &p in &unguarded {
-            let Some(tag) = self.pattern_tag(p, subject) else {
-                continue;
-            };
-            if covered[tag] {
-                continue;
-            }
-            let fields = || p.children().filter(|c| is_pattern(c.kind()));
-            if fields().all(|c| self.irrefutable(c)) {
-                covered[tag] = true;
-            } else {
-                partial.entry(tag).or_default().push(p);
-            }
-        }
-        for (tag, patterns) in partial {
-            if covered[tag] {
-                continue;
-            }
-            let fields = self.payload_field_types(subject, tag);
-            let rows = patterns
-                .into_iter()
-                .filter_map(|p| self.payload_row(p, fields.len()))
-                .collect::<Vec<_>>();
-            covered[tag] = self.payload_matrix_covers(&fields, &rows);
-        }
-        let missing: Vec<String> = variants
-            .into_iter()
-            .zip(covered)
-            .filter(|(_, seen)| !seen)
-            .map(|(variant, _)| variant.to_owned())
-            .collect();
-        if missing.is_empty() {
-            return;
-        }
-        let shown = self.show(sty);
-        if matches!(subject, Kind::Adt(id, _) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple))
-        {
-            // a tuple struct has one shape, so no arm is missing by name
-            self.report(
-                Diagnostic::new(
-                    codes::NOT_EXHAUSTIVE,
-                    format!("the `match` on `{shown}` does not match every value"),
-                    n.children().next().map_or(n.span(), |m| m.span()),
-                    "some values match no arm",
-                )
-                .help("add an arm `_ => ..` for the values not matched"),
-            );
-            return;
-        }
-        let list = and_list(&missing);
-        let what = if matches!(self.kind(sty), Kind::Bool) {
-            "value"
-        } else {
-            "variant"
-        };
-        let mut d = Diagnostic::new(
-            codes::NOT_EXHAUSTIVE,
-            format!("the `match` on `{shown}` has no arm for {list}"),
-            n.children().next().map_or(n.span(), |m| m.span()),
-            format!(
-                "{} not matched",
-                if missing.len() == 1 {
-                    format!("a {what}")
-                } else {
-                    format!("{what}s")
-                }
-            ),
-        );
-        // a variant an arm names, with a part that not every value matches
-        let partly: Vec<String> = missing
-            .iter()
-            .filter(|m| unguarded.iter().any(|p| self.names_variant(*p, m)))
-            .cloned()
-            .collect();
-        if !partly.is_empty() {
-            d = d.note(format!(
-                "the arms for {} match only some of its values",
-                and_list(&partly)
-            ));
-        }
-        if arms.iter().any(|a| a.child(K::If).is_some()) {
-            d = d.note("an arm with a guard does not count, since its guard may be false");
-        }
-        d = d.help(format!("add an arm for {list}"));
-        self.report(d);
-    }
-
-    /// Whether a pattern names a variant or a `bool` value, whatever its
-    /// parts.
-    fn names_variant(&self, p: Node<'_>, name: &str) -> bool {
-        match p.kind() {
-            K::TupleStructPat | K::PathPat | K::StructPat => p
-                .children()
-                .take_while(|c| !matches!(c.kind(), K::LParen | K::LBrace))
-                .filter(|c| c.kind() == K::Ident)
-                .last()
-                .is_some_and(|n| n.text(self.text) == name),
-            K::WitnessPat => p
-                .children()
-                .find(|c| is_pattern(c.kind()))
-                .is_some_and(|c| self.names_variant(c, name)),
-            _ => false,
         }
     }
 }

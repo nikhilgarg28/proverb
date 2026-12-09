@@ -1,7 +1,8 @@
 # How a match pattern binds a value while testing it
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0029 (`ops.pat.bind`), on the owner's decision of 2026-12-09
 - **Blocks:** binding a whole value inside a pattern (Rust's `n @ 1..=12`); nothing else in the end-to-end subset
 - **Rules:** `logic.prop.build`, `logic.prop.match`
 
@@ -49,3 +50,12 @@ program the arm knows `13 <= n && n <= 19`.
 
 Raised when the owner asked which Rust match forms the subset should
 support. All others go in the subset; this one waits on its spelling.
+
+### 2026-12-09, decided
+
+The owner chose Rust's `n @ pattern` (option c without renaming the
+proof form). The two uses of `@` in patterns differ by what stands before
+it: a new name binds the value, a constructor of a proposition names its
+proof. `x @ y` with two new names is an error. No existing source puts a
+bare new name before `@`, so nothing changes meaning. RFC 0029 states it
+as `ops.pat.bind`, with `rest @ ..` in slices.

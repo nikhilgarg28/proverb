@@ -10623,7 +10623,6 @@ fn integer_pattern_proofs_use_the_matched_value_and_the_observed_outcome() {
     proverb_core::check_program(&core.program).unwrap();
     for (before, after) in [
         ("n === 7) by hit", "n === 8) by hit"),
-        ("n = 9; false", "n = 9; prove(n === 7) by before; false"),
         ("(n === 7) ==> False", "(n === 8) ==> False"),
         ("let min: i8 = -128i8", "let min: i8 = 127i8"),
         ("n === 18446744073709551615", "n === 18446744073709551614"),
@@ -10647,13 +10646,8 @@ fn character_match_proofs_keep_the_scalar_observed_at_dispatch() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    for incorrect in [
-        source.replace("128578) by face", "128579) by face"),
-        source.replace("c = '!';", "c = '!'; prove(model!(c) === 128578) by face;"),
-    ] {
-        let (_, diagnostics) = elaborate(&incorrect);
-        assert!(diagnostics.contains("P0200"), "{diagnostics}");
-    }
+    let (_, diagnostics) = elaborate(&source.replace("128578) by face", "128579) by face"));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]
@@ -10662,10 +10656,6 @@ fn borrowed_scalar_matches_preserve_the_place_and_check_the_requested_access() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let (_, stale) =
-        elaborate(&source.replace("n = 9; false", "n = 9; prove(n === 7) by initial; false"));
-    assert!(stale.contains("P0200"), "{stale}");
-
     let readonly = "fn bad(n: &u32) -> u32 { match &mut n { 7 => 42, _ => 0 } }";
     let resolved = resolve(PackageSource::from_example(readonly));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -10715,23 +10705,12 @@ fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    for invalid in [
-        source.replace(
-            "r = Reading::Pair(6, 7);",
-            "r = Reading::Pair(6, 7); prove(r === Reading::Empty) by before;",
-        ),
-        source.replace(
-            "Reading::Empty => 3",
-            "old: Reading::Empty => { prove(r === Reading::Empty) by old; 3 }",
-        ),
-        source.replace(
-            "Reading::Pair(_, _) => 42",
-            "h: Reading::Pair(_, _) => { prove(r === Reading::Pair(6, 7)) by h; 42 }",
-        ),
-    ] {
-        let (_, diagnostics) = elaborate(&invalid);
-        assert!(diagnostics.contains("P0200"), "{diagnostics}");
-    }
+    let invalid = source.replace(
+        "Reading::Pair(_, _) => 42",
+        "h: Reading::Pair(_, _) => { prove(r === Reading::Pair(6, 7)) by h; 42 }",
+    );
+    let (_, diagnostics) = elaborate(&invalid);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]
@@ -11011,8 +10990,8 @@ fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
         "read(Envelope::Payload(Some",
         "read(true, Envelope::Payload(Some",
     );
-    let (_, diagnostics) = elaborate(&shadowed);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let diagnostics = rejected(&shadowed);
+    assert!(diagnostics.contains("P0241"), "{diagnostics}");
 }
 
 #[test]
@@ -11087,8 +11066,8 @@ fn a_shared_field_hold_proves_only_the_projection_it_borrows() {
     }
     let (_, sibling) = elaborate(&source.replace("let value = &p.left;", "let value = &p.right;"));
     assert!(sibling.contains("error[P0312]"), "{sibling}");
-    let (_, overlapping) = elaborate(&source.replace("p.right = 42u32;", "p.left = 42u32;"));
-    assert!(overlapping.contains("error[P0307]"), "{overlapping}");
+    let overlapping = rejected(&source.replace("p.right = 42u32;", "p.left = 42u32;"));
+    assert!(overlapping.contains("P0243"), "{overlapping}");
 }
 
 #[test]
@@ -11108,18 +11087,11 @@ fn ordered_borrowed_bindings_separate_the_tested_value_from_the_current_place() 
                 .is_some()
         );
     }
-    let (_, stale) = elaborate(&source.replace("prove(before === 7)", "prove(n === 7)"));
-    assert!(stale.contains("error[P0200]"), "{stale}");
-    for illegal in [
-        source.replace("slot = 42u32; false", "n = 42u32; false"),
-        source.replace("true } => slot,", "true } => n,"),
-    ] {
-        let (_, held) = elaborate(&illegal);
-        assert!(
-            held.contains("error[P0307]") && held.contains("`slot`, an alias of `n`"),
-            "{held}"
-        );
-    }
+    let (_, held) = elaborate(&source.replace("{ slot = 42u32; slot }", "{ n = 42u32; slot }"));
+    assert!(
+        held.contains("error[P0307]") && held.contains("`slot`, an alias of `n`"),
+        "{held}"
+    );
 }
 
 #[test]
@@ -11165,23 +11137,20 @@ fn a_scalar_arm_binding_keeps_its_value_when_the_scrutinee_is_overwritten() {
 #[test]
 fn guarded_payloads_retain_their_match_time_identity() {
     let source = include_str!("guard-binding-isolation.prvb");
-    let (_, diagnostics) = elaborate(&source.replace(
-        "visited = true;",
-        "prove(x === Reading::Value(n)) by before; visited = true;",
-    ));
-    assert!(diagnostics.contains("P0200"), "{diagnostics}");
-    for source in [
-        source.replace("ready(&s)", "{ s = Sample::Value(7); false }"),
-        source
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let changed = rejected(&source.replace("ready(&s)", "{ s = Sample::Value(7); false }"));
+    assert!(changed.contains("P0243"), "{changed}");
+    let (_, moved) = elaborate(
+        &source
             .replace("s: &Sample", "s: Sample")
             .replace("ready(&s)", "ready(s)"),
-    ] {
-        let (_, diagnostics) = elaborate(&source);
-        assert!(
-            diagnostics.contains("changing or moving a non-Copy payload in a match guard"),
-            "{diagnostics}"
-        );
-    }
+    );
+    assert!(
+        moved.contains("changing or moving a non-Copy payload in a match guard"),
+        "{moved}"
+    );
 }
 
 #[test]
@@ -11190,14 +11159,6 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let double_use = source.replace(
-        "Envelope::Item(Reading::Ready(_)) => consume(e),",
-        "Envelope::Item(Reading::Ready(_)) => { let first = consume(e); consume(e) },",
-    );
-    let (bad, diagnostics) = elaborate(&double_use);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    let error = proverb_core::check_program(&bad.program).unwrap_err();
-    assert!(error.to_string().contains("not whole: e"), "{error}");
     let arm = "Delivery::Boxed(Reading::Later(t)) => t,";
     let (moved, diagnostics) =
         elaborate(&source.replace(arm, "Delivery::Boxed(Reading::Later(t)) => unpack(d),"));
@@ -11225,18 +11186,41 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
 }
 
 #[test]
-fn restoring_an_owned_local_requires_the_previous_linear_value_to_be_consumed() {
-    let source = include_str!("nested-linear-match.prvb");
-    let bad = source.replace("let original = consume(e);", "let original = 39u32;");
-    let (core, diagnostics) = elaborate(&bad);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    let error = proverb_core::check_program(&core.program).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("end e: it still holds a value that cannot be discarded"),
-        "{error}"
-    );
+fn a_guard_that_changes_what_its_match_tests_is_rejected() {
+    // `ops.match.order`: a guard sees the scrutinee and the arm's bindings
+    // as shared borrows. These were once accepted, with the guard working
+    // on a private copy or the arms after it matching the old value.
+    for source in [
+        r#"
+        #[derive(!Discard)] enum Ticket { Seat(u32), Row(u32) }
+        fn read(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n, Ticket::Row(n) => n } }
+        fn choose(t: Ticket, take: bool) -> u32 {
+            match t { Ticket::Seat(mut n) if { n = 42; take } => n, _ => read(t) }
+        }"#,
+        r#"
+        fn effects(n: &mut u32, pick: bool) -> u32 {
+            match &mut n { 3 if { n = 9u32; pick } => 2u32, v => v }
+        }"#,
+        r#"
+        fn failed(n: &mut u32) -> u32 {
+            match &mut n { slot if { slot = 42u32; false } => 0u32, current => current }
+        }"#,
+        r#"
+        enum Reading { Pair(u32, u32), Empty }
+        fn replace(r: &mut Reading) -> u32 {
+            match &mut r { Reading::Empty if { r = Reading::Pair(6, 7); false } => 1, _ => 3 }
+        }"#,
+        r#"
+        #[derive(!Discard)] struct Ticket { seat: u32 }
+        fn consume(t: Ticket) -> u32 { let Ticket { seat } = t; seat }
+        fn reset(t: &mut Ticket) -> bool { t.seat = 0; false }
+        fn restore(mut t: Ticket) -> u32 {
+            match t { Ticket { seat: 1 } if reset(&mut t) => consume(t), _ => consume(t) }
+        }"#,
+    ] {
+        let diagnostics = rejected(source);
+        assert!(diagnostics.contains("P0243"), "{source}\n{diagnostics}");
+    }
 }
 
 #[test]
@@ -11374,10 +11358,11 @@ fn mutable_field_match_arms_check_access_until_release() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    for access in ["p.value = 1u32;", "let snapshot = p;"] {
-        let (_, conflict) = elaborate(&source.replace("value = 21u32;", access));
-        assert!(conflict.contains("error[P0307]"), "{conflict}");
-    }
+    let changed = rejected(&source.replace("p.remaining = 7u32; false", "p.value = 1u32; false"));
+    assert!(changed.contains("P0243"), "{changed}");
+    let (_, conflict) =
+        elaborate(&source.replace("p.remaining = 7u32; false", "let snapshot = p; false"));
+    assert!(conflict.contains("error[P0307]"), "{conflict}");
 }
 
 #[test]
@@ -11415,14 +11400,6 @@ fn proofs_in_a_shared_scalar_return_arm_need_to_hold_on_every_path() {
         "prove(value === 9); value = 42u32;",
     ));
     assert!(conditional.contains("error[P0312]"), "{conditional}");
-    let leaking = source
-        .replace("{ b = false; false }", "{ b = true; false }")
-        .replace(
-            "value = true; prove(value === true);",
-            "prove(value === true); value = true;",
-        );
-    let (_, guard_only) = elaborate(&leaking);
-    assert!(guard_only.contains("error[P0312]"), "{guard_only}");
 }
 
 #[test]
@@ -11711,11 +11688,8 @@ fn sibling_tag_decisions_keep_the_missing_combination_and_shadowed_proof_checks(
         assert!(checked.render(&resolved).contains("P0214"));
     }
     let shadowed = source.replace("Pair::Both(_, Side::Right) => 21,", "Pair::Both(_, Side::Right) => 21, Pair::Both(Side::Right, Side::Right) => { prove!(false); 1 },");
-    let (_, diagnostics) = elaborate(&shadowed);
-    assert!(
-        diagnostics.contains("a proof statement in unreachable source"),
-        "{diagnostics}"
-    );
+    let diagnostics = rejected(&shadowed);
+    assert!(diagnostics.contains("P0241"), "{diagnostics}");
 }
 
 #[test]
@@ -11937,61 +11911,8 @@ fn a_mutable_arm_binding_still_borrows_its_noncopy_payload_in_the_guard() {
         "if ready(&ticket, accept)",
         "if { ticket.seat = 10; accept }",
     );
-    let (core, diagnostics) = elaborate(&wrong);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    let error = proverb_core::check_program(&core.program).unwrap_err();
-    assert!(error.to_string().contains("it is held by &"), "{error}");
-}
-
-#[test]
-fn a_proof_in_a_mutating_guard_reads_its_private_copy() {
-    let source = r#"
-        #[derive(!Discard)]
-        enum Ticket { Seat(u32), Row(u32) }
-        fn read(t: Ticket) -> u32 {
-            match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
-        }
-        fn choose(t: Ticket, take: bool) -> u32 {
-            match t {
-                Ticket::Seat(mut n) if { n = 42; prove(n === 42); take } => n,
-                _ => read(t)
-            }
-        }
-    "#;
-    let (core, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-
-    let (_, diagnostics) = elaborate(&source.replace("prove(n === 42)", "prove(n === 7)"));
-    assert!(diagnostics.contains("P0312"), "{diagnostics}");
-}
-
-#[test]
-fn a_guard_checks_proofs_against_its_private_aggregate_copy() {
-    let source = r#"
-        #[derive(Copy)] struct Badge { value: u32 }
-        #[derive(!Discard)] enum Ticket { Seat(Badge), Row(Badge) }
-        fn read(t: Ticket) -> Badge {
-            match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
-        }
-        fn choose(t: Ticket, take: bool) -> Badge {
-            match t {
-                Ticket::Seat(mut n) if {
-                    n = Badge { value: 42 };
-                    prove(n.value === 42);
-                    take
-                } => n,
-                _ => read(t)
-            }
-        }
-    "#;
-    let (core, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-
-    let (_, diagnostics) =
-        elaborate(&source.replace("prove(n.value === 42)", "prove(n.value === 7)"));
-    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    let diagnostics = rejected(&wrong);
+    assert!(diagnostics.contains("P0243"), "{diagnostics}");
 }
 
 #[test]

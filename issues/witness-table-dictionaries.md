@@ -313,3 +313,60 @@ Fixtures: four `generic runs, .. dropped in a generic body` programs
 observable, so the runs check that drops are reached and well formed, not
 that they ran. An observable drop needs a fixture whose `drop` writes
 through a pointer or aborts.
+
+### 2026-12-09, ql41c5: bounded Drop implementations in shared bodies (for owner review)
+
+- R1g. `core.check.drop-def` now also requires the `drop` function's type
+  parameters to carry exactly the bounds the type declares, as Rust's
+  `Drop` rule does (spec ch13 sentence added; Rust and Lean kernels; new
+  message "its drop does not take the type's own type parameters, with the
+  bounds the type declares"). Six `drop definitions, ..` kernel litmus
+  cases. Reversible: if a `Drop` impl should be allowed fewer bounds, the
+  check becomes "a subset" and the glue passes only those tables.
+- R1h. A record made in a shared body for `Name<A..>` holds, after the
+  records of its arguments, the member tables of the bounds `Name`
+  declares on each parameter (closure order, as a shared body takes them).
+  The shared glue loads them and passes them to the `drop` function's
+  shared body, and they are also there for parts whose types are the
+  bound's associated types. Concrete argument: its static table; type
+  parameter: the caller's table. A bound at a compound dynamic argument is
+  still unsupported (as for calls).
+- Fixture: `generic runs, a generic struct whose Drop implementation is
+  bounded, dropped in a generic body` (its `drop` calls `Val::val`).
+- G3 done (concrete arrays): the glue of `[T; n]` with `T` having cleanup
+  is a loop over a `u64` index calling `T`'s glue on each element, first
+  to last (Rust `glue_body`, Lean `glueBody`; the Lean Core run's `dropAt`
+  ends each element too). The index step is a proved add (`i < n`).
+  Fixture `generic runs, an array of a type that implements Drop, dropped
+  here and in a generic body` (also through a concrete type's record).
+  Still unsupported: an array of a dynamic type in a shared body, which
+  needs dynamic array layouts first.
+- 2026-12-09 16:44Z: the owner chose R1 (type records, like Swift's
+  value witness tables) on the drop-glue card. R1a-R1h stand.
+- R1i (bug fix). A shared call at type arguments of which only some are
+  dynamic (`second::<T, u32>(x, 5)` in a shared body) passed the concrete
+  argument by value, while the callee's shared body takes every parameter
+  whose declared type is generic by address. The caller now follows the
+  declared types: a concrete argument is spilled to a temporary and passed
+  by address, and a concrete result of a generic declared type is written
+  through the address of a temporary. Fixture `generic runs, a shared call
+  at type arguments only some of which are dynamic` (it failed IR
+  validation on every backend before).
+- R1j. Generic trait members through a bound in a shared body (`fn
+  step<U>(&self, x: U)` called as `s.step::<V>(..)` with `S: Step`). A
+  member table entry for a generic member takes the member's own type
+  parameters as a shared body does: their records, then their bounds'
+  tables, then the parameters (declared-generic ones by address), then an
+  out address for a declared-generic result. The entry ("thunk") is itself
+  a small shared body: it calls the implementation's function through its
+  shared body at the implementation's arguments and those parameters. The
+  caller passes records and tables for the member's type arguments (a
+  concrete argument's static record and table) and follows the declared
+  types for arguments and result (R1i). Fixture `generic runs, generic
+  trait members called through a bound`; the pipeline's
+  litmus/gen-recursion/member-argument-same.accept.prvb now erases and
+  runs. Generic members are never specialized through tables; under
+  AlwaysSpecialize no table is used at all.
+- The pipeline corpus (`cargo xtask pipeline`) now writes each program with
+  its holes filled, so `diff-run --core --corpus target/pipeline-corpus`
+  runs them: 18 source programs, 0 disagreements.

@@ -604,6 +604,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     | Value::FloatBitConversion(o)
                     | Value::ArrayRepeat(o)
                     | Value::Not(o)
+                    | Value::Count(_, o)
                     | Value::Neg(_, o) => operand(o)?,
                     Value::Convert(_, o, t) => {
                         operand(o)?;
