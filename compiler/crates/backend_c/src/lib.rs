@@ -306,6 +306,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     for i in 0..p.types.len() {
         declaration(p, TypeId(i), &mut state, &mut out)?;
     }
+    layout_assertions(p, &mut out)?;
     for (i, s) in p.statics.iter().enumerate() {
         if !prepared.emits_static(i) || p.zero_sized(s.ty) {
             continue;
@@ -376,6 +377,7 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 typedef void pv_unit;
 #if defined(__clang__) || defined(__GNUC__)
 # define PV_UNREACHABLE() __builtin_unreachable()
@@ -766,4 +768,37 @@ pub(crate) fn target_assertions(p: &Program, out: &mut String) {
         };
         writeln!(out, "#if !defined(__BYTE_ORDER__) || !defined({endian})\n#error Proverb requires target byte order information\n#elif __BYTE_ORDER__ != {endian}\n#error Proverb target byte order mismatch\n#endif").unwrap();
     }
+}
+
+/// The C compiler lays out the program's types; a shared generic body
+/// computes offsets by the backends' layout rule
+/// (`proverb_codegen::native_layout`). Every type whose size or alignment
+/// the program names is checked to agree, where the C is compiled.
+fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
+    let mut named = vec![false; p.types.len()];
+    for f in &p.functions {
+        for s in &f.statements {
+            for o in s.operands() {
+                if let Operand::SizeOf(t) | Operand::AlignOf(t) = *o {
+                    named[t.0] = true;
+                }
+            }
+        }
+    }
+    if !named.contains(&true) {
+        return Ok(());
+    }
+    let layouts = proverb_codegen::native_layout::layouts(p)?;
+    for (i, l) in layouts.iter().enumerate() {
+        if named[i] && !p.zero_sized(TypeId(i)) {
+            let t = c_type(TypeId(i));
+            writeln!(
+                out,
+                "_Static_assert(sizeof({t}) == {} && _Alignof({t}) == {}, \"Proverb layout rule mismatch\");",
+                l.size, l.align
+            )
+            .unwrap();
+        }
+    }
+    Ok(())
 }

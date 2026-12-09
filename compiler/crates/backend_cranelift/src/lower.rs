@@ -519,6 +519,21 @@ impl Lower<'_, '_> {
                 ty: self.type_id(Type::Unit),
                 value: self.b.ins().iconst(types::I64, 0),
             },
+            Operand::SizeOf(t) | Operand::AlignOf(t) => {
+                let l = &self.shared.layouts[t.0];
+                let n = if matches!(o, Operand::SizeOf(_)) {
+                    l.size
+                } else {
+                    l.align
+                };
+                Value {
+                    ty: self.type_id(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    value: self.b.ins().iconst(types::I64, i64::from(n)),
+                }
+            }
         }
     }
     fn reference(&mut self, decl: &Decl) -> ir::FuncRef {
@@ -967,11 +982,25 @@ impl Lower<'_, '_> {
                 ty: *ty,
                 value: self.operand(o).value,
             },
+            proverb_erase::Value::Offset(base, bytes) => {
+                let base = self.operand(base).value;
+                let bytes = self.operand(bytes).value;
+                Value {
+                    ty: expected,
+                    value: self.b.ins().iadd(base, bytes),
+                }
+            }
         })
     }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
+            Stmt::CopyBytes(dst, src, n) => {
+                let dst = self.operand(dst).value;
+                let src = self.operand(src).value;
+                let n = self.operand(n).value;
+                self.b.call_memcpy(self.shared.target, dst, src, n);
+            }
             Stmt::Block(ss) => {
                 for &s in ss {
                     if !self.stmt(s)? {
