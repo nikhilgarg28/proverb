@@ -1550,6 +1550,9 @@ struct Body<'a> {
     drop_self: Option<String>,
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
+    /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
+    /// names the place it was bound from, as `p` itself would.
+    aliases: BTreeMap<t::LocalId, c::Place>,
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
@@ -1655,6 +1658,7 @@ impl<'a> Body<'a> {
                 .collect(),
             drop_self,
             next_id: 0,
+            aliases: BTreeMap::new(),
             gives: f.gives.len(),
         })
     }
@@ -2957,7 +2961,10 @@ impl<'a> Body<'a> {
     fn place(&mut self, e: &t::Expr) -> R<c::Place> {
         use t::ExprKind as K;
         match &e.kind {
-            K::Local(l) => Ok(c::Place::Loc { x: self.local(*l) }),
+            K::Local(l) => Ok(match self.aliases.get(l) {
+                Some(p) => p.clone(),
+                None => c::Place::Loc { x: self.local(*l) },
+            }),
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p),
             }),
@@ -3357,13 +3364,28 @@ struct Col<'e> {
     /// For an integer or `char` place tested by comparisons: the values it
     /// may still hold on this path (`None`: all of its type).
     known: Option<Values>,
+    /// A temporary holding a copy of an array element (`Step::Elems`):
+    /// it can be read, but not bound by reference.
+    copied: bool,
+}
+
+/// How a pattern's name is bound (`ops.pat.modes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Binding {
+    /// Moved or copied out of a place matched by value.
+    Value,
+    /// Copied out of a place matched by `&` or `&mut`.
+    Read,
+    /// By `&` or `&mut`: the name stands for the place.
+    Alias,
 }
 
 #[derive(Debug, Clone)]
 struct Row<'e> {
     cols: Vec<Col<'e>>,
-    /// Source locals and the place each is bound from.
-    binds: Vec<(t::LocalId, c::Place, bool)>,
+    /// Source locals and the place each is bound from, by value or not;
+    /// a binding by `&` or `&mut` is an alias of its place.
+    binds: Vec<(t::LocalId, c::Place, Binding)>,
     arm: usize,
 }
 
@@ -3444,6 +3466,7 @@ impl<'a> Body<'a> {
                     ty: scrutinee.ty,
                     pat: &a.pat,
                     known: None,
+                    copied: false,
                 }],
                 binds: vec![],
                 arm: i,
@@ -3797,6 +3820,7 @@ impl<'a> Body<'a> {
                             ty: value.ty,
                             pat,
                             known: None,
+                            copied: false,
                         }],
                         binds: vec![],
                         arm: 0,
@@ -3907,6 +3931,7 @@ impl<'a> Body<'a> {
                 ty: init.ty,
                 pat,
                 known: None,
+                copied: false,
             }],
             binds: vec![],
             arm: 0,
@@ -4003,10 +4028,18 @@ impl<'a> Body<'a> {
                         row.cols[i].pat = inner;
                     }
                     t::PatKind::Bind { local, mode, sub } => {
-                        if *mode != t::BindMode::ByValue {
-                            return unsupported(col.pat.node, "a binding by reference");
-                        }
-                        row.binds.push((*local, col.place.clone(), col.by_value));
+                        let how = match mode {
+                            t::BindMode::ByValue if col.by_value => Binding::Value,
+                            t::BindMode::ByValue => Binding::Read,
+                            _ if col.copied => {
+                                return unsupported(
+                                    col.pat.node,
+                                    "a binding by reference to an element of an array",
+                                );
+                            }
+                            _ => Binding::Alias,
+                        };
+                        row.binds.push((*local, col.place.clone(), how));
                         match sub {
                             Some(p) => row.cols[i].pat = p,
                             None => {
@@ -4333,12 +4366,25 @@ impl<'a> Body<'a> {
         let arm = &arms[row.arm];
         let at = mem::replace(&mut self.at, arm.node);
         let bound_from = self.seg.flow.scope.len();
-        for (x, place, by_value) in &row.binds {
+        for (x, place, how) in &row.binds {
+            if *how == Binding::Alias {
+                // the same place on every path to the arm
+                match self.aliases.get(x) {
+                    Some(p) if p != place => {
+                        return unsupported(
+                            arm.node,
+                            "a binding by reference to different places on different paths",
+                        );
+                    }
+                    _ => self.aliases.insert(*x, place.clone()),
+                };
+                continue;
+            }
             let name = self.local(*x);
             let ty = self.tys.ty(arm.node, self.f_local_ty(*x))?;
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
-            } else if *by_value {
+            } else if *how == Binding::Value {
                 if let c::Place::Loc { x } = place {
                     self.seg.flow.whole.remove(x);
                 }
@@ -4629,6 +4675,7 @@ impl<'a> Body<'a> {
                             ty: p.ty,
                             pat: p,
                             known: None,
+                            copied: c0.copied,
                         });
                     }
                 }
@@ -4692,6 +4739,7 @@ impl<'a> Body<'a> {
                     ty: p.ty,
                     pat: p,
                     known: None,
+                    copied: true,
                 });
                 row.cols.splice(i..i, new);
             }
@@ -4774,6 +4822,7 @@ impl<'a> Body<'a> {
                                 ty: p.ty,
                                 pat: p,
                                 known: None,
+                                copied: c0.copied,
                             })
                             .collect();
                         row.cols.splice(i..i, new);
@@ -4840,13 +4889,14 @@ fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
     }
 }
 
-/// The locals a pattern binds, in order.
+/// The locals a pattern binds by value, in order: one bound by `&` or
+/// `&mut` is an alias of a place, not a local of its own.
 fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     let mut out = vec![];
     fn go(p: &t::Pat, out: &mut Vec<t::LocalId>) {
         match &p.kind {
-            t::PatKind::Bind { local, sub, .. } => {
-                if !out.contains(local) {
+            t::PatKind::Bind { local, sub, mode } => {
+                if *mode == t::BindMode::ByValue && !out.contains(local) {
                     out.push(*local);
                 }
                 if let Some(s) = sub {

@@ -1,0 +1,16 @@
+// Bindings by reference: through a borrowed scrutinee, by `&` and `&mut`.
+// The old path does not lower these bindings.
+//~ exit 42
+struct Cell { v: u32 }
+fn read(r: &u32) -> u32 { r }
+fn bump(r: &mut u32) { r = 42; }
+fn first(o: &Option<u32>) -> u32 { match &o { Some(x) => read(&x), None => 0 } }
+fn set(o: &mut Option<u32>) { match &mut o { Some(x) => bump(&mut x), None => {} } }
+fn cell(c: &Cell) -> u32 { let Cell { v } = &c; read(&v) }
+fn alias(n: &u32) -> u32 { let r = &n; read(&r) }
+fn main() -> u32 {
+    let mut o = Some(1u32);
+    set(&mut o);
+    let c = Cell { v: 42 };
+    if first(&o) == 42 && cell(&c) == 42 && alias(&c.v) == 42 { 42 } else { 0 }
+}
