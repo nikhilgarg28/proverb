@@ -1565,6 +1565,6 @@ fn a_division_is_not_supported_yet() {
     );
     let body = b.block(u32_, vec![], Some(div));
     let f = b.func("app::half", vec![(w, t::Mode::Val)], u32_, body);
-    let err = elaborate_program(&env(&[f.clone()]), &[f]).expect_err("unsupported");
+    let err = elaborate_program(&env(std::slice::from_ref(&f)), &[f]).expect_err("unsupported");
     assert_eq!(err.construct, "this operator on these operands");
 }
