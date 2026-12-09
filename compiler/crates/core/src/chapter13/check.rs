@@ -3273,8 +3273,9 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             int_of(a).is_some()
                 && result(mode, a, r)
                 && logicals == proofs(mode)
+                // A shift's amount is any unsigned integer type (RFC 0033).
                 && if matches!(op, A::Shl | A::Shr) {
-                    int_of(b).is_some()
+                    int_of(b).is_some_and(|x| !x.1)
                 } else {
                     same_scalar(a, b)
                 }
@@ -3443,11 +3444,16 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
                 .collect(),
             indices: vec![],
         };
-        let unit = matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+        let unit =
+            matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
         if !(sig.drop_def
             && sig.intrinsic.is_none()
             && !sig.erased
-            && sig.type_params.iter().map(|q| &q.name).eq(ps.iter().map(|q| &q.name))
+            && sig
+                .type_params
+                .iter()
+                .map(|q| &q.name)
+                .eq(ps.iter().map(|q| &q.name))
             && sig.params.len() == 1
             && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
             && sig.needs.is_empty()
