@@ -3483,3 +3483,22 @@ fn a_false_closed_condition_is_reported() {
     let e = fill_holes(&mut p).expect_err("false");
     assert_eq!(e.rule, c::error::Rule::ElabHole);
 }
+
+/// `prove!(3 != 4)`: a negated comparison is refuted by its decider.
+#[test]
+fn a_closed_inequality_is_proved_by_computation() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (three, four) = (b.nat_lit(3), b.nat_lit(4));
+        b.op(prop, t::LogicOp::Ne, vec![three, four])
+    });
+    let p = checks(&[d]);
+    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+        panic!("a fact")
+    };
+    let mut f = value;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    assert_eq!(f, &c::kernel::c("Nat.beq.refute", &[]));
+}
