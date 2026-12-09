@@ -29,8 +29,10 @@ This RFC adds chapter 38 (`ops.trait`, `ops.trait.shape`,
 `ops.trait.forms`, `ops.trait.prim`, `ops.trait.compound`,
 `ops.index.trait`, `ops.trait.given`, `ops.trait.compare`). On
 acceptance `ops.index.trait` replaces `ops.index`, whose member `at`
-becomes `index` with an assurance. It depends on RFC 0003 (accepted, PR
-#114), RFC 0036 (PR #142) and RFC 0018 (language items). Accepting it
+becomes `index` with an assurance, and RFC 0036's `ops.by.ops` is
+amended so that the explicit form it names is the `_by` member
+(`v.index_by(i, h)`), not `v.index(i) # (h)`. It depends on RFC 0003 (accepted, PR
+#114), RFC 0036 (accepted, PR #142) and RFC 0018 (language items). Accepting it
 authorizes the chapter and its 16 package examples. Nothing has run.
 
 ## Motivation

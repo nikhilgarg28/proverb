@@ -1,9 +1,10 @@
 # Proof slots on proved operations
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner decisions B1 to B5, 2026-12-09
 - **Blocks:** RFC 0036; `by` after an operation in the parser, typed tree, elaboration and their Lean models
-- **Rules:** `ops.by`, `ops.by.ops`, `ops.by.prop`, `ops.by.operands`, `ops.by.group`, `ops.by.result`, `ops.by.search`
+- **Rules:** `ops.by`, `ops.by.where`, `ops.by.target`, `ops.by.place`, `ops.by.inner`, `ops.by.ops`, `ops.by.prop`, `ops.by.operands`, `ops.by.result`, `ops.by.search`
 
 ## Scope
 
@@ -61,3 +62,40 @@ The owner confirmed the narrowed B2 and B4 (08:26Z). Primitives take
 defaults to `Proved` and takes its proof from the scope, and methods give
 the asserted form and the explicit proof (RFC 0037). All of B1 to B5 are
 decided.
+
+### 2026-12-09, independent review
+
+A reviewer who did not write the RFC read it at 26b83d2. The full text is
+in /mnt/project-files/rfc-0036/review-2026-12-09.md. Its findings, and how
+each was resolved:
+
+- **The grammar of `by`.** A precedence row made `c < a + b by h` give
+  `h` to the comparison. It is now a production (`ops.by.where`): `by`
+  ends an expression, and anything after the proof is P0021, which
+  suggests parentheses.
+- **`&xs[a..b] by h` proved the borrow.** The examples now write
+  `&(xs[a..b] by h)`.
+- **Places had no slot.** Now `(e by p)` is a place (`ops.by.place`).
+- **B4's propositions.** They are stated over the operands' models (`Nat`
+  or `Int`) with one spelling each. They are compared up to evaluation,
+  where `pow2` and the fixed-width `T::MIN` and `T::MAX` unfold but
+  `usize::BITS` does not. `as` now owes only the clauses that can fail.
+- **Ranges.** The table covers `..=`, `..b` and `a..`. `..` owes nothing.
+- **Operand names.** `v.len()` of an array or slice, and `*r` of a
+  reference, have names in logic. A `Deref` dereference does not.
+- **Inner holes.** They may use what `p` proves (`ops.by.inner`). The
+  signed case is a rejection example.
+- **Amended rules.** The RFC now lists `logic.prove`, `ops.split` and
+  `syntax.lex.contextual` as amended. `prove!(P)` is an operation with
+  obligation `P`.
+- **The proof operand.** It is a postfix expression, and a `#` inside it
+  belongs to its call.
+- **Other fixes.** `<<` now cites RFC 0033. P0312's help is per
+  operation. The stale RFC 0035 note is removed. The missing examples
+  are added: 46 in all.
+
+### 2026-12-09, owner accepts
+
+Nikhil accepted RFC 0036 as proposed. The rules of chapter 37 are accepted
+and not yet implemented. The `_by` member names for the ops traits, and the
+help of P0323 that names them, are RFC 0037's to settle.

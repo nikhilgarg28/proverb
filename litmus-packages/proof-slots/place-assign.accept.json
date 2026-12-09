@@ -1,0 +1,15 @@
+{
+  "question": "Is a proved index a place that can be assigned?",
+  "spec": [
+    "ops.by.place"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn set(xs: &mut [u32], i: usize, h: @(i < xs.len())) {\n    (xs[i] by h) = 0;\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

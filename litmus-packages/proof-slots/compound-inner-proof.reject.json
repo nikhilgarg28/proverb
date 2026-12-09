@@ -1,0 +1,19 @@
+{
+  "question": "Is a proof of the right side's operation, given at the end of a compound assignment, rejected?",
+  "spec": [
+    "ops.by.target"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(x: u32, a: u32, b: u32, h: @(a + b < pow2(32))) -> u32 {\n    let mut y = x;\n    y += a + b by h;\n    y\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "does not prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

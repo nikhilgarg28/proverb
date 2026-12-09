@@ -160,3 +160,13 @@ with `gives(@(r <==> !(self == other)))`. `a < b` calls
 `PartialOrd::lt(&a, &b)`, and `le`, `gt`, `ge` likewise; each is a
 member `PartialOrd` provides from `partial_cmp`. The provided members are
 not overridden. Comparison owes nothing and takes no assurance.
+
+## Existing rules this chapter would revise
+
+These revisions are not in force. The rules named keep their accepted text
+until the owner decides the RFC.
+
+| Rule | Revision |
+|---|---|
+| `ops.index` | Replaced by `ops.index.trait`: the member `at` becomes `index`, with an assurance; the parameter `P` becomes the associated type `Needs`; `index_value`, `index_by` and `IndexMut` are added |
+| `ops.by.ops` (RFC 0036, accepted) | The explicit form of an operation that is a library member is that trait's `_by` member, as `v.index_by(i, h)` or `a.add_by(b, h)`, not `v.index(i) # (h)`. A positional `#` must supply every entry (`fn.contract.explicit.named`), and the `bound` entry is a disjunction with the assurance's `exempt()`. P0323's help names the `_by` member |
