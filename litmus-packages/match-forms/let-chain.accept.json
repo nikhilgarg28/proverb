@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn f(m: Option<u32>) -> u32 {\n    if let Some(x) = m && x > 0 { 10 / x } else { 0 }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
   }
 }

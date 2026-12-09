@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn f(b: u8) -> u32 {\n    match b {\n        0..=127 => 0,\n        128..=255 => 1,\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
   }
 }
