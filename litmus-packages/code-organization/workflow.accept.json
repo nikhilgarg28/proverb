@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn one() -> TestResult { Ok(()) }\n#[test]\n#[ignore = \"slow fixture\"]\nfn two() -> TestResult { Ok(()) }\n#[test]\n#[ignore]\nfn three() {}\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn one() -> TestResult { Ok(()) }\n#[test(ignore = \"slow fixture\")]\nfn two() -> TestResult { Ok(()) }\n#[test(ignore)]\nfn three() {}\n",
     "app/scenario.txt": "Select the app library unit-test target. Discovery reports unique package/target/path identities with ignore metadata. Run proverb test --lib one -- --exact to select one by its module/function path. A nonexistent filter selects zero successfully. With --require-match after --, it errors. --ignored runs only two and three; --include-ignored includes all. --jobs 2 bounds builds and --test-threads 1 bounds child concurrency. The --test-jobs alias is equivalent. A body-only edit to one retains unchanged checking/code for two and three. Filtering does not suppress checking any active test body. Paper scenario.\n"
   }
 }

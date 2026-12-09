@@ -57,19 +57,49 @@ pub(crate) struct P<'a> {
     /// of a `using` block, where it begins the pattern (`ops.using.as`)
     pub(crate) no_cast: bool,
     pub(crate) explicit_modules: bool,
+    /// whether the expression about to be read is a link of the condition
+    /// of an `if` or a `while`, where `let p = e` may stand
+    /// (`ops.match.if-let`)
+    pub(crate) link: bool,
+    /// whether the expression read last is a `let` link, or links joined
+    /// by `&&` one of which is
+    pub(crate) had_let: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
     /// where the literals start that the lexer found unclosed: what follows
     /// one on its line was meant to be inside it
     pub(crate) unclosed: Vec<u32>,
+    /// Tables for reading `f<T>(x)` against `a < b`, by token, made at the
+    /// first `<` that needs them: most files need none.
+    pub(crate) generic: Option<GenericTables>,
+}
+
+/// What the scan for type arguments in expressions has learned.
+pub(crate) struct GenericTables {
     /// for each opening bracket, the index of the token that closes it, so
     /// that a scan can step over a group at once (`NO_PAIR` if unclosed)
     pub(crate) pairs: Vec<u32>,
-    /// the `<` at which type arguments were tried and failed, with whether
-    /// `::` could follow them: a failed try is not made again
-    pub(crate) generic_failed: std::collections::HashSet<(usize, bool)>,
-    /// for each `<` scanned, where type arguments opened there could close
-    pub(crate) generic_scan: std::collections::HashMap<usize, Option<usize>>,
+    /// for each `<` scanned: `SCAN_UNKNOWN`, `SCAN_NONE` if type arguments
+    /// opened there cannot close, or the index of the `>` that would close
+    /// them plus `SCAN_AT`
+    pub(crate) scan: Vec<u32>,
+    /// for each `<`, whether a try of type arguments failed there: bit 0
+    /// when only `(` may follow them, bit 1 when `::` may too
+    pub(crate) failed: Vec<u8>,
+}
+
+pub(crate) const SCAN_UNKNOWN: u32 = 0;
+pub(crate) const SCAN_NONE: u32 = 1;
+pub(crate) const SCAN_AT: u32 = 2;
+
+impl GenericTables {
+    pub(crate) fn new(toks: &[Tok]) -> GenericTables {
+        GenericTables {
+            pairs: bracket_pairs(toks),
+            scan: vec![SCAN_UNKNOWN; toks.len()],
+            failed: vec![0; toks.len()],
+        }
+    }
 }
 
 pub(crate) const NO_PAIR: u32 = u32::MAX;
@@ -109,9 +139,7 @@ impl<'a> P<'a> {
             .collect();
         P {
             unclosed,
-            pairs: bracket_pairs(toks),
-            generic_failed: std::collections::HashSet::new(),
-            generic_scan: std::collections::HashMap::new(),
+            generic: None,
             text,
             toks,
             pos: 0,
@@ -121,6 +149,8 @@ impl<'a> P<'a> {
             no_struct: false,
             no_cast: false,
             explicit_modules: false,
+            link: false,
+            had_let: false,
             trouble: 0,
         }
     }

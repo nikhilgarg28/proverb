@@ -208,6 +208,8 @@ kinds! {
         ConstParam,
         Bounds,
         Bound,
+        DeriveArgs,
+        DeriveArg,
         WhereClause,
         WherePred,
         Params,
@@ -255,6 +257,16 @@ kinds! {
         FieldPat,
         RestPat,
         WitnessPat,
+        // `x @ p`, and in a slice `rest @ ..` (`ops.pat.bind`)
+        BindPat,
+        // `p | q`
+        OrPat,
+        // `a..=b`, `a..b`, `a..`, `..=b`, `..b`
+        RangePat,
+        // `[p, .., q]`
+        SlicePat,
+        // `(p)`
+        ParenPat,
         PermBinds,
 
         // statements
@@ -300,6 +312,9 @@ kinds! {
         PrefixExpr,
         RefExpr,
         BinExpr,
+        ChainExpr,
+        // `let p = e`, a link of the condition of `if` or `while`
+        LetExpr,
         AssignExpr,
         RangeExpr,
         CastExpr,
