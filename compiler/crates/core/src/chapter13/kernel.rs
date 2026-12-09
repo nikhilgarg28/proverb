@@ -65,14 +65,14 @@ pub fn c(name: &str, levels: &[u32]) -> Tm {
     }
 }
 
-fn app(f: Tm, a: Tm) -> Tm {
+pub fn app(f: Tm, a: Tm) -> Tm {
     Tm::App {
         f: Box::new(f),
         a: Box::new(a),
     }
 }
 
-fn apps(f: Tm, xs: impl IntoIterator<Item = Tm>) -> Tm {
+pub fn apps(f: Tm, xs: impl IntoIterator<Item = Tm>) -> Tm {
     xs.into_iter().fold(f, app)
 }
 
@@ -216,11 +216,13 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
+    int_model_of(width, signed, Tm::Var { x: x.to_string() })
+}
+
+/// The model of an integer snapshot `t`: its value.
+pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
     match runtime_model::integer_snapshot(width, signed) {
-        Ok((domain, range)) => apps(
-            c("PSigma.fst", &[1, 0]),
-            [embed(&domain), embed(&range), Tm::Var { x: x.to_string() }],
-        ),
+        Ok((domain, range)) => apps(c("PSigma.fst", &[1, 0]), [embed(&domain), embed(&range), t]),
         Err(e) => Tm::Unrepresented { what: e },
     }
 }
