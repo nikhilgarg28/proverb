@@ -444,11 +444,22 @@ mod local_functions {
     }
 }
 
-/// The logical types of the standard library: a generic parameter bounded
-/// by one is a logical parameter, and a field of one holds no data.
-const LOGICAL_STD: &[&str] = &[
-    "Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool",
-];
+/// Whether a name of `std` with no source is a logical type: a generic
+/// parameter bounded by one is a logical parameter, and a field of one
+/// holds no data. The built-in ones are the types of `std::logical`
+/// (`mod.std.builtin`); a declared one says so with `#[derive(Logical)]`.
+fn logical_std(def: Option<Def>) -> bool {
+    match def {
+        Some(Def::Builtin(i)) => {
+            let (_, module, standing) = BUILTIN[i as usize];
+            module == "logical" && standing == Standing::Type
+        }
+        // Provisional: a name std is still to declare, `#[derive(Logical)]`
+        // once it is.
+        Some(Def::Planned(i)) => PLANNED[i as usize].0 == "AllocId",
+        _ => false,
+    }
+}
 
 /// The name of a name of `std` declared with no source, what it is, and
 /// whether it is declared by rule (`mod.std.builtin`) rather than still to
@@ -1562,7 +1573,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
     loop {
         match def {
             Def::Builtin(_) | Def::Planned(_) => {
-                return std_name(Some(def)).is_some_and(|(n, _, _)| LOGICAL_STD.contains(&n));
+                return logical_std(Some(def));
             }
             Def::Local(l) => return l.kind == proverb_resolve::LocalKind::Generic,
             Def::Item(id) => {
@@ -1759,7 +1770,7 @@ pub(crate) fn read_generics(
                 match def {
                     Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                         let std = std_name(def).map_or("", |(n, _, _)| n);
-                        if LOGICAL_STD.contains(&std) {
+                        if logical_std(def) {
                             generic.kind = GenericKind::Logical;
                         } else if std == "Discard" && question {
                             generic.maybe_linear = true;
@@ -1944,9 +1955,8 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
             let def = reader.def(file, last.index());
             match def {
                 Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
-                    std_name(def).is_some_and(|(name, standing, _)| {
-                        LOGICAL_STD.contains(&name) || standing == Standing::Family
-                    })
+                    logical_std(def)
+                        || std_name(def).is_some_and(|(_, standing, _)| standing == Standing::Family)
                 }
                 Some(Def::Item(id)) => {
                     let item = reader.resolved.world.item(id);
