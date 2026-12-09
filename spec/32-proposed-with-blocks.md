@@ -6,8 +6,9 @@ is implemented.** If the RFC is accepted, the `ops.with` rules replace the
 `ops.using` rules of chapter 6 under "Scopes", `gen.scope.tuple` joins
 chapter 7, `core.check.enter.tuple` joins chapter 13, and the rules listed
 at the end of this chapter are revised. The rules use tuples of places
-from RFC 0024 (`core.check.place-tuple`). W1, W2 and W3 of
-[with-blocks](../issues/with-blocks.md) are open.
+from RFC 0024 (`core.check.place-tuple`). W1 and W3 of
+[with-blocks](../issues/with-blocks.md) are decided (the binder `with<k>`
+and the built-in tuple scope); W2 is open.
 
 r[ops.with]
 `with HEAD as PAT { body }` enters a scope for `body`. `HEAD` is an
