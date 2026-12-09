@@ -1,6 +1,12 @@
 #[plain]
 struct GPair<T> { a: T, b: T }
 
+#[drop(guard_drop)]
+struct Guard { n: u32 }
+
+#[plain]
+struct Outer { g: Guard, x: u32 }
+
 #[plain]
 enum GOpt<T> { None, Some(T) }
 
@@ -55,6 +61,11 @@ fn u64_val(x: &u64) -> (result: val u32) {
 
 fn u8_big(x: &u8) -> (result: val u32) {
     return (100u32)
+}
+
+#[drop_def]
+fn guard_drop(self: &mut Guard) -> (result: val ()) {
+    return (())
 }
 
 fn id<T>(x: T) -> (result: val T) {
