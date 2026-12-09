@@ -17,7 +17,7 @@ it.
 namespace Proverb.CoreSpec
 open Lean (ToJson FromJson)
 
-deriving instance ToJson, FromJson for Mode, Len, CTy, Const, Place, Operand, Arg, LArg, Callee,
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy, Const, Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel

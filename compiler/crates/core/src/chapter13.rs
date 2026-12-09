@@ -557,6 +557,62 @@ pub struct FnSig {
     /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
     /// and its calls are removed at run time.
     pub erased: bool,
+    /// The primitive operation the function is, which has no body
+    /// (`core.check.prim`).
+    #[serde(default)]
+    pub intrinsic: Option<Intrinsic>,
+}
+
+/// A binary arithmetic or bitwise operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArithOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    And,
+    Or,
+    Xor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// How a primitive operation meets a result it cannot represent: a checked
+/// operation aborts, a proved one takes a proof that it does not happen,
+/// and a wrapping one gives the result modulo `2^width` (`core.check.prim`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpMode {
+    Checked,
+    Proved,
+    Wrapping,
+}
+
+/// The primitive operation a bodyless function is (`core.check.prim`).
+/// Elaboration sets it from the standard library item's language
+/// attribute, and erasure maps it to the machine operation; nothing reads a
+/// function's name to find it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Intrinsic {
+    Arith { op: ArithOp, mode: OpMode },
+    Cmp { op: CmpOp },
+    Not,
+    Neg { mode: OpMode },
+    Convert { mode: OpMode },
 }
 
 /// An enum: each variant with its payload types, which may mention the
