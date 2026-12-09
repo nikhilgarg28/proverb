@@ -20,6 +20,7 @@ mod resolve;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
+    lang_attr,
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
