@@ -204,6 +204,7 @@ impl B {
             },
             init,
             els: None,
+            name: None,
         }
     }
 
