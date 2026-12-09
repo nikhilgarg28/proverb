@@ -67,7 +67,7 @@ structure Hold where
   entered : Bool := false
   mutableLoan : Bool := false
   /-- the pinned deed, and the `exit` function it is passed to
-  (core.check.enter.deed) -/
+  (core.check.enter.pinned) -/
   deed : Option (String × String) := none
   logical : List (Option String × Term) := []
   deriving Repr, BEq, Inhabited
@@ -503,7 +503,7 @@ def removePerm (s : Sym) (k : String) : Sym := { s with L := s.L.filter (·.1 !=
 /-- Pass the permission arguments of a call or step (core.check.call,
 core.check.step). The callee's logical parameters are found by matching the
 needed types against the types held. A pinned deed is passed by value only
-where `allow` names it (core.check.enter.deed). -/
+where `allow` names it (core.check.enter.pinned). -/
 def passPerms (env : Env) (lps : List String) (m : List (String × Term)) (allow : Option String) :
     List Param → List LArg → Sym → List (String × Term) → Chk (Sym × List (String × Term))
   | [], [], s, b => pure (s, b)
@@ -622,7 +622,7 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
   if kind == .accessor && d.retMode == .val then err s!"{f} is not an accessor; a hold is of a place or an accessor call" else
   if kind != .accessor && d.retMode != .val then err s!"{f} is an accessor and is called only as the head of a hold" else
-  -- core.check.enter.deed: `exit` takes the deed pinned to the place it is called on
+  -- core.check.enter.pinned: `exit` takes the deed pinned to the place it is called on
   let exit ← if env.prog.isExit f then
       match args with
       | [.shr (.loc x)] =>

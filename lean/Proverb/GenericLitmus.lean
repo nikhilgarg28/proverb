@@ -318,11 +318,11 @@ private def scopeExit (which : ScopeExitCase) (genericCaller := false) : Program
     fns := [issue, spend, main] }
 
 private def scopeExitCases : List Test :=
-  [{name := "a scope exits by consuming its pinned deed", rule := "core.check.enter.deed",
+  [{name := "a scope exits by consuming its pinned deed", rule := "core.check.enter.pinned",
     accept := true, prog := scopeExit .correct, run := some (.returned "42")},
-   {name := "an unpinned permission with the same type cannot exit a scope", rule := "core.check.enter.deed",
+   {name := "an unpinned permission with the same type cannot exit a scope", rule := "core.check.enter.pinned",
     accept := false, prog := scopeExit .wrongDeed},
-   {name := "reusing a deed name cannot exit an already exited hold", rule := "core.check.enter.deed",
+   {name := "reusing a deed name cannot exit an already exited hold", rule := "core.check.enter.pinned",
     accept := false, prog := scopeExit .reusedName},
    {name := "an ordinary scope exit executes its checked body", rule := "core.dyn.steps",
     accept := true, prog := scopeExit .effects, run := some .aborted},
@@ -4452,7 +4452,7 @@ def tests : List Test := scopeExitCases ++ indexedRuntimeRequirementCases ++ cha
     accept := true,prog := declarationNamespaces,run := some (.returned "43")},
   {name := "generic entry identity retains the Scope enter restriction",rule := "core.check.enter",
     accept := false,prog := scopeIdentity true false false},
-  {name := "generic entry identity retains the Scope exit restriction",rule := "core.check.enter.deed",
+  {name := "generic entry identity retains the Scope exit restriction",rule := "core.check.enter.pinned",
     accept := false,prog := scopeIdentity true false true},
   {name := "generic Scope entries cannot become unrestricted pointers",rule := "core.check.fn-address",
     accept := false,prog := scopeIdentity true true false},
