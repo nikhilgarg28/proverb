@@ -750,9 +750,9 @@ fn result(r: &FnResult) -> String {
 
 fn op_mode(m: OpMode) -> &'static str {
     match m {
-        OpMode::Checked => "checked",
         OpMode::Proved => "proved",
         OpMode::Wrapping => "wrapping",
+        OpMode::Overflowing => "overflowing",
     }
 }
 
