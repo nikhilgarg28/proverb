@@ -1488,6 +1488,26 @@ def dynSource : Operand KTm KTy → LM Nat
     | _ => throwE (unsupported "a value of a generic type that is not a place")
   | _ => throwE (unsupported "a constant of a generic type")
 
+/-- `&p` for a concrete place, as a typed pointer. -/
+def addressOf (p : IPlace) (rt : RTy) : LM IPlace := do
+  let tmp ← liftM (temp (.ptr rt))
+  emit (.assign ⟨tmp, []⟩ (.address p))
+  pure ⟨tmp, []⟩
+
+/-- The address of a concrete place as a byte pointer. -/
+def byteAddress (p : IPlace) : LM IOperand := do
+  let it ← liftM (typeOf P bytePtr)
+  let tmp ← liftM (temp bytePtr)
+  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read p) it))
+  pure (.read ⟨tmp, []⟩)
+
+/-- A valid byte pointer for a value of a logical type, which has no bytes:
+the address of a byte of the frame. -/
+def noBytes : LM IOperand := do
+  let b ← liftM (temp (.int 8 false))
+  let p ← addressOf ⟨b, []⟩ (.int 8 false)
+  byteAddress P p
+
 /-- An argument for a parameter of the shared ABI. -/
 def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
   if !mentionsParam t then return ← arg P mode t a
@@ -1499,6 +1519,29 @@ def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) :
       | _ => throwE (unsupported "lending a place of a generic type")
     | _ => throwE (unsupported "a tuple of places of a generic type")
   pure [.value (.read ⟨l, []⟩)]
+
+/-- An argument for a parameter declared at type `decl` and closed at `t`,
+of the shared ABI: as `arg` where `decl` is concrete; by address where it
+is generic, a concrete argument spilled to a temporary first when passed
+by value. -/
+def declaredArg (mode : Mode) (decl t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
+  if !mentionsParam decl then return ← arg P mode t a
+  if mentionsParam t then return ← sharedArg P mode t a
+  let rt ← liftE (rty P t)
+  if !rt.isRuntime then return [.value (← noBytes P)]
+  let q ← match a with
+    | .val o => do
+      let some v ← operand P o | throwE (unsupported "a value of a generic type with no content")
+      let tmp ← liftM (temp rt)
+      emit (.assign ⟨tmp, []⟩ (.use v))
+      pure (IPlace.mk (.local tmp) [])
+    | .shr p | .mut p => do
+      match ← place P p with
+      | .whole q _ => pure q.ir
+      | _ => throwE (unsupported "lending a place that is not whole")
+    | _ => throwE (unsupported "a tuple of places of a generic type")
+  let ptr ← addressOf q rt
+  pure [.value (← byteAddress P ptr)]
 
 /-- The end of the dynamic value at the address in `l`, of type `t`
 (`core.ctx.drop`): a call of the drop entry of `t`'s record. -/
@@ -1630,13 +1673,28 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
         out := out ++ [.value (.read ⟨table, []⟩)]
     if params.length != as.length then
       throwE (unsupported "a call with the wrong number of arguments")
-    for ((_, mode, t), a) in params.zip as do
-      out := out ++ (← sharedArg P mode t a)
-    if let .owned ty := ret then
-      if mentionsParam ty then
-        let some d := dest | throwE (unsupported "a generic result with nowhere to go")
-        out := out ++ [.value d]
-    pure (some (.call (← liftM (sharedCallee g)) out))
+    -- The shared body's ABI follows the declared types: a parameter of
+    -- generic type comes by address, even where this call's argument is of
+    -- a concrete type.
+    for (((_, _, decl), (_, mode, t)), a) in (sig.params.zip params).zip as do
+      out := out ++ (← declaredArg P mode decl t a)
+    let id ← liftM (sharedCallee g)
+    if let (.owned decl, .owned ty) := (sig.ret, ret) then
+      if mentionsParam decl then
+        if mentionsParam ty then
+          let some d := dest | throwE (unsupported "a generic result with nowhere to go")
+          out := out ++ [.value d]
+        else
+          -- A concrete result written through its address.
+          let rt ← liftE (rty P ty)
+          let r ← liftM (temp rt)
+          let ptr ← addressOf ⟨.local r, []⟩ rt
+          let a ← byteAddress P ptr
+          out := out ++ [.value a]
+          let u ← liftM (temp (.tuple []))
+          emit (.assign ⟨u, []⟩ (.call id out))
+          return some (.use (.read ⟨.local r, []⟩))
+    pure (some (.call id out))
 
 def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := do
   if let some v ← callShared P f as none then return some v
@@ -2268,19 +2326,6 @@ def staticTable (k : Table) (t : Kernel.Ty) (pointee : RTy) : LM IOperand := do
 def tableAddress (I : String) (t : Kernel.Ty) : LM IOperand :=
   staticTable P (.members I) t (.table I)
 
-/-- `&p` for a concrete place, as a typed pointer. -/
-def addressOf (p : IPlace) (rt : RTy) : LM IPlace := do
-  let tmp ← liftM (temp (.ptr rt))
-  emit (.assign ⟨tmp, []⟩ (.address p))
-  pure ⟨tmp, []⟩
-
-/-- The address of a concrete place as a byte pointer. -/
-def byteAddress (p : IPlace) : LM IOperand := do
-  let it ← liftM (typeOf P bytePtr)
-  let tmp ← liftM (temp bytePtr)
-  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read p) it))
-  pure (.read ⟨tmp, []⟩)
-
 /-- A pointer of type `*rt` made from the byte pointer in `l`. -/
 def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
   let it ← liftM (typeOf P (.ptr rt))
@@ -2295,13 +2340,6 @@ def staticRecord (t : Kernel.Ty) : LM IOperand := do
   let tmp ← liftM (temp bytePtr)
   emit (.assign ⟨tmp, []⟩ (.pointerCast a it))
   pure (.read ⟨tmp, []⟩)
-
-/-- A valid byte pointer for a value of a logical type, which has no bytes:
-the address of a byte of the frame. -/
-def noBytes : LM IOperand := do
-  let b ← liftM (temp (.int 8 false))
-  let p ← addressOf ⟨b, []⟩ (.int 8 false)
-  byteAddress P p
 
 end
 
