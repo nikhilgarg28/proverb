@@ -1,7 +1,8 @@
 # 30. Proposed: the surface grammar (RFC 0028)
 
-**Every rule in this chapter is proposed by
-[RFC 0028](../design/rfcs/0028-surface-grammar.md). None is accepted.**
+**Every rule in this chapter is from
+[RFC 0028](../design/rfcs/0028-surface-grammar.md), which the owner accepted
+on 2026-12-09.**
 Most of it states what the parser already accepts. The parts that differ
 from the parser today are marked *(change)*: the closed set of attributes
 (`syntax.attr`) and `@true` and `@false` as proof types

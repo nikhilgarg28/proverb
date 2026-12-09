@@ -5,43 +5,18 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
-### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
+### The surface grammar (RFC 0028)
 
-- `abort &k` borrows the root permission `Abort`; `absurd t` ends a path
-  with a proof of `False` (`unreachable(p)`, a loop no `break` leaves).
-- A proved primitive's proof parameter must have the obligation of
-  `ops.by.prop`, which the core computes from the operation and operand
-  types (`core.check.prim`).
-
-### Where the root permissions are declared
-
-- `mod.std.builtin` now names the module of `perm.root`'s root
-  permissions: `Abort`, `Heap` and `Globals` are declared by rule in
-  `std::perm`, beside `Deed`, and `mod.prelude` lists them, as RFC 0003's
-  accepted examples use them with no import. `perm.root` said they are
-  declared by the specification but named no module.
-
-### Copy in the core (owner decision)
-
-- Define *Copy* in chapter 13: primitives, pointers, function pointers,
-  tuples and arrays of Copy types, a type parameter bounded `Copy`, and a
-  struct or enum declared `Copy` whose fields are Copy at its arguments.
-  Before, the core treated only primitives and pointers as Copy, so a
-  `T: Copy` value could be neither moved nor returned.
-- A type parameter bounded `Copy` is plain. A Copy type has no cleanup:
-  declaring a type `Copy` together with `!Discard` or `Drop`, or a
-  parameter `Copy` together with `?Discard`, is an error.
-  `types.class.copy` states the same for source types.
-
-### Moves on some paths only (owner decisions)
-
-- `values.match.move`: a by-value `match` on a value that is not plain
-  moves it in every arm once one arm does; an arm drops the payload it does
-  not bind when the arm ends (K2 of RFC 0034's issue, decided 2026-12-09).
-- `values.open.join`: an owned local that is not plain, moved on some paths
-  and whole on others, is dropped at the end of each path that has it
-  whole, instead of being rejected. There are still no run-time drop flags;
-  a value is dropped at the end of the branch rather than of the scope.
+- Chapter 30 states the grammar: words and marks, declarations, types,
+  patterns, statements and expressions, each production naming its rule.
+- The attributes are a closed set: `derive`, `cfg`, `test`, `path`,
+  `decreases`, `attr` and `when`. `#[cfg_attr(p, a)]` is now
+  `#[when(p, a)]`, `#[ignore]` is `#[test(ignore)]`, and
+  `#[model(derive(..))]` is `#[derive(Model(derive(..)))]`, since a derive
+  may take arguments (`gen.derive.args`). An unknown attribute is an error.
+- `@true` and `@false` are proof types; ranges do not chain; an `else`
+  branch knows the negation of its condition (`logic.facts.flow`).
+- The owner accepted the RFC on PR #140 (2026-12-09).
 
 ## 2026-12-08
 
