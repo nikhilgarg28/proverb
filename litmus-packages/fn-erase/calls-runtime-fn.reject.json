@@ -1,0 +1,16 @@
+{
+  "question": "Is a marked function that calls a function that is not erased rejected?",
+  "spec": [
+    "fn.erase.body"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn helper() -> u32 { 1 }\n\n#[attr(Erase)]\nfn quiet() {\n    let _ = helper();\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an erased function calls only erased functions declared before it"
+  }
+}

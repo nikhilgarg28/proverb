@@ -1,0 +1,14 @@
+{
+  "question": "Is a marked function that only calls a deed rule accepted, and its call compiled to nothing?",
+  "spec": [
+    "fn.erase",
+    "fn.erase.signature",
+    "fn.erase.call"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[attr(Erase)]\nfn halves<C: ?Discard + Charter, x: Asset<C>>(a: C, b: C)\n    needs(Deed<C>(x, C::join(a, b)))\n    gives(Deed<C>(x, a), Deed<C>(x, b))\n{\n    Deed::split(a, b);\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is a marked function with a runtime parameter rejected?",
+  "spec": [
+    "fn.erase.signature"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[attr(Erase)]\nfn tagged<C: ?Discard + Charter, x: Asset<C>, a: C>(tag: u32)\n    needs(&Deed<C>(x, a))\n{\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an erased function has only logical parameters and results"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "Are the assets of two calls of Create not known to be equal?",
+  "spec": [
+    "fn.erase.call"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Asset, Deed};\n\n#[attr(Erase)]\nfn two() {\n    let # (x, d) = Deed::create((), _);\n    let # (y, e) = Deed::create((), _);\n    let same: @(x === y) = _;\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0023 marks erased functions with #[attr(Erase)], which does not parse yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is a marked function that borrows a root rejected?",
+  "spec": [
+    "fn.erase.signature"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[attr(Erase)]\nfn stop() needs(&Abort) {\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an erased function needs no root"
+  }
+}
