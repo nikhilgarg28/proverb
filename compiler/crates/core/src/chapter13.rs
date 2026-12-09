@@ -272,9 +272,23 @@ pub enum Operand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Arg {
-    Val { o: Operand },
-    Shr { p: Place },
-    Mut { p: Place },
+    Val {
+        o: Operand,
+    },
+    Shr {
+        p: Place,
+    },
+    Mut {
+        p: Place,
+    },
+    /// `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`).
+    Shrs {
+        ps: Vec<Place>,
+    },
+    /// `&mut (p, ..)`.
+    Muts {
+        ps: Vec<Place>,
+    },
 }
 
 /// `a ::= t | k | &k | &mut k | &p | &mut p`.

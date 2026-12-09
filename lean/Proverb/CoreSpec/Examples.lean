@@ -56,7 +56,7 @@ def toy : Logic String LTy where
     | .param n => n
   struct _ fs := "{" ++ ", ".intercalate (fs.map fun f => f.1 ++ " = " ++ f.2) ++ "}"
   variant _ v ts := v ++ "(" ++ ", ".intercalate ts ++ ")"
-  tuple ts := "(" ++ ", ".intercalate ts ++ ")"
+  tuple _ ts := "(" ++ ", ".intercalate ts ++ ")"
   array ts := "[" ++ ", ".intercalate ts ++ "]"
   repeated t n := "[" ++ t ++ "; " ++ toString n ++ "]"
   isVariant t v := .prop (t ++ " is " ++ v)

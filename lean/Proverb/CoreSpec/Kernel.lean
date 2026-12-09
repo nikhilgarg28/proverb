@@ -701,7 +701,13 @@ def logic (P : Program) : Logic KTm KTy where
     | .bool, _ => c (if v == "true" then "Bool.true" else "Bool.false")
     | _, some (.enum n vs) => .variant (.enum n vs) v (.ofList ys)
     | _, _ => .unrepresented "an enum value"
-  tuple _ := .unrepresented "a tuple value"
+  tuple T ts :=
+    match shapeOfTy P fuel T with
+    | some (.record n shape) =>
+      if shape.toList.length == ts.length then
+        .record (.record n shape) (.ofList ts)
+      else .unrepresented "a tuple value of another length"
+    | _ => .unrepresented "a tuple value"
   array _ := .unrepresented "an array value"
   repeated _ _ := .unrepresented "an array value"
   isVariant t v := .ty (.isBool t (v == "true"))

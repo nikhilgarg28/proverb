@@ -28,9 +28,9 @@ def modeOf (exclusive : Bool) : Mode := if exclusive then .mut else .shr
 
 /-- The result of an accessor as one term: the content of its one place, or
 the tuple of its components' contents (`core.check.accessor`). -/
-def resultTerm : List Tm → Tm
-  | [t] => t
-  | ts => K.tuple ts
+def resultTerm : CTy Tm LT → List Tm → Tm
+  | _, [t] => t
+  | T, ts => K.tuple T ts
 
 /-! ## Operands and arguments -/
 
@@ -47,6 +47,17 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
   | fnAddr {S g Ts is} : OperandUses S (.fnAddr g Ts is) []
+
+/-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
+place that can be read (`&`) or written (`&mut`), with its type and content. -/
+inductive PartsOk (excl : Bool) : State Tm LT → List (Place Tm LT) → List (RPlace Tm) →
+    List (CTy Tm LT) → List Tm → Prop
+  | nil {S} : PartsOk excl S [] [] [] []
+  | cons {S q rp T t qs rps Ts ts} :
+      PlaceOk K D S q rp T (.whole t) →
+      (if excl then S.canWrite K rp else S.canRead K rp) →
+      PartsOk excl S qs rps Ts ts →
+      PartsOk excl S (q :: qs) (rp :: rps) (T :: Ts) (t :: ts)
 
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
@@ -73,6 +84,23 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         S2 σ2 ws used →
       ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
         ((rp, .mut) :: used)
+  /-- `core.check.place-tuple`: each part is read as a `&` argument; the
+  tuple's type and content are its parts'. -/
+  | shrs {S S2 qs rps Ts ts x P as ps σ σ2 ws used} :
+      PartsOk K D false S qs rps Ts ts →
+      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) →
+      ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used →
+      ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+  /-- Each part is written as a `&mut` argument; after the call part `i`
+  holds component `i` of the tuple's fresh content. -/
+  | muts {S S2 qs rps Ts ts x P v as ps σ σ2 ws used} :
+      PartsOk K D true S qs rps Ts ts →
+      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → S.fresh v →
+      ArgsOk (S.addLogic [(v, K.snap (.tuple Ts))]) as ps
+        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (K.var v)) S2 σ2 ws used →
+      ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
+        (rps.mapIdx (fun i rp => (rp, K.part (K.var v) (.field (toString i)))) ++ ws)
+        (rps.map (·, .mut) ++ used)
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`).
@@ -313,7 +341,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         lts (Us.filter fun U => U.isLogical) →
       RValOk S (.variant ty v os lts) ty (K.variant ty v (ts ++ lts)) S1
   | tuple {S S1 os Ts ts} :
-      OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os) (.tuple Ts) (K.tuple ts) S1
+      OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
       RValOk S (.array U os) (.array U (.lit os.length)) (K.array ts) S1
@@ -362,7 +390,7 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       h ∈ S.holds → h.name = x → h.kind = .accessor σ finals ws res → Free S x h →
       S.lookup x = some l → YieldedWhole l.content ts →
       WritesAll K D (S.dropHold x) ws S1 →
-      GivesOk K S1 (σ.bind (finalName res) (resultTerm K ts)) zs finals S2 σ' →
+      GivesOk K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals S2 σ' →
       Releases S x zs S2
 
 /-- Every hold in force is released, innermost first. -/
@@ -405,6 +433,7 @@ end
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
+  | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .place p _ => p.noStatic
@@ -756,8 +785,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Unwinds K D S1 S2 →
       ListedWhole S2 (mutParams sig) { terms := permFinals S2 } σ →
       JumpArgsOk K S2
-        ((σ.bind sig.result (resultTerm K ts)).bind (finalName sig.result)
-          (resultTerm K ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
+        ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
+          (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
         gives sig.gives S3 →
       NoLinear K S3 →
       Checks J S (.retPlaces ps gives)
@@ -786,7 +815,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .places cs → cs ≠ [] →
       es.length = cs.length → (x :: es).Nodup → (∀ e ∈ x :: es, S2.fresh e) →
       GivesOk K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
-        (σ.bind fs.result (resultTerm K (es.map K.var))) ys
+        (σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))) ys
         (fs.gives.filter fun g => !K.mentionsFinal g.2) S3 σ' →
       x ∉ ys →
       Checks J
