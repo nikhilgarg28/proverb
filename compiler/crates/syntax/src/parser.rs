@@ -57,6 +57,13 @@ pub(crate) struct P<'a> {
     /// of a `using` block, where it begins the pattern (`ops.using.as`)
     pub(crate) no_cast: bool,
     pub(crate) explicit_modules: bool,
+    /// whether the expression about to be read is a link of the condition
+    /// of an `if` or a `while`, where `let p = e` may stand
+    /// (`ops.match.if-let`)
+    pub(crate) link: bool,
+    /// whether the expression read last is a `let` link, or links joined
+    /// by `&&` one of which is
+    pub(crate) had_let: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
     /// where the literals start that the lexer found unclosed: what follows
@@ -142,6 +149,8 @@ impl<'a> P<'a> {
             no_struct: false,
             no_cast: false,
             explicit_modules: false,
+            link: false,
+            had_let: false,
             trouble: 0,
         }
     }
