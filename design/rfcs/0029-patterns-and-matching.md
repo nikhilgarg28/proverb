@@ -1,6 +1,6 @@
 # RFC 0029: Patterns and matching
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/match-forms.md
 - **Supersedes:** none
 

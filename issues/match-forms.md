@@ -1,7 +1,8 @@
 # Patterns and matching for the end-to-end subset
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0029 on 2026-12-09, recorded on PR #136
 - **Blocks:** RFC 0029; or-patterns, ranges, slice patterns, `if let`, `let .. else` and `while let` in the subset; the match compiler in elaboration
 - **Rules:** `values.match.modes`, `values.match.move`, `logic.match.refine`, `logic.prop.match`
 
@@ -51,3 +52,7 @@ now, and took (a) for M11 with these rules: a name proves only its own
 branch's test (the negation in later branches of an if chain); names may
 be reused and shadowed; a later branch's name is never in scope earlier;
 unnamed branches are allowed. RFC 0029 records it as `ops.match.named`.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0029 (2026-12-09, 08:09 UTC) with every decision recorded above.
