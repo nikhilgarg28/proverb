@@ -162,6 +162,10 @@ structure Logic (Tm LT : Type) where
   variantEq : CTy Tm LT → Tm → String → List Tm → LT
   /-- `@False`, what `absurd` takes a proof of (`core.check.absurd`). -/
   falseProp : LT
+  /-- The model of a snapshot of the unsigned integer type of the width
+  given, a natural: what an index stands for in a path and in the
+  propositions below (`core.check.element`). -/
+  indexModel : Nat → Tm → Tm
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -588,16 +592,18 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
       PlaceOk S (.field p f) (rp.push (.field f)) (K.substTy (K.siblings t fs) U)
         (.whole (K.part t (.field f)))
   /-- `core.check.element`. -/
-  | elem {S p rp T t U n o w sg i pr} :
+  | elem {S p rp T t U n o w i pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
-      OperandOk S o (.int w sg) i S → K.hasType S.logic pr (K.inBounds i n) →
-      PlaceOk S (.elem p o pr) (rp.push (.elem i)) U (.whole (K.part t (.elem i)))
-  | range {S p rp T t U n o1 o2 w sg lo hi pr} :
+      OperandOk S o (.int w false) i S →
+      K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) →
+      PlaceOk S (.elem p o pr) (rp.push (.elem (K.indexModel w i))) U
+        (.whole (K.part t (.elem (K.indexModel w i))))
+  | range {S p rp T t U n o1 o2 w lo hi pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
-      OperandOk S o1 (.int w sg) lo S → OperandOk S o2 (.int w sg) hi S →
-      K.hasType S.logic pr (K.rangeIn lo hi n) →
-      PlaceOk S (.range p o1 o2 pr) (rp.push (.range lo hi)) (.slice U)
-        (.whole (K.part t (.range lo hi)))
+      OperandOk S o1 (.int w false) lo S → OperandOk S o2 (.int w false) hi S →
+      K.hasType S.logic pr (K.rangeIn (K.indexModel w lo) (K.indexModel w hi) n) →
+      PlaceOk S (.range p o1 o2 pr) (rp.push (.range (K.indexModel w lo) (K.indexModel w hi))) (.slice U)
+        (.whole (K.part t (.range (K.indexModel w lo) (K.indexModel w hi))))
   /-- `p@V`, valid where the variant is known. -/
   | payload {S p rp T t vs V Us} :
       PlaceOk S p rp T (.whole t) → (rp, V) ∈ S.known →

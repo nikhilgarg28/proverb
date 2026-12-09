@@ -171,30 +171,6 @@ def canRead (S : State Tm LT) (p : RPlace Tm) : Bool :=
 def canWrite (S : State Tm LT) (p : RPlace Tm) : Bool :=
   (S.held.all fun e => !overlaps K e.1 p) && exclusive S p
 
-/-- `ApartFrom`: the proofs left after one use is set against the later
-ones. -/
-def apartFrom (L : List (String × LT)) (a : RPlace Tm × Mode) :
-    List (RPlace Tm × Mode) → List Tm → Chk (List Tm)
-  | [], us => pure us
-  | b :: rest, us =>
-    if a.2 == .shr && b.2 == .shr then apartFrom L a rest us
-    else
-      match placeSep K a.1 b.1, us with
-      | some .disjoint, us => apartFrom L a rest us
-      | some (.given P), u :: us' => do
-        need (O.hasType L u P) (err "core.check.apart" "the proof does not show the places apart")
-        apartFrom L a rest us'
-      | some (.given _), [] => throw (err "core.check.apart" "two places overlap and no proof is given")
-      | _, _ => throw (err "core.check.apart" "two places overlap")
-
-/-- `ApartAll`. -/
-def apartAll (L : List (String × LT)) : List (RPlace Tm × Mode) → List Tm → Chk Unit
-  | [], [] => pure ()
-  | [], _ :: _ => throw (err "core.check.apart" "a proof is given for no pair")
-  | a :: rest, us => do
-    let us' ← apartFrom K O L a rest us
-    apartAll L rest us'
-
 /-! ## Reading and writing a place -/
 
 def elemTy : CTy Tm LT → Option (CTy Tm LT)
@@ -372,13 +348,77 @@ def Operand.isMove : Operand Tm LT → Bool
   | .move _ => true
   | _ => false
 
-def isInt : CTy Tm LT → Bool
-  | .int _ _ => true
-  | _ => false
+/-- The width of an unsigned integer type, which an index has
+(`core.check.element`). -/
+def unsignedWidth : CTy Tm LT → Option Nat
+  | .int w false => some w
+  | _ => none
+
+/-- The current values the holes `hs` name, read where they stand: each
+`now i x` is the content of `x`, which must be whole (`logic.capture`).
+They are listed by id. -/
+def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm (List (Nat × Tm)) := do
+  let g ← get
+  need (hs.isEmpty || g.filling)
+    (err "core.syntax.terms" "a proof or a value is left for elaboration to fill in")
+  let vs ← hs.filterMapM fun
+    | (i, some x) => match S.lookup x with
+      | some { content := .whole t, .. } => pure (some (i, t))
+      | _ => throw (err "core.syntax.terms" s!"{x} is not whole where its value is read")
+    | (_, none) => pure none
+  modify fun g => { g with fills := g.fills ++ vs }
+  pure vs
+
+/-- A type written in a statement, with its current values filled in. -/
+def tyHere (S : State Tm LT) (A : LT) : M Tm LT := do
+  let vs ← nowsHere S (O.holesTy A)
+  pure (O.fillTy vs A)
+
+/-- A term written where a term of type `A` is wanted, with its current
+values filled in and, when it is a hole, the proof found for it
+(`elab.hole`). Whether it checks is left to the caller. -/
+def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm Tm := do
+  let vs ← nowsHere S (O.holes t)
+  let t := O.fill vs t
+  match O.hole? t with
+  | some i =>
+    -- A place is read more than once (its uses, then its value): a hole
+    -- already filled keeps its proof.
+    if let some p := (← get).fills.lookup i then return p
+    let some p := O.solve S.logic A
+      | throw (err "elab.hole" "no fact in scope proves what the hole needs")
+    modify fun g => { g with fills := g.fills ++ [(i, p)] }
+    pure p
+  | none => pure t
+
+/-- `ApartFrom`: the proofs left after one use is set against the later
+ones. -/
+def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
+    List (RPlace Tm × Mode) → List Tm → M Tm (List Tm)
+  | [], us => pure us
+  | b :: rest, us =>
+    if a.2 == .shr && b.2 == .shr then apartFrom S a rest us
+    else
+      match placeSep K a.1 b.1, us with
+      | some .disjoint, us => apartFrom S a rest us
+      | some (.given P), u :: us' => do
+        let u ← termHere O S u P
+        need (O.hasType S.logic u P) (err "core.check.apart" "the proof does not show the places apart")
+        apartFrom S a rest us'
+      | some (.given _), [] => throw (err "core.check.apart" "two places overlap and no proof is given")
+      | _, _ => throw (err "core.check.apart" "two places overlap")
+
+/-- `ApartAll`. -/
+def apartAll (S : State Tm LT) : List (RPlace Tm × Mode) → List Tm → M Tm Unit
+  | [], [] => pure ()
+  | [], _ :: _ => throw (err "core.check.apart" "a proof is given for no pair")
+  | a :: rest, us => do
+    let us' ← apartFrom K O S a rest us
+    apartAll S rest us'
 
 mutual
 /-- `PlaceOk`. -/
-def place (S : State Tm LT) : Place Tm LT → Chk (RPlace Tm × CTy Tm LT × Content Tm LT)
+def place (S : State Tm LT) : Place Tm LT → M Tm (RPlace Tm × CTy Tm LT × Content Tm LT)
   | .loc x =>
     match S.lookup x with
     | some l => pure (⟨.loc x, []⟩, l.ty, l.content)
@@ -409,7 +449,9 @@ def place (S : State Tm LT) : Place Tm LT → Chk (RPlace Tm × CTy Tm LT × Con
     let some (U, n) := K.elems T t | throw (err "core.check.element" "not an array or a slice")
     need (!o.isMove) (err "core.check.element" "an index is not moved")
     let (Ti, i, _) ← operand S o
-    need (isInt Ti) (err "core.check.element" "the index is not an integer")
+    let some w := unsignedWidth Ti | throw (err "core.check.element" "the index is not an unsigned integer")
+    let i := K.indexModel w i
+    let pr ← termHere O S pr (K.inBounds i n)
     need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
     pure (rp.push (.elem i), U, .whole (K.part t (.elem i)))
   | .range p o1 o2 pr => do
@@ -419,7 +461,10 @@ def place (S : State Tm LT) : Place Tm LT → Chk (RPlace Tm × CTy Tm LT × Con
     need (!o1.isMove && !o2.isMove) (err "core.check.element" "an index is not moved")
     let (T1, lo, _) ← operand S o1
     let (T2, hi, _) ← operand S o2
-    need (isInt T1 && T1 == T2) (err "core.check.element" "the bounds are not integers of one type")
+    let some w := unsignedWidth T1 | throw (err "core.check.element" "the bounds are not unsigned integers of one type")
+    need (T1 == T2) (err "core.check.element" "the bounds are not unsigned integers of one type")
+    let (lo, hi) := (K.indexModel w lo, K.indexModel w hi)
+    let pr ← termHere O S pr (K.rangeIn lo hi n)
     need (O.hasType S.logic pr (K.rangeIn lo hi n)) (err "core.check.element" "the range is not shown in bounds")
     pure (rp.push (.range lo hi), .slice U, .whole (K.part t (.range lo hi)))
   | .payload p v => do
@@ -430,7 +475,7 @@ def place (S : State Tm LT) : Place Tm LT → Chk (RPlace Tm × CTy Tm LT × Con
     pure (rp.push (.payload v), .tuple Us, .whole (S.payloadTerm K rp v t))
 
 /-- `OperandOk`. -/
-def operand (S : State Tm LT) : Operand Tm LT → Chk (CTy Tm LT × Tm × State Tm LT)
+def operand (S : State Tm LT) : Operand Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT)
   | .copy p => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.copy" "the place is not whole")
@@ -469,7 +514,7 @@ end
 
 /-- `OperandsOk`. -/
 def operands (S : State Tm LT) : List (Operand Tm LT) →
-    Chk (List (CTy Tm LT) × List Tm × State Tm LT)
+    M Tm (List (CTy Tm LT) × List Tm × State Tm LT)
   | [] => pure ([], [], S)
   | o :: os => do
     let (T, t, S1) ← operand K D O S o
@@ -477,7 +522,7 @@ def operands (S : State Tm LT) : List (Operand Tm LT) →
     pure (T :: Ts, t :: ts, S2)
 
 /-- `OperandUses`. -/
-def operandUses (S : State Tm LT) : Operand Tm LT → Chk (List (RPlace Tm × Mode))
+def operandUses (S : State Tm LT) : Operand Tm LT → M Tm (List (RPlace Tm × Mode))
   | .copy p => do
     let (rp, _, _) ← place K D O S p
     pure [(rp, .shr)]
@@ -487,40 +532,6 @@ def operandUses (S : State Tm LT) : Operand Tm LT → Chk (List (RPlace Tm × Mo
   | _ => pure []
 
 /-! ## Arguments -/
-
-/-- The current values the holes `hs` name, read where they stand: each
-`now i x` is the content of `x`, which must be whole (`logic.capture`).
-They are listed by id. -/
-def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm (List (Nat × Tm)) := do
-  let g ← get
-  need (hs.isEmpty || g.filling)
-    (err "core.syntax.terms" "a proof or a value is left for elaboration to fill in")
-  let vs ← hs.filterMapM fun
-    | (i, some x) => match S.lookup x with
-      | some { content := .whole t, .. } => pure (some (i, t))
-      | _ => throw (err "core.syntax.terms" s!"{x} is not whole where its value is read")
-    | (_, none) => pure none
-  modify fun g => { g with fills := g.fills ++ vs }
-  pure vs
-
-/-- A type written in a statement, with its current values filled in. -/
-def tyHere (S : State Tm LT) (A : LT) : M Tm LT := do
-  let vs ← nowsHere S (O.holesTy A)
-  pure (O.fillTy vs A)
-
-/-- A term written where a term of type `A` is wanted, with its current
-values filled in and, when it is a hole, the proof found for it
-(`elab.hole`). Whether it checks is left to the caller. -/
-def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm Tm := do
-  let vs ← nowsHere S (O.holes t)
-  let t := O.fill vs t
-  match O.hole? t with
-  | some i =>
-    let some p := O.solve S.logic A
-      | throw (err "elab.hole" "no fact in scope proves what the hole needs")
-    modify fun g => { g with fills := g.fills ++ [(i, p)] }
-    pure p
-  | none => pure t
 
 /-- The next fresh name, checked to be unused in `S`. -/
 def fresh (S : State Tm LT) : M Tm String := do
@@ -695,7 +706,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
   let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
-  apartAll K O S.logic (used ++ lused) us
+  apartAll K O S (used ++ lused) us
   need (permsApart pu) (err "core.check.call" "one permission is passed twice and not both by &")
   pure (fs, σ2, S2, ws ++ lws, used ++ lused, pu)
 
@@ -853,7 +864,7 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
     need (ms.length == Ts.length) (err "core.check.call-pointer" "malformed function pointer type")
     let (S2, _, ws, used) ← args K D O S1 as (pointerParams ms Ts) {}
-    apartAll K O S1.logic used []
+    apartAll K O S1 used []
     let S3 ← writesAll K D O S2 ws
     let r ← fresh S3
     pure (R, K.var r, S3.addLogic [(r, K.snap R)])
@@ -984,7 +995,7 @@ def rooted (sig : FnSig Tm LT) (S : State Tm LT) : Nat → RPlace Tm → Bool �
 
 /-- `Yields`. -/
 def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (Bool × CTy Tm LT) →
-    Chk (List Tm × List (RPlace Tm × Bool) × List String)
+    M Tm (List Tm × List (RPlace Tm × Bool) × List String)
   | [], [] => pure ([], [], [])
   | p :: ps, (ex, U) :: cs => do
     let (rp, T, c) ← place K D O S p
@@ -1294,7 +1305,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let .whole t := c | throw (err "core.check.hold" "the place is not whole")
     need (!ex || !(rp.root matches .stat _)) (err "core.check.static" "a static is not held by &mut")
     need (!ex || exclusive S rp) (err "core.check.hold" "a &mut hold of a place that is not exclusive")
-    let left ← apartFrom K O S.logic (rp, modeOf ex) S.held us
+    let left ← apartFrom K O S (rp, modeOf ex) S.held us
     need left.isEmpty (err "core.check.apart" "a proof is given for no pair")
     need (decide (x ∉ S.names)) (err "core.check.hold" s!"the name {x} is not fresh")
     inRest <| checkStmt sig J

@@ -1,10 +1,96 @@
 //! Writing what the checker's fill pass found (`check::fill_program`,
 //! `elab.hole`) into a body: each `hole i` and `now i x` whose id has an
 //! entry becomes its term. The fill pass resolves them at the logical
-//! arguments and indices of calls, the arguments of jumps, loops and
-//! returns, `let` and `absurd`; those are the sites written here.
+//! arguments and indices of calls, the proofs of element and range places
+//! and of places apart, the arguments of jumps, loops and returns, `let`
+//! and `absurd`; every term of a statement is written here, so a site the
+//! pass resolves later needs no change.
 
-use super::{LArg, RVal, Stmt, Tm};
+use super::{Arg, LArg, Operand, Place, RVal, Stmt, Tm};
+
+fn terms(ts: &mut [Tm], fs: &[(u32, Tm)]) {
+    ts.iter_mut().for_each(|t| *t = t.fill(fs));
+}
+
+impl Place {
+    fn fill(&mut self, fs: &[(u32, Tm)]) {
+        match self {
+            Place::Loc { .. } | Place::Stat { .. } => {}
+            Place::Field { p, .. } | Place::Payload { p, .. } => p.fill(fs),
+            Place::Elem { p, index, proof } => {
+                p.fill(fs);
+                index.fill(fs);
+                *proof = proof.fill(fs);
+            }
+            Place::Range { p, lo, hi, proof } => {
+                p.fill(fs);
+                lo.fill(fs);
+                hi.fill(fs);
+                *proof = proof.fill(fs);
+            }
+        }
+    }
+}
+
+impl Operand {
+    fn fill(&mut self, fs: &[(u32, Tm)]) {
+        match self {
+            Operand::Copy { p } | Operand::Move { p } => p.fill(fs),
+            Operand::Const { .. } => {}
+            Operand::FnAddr { indices, .. } => terms(indices, fs),
+        }
+    }
+}
+
+fn args(args: &mut [Arg], fs: &[(u32, Tm)]) {
+    for a in args {
+        match a {
+            Arg::Val { o } => o.fill(fs),
+            Arg::Shr { p } | Arg::Mut { p } => p.fill(fs),
+            Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter_mut().for_each(|p| p.fill(fs)),
+        }
+    }
+}
+
+impl RVal {
+    fn fill(&mut self, fs: &[(u32, Tm)]) {
+        match self {
+            RVal::Use { o } | RVal::Repeated { o, .. } => o.fill(fs),
+            RVal::Call {
+                f,
+                args: a,
+                largs: ls,
+                apart,
+                ..
+            } => {
+                terms(&mut f.indices, fs);
+                args(a, fs);
+                largs(ls, fs);
+                terms(apart, fs);
+            }
+            RVal::CallPtr { o, args: a } => {
+                o.fill(fs);
+                args(a, fs);
+            }
+            RVal::Struct {
+                fields, logical, ..
+            } => {
+                fields.iter_mut().for_each(|(_, o)| o.fill(fs));
+                logical.iter_mut().for_each(|(_, t)| *t = t.fill(fs));
+            }
+            RVal::Variant {
+                fields, logical, ..
+            } => {
+                fields.iter_mut().for_each(|o| o.fill(fs));
+                terms(logical, fs);
+            }
+            RVal::Tuple { elems } | RVal::Array { elems, .. } => {
+                elems.iter_mut().for_each(|o| o.fill(fs))
+            }
+            RVal::Len { p } => p.fill(fs),
+        }
+    }
+}
 
 fn largs(args: &mut [LArg], fs: &[(u32, Tm)]) {
     for a in args {
@@ -20,11 +106,9 @@ impl Stmt {
         let mut s = self;
         loop {
             s = match s {
-                Stmt::Assign { r, rest, .. } => {
-                    if let RVal::Call { f, largs: ls, .. } = r {
-                        f.indices.iter_mut().for_each(|t| *t = t.fill(fs));
-                        largs(ls, fs);
-                    }
+                Stmt::Assign { p, r, rest } => {
+                    p.fill(fs);
+                    r.fill(fs);
                     rest
                 }
                 Stmt::LetE {
@@ -35,10 +119,44 @@ impl Stmt {
                     rest
                 }
                 Stmt::HoldCall {
-                    f, largs: ls, rest, ..
+                    f,
+                    args: a,
+                    largs: ls,
+                    apart,
+                    rest,
+                    ..
                 } => {
-                    f.indices.iter_mut().for_each(|t| *t = t.fill(fs));
+                    terms(&mut f.indices, fs);
+                    args(a, fs);
                     largs(ls, fs);
+                    terms(apart, fs);
+                    rest
+                }
+                Stmt::Hold { p, apart, rest, .. } => {
+                    p.fill(fs);
+                    terms(apart, fs);
+                    rest
+                }
+                Stmt::Pack { p, proofs, rest } => {
+                    p.fill(fs);
+                    terms(proofs, fs);
+                    rest
+                }
+                Stmt::Select { p, proof, rest, .. } => {
+                    p.fill(fs);
+                    *proof = proof.fill(fs);
+                    rest
+                }
+                Stmt::Take { p, rest, .. }
+                | Stmt::Put { p, rest, .. }
+                | Stmt::Unpack { p, rest }
+                | Stmt::Destruct { p, rest }
+                | Stmt::Clear { p, rest } => {
+                    p.fill(fs);
+                    rest
+                }
+                Stmt::Enter { f, rest, .. } => {
+                    terms(&mut f.indices, fs);
                     rest
                 }
                 Stmt::Join { body, rest, .. } => {
@@ -52,13 +170,15 @@ impl Stmt {
                     body.fill(fs);
                     rest
                 }
-                Stmt::Case { arms, .. } => {
+                Stmt::Case { o, arms, .. } => {
+                    o.fill(fs);
                     for (_, (_, a)) in arms {
                         a.fill(fs);
                     }
                     return;
                 }
-                Stmt::CasePlace { arms, .. } => {
+                Stmt::CasePlace { p, arms, .. } => {
+                    p.fill(fs);
                     for (_, a) in arms {
                         a.fill(fs);
                     }
@@ -66,10 +186,18 @@ impl Stmt {
                 }
                 Stmt::Jump { args, .. }
                 | Stmt::Continue { args, .. }
-                | Stmt::Break { args, .. }
-                | Stmt::Ret { gives: args, .. }
-                | Stmt::RetPlaces { gives: args, .. } => {
+                | Stmt::Break { args, .. } => {
                     largs(args, fs);
+                    return;
+                }
+                Stmt::Ret { o, gives } => {
+                    o.fill(fs);
+                    largs(gives, fs);
+                    return;
+                }
+                Stmt::RetPlaces { ps, gives } => {
+                    ps.iter_mut().for_each(|p| p.fill(fs));
+                    largs(gives, fs);
                     return;
                 }
                 Stmt::Absurd { t } => {
@@ -77,18 +205,9 @@ impl Stmt {
                     return;
                 }
                 Stmt::Abort { .. } => return,
-                Stmt::Var { rest, .. }
-                | Stmt::Take { rest, .. }
-                | Stmt::Put { rest, .. }
-                | Stmt::Unpack { rest, .. }
-                | Stmt::Destruct { rest, .. }
-                | Stmt::Pack { rest, .. }
-                | Stmt::Select { rest, .. }
-                | Stmt::EndE { rest, .. }
-                | Stmt::Clear { rest, .. }
-                | Stmt::Hold { rest, .. }
-                | Stmt::Release { rest, .. }
-                | Stmt::Enter { rest, .. } => rest,
+                Stmt::Var { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
+                    rest
+                }
             };
         }
     }
