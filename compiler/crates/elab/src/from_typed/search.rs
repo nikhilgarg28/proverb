@@ -430,7 +430,7 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
         return None;
     };
     // A closed negation is the deciders' (`complete`).
-    if (**body == konst("False") && closed(goal)) || loose_bound(body, 0) {
+    if **body == konst("False") && closed(goal) {
         return None;
     }
     let h = format!("$intro{}", l.len());
@@ -441,13 +441,9 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
             r#type: (**domain).clone(),
         },
     ));
-    let proof = derive(
-        k,
-        &inner,
-        &c::LogicalTy::Ty {
-            r#type: (**body).clone(),
-        },
-    )?;
+    // The body may use the hypothesis (`a && b` with `b` needing `a`).
+    let body = super::holes::instantiate(body, &c::Tm::Var { x: h.clone() });
+    let proof = derive(k, &inner, &c::LogicalTy::Ty { r#type: body })?;
     Some(c::Tm::Lam {
         domain: domain.clone(),
         body: Box::new(abstract_var(&proof, &h, 0)?),

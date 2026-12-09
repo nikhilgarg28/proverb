@@ -936,9 +936,15 @@ impl CheckedLogicEnv {
     /// rechecking the unchanged prefix. Existing certificates keep their
     /// original immutable snapshot and do not belong to the extended one.
     pub fn with_definition(mut self, definition: Definition) -> Result<Self> {
+        self.admit(definition)?;
+        Ok(self)
+    }
+    /// Admit one more definition in place; a definition not admitted
+    /// leaves the environment as it was.
+    pub fn admit(&mut self, definition: Definition) -> Result<()> {
         self.kernel.admit(&definition)?;
         Arc::make_mut(&mut self.definitions).push(definition);
-        Ok(self)
+        Ok(())
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
     /// may use this to construct candidates; later core admission remains
