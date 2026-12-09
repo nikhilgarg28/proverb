@@ -1142,6 +1142,9 @@ impl<'a> Emit<'a> {
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| !c.is_token());
         let init = match init {
+            // `let p = &e`: `e`'s place, which `p` binds in `&` mode
+            // (`values.alias`, `ops.pat.modes`)
+            Some(e) if e.kind() == K::RefExpr => Some(self.scrutinee(e, false)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -2014,9 +2017,6 @@ impl<'a> Emit<'a> {
     }
 
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        if n.child(K::Colon).is_some() {
-            return unsupported(n, "a named branch");
-        }
         let mut parts = n.children().filter(|c| !c.is_token());
         let cond = parts.next().unwrap();
         let then = parts.next().unwrap();
@@ -2031,13 +2031,218 @@ impl<'a> Emit<'a> {
                 },
             });
         }
+        let cond_e = self.value(cond)?;
+        // `if h: c`: `h` is a proof of `c` (`ops.match.named`)
+        let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
+            Some(h) => {
+                let prop = self.condition_prop(&cond_e)?;
+                let id = t::TermId(self.terms.len() as u32);
+                self.terms.push(prop);
+                let ty = self.intern(t::Ty::Proof(id));
+                Some(self.declare(h, h.text(self.text), ty, false))
+            }
+            None => None,
+        };
         Ok(t::ExprKind::If {
-            cond: Box::new(self.value(cond)?),
+            cond: Box::new(cond_e),
             then: self.block(then)?,
             els: match els {
                 Some(e) => Some(Box::new(self.expr(e)?)),
                 None => None,
             },
+            name,
+        })
+    }
+
+    /// The proposition a run-time condition, as typed, states: what a
+    /// named branch proves (`ops.match.named`). A comparison of integers
+    /// or characters is the comparison of their models, `!` the
+    /// negation, a `bool` place `b === true` (`logic.prop`).
+    fn condition_prop(&mut self, e: &t::Expr) -> R<t::Expr> {
+        use t::{LogicOp as L, PrimOp as P};
+        let prop = self.intern(t::Ty::Prop);
+        let node = e.node;
+        let logic = |op, args| t::Expr {
+            node,
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp { op, args },
+        };
+        if let t::ExprKind::Prim { op, args, .. } = &e.kind {
+            let cmp = match op {
+                P::Eq => Some(L::Eq),
+                P::Ne => Some(L::Ne),
+                P::Lt => Some(L::Lt),
+                P::Le => Some(L::Le),
+                P::Gt => Some(L::Gt),
+                P::Ge => Some(L::Ge),
+                _ => None,
+            };
+            if let (Some(cmp), [a, b]) = (cmp, &args[..])
+                && !matches!(self.tys[a.ty.0 as usize], t::Ty::Bool)
+            {
+                let args = vec![self.model_of(a)?, self.model_of(b)?];
+                return Ok(logic(cmp, args));
+            }
+            if let (P::Not, [a]) = (op, &args[..]) {
+                let inner = self.condition_prop(a)?;
+                return Ok(logic(L::Not, vec![inner]));
+            }
+        }
+        let truth = t::Expr {
+            node,
+            ty: e.ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Lit(t::Lit::Bool(true)),
+        };
+        let b = self.model_of(e)?;
+        Ok(logic(L::StrictEq, vec![b, truth]))
+    }
+
+    /// The model of a run-time operand of a condition: a literal as the
+    /// number it is, a place read as its `Model` (`logic.capture`).
+    fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
+        let ty = self.model_tid(e.node, e.ty)?;
+        let kind = match &e.kind {
+            t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
+            t::ExprKind::Lit(l) => t::ExprKind::Lit(l.clone()),
+            t::ExprKind::Use { place, .. } => t::ExprKind::Model(place.clone()),
+            t::ExprKind::Local(_) | t::ExprKind::Field { .. } => {
+                t::ExprKind::Model(Box::new(e.clone()))
+            }
+            _ => {
+                return Err(Unsupported {
+                    node: e.node.0,
+                    what: "a named branch whose condition reads a value that is not a place".into(),
+                });
+            }
+        };
+        Ok(t::Expr {
+            node: e.node,
+            ty,
+            role: t::Role::Term,
+            kind,
+        })
+    }
+
+    /// The model of a run-time type (`types.logical.model.structural`):
+    /// `Int` for a signed integer, `Nat` for an unsigned one and `char`,
+    /// `bool` for `bool`, a struct or enum over its arguments' models.
+    fn model_tid(&mut self, at: t::NodeId, ty: t::TyId) -> R<t::TyId> {
+        let model = match self.tys[ty.0 as usize].clone() {
+            t::Ty::Int(
+                t::IntTy::I8
+                | t::IntTy::I16
+                | t::IntTy::I32
+                | t::IntTy::I64
+                | t::IntTy::I128
+                | t::IntTy::Isize,
+            ) => t::Ty::IntLogic,
+            t::Ty::Int(_) | t::Ty::Char => t::Ty::Nat,
+            t::Ty::Bool => t::Ty::Bool,
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } if indices.is_empty() => {
+                let args = args
+                    .into_iter()
+                    .map(|a| self.model_tid(at, a))
+                    .collect::<R<Vec<_>>>()?;
+                t::Ty::Adt {
+                    path,
+                    args,
+                    indices,
+                }
+            }
+            _ => {
+                return Err(Unsupported {
+                    node: at.0,
+                    what: "a named branch on a value whose model is not computed yet".into(),
+                });
+            }
+        };
+        Ok(self.intern(model))
+    }
+
+    /// A place read as its model, for a named arm's proposition.
+    fn place_model(&mut self, place: t::Expr) -> R<t::Expr> {
+        let place = match place.kind {
+            t::ExprKind::Use { place, .. } => *place,
+            _ => place,
+        };
+        if !matches!(
+            place.kind,
+            t::ExprKind::Local(_) | t::ExprKind::Field { .. }
+        ) {
+            return Err(Unsupported {
+                node: place.node.0,
+                what: "a named arm of a `match` on a value that is not a place".into(),
+            });
+        }
+        let ty = self.model_tid(place.node, place.ty)?;
+        Ok(t::Expr {
+            node: place.node,
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Model(Box::new(place)),
+        })
+    }
+
+    /// A named arm's pattern read as a term (`ops.match.named`): each
+    /// binding stands for the part of the scrutinee it names.
+    fn pattern_term(&mut self, p: &t::Pat) -> R<t::Expr> {
+        let unsupported = |what: &str| {
+            Err(Unsupported {
+                node: p.node.0,
+                what: what.into(),
+            })
+        };
+        let ty = self.model_tid(p.node, p.ty)?;
+        let kind = match &p.kind {
+            t::PatKind::Bind { sub: Some(sub), .. } => return self.pattern_term(sub),
+            t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            } => {
+                let place = t::Expr {
+                    node: p.node,
+                    ty: p.ty,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Local(*local),
+                };
+                t::ExprKind::Model(Box::new(place))
+            }
+            t::PatKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
+            t::PatKind::Lit(l) => t::ExprKind::Lit(l.clone()),
+            t::PatKind::Variant { variant, fields } => t::ExprKind::Variant {
+                variant: variant.clone(),
+                fields: fields
+                    .iter()
+                    .map(|f| self.pattern_term(f))
+                    .collect::<R<Vec<_>>>()?,
+            },
+            t::PatKind::Struct {
+                fields,
+                rest: false,
+            } => t::ExprKind::Struct {
+                fields: fields
+                    .iter()
+                    .map(|(n, f)| Ok((n.clone(), self.pattern_term(f)?)))
+                    .collect::<R<Vec<_>>>()?,
+                base: None,
+            },
+            t::PatKind::Wild | t::PatKind::Struct { rest: true, .. } => {
+                return unsupported("a named arm whose pattern leaves a part unnamed");
+            }
+            _ => return unsupported("a named arm with this pattern"),
+        };
+        Ok(t::Expr {
+            node: p.node,
+            ty,
+            role: t::Role::Term,
+            kind,
         })
     }
 
@@ -2110,6 +2315,7 @@ impl<'a> Emit<'a> {
                     cond: Box::new(lhs),
                     then,
                     els: Some(Box::new(els)),
+                    name: None,
                 })
             }
             _ => self.comparison(n, n, op, Operand::Node(a), Operand::Node(b)),
@@ -2286,6 +2492,7 @@ impl<'a> Emit<'a> {
                     cond: Box::new(e),
                     then: block(rest),
                     els: Some(Box::new(no)),
+                    name: None,
                 },
             );
         }
@@ -2509,11 +2716,25 @@ impl<'a> Emit<'a> {
     fn match_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let scrut = n
             .children()
-            .find(|c| is_expr(c.kind()))
+            .find(|c| is_expr(c.kind()) || c.kind() == K::RefExpr)
             .ok_or_else(|| Unsupported {
                 node: n.index(),
                 what: "a `match` with nothing to match".into(),
             })?;
+        // a named arm's proposition reads the scrutinee, a place, where it is
+        let named = n
+            .children()
+            .any(|c| c.kind() == K::MatchArm && c.child(K::Ident).is_some());
+        let scrut_model = if named {
+            let place = match scrut.kind() {
+                K::RefExpr => scrut.children().find(|c| !c.is_token()).unwrap_or(scrut),
+                _ => scrut,
+            };
+            let place = self.expr(place)?;
+            Some(self.place_model(place)?)
+        } else {
+            None
+        };
         let outer = std::mem::replace(&mut self.moves, false);
         let mut arms = Vec::new();
         for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
@@ -2525,6 +2746,27 @@ impl<'a> Emit<'a> {
                     what: "an arm with no pattern".into(),
                 })?;
             let pat = self.pattern(p)?;
+            // `h: p =>`: `h` proves `s == p` (`ops.match.named`)
+            let name = match (arm.child(K::Ident), &scrut_model) {
+                (Some(h), Some(s)) => {
+                    let prop = self.intern(t::Ty::Prop);
+                    let rhs = self.pattern_term(&pat)?;
+                    let eq = t::Expr {
+                        node: t::NodeId(arm.index()),
+                        ty: prop,
+                        role: t::Role::Prop,
+                        kind: t::ExprKind::LogicOp {
+                            op: t::LogicOp::Eq,
+                            args: vec![s.clone(), rhs],
+                        },
+                    };
+                    let id = t::TermId(self.terms.len() as u32);
+                    self.terms.push(eq);
+                    let ty = self.intern(t::Ty::Proof(id));
+                    Some(self.declare(h, h.text(self.text), ty, false))
+                }
+                _ => None,
+            };
             let mut es = arm.children().filter(|c| is_expr(c.kind()));
             let guard = if arm.child(K::If).is_some() {
                 match es.next() {
@@ -2539,7 +2781,12 @@ impl<'a> Emit<'a> {
                 what: "an arm with no body".into(),
             })?;
             let body = self.value(body)?;
-            arms.push(t::Arm { pat, guard, body });
+            arms.push(t::Arm {
+                pat,
+                guard,
+                body,
+                name,
+            });
         }
         let moves = std::mem::replace(&mut self.moves, outer);
         let scrutinee = self.scrutinee(scrut, moves)?;
@@ -2685,6 +2932,8 @@ fn is_expr(k: K) -> bool {
             | K::MethodCall
             | K::IndexExpr
             | K::LetExpr
+            | K::WithPerms
+            | K::ByExpr
     )
 }
 

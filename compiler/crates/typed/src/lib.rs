@@ -421,6 +421,10 @@ pub struct Arm {
     pub pat: Pat,
     pub guard: Option<Expr>,
     pub body: Expr,
+    /// `h: p =>` (`ops.match.named`): the local `h`, a proof that the
+    /// scrutinee's model equals `p` read as a term, in the guard and body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<LocalId>,
 }
 
 /// A link of an `if` or `while` condition (`ops.match.if-let`).
@@ -532,6 +536,10 @@ pub enum ExprKind {
         cond: Box<Expr>,
         then: Block,
         els: Option<Box<Expr>>,
+        /// `if h: c` (`ops.match.named`): `h`, typed `@c`, proves `c` in
+        /// `then` and `!c` in `els`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
     },
     /// `if` whose condition has a `let` link (`ops.match.if-let`):
     /// the links run in order, and the first that fails runs `els`. A
