@@ -329,7 +329,7 @@ def unwrapOptSig (expected : KTm) : Sig :=
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") expected))] }
 def unwrapOptBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", [], .abort), ("Some", ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
+    [("None", none, .abort), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
 
 /-- `fn wrap(b: bool) -> (Opt; pf: @(result = Some(b)))` -/
 def wrapOptSig : Sig :=
@@ -498,7 +498,7 @@ def spendBody (other : S) : S :=
   let sink : S := .assign (loc "r")
     (.call { callee := .fn "sink" } [.val (.move (loc "o"))] [] [] []) (.jump "j" [])
   .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
-    (.case (.copy (loc "c")) "h" [("true", [], sink), ("false", [], other)]))
+    (.case (.copy (loc "c")) "h" [("true", none, sink), ("false", none, other)]))
 
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path (`values.open.join`). -/
@@ -609,6 +609,39 @@ def dropCases : List TraitCase :=
     drop "a value of a plain type dropped" (ignoreSig false u8) (ignoreBody u8) "core.ctx.drop",
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
       (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }) ]
+
+/-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
+Some(T) }` dropped by a `case` whose every arm has a binder list, and
+`enum Held { Full(Token) }`, whose moving arm takes the permission. -/
+def consumeCases : List TraitCase :=
+  let gopt : Ty := .named "GOpt" [.param "T"] []
+  let goptDecl : EnumDecl :=
+    { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
+  let token : KTy := .perm "Token" .nil
+  let heldDecl : EnumDecl := { name := "Held", variants := [("Full", [.logical token])] }
+  let held : Ty := .named "Held" [] []
+  let unit : S := .ret (.const .unit) []
+  let dropX : S := .var "u" (.tuple []) (.assign (.loc "u")
+    (.call { callee := .fn "drop", types := [.param "T"] } [.val (.move (loc "x"))] [] [] [])
+    (.endE "u" (.endE "x" (.jump "j" []))))
+  let dropO (none_ : Option (List String)) (some_ : Option (List String)) : S :=
+    .join "j" [] [] unit (.case (.move (loc "o")) "h" [("None", none_, .jump "j" []), ("Some", some_, dropX)])
+  let genericSig : Sig :=
+    { typeParams := [{ name := "T" }], params := [("o", .val, gopt)], ret := .owned (.tuple []) }
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (enums : List EnumDecl) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], bodies := [("pair_get", pairGetBody)],
+      sig, body, expect, enums }
+  [ case_ "a generic enum dropped by consuming arms" genericSig (dropO (some []) (some ["x"])) "ok" [goptDecl],
+    case_ "a generic enum left whole in an arm that binds nothing" genericSig (dropO none (some ["x"]))
+      "core.check.join" [goptDecl],
+    case_ "a binder list longer than the payload" genericSig (dropO (some ["y"]) (some ["x"]))
+      "core.check.case" [goptDecl],
+    case_ "a permission payload taken by a moving arm and given back"
+      { params := [("o", .val, held)], ret := .owned (.tuple []), gives := [("k", token)] }
+      (.case (.move (loc "o")) "h" [("Full", some [], .ret (.const .unit) [.perm "h.0" .val])]) "ok" [heldDecl],
+    case_ "a permission payload taken by a moving arm and left in L"
+      { params := [("o", .val, held)], ret := .owned (.tuple []) }
+      (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl] ]
 
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
@@ -776,6 +809,7 @@ def programs (base : Program) : List (String × Program) :=
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
   joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
-  clearCases.map fun t => (s!"clears, {t.name}", traitProgram P t)
+  clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
+  consumeCases.map fun t => (s!"consuming arms, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus

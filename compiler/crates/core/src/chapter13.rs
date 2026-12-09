@@ -375,6 +375,10 @@ pub enum RVal {
     },
 }
 
+/// A by-value `case` arm after its variant: the binder list, if written
+/// (`V(x..)`, even `V()`, moves the operand; `None` is `V =>`), and the body.
+pub type CaseArm = (Option<Vec<String>>, Stmt);
+
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -418,11 +422,13 @@ pub enum Stmt {
         proofs: Vec<Tm>,
         rest: Box<Stmt>,
     },
-    /// `case o of { V(x..) => s | .. }`; `h` names the fact in each arm.
+    /// `case o of { V(x..) => s | V => s | .. }`; `h` names the fact in each
+    /// arm. An arm with a binder list (`Some`, even empty: `V()`) moves `o`;
+    /// `V =>` (`None`) leaves it (RFC 0034).
     Case {
         o: Operand,
         h: String,
-        arms: Vec<(String, (Vec<String>, Stmt))>,
+        arms: Vec<(String, CaseArm)>,
     },
     CasePlace {
         exclusive: bool,
