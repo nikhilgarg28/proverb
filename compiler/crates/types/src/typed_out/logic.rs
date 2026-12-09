@@ -173,8 +173,11 @@ impl<'a> Emit<'a> {
             K::PrefixExpr => self.logic_prefix(n)?,
             K::QuantExpr => self.quant(n)?,
             K::Lit => return self.lit_term(n),
+            K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::PathExpr | K::FieldExpr => return self.read(n),
+            K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr | K::MethodCall => self.logic_call(n)?,
+            K::StructExpr => self.logic_struct(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
@@ -322,6 +325,118 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A variant with no payload named in logical code: the value of the
+    /// structural model with that variant (`types.logical.model.structural`).
+    fn unit_variant(&mut self, n: Node<'a>) -> Option<t::ExprKind> {
+        if matches!(self.def_of_path(n), Some(Def::Local(_))) {
+            return None;
+        }
+        let Some(Def::Variant(id, v)) = self.variant_def(n) else {
+            return None;
+        };
+        let variant = &self.sigs.adts[&id].variants[v as usize];
+        variant.payload.is_empty().then(|| t::ExprKind::Variant {
+            variant: variant.name.clone(),
+            fields: Vec::new(),
+        })
+    }
+
+    /// The variant a call in logical code constructs, if its callee is one.
+    fn variant_callee(&mut self, n: Node<'a>) -> Option<(proverb_resolve::ItemId, u32)> {
+        let f = n.children().find(|c| !c.is_token())?;
+        if f.kind() != K::PathExpr {
+            return None;
+        }
+        match self.variant_def(f) {
+            Some(Def::Variant(id, v)) => Some((id, v)),
+            _ => None,
+        }
+    }
+
+    /// `V(a, ..)` in logical code: the structural model's variant, its
+    /// payload the terms written (`types.logical.model.structural`).
+    fn logic_variant(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (id, v) = self.variant_callee(n).expect("a variant callee");
+        let variant = &self.sigs.adts[&id].variants[v as usize];
+        let name = variant.name.clone();
+        let arity = variant.payload.len();
+        let written: Vec<Node<'a>> = match n.child(K::Args) {
+            Some(list) => list.children().filter(|c| !c.is_token()).collect(),
+            None => Vec::new(),
+        };
+        if written.len() != arity {
+            return unsupported(n, "a variant with a different number of values");
+        }
+        let fields = written
+            .into_iter()
+            .map(|a| self.term(a))
+            .collect::<R<Vec<_>>>()?;
+        Ok(t::ExprKind::Variant {
+            variant: name,
+            fields,
+        })
+    }
+
+    /// `S { f: a, .. }` in logical code: the structural model's value.
+    fn logic_struct(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if n.children().any(|c| c.kind() == K::DotDot) {
+            return unsupported(n, "a struct literal with `..`");
+        }
+        let mut fields = Vec::new();
+        for init in n.children().filter(|c| c.kind() == K::FieldInit) {
+            let Some(name) = init.child(K::Ident) else {
+                return unsupported(init, "a field with no name");
+            };
+            // `S { x }` reads `x`
+            let value = match init.children().filter(|c| !c.is_token()).last() {
+                Some(v) => self.term(v)?,
+                None => self.shorthand(init, name)?,
+            };
+            fields.push((name.text(self.text).to_string(), value));
+        }
+        Ok(t::ExprKind::Struct { fields, base: None })
+    }
+
+    /// `S { x }` in logical code: the local `x`, read as its model when
+    /// it is a runtime value.
+    fn shorthand(&mut self, init: Node<'a>, name: Node<'a>) -> R<t::Expr> {
+        let Some(Def::Local(l)) = self.def_at(name) else {
+            return unsupported(init, "a field written by its name alone");
+        };
+        let (Some(&id), Some(local)) = (
+            self.local_index.get(&l.decl),
+            self.body.locals.get(&l.decl).copied(),
+        ) else {
+            return unsupported(init, "a name bound outside this declaration");
+        };
+        let ty = self.ty(init, local.ty)?;
+        let node = t::NodeId(name.index());
+        if self.view.kind(local.ty).logical() {
+            let role = self.role(ty);
+            return Ok(t::Expr {
+                node,
+                ty,
+                role,
+                kind: t::ExprKind::Local(id),
+            });
+        }
+        let Some(model) = self.model_ty(name, local.ty)? else {
+            return unsupported(init, "a value whose model is not computed yet");
+        };
+        let place = t::Expr {
+            node,
+            ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Local(id),
+        };
+        Ok(t::Expr {
+            node,
+            ty: model,
+            role: t::Role::Term,
+            kind: t::ExprKind::Model(Box::new(place)),
+        })
+    }
+
     fn negative_lit_at(&mut self, n: Node<'a>) -> bool {
         let operand = n.children().find(|c| !c.is_token());
         self.operator_token(n) == Some("-")
@@ -405,6 +520,23 @@ impl<'a> Emit<'a> {
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
+            // a struct or enum's structural model: the same declaration
+            // over its arguments' models (`types.logical.model.structural`)
+            Kind::Adt(item, l) => {
+                let parts = self.view.list(l).to_vec();
+                let mut args = Vec::with_capacity(parts.len());
+                for p in parts {
+                    args.push(match self.model_ty(at, p)? {
+                        Some(m) => m,
+                        None => self.ty(at, p)?,
+                    });
+                }
+                t::Ty::Adt {
+                    path: self.path(super::item_path(self.resolved, item)),
+                    args,
+                    indices: Vec::new(),
+                }
+            }
             Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };

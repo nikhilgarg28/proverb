@@ -25,7 +25,7 @@ trait std::logical::Complement	uses: it uses `std::logical::Complement::compleme
 trait std::logical::Widen	uses: it uses `std::logical::Widen::widen`, which is not covered
 trait std::ops::Assurance	typed trees: an associated type with bounds or indices
 trait std::ops::Index	typed trees: an associated type with bounds or indices
-trait std::ops::IndexMut	elaboration: a supertrait with type arguments is not supported yet
+trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
 trait std::perm::Charter	uses: it uses `std::perm::Charter::join`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
@@ -33,31 +33,31 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not covered
-impl std::logical::impl#0	elaboration: a logical type is not supported yet
-impl std::logical::impl#1	elaboration: a logical type is not supported yet
-impl std::logical::impl#2	elaboration: a logical type is not supported yet
-impl std::logical::impl#3	elaboration: a logical type is not supported yet
-impl std::logical::impl#4	elaboration: a logical type is not supported yet
-impl std::logical::impl#5	elaboration: a logical type is not supported yet
-impl std::logical::impl#6	elaboration: a logical type is not supported yet
-impl std::logical::impl#7	elaboration: a logical type is not supported yet
-impl std::logical::impl#8	elaboration: a logical type is not supported yet
-impl std::logical::impl#9	elaboration: a logical type is not supported yet
-impl std::logical::impl#10	elaboration: a logical type is not supported yet
-impl std::logical::impl#11	elaboration: a logical type is not supported yet
-impl std::logical::impl#12	elaboration: a logical type is not supported yet
-impl std::logical::impl#13	elaboration: a logical type is not supported yet
-impl std::logical::impl#14	elaboration: a logical type is not supported yet
-impl std::logical::impl#15	elaboration: a logical type is not supported yet
-impl std::logical::impl#16	elaboration: a logical type is not supported yet
-impl std::logical::impl#17	elaboration: a logical type is not supported yet
-impl std::logical::impl#18	elaboration: a logical type is not supported yet
-impl std::logical::impl#19	elaboration: a logical type is not supported yet
-impl std::logical::impl#20	elaboration: a logical type is not supported yet
-impl std::logical::impl#21	elaboration: a logical type is not supported yet
-impl std::logical::impl#22	elaboration: a logical type is not supported yet
-impl std::logical::impl#23	elaboration: a logical type is not supported yet
-impl std::logical::impl#24	elaboration: a logical type is not supported yet
+impl std::logical::impl#0	uses: it uses `std::logical::Widen`, which is not covered
+impl std::logical::impl#1	uses: it uses `std::logical::Widen`, which is not covered
+impl std::logical::impl#2	uses: it uses `std::logical::Widen`, which is not covered
+impl std::logical::impl#3	uses: it uses `std::logical::Sum`, which is not covered
+impl std::logical::impl#4	uses: it uses `std::logical::Difference`, which is not covered
+impl std::logical::impl#5	uses: it uses `std::logical::Product`, which is not covered
+impl std::logical::impl#6	uses: it uses `std::logical::Quotient`, which is not covered
+impl std::logical::impl#7	uses: it uses `std::logical::Remainder`, which is not covered
+impl std::logical::impl#8	uses: it uses `std::logical::Intersection`, which is not covered
+impl std::logical::impl#9	uses: it uses `std::logical::Union`, which is not covered
+impl std::logical::impl#10	uses: it uses `std::logical::SymmetricDifference`, which is not covered
+impl std::logical::impl#11	uses: it uses `std::logical::ShiftLeft`, which is not covered
+impl std::logical::impl#12	uses: it uses `std::logical::ShiftRight`, which is not covered
+impl std::logical::impl#13	uses: it uses `std::logical::Sum`, which is not covered
+impl std::logical::impl#14	uses: it uses `std::logical::Difference`, which is not covered
+impl std::logical::impl#15	uses: it uses `std::logical::Product`, which is not covered
+impl std::logical::impl#16	uses: it uses `std::logical::Quotient`, which is not covered
+impl std::logical::impl#17	uses: it uses `std::logical::Remainder`, which is not covered
+impl std::logical::impl#18	uses: it uses `std::logical::Negation`, which is not covered
+impl std::logical::impl#19	uses: it uses `std::logical::Intersection`, which is not covered
+impl std::logical::impl#20	uses: it uses `std::logical::Union`, which is not covered
+impl std::logical::impl#21	uses: it uses `std::logical::SymmetricDifference`, which is not covered
+impl std::logical::impl#22	uses: it uses `std::logical::ShiftLeft`, which is not covered
+impl std::logical::impl#23	uses: it uses `std::logical::ShiftRight`, which is not covered
+impl std::logical::impl#24	uses: it uses `std::logical::Complement`, which is not covered
 impl std::ops::impl#0	typed trees: an associated type with indices
 impl std::ops::impl#1	typed trees: an associated type with indices
 impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
@@ -67,18 +67,18 @@ impl std::option::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not cove
 impl std::option::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#0	uses: it uses `std::prim::impl#0::wrapping_add`, which is not covered
-impl std::prim::impl#1	uses: it uses `std::prim::impl#1::wrapping_add`, which is not covered
-impl std::prim::impl#2	uses: it uses `std::prim::impl#2::wrapping_add`, which is not covered
-impl std::prim::impl#3	uses: it uses `std::prim::impl#3::wrapping_add`, which is not covered
-impl std::prim::impl#4	uses: it uses `std::prim::impl#4::wrapping_add`, which is not covered
-impl std::prim::impl#5	uses: it uses `std::prim::impl#5::wrapping_add`, which is not covered
-impl std::prim::impl#6	uses: it uses `std::prim::impl#6::wrapping_add`, which is not covered
-impl std::prim::impl#7	uses: it uses `std::prim::impl#7::wrapping_add`, which is not covered
-impl std::prim::impl#8	uses: it uses `std::prim::impl#8::wrapping_add`, which is not covered
-impl std::prim::impl#9	uses: it uses `std::prim::impl#9::wrapping_add`, which is not covered
-impl std::prim::impl#10	uses: it uses `std::prim::impl#10::wrapping_add`, which is not covered
-impl std::prim::impl#11	uses: it uses `std::prim::impl#11::wrapping_add`, which is not covered
+impl std::prim::impl#0	uses: it uses `std::prim::impl#0::checked_add`, which is not covered
+impl std::prim::impl#1	uses: it uses `std::prim::impl#1::checked_add`, which is not covered
+impl std::prim::impl#2	uses: it uses `std::prim::impl#2::checked_add`, which is not covered
+impl std::prim::impl#3	uses: it uses `std::prim::impl#3::checked_add`, which is not covered
+impl std::prim::impl#4	uses: it uses `std::prim::impl#4::checked_add`, which is not covered
+impl std::prim::impl#5	uses: it uses `std::prim::impl#5::checked_add`, which is not covered
+impl std::prim::impl#6	uses: it uses `std::prim::impl#6::checked_add`, which is not covered
+impl std::prim::impl#7	uses: it uses `std::prim::impl#7::checked_add`, which is not covered
+impl std::prim::impl#8	uses: it uses `std::prim::impl#8::checked_add`, which is not covered
+impl std::prim::impl#9	uses: it uses `std::prim::impl#9::checked_add`, which is not covered
+impl std::prim::impl#10	uses: it uses `std::prim::impl#10::checked_add`, which is not covered
+impl std::prim::impl#11	uses: it uses `std::prim::impl#11::checked_add`, which is not covered
 impl std::result::Result	uses: it uses `std::result::Result::is_ok`, which is not covered
 impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
@@ -100,17 +100,17 @@ fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or co
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::empty_right	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::conflict_left	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::conflict_right	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::live_live	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::live_ended	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::ended_live	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::ended_ended	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::empty_left	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::empty_right	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::conflict_left	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::conflict_right	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::live_live	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::live_ended	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::ended_live	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::ended_ended	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_through	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::assoc_through	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live_live	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live_ended	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live	typed trees: a call of a logic function
@@ -120,9 +120,8 @@ fn std::lifetime::State::assoc_ended	typed trees: a call of a logic function
 fn std::lifetime::State::end_with_frame	typed trees: a call of a logic function
 fn std::lifetime::State::end_frame	typed trees: a call of a logic function
 fn std::lifetime::State::valid_live	typed trees: this statement
-fn std::lifetime::impl#4::join	typed trees: a value whose model is not computed yet
+fn std::lifetime::impl#4::join	elaboration: this logical form is not supported yet
 fn std::lifetime::impl#4::valid	typed trees: a type this stage does not check yet
-fn std::lifetime::impl#4::empty	typed trees: a value whose model is not computed yet
 fn std::lifetime::impl#4::comm	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::impl#4::assoc	typed trees: a call of a logic function
 fn std::lifetime::impl#4::unit	typed trees: a call of a logic function
@@ -133,54 +132,54 @@ fn std::lifetime::end_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::logical::Model::model	typed trees: a type this stage does not check yet
-fn std::logical::Sum::sum	elaboration: this kind of declaration is not supported yet
-fn std::logical::Difference::difference	elaboration: this kind of declaration is not supported yet
-fn std::logical::Product::product	elaboration: this kind of declaration is not supported yet
-fn std::logical::Quotient::quotient	elaboration: this kind of declaration is not supported yet
-fn std::logical::Remainder::remainder	elaboration: this kind of declaration is not supported yet
-fn std::logical::Negation::negation	elaboration: this kind of declaration is not supported yet
-fn std::logical::Intersection::intersection	elaboration: this kind of declaration is not supported yet
-fn std::logical::Union::unite	elaboration: this kind of declaration is not supported yet
-fn std::logical::SymmetricDifference::symmetric_difference	elaboration: this kind of declaration is not supported yet
-fn std::logical::ShiftLeft::shift_left	elaboration: this kind of declaration is not supported yet
-fn std::logical::ShiftRight::shift_right	elaboration: this kind of declaration is not supported yet
-fn std::logical::Complement::complement	elaboration: this kind of declaration is not supported yet
-fn std::logical::Widen::widen	elaboration: this kind of declaration is not supported yet
-fn std::logical::pow2	elaboration: this kind of declaration is not supported yet
-fn std::logical::bit_and	elaboration: this kind of declaration is not supported yet
-fn std::logical::bit_or	elaboration: this kind of declaration is not supported yet
-fn std::logical::bit_xor	elaboration: this kind of declaration is not supported yet
-fn std::logical::bit_not	elaboration: this kind of declaration is not supported yet
-fn std::logical::shl	elaboration: this kind of declaration is not supported yet
-fn std::logical::shr	elaboration: this kind of declaration is not supported yet
-fn std::logical::bit	elaboration: this kind of declaration is not supported yet
-fn std::logical::count_finite	elaboration: this kind of declaration is not supported yet
-fn std::logical::widen	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#0::widen	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#1::widen	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#2::widen	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#3::sum	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#4::difference	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#5::product	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#6::quotient	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#7::remainder	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#8::intersection	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#9::unite	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#10::symmetric_difference	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#11::shift_left	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#12::shift_right	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#13::sum	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#14::difference	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#15::product	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#16::quotient	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#17::remainder	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#18::negation	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#19::intersection	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#20::unite	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#21::symmetric_difference	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#22::shift_left	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#23::shift_right	elaboration: this kind of declaration is not supported yet
-fn std::logical::impl#24::complement	elaboration: this kind of declaration is not supported yet
+fn std::logical::Sum::sum	elaboration: a generic logic fn is not supported yet
+fn std::logical::Difference::difference	elaboration: a generic logic fn is not supported yet
+fn std::logical::Product::product	elaboration: a generic logic fn is not supported yet
+fn std::logical::Quotient::quotient	elaboration: a generic logic fn is not supported yet
+fn std::logical::Remainder::remainder	elaboration: a generic logic fn is not supported yet
+fn std::logical::Negation::negation	elaboration: a generic logic fn is not supported yet
+fn std::logical::Intersection::intersection	elaboration: a generic logic fn is not supported yet
+fn std::logical::Union::unite	elaboration: a generic logic fn is not supported yet
+fn std::logical::SymmetricDifference::symmetric_difference	elaboration: a generic logic fn is not supported yet
+fn std::logical::ShiftLeft::shift_left	elaboration: a generic logic fn is not supported yet
+fn std::logical::ShiftRight::shift_right	elaboration: a generic logic fn is not supported yet
+fn std::logical::Complement::complement	elaboration: a generic logic fn is not supported yet
+fn std::logical::Widen::widen	elaboration: a generic logic fn is not supported yet
+fn std::logical::pow2	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit_and	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit_or	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit_xor	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
+fn std::logical::shl	elaboration: a logic fn without a body is not supported yet
+fn std::logical::shr	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
+fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
+fn std::logical::widen	elaboration: a generic logic fn is not supported yet
+fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
+fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
+fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
+fn std::logical::impl#3::sum	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#4::difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#5::product	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#6::quotient	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#7::remainder	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#8::intersection	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#9::unite	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#10::symmetric_difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#11::shift_left	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#12::shift_right	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#13::sum	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#14::difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#15::product	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#16::quotient	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#17::remainder	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#18::negation	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#19::intersection	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#20::unite	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#21::symmetric_difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#22::shift_left	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#23::shift_right	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#24::complement	elaboration: a logic fn without a body is not supported yet
 fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::Index::in_bounds	typed trees: a type this stage does not check yet
@@ -198,13 +197,13 @@ fn std::option::Option::is_none	typed trees: a value whose model is not computed
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
 fn std::option::impl#1::eq	typed trees: a value whose model is not computed yet
-fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
-fn std::perm::Charter::join	elaboration: this kind of declaration is not supported yet
-fn std::perm::Charter::valid	elaboration: this kind of declaration is not supported yet
-fn std::perm::Charter::empty	elaboration: this kind of declaration is not supported yet
-fn std::perm::Charter::comm	elaboration: this kind of declaration is not supported yet
+fn std::perm::Charter::join	elaboration: a generic logic fn is not supported yet
+fn std::perm::Charter::valid	elaboration: a generic logic fn is not supported yet
+fn std::perm::Charter::empty	elaboration: a generic logic fn is not supported yet
+fn std::perm::Charter::comm	elaboration: a generic logic fn is not supported yet
 fn std::perm::Charter::assoc	typed trees: a call of a logic function
 fn std::perm::Charter::unit	typed trees: a call of a logic function
 fn std::perm::Charter::valid_part	typed trees: a call of a logic function
@@ -216,414 +215,414 @@ fn std::perm::impl#1::split	typed trees: a declaration with a logical or const p
 fn std::perm::impl#1::join	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::update	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::validate_two	typed trees: a declaration with a logical or const parameter
-fn std::prim::impl#0::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#0::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#0::saturating_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#0::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#0::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#0::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#0::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#0::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#0::cast_unsigned	elaboration: this logical form is not supported yet
+fn std::prim::impl#0::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#0::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#0::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#0::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#0::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#0::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#0::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#1::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#1::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#1::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#1::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#1::saturating_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#1::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#1::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#1::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#1::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#1::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#1::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#1::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#1::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#1::cast_unsigned	elaboration: this logical form is not supported yet
+fn std::prim::impl#1::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#1::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#1::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#1::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#1::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#1::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#1::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#1::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#1::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#1::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#1::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#1::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#1::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#2::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#2::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#2::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#2::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#2::saturating_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#2::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#2::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#2::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#2::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#2::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#2::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#2::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#2::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#2::cast_unsigned	elaboration: this logical form is not supported yet
+fn std::prim::impl#2::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#2::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#2::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#2::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#2::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#2::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#2::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#2::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#2::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#2::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#2::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#2::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#2::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#2::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#3::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#3::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#3::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#3::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#3::saturating_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#3::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#3::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#3::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#3::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#3::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#3::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#3::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#3::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#3::cast_unsigned	elaboration: this logical form is not supported yet
+fn std::prim::impl#3::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#3::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#3::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#3::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#3::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#3::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#3::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#3::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#3::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#3::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#3::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#3::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#3::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#3::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#4::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#4::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#4::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#4::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#4::saturating_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#4::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#4::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#4::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#4::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#4::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#4::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#4::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#4::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#4::cast_unsigned	elaboration: this logical form is not supported yet
+fn std::prim::impl#4::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#4::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#4::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#4::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#4::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#4::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#4::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#4::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#4::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#4::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#4::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#4::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#4::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#4::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#5::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#5::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#5::saturating_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#5::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#5::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#5::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#5::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#5::cast_unsigned	elaboration: this logical form is not supported yet
+fn std::prim::impl#5::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#5::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#5::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#5::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#5::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#5::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#5::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#5::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#5::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#5::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#5::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#5::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#5::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#5::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#6::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#6::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#6::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#6::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#6::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#6::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#6::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#6::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#6::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#6::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#6::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#6::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#6::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#6::cast_signed	elaboration: this logical form is not supported yet
+fn std::prim::impl#6::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#6::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#6::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#6::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#6::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#6::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#6::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#6::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#6::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#6::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#6::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#6::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#6::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#6::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#6::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#6::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#6::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#6::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#7::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#7::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#7::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#7::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#7::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#7::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#7::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#7::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#7::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#7::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#7::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#7::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#7::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#7::cast_signed	elaboration: this logical form is not supported yet
+fn std::prim::impl#7::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#7::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#7::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#7::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#7::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#7::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#7::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#7::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#7::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#7::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#7::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#7::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#7::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#7::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#7::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#7::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#7::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#7::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#8::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#8::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#8::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#8::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#8::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#8::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#8::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#8::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#8::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#8::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#8::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#8::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#8::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#8::cast_signed	elaboration: this logical form is not supported yet
+fn std::prim::impl#8::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#8::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#8::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#8::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#8::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#8::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#8::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#8::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#8::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#8::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#8::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#8::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#8::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#8::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#8::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#8::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#8::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#8::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#9::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#9::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#9::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#9::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#9::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#9::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#9::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#9::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#9::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#9::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#9::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#9::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#9::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#9::cast_signed	elaboration: this logical form is not supported yet
+fn std::prim::impl#9::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#9::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#9::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#9::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#9::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#9::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#9::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#9::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#9::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#9::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#9::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#9::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#9::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#9::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#9::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#9::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#9::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#9::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#10::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#10::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#10::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#10::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#10::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#10::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#10::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#10::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#10::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#10::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#10::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#10::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#10::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#10::cast_signed	elaboration: this logical form is not supported yet
+fn std::prim::impl#10::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#10::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#10::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#10::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#10::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#10::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#10::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#10::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#10::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#10::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#10::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#10::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#10::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#10::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#10::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#10::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#10::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#10::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#11::wrapping_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::checked_add	typed trees: a value whose model is not computed yet
-fn std::prim::impl#11::overflowing_add	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#11::saturating_add	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::wrapping_sub	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::checked_sub	typed trees: a value whose model is not computed yet
-fn std::prim::impl#11::overflowing_sub	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#11::wrapping_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::checked_mul	typed trees: a value whose model is not computed yet
-fn std::prim::impl#11::overflowing_mul	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#11::saturating_mul	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::wrapping_neg	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::checked_neg	typed trees: a value whose model is not computed yet
-fn std::prim::impl#11::overflowing_neg	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#11::wrapping_shl	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::checked_shl	typed trees: a value whose model is not computed yet
-fn std::prim::impl#11::overflowing_shl	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#11::wrapping_shr	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::checked_shr	typed trees: a value whose model is not computed yet
-fn std::prim::impl#11::overflowing_shr	elaboration: a result with names for its parts is not supported yet
-fn std::prim::impl#11::count_ones	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::count_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::leading_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::trailing_zeros	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::rotate_left	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::rotate_right	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::swap_bytes	elaboration: this logical form is not supported yet
-fn std::prim::impl#11::cast_signed	elaboration: this logical form is not supported yet
+fn std::prim::impl#11::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::checked_add	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#11::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::checked_sub	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#11::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::checked_mul	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#11::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::checked_neg	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#11::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#11::checked_shl	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#11::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#11::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#11::checked_shr	elaboration: a logical value of this type is not supported yet
+fn std::prim::impl#11::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#11::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#11::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#11::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#11::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#11::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -635,5 +634,5 @@ fn std::result::Result::is_err	typed trees: a value whose model is not computed 
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
 fn std::result::Result::or_abort	typed trees: a value whose model is not computed yet
 fn std::result::impl#1::eq	typed trees: a value whose model is not computed yet
-fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::result::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::result::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
