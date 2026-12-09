@@ -571,6 +571,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let e = self.zonk(e);
                 self.mk(Kind::Slice(e))
             }
+            Kind::Arrow(a, b) => {
+                let a = self.zonk(a);
+                let b = self.zonk(b);
+                self.mk(Kind::Arrow(a, b))
+            }
             Kind::Adt(id, l) => {
                 let l = each(self, l);
                 self.mk(Kind::Adt(id, l))
@@ -595,6 +600,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.tys.list(l).iter().any(|t| self.occurs(v, *t))
             }
             Kind::Array(e, _) | Kind::Slice(e) => self.occurs(v, e),
+            Kind::Arrow(a, b) => self.occurs(v, a) || self.occurs(v, b),
             _ => false,
         }
     }
@@ -617,6 +623,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (0..store.len(l)).any(|i| contains(cx, store.at(l, i)))
                 }
                 Kind::Array(t, _) | Kind::Slice(t) => contains(cx, t),
+                Kind::Arrow(a, b) => contains(cx, a) || contains(cx, b),
                 _ => false,
             }
         }
@@ -691,6 +698,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (n == m || n.is_none() || m.is_none()) && self.unify(x, y)
             }
             (Kind::Slice(x), Kind::Slice(y)) => self.unify(x, y),
+            // a proposition is outside a proof type's identity: the kernel
+            // decides whether two are the same
+            (Kind::Proof, Kind::Proof) => true,
+            (Kind::Arrow(x, y), Kind::Arrow(z, w)) => self.unify(x, z) && self.unify(y, w),
             (Kind::Adt(i, x), Kind::Adt(j, y)) if i == j => self.unify_lists(x, y),
             (Kind::Std(s, x), Kind::Std(t, y)) if s == t => self.unify_lists(x, y),
             (Kind::Associated(i, m, _), Kind::Associated(j, n, _)) if i == j && m == n => {
@@ -754,6 +765,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             Kind::Std(s, l) => format!("{}<{}>", s.name(), list(self, l).join(", ")),
+            Kind::Nat => "Nat".to_string(),
+            Kind::LogicInt => "Int".to_string(),
+            Kind::Prop => "Prop".to_string(),
+            Kind::Proof => "@(..)".to_string(),
+            Kind::Arrow(a, b) => format!("{} -> {}", self.show_zonked(a), self.show_zonked(b)),
             Kind::Associated(id, member, l) => {
                 let tr = self.cx.reader.resolved.world.item(id);
                 let member = self
@@ -876,6 +892,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
             }
             Kind::Array(e, _) | Kind::Slice(e) => self.contains_ty(e, part),
+            Kind::Arrow(a, b) => self.contains_ty(a, part) || self.contains_ty(b, part),
             _ => false,
         }
     }
@@ -1664,6 +1681,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .iter()
                     .any(|&t| escapes(f, t, destination, returning)),
                 Kind::Array(t, _) | Kind::Slice(t) => escapes(f, t, destination, returning),
+                Kind::Arrow(a, b) => {
+                    escapes(f, a, destination, returning) || escapes(f, b, destination, returning)
+                }
                 _ => false,
             }
         }
@@ -2275,6 +2295,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             | Kind::Param(_)
                             | Kind::Associated(..)
                             | Kind::ScopedIndex(..)
+                            | Kind::Proof
                     )
                 {
                     let expected = self.show(exp.ty);
@@ -2286,7 +2307,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     ));
                     return self.error_ty();
                 }
-                self.unknown()
+                let t = self.mk(Kind::Proof);
+                if let Some(exp) = exp {
+                    self.unify(exp.ty, t);
+                }
+                t
             }
             _ => {
                 let t = self.infer(n);
@@ -2903,6 +2928,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     tys.list(l).iter().any(|&t| occurs(tys, t, i))
                 }
                 Kind::Array(e, _) | Kind::Slice(e) => occurs(tys, e, i),
+                Kind::Arrow(a, b) => occurs(tys, a, i) || occurs(tys, b, i),
                 _ => false,
             }
         }
@@ -4615,11 +4641,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.field_not_visible(name_tok, adt, i);
                         }
                         let args = self.tys.list(l).to_vec();
-                        if adt.fields[i].logical
-                            && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
-                        {
-                            return self.unknown();
-                        }
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
                         if let Kind::Param(j) = self.tys.kind(adt.fields[i].ty) {
                             self.note_default_field(n, bty, j as usize, ty);
@@ -4937,7 +4958,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .any(|n| world.is_std_item(b.interface, "cmp", n))
                 })
             }
+            // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
+            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             Kind::Tuple(l) => (0..self.tys.list(l).len())
                 .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
             Kind::Adt(id, args) => self
@@ -6311,6 +6334,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let subject = self.kind(sty);
+        // which arms a proof has is its proposition's, and the proposition
+        // is outside its type (`logic.prop.match.proof`)
+        if subject == Kind::Proof {
+            return;
+        }
         let variants: Vec<&str> = match subject {
             Kind::Adt(id, _) => match self.cx.sigs.adts.get(&id) {
                 Some(a) if a.kind == AdtKind::Enum && a.variants.is_empty() => return,
