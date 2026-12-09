@@ -397,7 +397,7 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used)
   | _, _, _ => throw "core.check.call: the arguments do not match the parameters"
 
-def pinned (S : State Tm LT) (k : String) : Bool := S.holds.any fun h => h.deed == some k
+def pinned (S : State Tm LT) (k : String) : Bool := S.holds.any fun h => h.pinned == some k
 
 /-- `State.permHeld`. -/
 def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Bool :=
@@ -418,7 +418,7 @@ def largs (step : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsPar
     let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
     need pv.lent.isNone s!"core.check.step: the permission {k} is borrowed and is not passed by value"
     need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.step: the permission {k} has another type"
-    need (!pinned S k) s!"core.check.enter.deed: the pinned deed {k} is passed by value"
+    need (!pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is passed by value"
     need (!permHeld S k false) s!"core.check.hold: the permission {k} is held"
     let (S2, σ2, ws, used, pu) ← largs step (S.removePerm k) as qs (σ.bind q.name pv.snap)
     pure (S2, σ2, ws, used, (k, .val) :: pu)
@@ -426,7 +426,7 @@ def largs (step : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsPar
     need (q.perm && q.mode == .shr) s!"core.check.call: {q.name} is not a permission taken by &"
     let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
     need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.step: the permission {k} has another type"
-    need (!step || !pinned S k) s!"core.check.enter.deed: the pinned deed {k} is an argument of a step"
+    need (!step || !pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of a step"
     need (!permHeld S k true) s!"core.check.hold: the permission {k} is held by &mut"
     let (S2, σ2, ws, used, pu) ← largs step S as qs (σ.bind q.name pv.snap)
     pure (S2, σ2, ws, used, (k, .shr) :: pu)
@@ -435,7 +435,7 @@ def largs (step : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsPar
     let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
     need (pv.lent != some false) s!"core.check.step: the permission {k} is borrowed by &"
     need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.step: the permission {k} has another type"
-    need (!step || !pinned S k) s!"core.check.enter.deed: the pinned deed {k} is an argument of a step"
+    need (!step || !pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of a step"
     need (!permHeld S k false) s!"core.check.hold: the permission {k} is held"
     let v ← fresh S
     let after := (q.after.map (K.subst σ)).getD pv.ty
@@ -509,7 +509,7 @@ def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (Stri
     let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
     need pv.lent.isNone s!"core.check.step: the permission {k} is borrowed and is not passed by value"
     need (O.conv S.logic [] pv.ty (K.subst σ A)) s!"core.check.step: the permission {k} has another type"
-    need (!pinned S k) s!"core.check.enter.deed: the pinned deed {k} is an argument of a jump or return"
+    need (!pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of a jump or return"
     need (!permHeld S k false) s!"core.check.hold: the permission {k} is held"
     jumpArgs (S.removePerm k) (σ.bind y pv.snap) as ps
   | _, _, _ => throw "core.check.join: the arguments do not match the logical parameters"
@@ -604,21 +604,21 @@ def rval (S : State Tm LT) : RVal Tm LT → M (CTy Tm LT × Tm × State Tm LT)
     let some fs := D.sig f.callee | throw "core.check.call: no such function"
     if fs.scopeExit then
       -- `RValOk.exitCall`
-      let [.shr (.loc x)] := as | throw "core.check.enter.deed: exit is called with &x for the hold"
-      let [.perm deed .val] := ls | throw "core.check.enter.deed: exit takes the pinned deed by value"
-      need (binds.isEmpty && us.isEmpty) "core.check.enter.deed: exit binds nothing"
-      let .owned R := fs.ret | throw "core.check.enter.deed: exit yields places"
-      let some h := S.holds.find? (·.name == x) | throw s!"core.check.enter.deed: {x} is not a hold"
-      need (h.entered && h.deed == some deed && h.exitFn == some f)
-        "core.check.enter.deed: the deed is not the one pinned to this hold, or the function is not its exit"
-      need (S.perms.lookup deed).isSome s!"core.check.step: no permission {deed} in L"
+      let [.shr (.loc x)] := as | throw "core.check.enter.pinned: exit is called with &x for the hold"
+      let [.perm pin .val] := ls | throw "core.check.enter.pinned: exit takes the pinned permission by value"
+      need (binds.isEmpty && us.isEmpty) "core.check.enter.pinned: exit binds nothing"
+      let .owned R := fs.ret | throw "core.check.enter.pinned: exit yields places"
+      let some h := S.holds.find? (·.name == x) | throw s!"core.check.enter.pinned: {x} is not a hold"
+      need (h.entered && h.pinned == some pin && h.exitFn == some f)
+        "core.check.enter.pinned: the permission is not the one pinned to this hold, or the function is not its exit"
+      need (S.perms.lookup pin).isSome s!"core.check.step: no permission {pin} in L"
       let r ← fresh S
       pure (R, K.var r,
         { S with
           logic := S.logic ++ [(r, K.snap R)]
-          perms := S.perms.filter (·.1 ≠ deed)
+          perms := S.perms.filter (·.1 ≠ pin)
           holds := S.holds.map fun h' =>
-            if h'.name = x then { h' with deed := none, exited := true } else h' })
+            if h'.name = x then { h' with pinned := none, exited := true } else h' })
     else
       let (fs, σ, S2, ws, _, _) ← passes K D O S f as ls us
       need (!fs.scopeEnter) "core.check.enter: a function implementing Scope::enter is called only by enter"
@@ -703,7 +703,7 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
 def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm LT) := do
   let some h := S.holds.find? (·.name == x) | throw s!"core.check.release: {x} is not a hold in force"
   need (S.held.all fun e => e.1.root != .loc x) "core.check.release: a hold derived from this one is in force"
-  need (!h.entered || h.exited) "core.check.enter.deed: the pinned deed has not been passed to exit"
+  need (!h.entered || h.exited) "core.check.enter.pinned: the pinned permission has not been passed to exit"
   let some l := S.lookup x | throw s!"core.ctx: no local {x}"
   match h.kind, h.held with
   | .path, [(_, .shr)] => do
@@ -859,7 +859,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .put p k s => do
     let some pv := S.perms.lookup k | throw s!"core.check.put: no permission {k} in L"
     need pv.lent.isNone s!"core.check.put: the permission {k} is borrowed"
-    need (!pinned S k) s!"core.check.enter.deed: the pinned deed {k} is put in a place"
+    need (!pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is put in a place"
     need (!permHeld S k false) s!"core.check.hold: the permission {k} is held"
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw "core.check.put: the place is not moved-out"
@@ -1075,7 +1075,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .release x zs s => do
     let S1 ← releases K D O S x zs
     checkStmt sig J S1 s
-  | .enter v f x key deed s => do
+  | .enter v f x key pin s => do
     let some fs := D.sig f.callee | throw "core.check.enter: no such function"
     need fs.scopeEnter "core.check.enter: the function does not implement Scope::enter"
     let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
@@ -1093,12 +1093,12 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       { S with
         locals := S.locals ++ [(v, { ty := K.substTy σ0 R, content := .whole (K.var v) })]
         logic := S.logic ++ [(v, K.snap (K.substTy σ0 R))] }
-      ((σ0.bind self t).bind fs.result (K.var v)) [key, deed] fs.gives
-    need (S1.perms.lookup deed).isSome "core.check.enter: enter does not give a deed"
+      ((σ0.bind self t).bind fs.result (K.var v)) [key, pin] fs.gives
+    need (S1.perms.lookup pin).isSome "core.check.enter: enter does not give a permission"
     checkStmt sig J
       { S1 with
         holds := S1.holds.map fun h' =>
-          if h'.name = x then { h' with entered := true, deed := some deed, exitFn := D.exitOf f }
+          if h'.name = x then { h' with entered := true, pinned := some pin, exitFn := D.exitOf f }
           else h' } s
 termination_by s => sizeOf s
 

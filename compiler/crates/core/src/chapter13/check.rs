@@ -864,7 +864,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     need!(
                         !s.pinned(p),
-                        "core.check.enter.deed: the pinned deed {p} is passed by value"
+                        "core.check.enter.pinned: the pinned permission {p} is passed by value"
                     );
                     need!(
                         !s.perm_held(p, false),
@@ -891,7 +891,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     need!(
                         !step || !s.pinned(p),
-                        "core.check.enter.deed: the pinned deed {p} is an argument of a step"
+                        "core.check.enter.pinned: the pinned permission {p} is an argument of a step"
                     );
                     need!(
                         !s.perm_held(p, true),
@@ -921,7 +921,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     need!(
                         !step || !s.pinned(p),
-                        "core.check.enter.deed: the pinned deed {p} is an argument of a step"
+                        "core.check.enter.pinned: the pinned permission {p} is an argument of a step"
                     );
                     need!(
                         !s.perm_held(p, false),
@@ -1096,7 +1096,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     need!(
                         !s.pinned(p),
-                        "core.check.enter.deed: the pinned deed {p} is an argument of a jump or return"
+                        "core.check.enter.pinned: the pinned permission {p} is an argument of a jump or return"
                     );
                     need!(
                         !s.perm_held(p, false),
@@ -1344,42 +1344,44 @@ impl<'k, 'p> Checker<'k, 'p> {
                         },
                     ] = args.as_slice()
                     else {
-                        fail!("core.check.enter.deed: exit is called with &x for the hold")
+                        fail!("core.check.enter.pinned: exit is called with &x for the hold")
                     };
                     let [
                         LArg::Perm {
-                            k: deed,
+                            k: pin,
                             mode: Mode::Val,
                         },
                     ] = largs.as_slice()
                     else {
-                        fail!("core.check.enter.deed: exit takes the pinned deed by value")
+                        fail!("core.check.enter.pinned: exit takes the pinned permission by value")
                     };
                     need!(
                         binds.is_empty() && apart.is_empty(),
-                        "core.check.enter.deed: exit binds nothing"
+                        "core.check.enter.pinned: exit binds nothing"
                     );
                     let FnResult::Owned { ty: r } = &fs.ret else {
-                        fail!("core.check.enter.deed: exit yields places")
+                        fail!("core.check.enter.pinned: exit yields places")
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
-                        fail!("core.check.enter.deed: {x} is not a hold")
+                        fail!("core.check.enter.pinned: {x} is not a hold")
                     };
                     need!(
-                        h.entered && h.deed.as_ref() == Some(deed) && h.exit_fn.as_ref() == Some(f),
-                        "core.check.enter.deed: the deed is not the one pinned to this hold, or the function is not its exit"
+                        h.entered
+                            && h.pinned.as_ref() == Some(pin)
+                            && h.exit_fn.as_ref() == Some(f),
+                        "core.check.enter.pinned: the permission is not the one pinned to this hold, or the function is not its exit"
                     );
                     need!(
-                        lookup(&s.perms, deed.as_str()).is_some(),
-                        "core.check.step: no permission {deed} in L"
+                        lookup(&s.perms, pin.as_str()).is_some(),
+                        "core.check.step: no permission {pin} in L"
                     );
                     let res = self.fresh(s)?;
                     let mut s1 = s.clone();
                     s1.logic.push((res.clone(), k.snap(r)));
-                    s1.perms.retain(|e| e.0 != *deed);
+                    s1.perms.retain(|e| e.0 != *pin);
                     for h in &mut s1.holds {
                         if h.name == *x {
-                            h.deed = None;
+                            h.pinned = None;
                             h.exited = true;
                         }
                     }
@@ -1590,7 +1592,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         );
         need!(
             !h.entered || h.exited,
-            "core.check.enter.deed: the pinned deed has not been passed to exit"
+            "core.check.enter.pinned: the pinned permission has not been passed to exit"
         );
         let Some(l) = s.lookup(x).cloned() else {
             fail!("core.ctx: no local {x}")
@@ -1941,7 +1943,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 );
                 need!(
                     !s.pinned(name),
-                    "core.check.enter.deed: the pinned deed {name} is put in a place"
+                    "core.check.enter.pinned: the pinned permission {name} is put in a place"
                 );
                 need!(
                     !s.perm_held(name, false),
@@ -2492,7 +2494,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 f,
                 x,
                 key,
-                deed,
+                pin,
                 rest,
             } => {
                 let Some(fs) = k.sig(&f.callee) else {
@@ -2547,16 +2549,16 @@ impl<'k, 'p> Checker<'k, 'p> {
                     },
                 ));
                 s0.logic.push((v.clone(), k.snap(&r)));
-                let (mut s1, _) = self.gives(s0, inst, &[key.clone(), deed.clone()], &fs.gives)?;
+                let (mut s1, _) = self.gives(s0, inst, &[key.clone(), pin.clone()], &fs.gives)?;
                 need!(
-                    lookup(&s1.perms, deed.as_str()).is_some(),
-                    "core.check.enter: enter does not give a deed"
+                    lookup(&s1.perms, pin.as_str()).is_some(),
+                    "core.check.enter: enter does not give a permission"
                 );
                 let exit = k.exit_of(f);
                 for h in &mut s1.holds {
                     if h.name == *x {
                         h.entered = true;
-                        h.deed = Some(deed.clone());
+                        h.pinned = Some(pin.clone());
                         h.exit_fn = exit.clone();
                     }
                 }
