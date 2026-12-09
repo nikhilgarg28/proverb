@@ -1002,6 +1002,16 @@ impl Types<'_> {
 
     /// The model of a run-time place.
     fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        // a binder of the logic (a `matches!` pattern's) is a model already
+        let mut place = e;
+        while let t::ExprKind::Use { place: p, .. } = &place.kind {
+            place = p;
+        }
+        if let t::ExprKind::Local(x) = &place.kind
+            && let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x))
+        {
+            return Ok(c::Tm::Bound { i: i as u32 });
+        }
         let at = self.snapshot(e, s)?;
         self.model_of(e.node, e.ty, at)
     }

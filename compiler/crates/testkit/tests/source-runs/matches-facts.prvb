@@ -1,0 +1,17 @@
+// `matches!` facts: a named arm proves `matches!` of its pattern, and an
+// `if matches!(..)` branch knows how the value matched, so a call that
+// needs `matches!` finds its proof there (`ops.matches`).
+// The old path has no `matches!`.
+//~ exit 42
+enum Shape { Dot, Line(u32, u32) }
+fn first(o: Option<u32>) -> u32 needs(h: @(matches!(o, Some(_)))) { 14 }
+fn line(s: Shape) -> u32 needs(h: @(matches!(s, Shape::Line(_, _)))) { 14 }
+fn arm(o: Option<u32>) -> u32 { match o { h: Some(_) => first(o)#(h), None => 0 } }
+fn shape(s: Shape) -> u32 { match s { h: Shape::Line(_, _) => line(s)#(h), Shape::Dot => 0 } }
+fn cond(o: Option<u32>) -> u32 { if matches!(o, Some(_)) { first(o) } else { 0 } }
+fn main() -> u32 {
+    let a = arm(Some(5));
+    let b = shape(Shape::Line(1, 2));
+    let c = cond(Some(5));
+    if a == 14 && b == 14 && c == 14 { 42 } else { 1 }
+}
