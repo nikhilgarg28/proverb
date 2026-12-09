@@ -74,6 +74,40 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
             split(part("And.left"), a.clone(), depth - 1, out);
             split(part("And.right"), b.clone(), depth - 1, out);
         }
+        // A decided comparison at `true` is also the comparison, by its
+        // decider's `sound` lemma.
+        if let c::Tm::IsBool { t: d, value: true } = &t
+            && let Some((name, _, args)) = spine(d)
+            && let &[x, y] = args.as_slice()
+        {
+            let prop = match name {
+                "Nat.ble" => Some(apps(konst("Nat.le"), [x.clone(), y.clone()])),
+                "Int.ble" => Some(apps(konst("Int.le"), [x.clone(), y.clone()])),
+                "Int.blt" => Some(apps(konst("Int.lt"), [x.clone(), y.clone()])),
+                "Nat.beq" => Some(c::kernel::eq(konst("Nat"), x.clone(), y.clone())),
+                "Int.beq" => Some(c::kernel::eq(konst("Int"), x.clone(), y.clone())),
+                _ => None,
+            };
+            if let Some(prop) = prop {
+                let sound = apps(
+                    konst(&format!("{name}.sound")),
+                    [x.clone(), y.clone(), p.clone()],
+                );
+                out.push((sound, prop));
+            }
+        }
+        // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
+        if let Some(d) = negation(&t)
+            && let Some(("Nat.le", _, args)) = spine(d)
+            && let &[lhs, a] = args.as_slice()
+            && let Some(("Nat.succ", _, inner)) = spine(lhs)
+            && let &[b] = inner.as_slice()
+        {
+            out.push((
+                apps(konst("Nat.le_of_not_lt"), [a.clone(), b.clone(), p.clone()]),
+                apps(konst("Nat.le"), [a.clone(), b.clone()]),
+            ));
+        }
         out.push((p, t));
     }
     let mut out = vec![];

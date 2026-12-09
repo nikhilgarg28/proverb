@@ -583,24 +583,24 @@ pub fn load(
                 )
             })
             .map_err(|stop| {
-                if let Some((file, node, help)) = &stop.unproved {
-                    if let Some(f) = resolved.world.files.get(*file as usize) {
-                        let file = &SourceFile {
-                            path: f.path.clone(),
-                            text: f.text.clone(),
-                            tree: f.parsed.tree.clone(),
-                        };
-                        let span = file.tree.node(node.0).span();
-                        let d = Diagnostic::new(
-                            Code(312),
-                            proverb_elab::from_typed::Unproved::MESSAGE,
-                            span,
-                            "here",
-                        )
-                        .help(help.clone());
-                        diagnostic(file, &d, options.json);
-                        return Failure::reported();
-                    }
+                if let Some((file, node, help)) = &stop.unproved
+                    && let Some(f) = resolved.world.files.get(*file as usize)
+                {
+                    let file = &SourceFile {
+                        path: f.path.clone(),
+                        text: f.text.clone(),
+                        tree: f.parsed.tree.clone(),
+                    };
+                    let span = file.tree.node(node.0).span();
+                    let d = Diagnostic::new(
+                        Code(312),
+                        proverb_elab::from_typed::Unproved::MESSAGE,
+                        span,
+                        "here",
+                    )
+                    .help(help.clone());
+                    diagnostic(file, &d, options.json);
+                    return Failure::reported();
                 }
                 Failure::new(
                     900,
