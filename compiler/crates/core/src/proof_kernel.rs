@@ -503,18 +503,37 @@ impl Kernel {
                 return Ok(Some(self.intern(Node::Nat(v))));
             }
         }
-        // The deciders of equality and order compute on numerals only, as
-        // Lean's kernel does.
+        // The deciders of equality and order: on numerals they compute, as
+        // in Lean's kernel; on constructors they take Lean's defining
+        // equations (`beq 0 0 = true`, `beq 0 (n+1) = beq (n+1) 0 = false`,
+        // `beq (n+1) (m+1) = beq n m`; `ble 0 m = true`, `ble (n+1) 0 =
+        // false`, `ble (n+1) (m+1) = ble n m`).
         if matches!(name.as_str(), "Nat.beq" | "Nat.ble") && args.len() == 2 {
             let a = self.whnf(context, args[0])?;
             let b = self.whnf(context, args[1])?;
-            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
-                let yes = if name == "Nat.beq" { a == b } else { a <= b };
-                return Ok(Some(self.constant(if yes {
+            let bool_ = |k: &mut Self, yes: bool| {
+                Ok(Some(k.constant(if yes {
                     "Bool.true"
                 } else {
                     "Bool.false"
-                })));
+                })))
+            };
+            if let (Node::Nat(x), Node::Nat(y)) = (self.node(a), self.node(b)) {
+                let yes = if name == "Nat.beq" { x == y } else { x <= y };
+                return bool_(self, yes);
+            }
+            let beq = name == "Nat.beq";
+            let ca = self.natural_constructor(context, a)?;
+            if !beq && ca == Some(None) {
+                return bool_(self, true);
+            }
+            let cb = self.natural_constructor(context, b)?;
+            match (ca, cb) {
+                (Some(None), Some(None)) => return bool_(self, true),
+                (Some(None), Some(Some(_))) => return bool_(self, false),
+                (Some(Some(_)), Some(None)) => return bool_(self, false),
+                (Some(Some(x)), Some(Some(y))) => return Ok(Some(self.apps(head, &[x, y]))),
+                _ => {}
             }
         }
         if matches!(name.as_str(), "PSigma.fst" | "PSigma.snd") && args.len() >= 3 {
