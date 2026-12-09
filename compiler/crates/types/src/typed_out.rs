@@ -238,6 +238,9 @@ struct Emit<'a> {
     locals: Vec<t::LocalDecl>,
     /// by the token that declares the local
     local_index: HashMap<u32, t::LocalId>,
+    /// whether a pattern emitted since this was last cleared binds a part
+    /// that is not `Copy` by value: one that moves out of what it matches
+    moves: bool,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -331,6 +334,7 @@ impl<'a> Emit<'a> {
             terms: Vec::new(),
             locals: Vec::new(),
             local_index: HashMap::new(),
+            moves: false,
         }
     }
 
@@ -369,6 +373,25 @@ impl<'a> Emit<'a> {
     }
 
     fn ty(&mut self, at: Node<'_>, ty: Ty) -> R<t::TyId> {
+        self.ty_in(at, ty, None)
+    }
+
+    /// A type of a declaration's signature, with its parameters replaced
+    /// by `args`.
+    fn ty_with(&mut self, at: Node<'_>, ty: Ty, args: &[t::TyId]) -> R<t::TyId> {
+        self.ty_in(at, ty, Some(args))
+    }
+
+    fn ty_list_in(
+        &mut self,
+        at: Node<'_>,
+        tys: &[Ty],
+        args: Option<&[t::TyId]>,
+    ) -> R<Vec<t::TyId>> {
+        tys.iter().map(|ty| self.ty_in(at, *ty, args)).collect()
+    }
+
+    fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
             Kind::Float(w) => t::Ty::Float { width: w as u32 },
@@ -378,25 +401,35 @@ impl<'a> Emit<'a> {
             Kind::Never => t::Ty::Never,
             Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
-                t::Ty::Tuple(self.ty_list(at, &parts)?)
+                t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
             }
             Kind::Array(elem, Some(n)) => t::Ty::Array {
-                elem: self.ty(at, elem)?,
+                elem: self.ty_in(at, elem, args)?,
                 len: t::LenKey::Lit(n),
             },
             Kind::Array(..) => return unsupported(at, "an array whose length is a parameter"),
-            Kind::Slice(elem) => t::Ty::Slice(self.ty(at, elem)?),
+            Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
             Kind::Adt(item, l) => {
-                let args = self.view.list(l).to_vec();
+                let parts = self.view.list(l).to_vec();
                 t::Ty::Adt {
                     path: self.path(item_path(self.resolved, item)),
-                    args: self.ty_list(at, &args)?,
+                    args: self.ty_list_in(at, &parts, args)?,
                     indices: Vec::new(),
                 }
             }
             Kind::Std(Std::Ptr, l) => {
                 let target = self.view.list(l)[0];
-                t::Ty::Ptr(self.ty(at, target)?)
+                t::Ty::Ptr(self.ty_in(at, target, args)?)
+            }
+            Kind::Param(i) if args.is_some() => {
+                return args
+                    .unwrap()
+                    .get(i as usize)
+                    .copied()
+                    .ok_or_else(|| Unsupported {
+                        node: at.index(),
+                        what: "a type parameter out of place".into(),
+                    });
             }
             Kind::Param(i) => {
                 let g = &self.generics[i as usize];
@@ -421,10 +454,6 @@ impl<'a> Emit<'a> {
 
     fn ty_list(&mut self, at: Node<'_>, tys: &[Ty]) -> R<Vec<t::TyId>> {
         tys.iter().map(|ty| self.ty(at, *ty)).collect()
-    }
-
-    fn unit(&mut self) -> t::TyId {
-        self.intern(t::Ty::Tuple(Vec::new()))
     }
 
     fn bool(&mut self) -> t::TyId {
@@ -718,6 +747,14 @@ impl<'a> Emit<'a> {
     // ---- patterns ----------------------------------------------------
 
     fn pattern(&mut self, p: Node<'a>) -> R<t::Pat> {
+        let ty = match self.body.pats.get(&p.index()) {
+            Some(&ty) => ty,
+            None => return unsupported(p, "a pattern this stage did not type"),
+        };
+        let pat_ty = self.ty(p, ty)?;
+        let subs = |p: Node<'a>| -> Vec<Node<'a>> {
+            p.children().filter(|c| is_pattern(c.kind())).collect()
+        };
         let kind = match p.kind() {
             K::WildPat => t::PatKind::Wild,
             K::IdentPat => {
@@ -725,33 +762,196 @@ impl<'a> Emit<'a> {
                     node: p.index(),
                     what: "a binding with no name".into(),
                 })?;
-                let Some(local) = self.body.locals.get(&name.index()).copied() else {
-                    return unsupported(p, "a binding this stage did not type");
-                };
-                let ty = self.ty(p, local.ty)?;
-                let id = self.declare(name, name.text(self.text), ty, local.mutable);
-                let pat_ty = ty;
-                return Ok(t::Pat {
-                    node: t::NodeId(p.index()),
-                    ty: pat_ty,
-                    kind: t::PatKind::Bind {
-                        local: id,
-                        mode: match local.mode {
-                            Mode::Val => t::BindMode::ByValue,
-                            Mode::Shr => t::BindMode::ByRef,
-                            Mode::Mut => t::BindMode::ByRefMut,
-                        },
-                        sub: None,
+                match self.def_at(name) {
+                    Some(Def::Variant(..)) => t::PatKind::Variant {
+                        variant: name.text(self.text).to_string(),
+                        fields: Vec::new(),
                     },
-                });
+                    Some(Def::Item(_)) => return unsupported(p, "a constant in a pattern"),
+                    _ => self.binding(name, pat_ty)?,
+                }
+            }
+            K::LitPat => {
+                let negated = p.child(K::Minus).is_some();
+                let tok =
+                    p.children()
+                        .find(|c| c.kind() != K::Minus)
+                        .ok_or_else(|| Unsupported {
+                            node: p.index(),
+                            what: "an empty literal".into(),
+                        })?;
+                t::PatKind::Lit(self.lit_token(p, tok, negated)?)
+            }
+            K::TuplePat => {
+                let Kind::Tuple(l) = self.view.kind(ty) else {
+                    return unsupported(p, "a tuple pattern of a value that is not a tuple");
+                };
+                let arity = self.view.list(l).len();
+                t::PatKind::Tuple(self.with_rest(p, &subs(p), arity)?)
+            }
+            K::TupleStructPat | K::PathPat => {
+                let (name, arity) = self.variant_of(p, ty)?;
+                let fields = if p.kind() == K::PathPat {
+                    Vec::new()
+                } else {
+                    self.with_rest(p, &subs(p), arity)?
+                };
+                t::PatKind::Variant {
+                    variant: name,
+                    fields,
+                }
+            }
+            K::StructPat => {
+                if !matches!(self.view.kind(ty), Kind::Adt(..)) {
+                    return unsupported(p, "a struct pattern of a value that is not a struct");
+                }
+                let mut fields = Vec::new();
+                for f in p.children().filter(|c| c.kind() == K::FieldPat) {
+                    let name = f.child(K::Ident).ok_or_else(|| Unsupported {
+                        node: f.index(),
+                        what: "a field with no name".into(),
+                    })?;
+                    let sub = match f.children().find(|c| is_pattern(c.kind())) {
+                        Some(sub) => self.pattern(sub)?,
+                        None => {
+                            // `name` alone binds the field to `name`
+                            let Some(local) = self.body.locals.get(&name.index()).copied() else {
+                                return unsupported(f, "a binding this stage did not type");
+                            };
+                            let ty = self.ty(f, local.ty)?;
+                            t::Pat {
+                                node: t::NodeId(f.index()),
+                                ty,
+                                kind: self.binding(name, ty)?,
+                            }
+                        }
+                    };
+                    fields.push((name.text(self.text).to_string(), sub));
+                }
+                t::PatKind::Struct {
+                    fields,
+                    rest: p.children().any(|c| c.kind() == K::RestPat),
+                }
             }
             _ => return unsupported(p, "this pattern"),
         };
         Ok(t::Pat {
             node: t::NodeId(p.index()),
-            ty: self.unit(),
+            ty: pat_ty,
             kind,
         })
+    }
+
+    /// A binding of a local, held as checking found.
+    fn binding(&mut self, name: Node<'a>, ty: t::TyId) -> R<t::PatKind> {
+        let Some(local) = self.body.locals.get(&name.index()).copied() else {
+            return unsupported(name, "a binding this stage did not type");
+        };
+        if local.mode == Mode::Val && !self.is_copy(local.ty) {
+            self.moves = true;
+        }
+        let id = self.declare(name, name.text(self.text), ty, local.mutable);
+        Ok(t::PatKind::Bind {
+            local: id,
+            mode: match local.mode {
+                Mode::Val => t::BindMode::ByValue,
+                Mode::Shr => t::BindMode::ByRef,
+                Mode::Mut => t::BindMode::ByRefMut,
+            },
+            sub: None,
+        })
+    }
+
+    /// The parts of a tuple or variant pattern of `arity` parts, with `..`
+    /// written out as wildcards.
+    fn with_rest(&mut self, p: Node<'a>, subs: &[Node<'a>], arity: usize) -> R<Vec<t::Pat>> {
+        let rest = subs.iter().position(|s| s.kind() == K::RestPat);
+        let written = subs.len() - usize::from(rest.is_some());
+        if written > arity || (rest.is_none() && written != arity) {
+            return unsupported(p, "a pattern with a different number of parts");
+        }
+        let mut out = Vec::with_capacity(arity);
+        for (i, s) in subs.iter().enumerate() {
+            if Some(i) == rest {
+                for _ in 0..arity - written {
+                    let ty = self.part_ty(p, out.len())?;
+                    out.push(t::Pat {
+                        node: t::NodeId(s.index()),
+                        ty,
+                        kind: t::PatKind::Wild,
+                    });
+                }
+            } else {
+                out.push(self.pattern(*s)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The type of the `i`th part of what tuple or variant pattern `p`
+    /// takes apart.
+    fn part_ty(&mut self, p: Node<'a>, i: usize) -> R<t::TyId> {
+        let ty = self.body.pats[&p.index()];
+        match self.view.kind(ty) {
+            Kind::Tuple(l) => {
+                let part = self.view.list(l)[i];
+                self.ty(p, part)
+            }
+            Kind::Adt(id, l) => {
+                let Some(Def::Variant(_, v)) = self.variant_def(p) else {
+                    return unsupported(p, "a pattern of a variant this stage did not find");
+                };
+                let args = self.view.list(l).to_vec();
+                let args = self.ty_list(p, &args)?;
+                let payload = self.sigs.adts[&id].variants[v as usize].payload[i];
+                self.ty_with(p, payload, &args)
+            }
+            _ => unsupported(p, "a pattern of a value that is not a tuple or enum"),
+        }
+    }
+
+    /// The variant a variant pattern names, and how many values it holds.
+    fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
+        let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
+            (self.variant_def(p), self.view.kind(ty))
+        else {
+            return unsupported(p, "a pattern of a variant this stage did not find");
+        };
+        if id != of {
+            return unsupported(p, "a pattern of a variant of another type");
+        }
+        let variant = &self.sigs.adts[&id].variants[v as usize];
+        Ok((variant.name.clone(), variant.payload.len()))
+    }
+
+    /// What the last name of a path pattern or path expression is.
+    fn variant_def(&self, p: Node<'_>) -> Option<Def> {
+        let last = p
+            .children()
+            .take_while(|c| !matches!(c.kind(), K::LParen | K::LBrace))
+            .filter(|c| {
+                matches!(
+                    c.kind(),
+                    K::Ident | K::SelfUpper | K::SelfLower | K::PathSeg
+                )
+            })
+            .last()?;
+        let tok = if last.kind() == K::PathSeg {
+            last.children()
+                .filter(|c| matches!(c.kind(), K::Ident | K::SelfUpper | K::SelfLower))
+                .last()?
+        } else {
+            last
+        };
+        self.def_at(tok)
+    }
+
+    /// What resolution found the name at this token to be.
+    fn def_at(&self, tok: Node<'_>) -> Option<Def> {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        uses.binary_search_by_key(&tok.index(), |u| u.at)
+            .ok()
+            .map(|i| uses[i].def)
     }
 
     // ---- expressions -------------------------------------------------
@@ -784,7 +984,7 @@ impl<'a> Emit<'a> {
     fn place_expr(&self, n: Node<'_>) -> bool {
         match n.kind() {
             K::PathExpr => matches!(self.def_of_path(n), Some(Def::Local(_))),
-            K::FieldExpr => n
+            K::FieldExpr | K::IndexExpr => n
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|base| self.place_expr(base)),
@@ -837,8 +1037,44 @@ impl<'a> Emit<'a> {
                     Some(&id) => t::ExprKind::Local(id),
                     None => return unsupported(n, "a name bound outside this function"),
                 },
-                _ => return unsupported(n, "this name as a value"),
+                _ => match self.variant_def(n) {
+                    Some(Def::Variant(id, v)) => {
+                        let variant = &self.sigs.adts[&id].variants[v as usize];
+                        if !variant.payload.is_empty() {
+                            return unsupported(n, "a variant that holds values, as a function");
+                        }
+                        t::ExprKind::Variant {
+                            variant: variant.name.clone(),
+                            fields: Vec::new(),
+                        }
+                    }
+                    _ => return unsupported(n, "this name as a value"),
+                },
             },
+            K::IndexExpr => {
+                let mut parts = n.children().filter(|c| !c.is_token());
+                let (Some(base), Some(index)) = (parts.next(), parts.next()) else {
+                    return unsupported(n, "an index with a missing part");
+                };
+                if index.kind() == K::RangeExpr {
+                    return unsupported(n, "an index by a range");
+                }
+                let base_ty = self.body.exprs.get(&base.index()).copied();
+                if !base_ty
+                    .is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_)))
+                {
+                    return unsupported(n, "an index of a value that is not an array or slice");
+                }
+                if !self.place_expr(base) {
+                    return unsupported(n, "an index of a value that is not a place");
+                }
+                t::ExprKind::Index {
+                    base: Box::new(self.expr(base)?),
+                    index: Box::new(self.value(index)?),
+                    via: None,
+                }
+            }
+            K::MatchExpr => self.match_expr(n)?,
             K::FieldExpr => {
                 let base = n.children().find(|c| !c.is_token()).unwrap();
                 let field = n
@@ -925,17 +1161,43 @@ impl<'a> Emit<'a> {
             node: n.index(),
             what: "an empty literal".into(),
         })?;
-        Ok(match tok.kind() {
+        self.lit_token(n, tok, false)
+    }
+
+    /// The value of a literal token, negated when written after `-` in a
+    /// pattern.
+    fn lit_token(&mut self, at: Node<'a>, tok: Node<'a>, negated: bool) -> R<t::Lit> {
+        let text = tok.text(self.text);
+        let lit = match tok.kind() {
             K::True => t::Lit::Bool(true),
             K::False => t::Lit::Bool(false),
             K::Int => {
-                let Some((value, _)) = crate::check::int_value(tok.text(self.text)) else {
-                    return unsupported(n, "an integer literal out of range");
+                let Some((value, _)) = crate::check::int_value(text) else {
+                    return unsupported(at, "an integer literal out of range");
                 };
-                t::Lit::Int(value.to_string())
+                let sign = if negated && value != 0 { "-" } else { "" };
+                return Ok(t::Lit::Int(format!("{sign}{value}")));
             }
-            _ => return unsupported(n, "this literal"),
-        })
+            K::Char => {
+                let Some(c) = proverb_syntax::lex::char_value(text) else {
+                    return unsupported(at, "a character literal this stage cannot read");
+                };
+                if text.starts_with('b') {
+                    t::Lit::Int((c as u32).to_string())
+                } else {
+                    t::Lit::Char(c as u32)
+                }
+            }
+            K::Str => match proverb_syntax::lex::string_value(text) {
+                Some(s) => t::Lit::Str(s),
+                None => return unsupported(at, "a string literal this stage cannot read"),
+            },
+            _ => return unsupported(at, "this literal"),
+        };
+        if negated {
+            return unsupported(at, "`-` before a literal that is not a number");
+        }
+        Ok(lit)
     }
 
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -1148,6 +1410,27 @@ impl<'a> Emit<'a> {
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if let Some(f) = n.children().find(|c| !c.is_token())
+            && f.kind() == K::PathExpr
+            && let Some(Def::Variant(id, v)) = self.variant_def(f)
+        {
+            let variant = &self.sigs.adts[&id].variants[v as usize];
+            let written: Vec<Node<'a>> = match n.child(K::Args) {
+                Some(list) => list.children().filter(|c| !c.is_token()).collect(),
+                None => Vec::new(),
+            };
+            if written.len() != variant.payload.len() {
+                return unsupported(n, "a variant with a different number of values");
+            }
+            let fields = written
+                .into_iter()
+                .map(|a| self.value(a))
+                .collect::<R<Vec<_>>>()?;
+            return Ok(t::ExprKind::Variant {
+                variant: variant.name.clone(),
+                fields,
+            });
+        }
         let (sig, callee) = self.callee(n)?;
         let args_node = n.child(K::Args).ok_or_else(|| Unsupported {
             node: n.index(),
@@ -1194,6 +1477,68 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Call { callee, args })
     }
 
+    /// `match`: the arms first, so that the scrutinee is read by a move
+    /// only when an arm binds a part that is not `Copy` by value;
+    /// otherwise a place is matched where it is.
+    fn match_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let scrut = n
+            .children()
+            .find(|c| is_expr(c.kind()))
+            .ok_or_else(|| Unsupported {
+                node: n.index(),
+                what: "a `match` with nothing to match".into(),
+            })?;
+        let outer = std::mem::replace(&mut self.moves, false);
+        let mut arms = Vec::new();
+        for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
+            let p = arm
+                .children()
+                .find(|c| is_pattern(c.kind()))
+                .ok_or_else(|| Unsupported {
+                    node: arm.index(),
+                    what: "an arm with no pattern".into(),
+                })?;
+            let pat = self.pattern(p)?;
+            let mut es = arm.children().filter(|c| is_expr(c.kind()));
+            let guard = if arm.child(K::If).is_some() {
+                match es.next() {
+                    Some(g) => Some(self.value(g)?),
+                    None => return unsupported(arm, "a guard with no condition"),
+                }
+            } else {
+                None
+            };
+            let body = es.next().ok_or_else(|| Unsupported {
+                node: arm.index(),
+                what: "an arm with no body".into(),
+            })?;
+            let body = self.value(body)?;
+            arms.push(t::Arm { pat, guard, body });
+        }
+        let moves = std::mem::replace(&mut self.moves, outer);
+        let scrutinee = if scrut.kind() == K::RefExpr {
+            let inner = scrut
+                .children()
+                .find(|c| !c.is_token())
+                .ok_or_else(|| Unsupported {
+                    node: scrut.index(),
+                    what: "a borrow of nothing".into(),
+                })?;
+            if !self.place_expr(inner) {
+                return unsupported(scrut, "a borrow of a value that is not a place");
+            }
+            self.expr(inner)?
+        } else if self.place_expr(scrut) && !moves {
+            self.expr(scrut)?
+        } else {
+            self.value(scrut)?
+        };
+        Ok(t::ExprKind::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+        })
+    }
+
     fn struct_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let mut fields = Vec::new();
         for init in n.children().filter(|c| c.kind() == K::FieldInit) {
@@ -1203,7 +1548,33 @@ impl<'a> Emit<'a> {
             })?;
             let value = match init.children().filter(|c| !c.is_token()).last() {
                 Some(v) => self.value(v)?,
-                None => return unsupported(init, "a field written by its name alone"),
+                None => {
+                    // `P { x }` reads the local `x`
+                    let Some(Def::Local(l)) = self.def_at(name) else {
+                        return unsupported(init, "a field written by its name alone");
+                    };
+                    let (Some(&id), Some(local)) = (
+                        self.local_index.get(&l.decl),
+                        self.body.locals.get(&l.decl).copied(),
+                    ) else {
+                        return unsupported(init, "a name bound outside this function");
+                    };
+                    let ty = self.ty(init, local.ty)?;
+                    let place = self.node_expr(name, ty, t::ExprKind::Local(id));
+                    let mode = if self.is_copy(local.ty) {
+                        t::UseMode::Copy
+                    } else {
+                        t::UseMode::Move
+                    };
+                    self.node_expr(
+                        name,
+                        ty,
+                        t::ExprKind::Use {
+                            mode,
+                            place: Box::new(place),
+                        },
+                    )
+                }
             };
             fields.push((name.text(self.text).to_string(), value));
         }

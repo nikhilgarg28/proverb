@@ -186,6 +186,8 @@ pub struct FnResult {
 pub struct Body {
     pub local: Interner,
     pub exprs: FastMap<u32, Ty>,
+    /// What each pattern takes apart.
+    pub pats: FastMap<u32, Ty>,
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
@@ -312,6 +314,7 @@ struct Fcx<'c, 'r> {
     common: Common,
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
+    pats: Vec<(u32, Ty)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
@@ -444,6 +447,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         negations: Vec::new(),
         result: false,
         exprs: Vec::new(),
+        pats: Vec::new(),
         calls: Vec::new(),
         call_input_indices: FastMap::default(),
         lends: FastMap::default(),
@@ -1216,6 +1220,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .into_iter()
                 .map(|(n, t)| (n, self.final_type(t)))
                 .collect();
+            let pats: Vec<(u32, Ty)> = std::mem::take(&mut self.pats);
+            let pats = pats
+                .into_iter()
+                .map(|(n, t)| (n, self.final_type(t)))
+                .collect();
             let all: Vec<(u32, Local)> = self.locals.iter().map(|(d, l)| (*d, l.clone())).collect();
             let locals = all
                 .into_iter()
@@ -1245,14 +1254,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     )
                 })
                 .collect();
-            (exprs, locals, calls)
+            (exprs, pats, locals, calls)
         });
         FnResult {
             diags: self.diags,
             locals,
-            body: body.map(|(exprs, locals, calls)| Body {
+            body: body.map(|(exprs, pats, locals, calls)| Body {
                 local: self.tys.into_local(),
                 exprs,
+                pats,
                 locals,
                 calls,
                 implementations,
@@ -5436,6 +5446,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// A pattern against the type of what it takes apart. `mode`: how the
     /// bindings hold their parts.
     fn pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        // what the pattern takes apart, for the stages after this one
+        if self.cx.locals {
+            self.pats.push((p.index(), ty));
+        }
         let shown = |s: &mut Self, t: Ty| s.show(t);
         match p.kind() {
             K::WildPat | K::RestPat => {}
