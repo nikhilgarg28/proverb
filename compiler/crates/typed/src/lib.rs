@@ -445,6 +445,9 @@ pub enum ExprKind {
     Call {
         callee: Callee,
         args: Vec<Expr>,
+        /// One per entry of the callee's `needs`, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<Entry>,
     },
     CallPtr {
         f: Box<Expr>,
@@ -541,6 +544,20 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+}
+
+/// What a call passes for one entry of the callee's `needs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Entry {
+    /// A proposition with nothing written: the callee's proposition at
+    /// the call's arguments, proved later (the kernel fills it).
+    Hole,
+    /// A proof written at the call (role `Proof`).
+    Given(Expr),
+    /// A permission, with its exact type at this call: the value consumed
+    /// or borrowed is chosen from what is in scope.
+    Perm { ty: TyId, mode: Mode },
 }
 
 /// A primitive operator (`ops.split`): binary `+ - * / % << >> & | ^`

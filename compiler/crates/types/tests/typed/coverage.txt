@@ -1,4 +1,4 @@
-trees: 248
+trees: 249
 28: a declaration with a logical or const parameter
 25: a type this stage does not check yet
 12: a call this stage did not resolve to a function
@@ -17,7 +17,6 @@ trees: 248
 2: this expression (Hole)
 2: this name as a value
 1: a `match` with nothing to match
-1: a call of a function with `needs`
 1: a constant in a pattern
 1: a declaration with bounds on its parameters
 1: a function whose body was not checked

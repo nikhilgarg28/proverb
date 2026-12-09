@@ -655,9 +655,12 @@ impl<'a> Emit<'a> {
                 else {
                     return unsupported(written, "a borrow of nothing");
                 };
-                (mode, self.permission_ty(inner)?)
+                (mode, self.permission_ty_in(written, self.file, inner)?)
             }
-            _ => (t::Mode::Val, self.permission_ty(written)?),
+            _ => (
+                t::Mode::Val,
+                self.permission_ty_in(written, self.file, written)?,
+            ),
         };
         let (token, name) = match entry.child(K::Ident) {
             Some(name) => (name, name.text(self.text)),
@@ -666,11 +669,12 @@ impl<'a> Emit<'a> {
         Ok((self.declare(token, name, ty, false), mode, ty))
     }
 
-    /// A permission written in a contract: for now, the root permissions
-    /// (`perm.root`), as the declarations `std::perm` holds them by.
-    fn permission_ty(&mut self, written: Node<'a>) -> R<t::TyId> {
+    /// A permission written in a contract in `file`: for now, the root
+    /// permissions (`perm.root`), as the declarations `std::perm` holds
+    /// them by. Reported at `at`.
+    fn permission_ty_in(&mut self, at: Node<'_>, file: FileId, written: Node<'_>) -> R<t::TyId> {
         if written.kind() == K::PathType
-            && let Some(Def::Builtin(i)) = self.def_of_type_path(written)
+            && let Some(Def::Builtin(i)) = self.def_of_type_path(file, written)
         {
             let name = proverb_resolve::names::BUILTIN[i as usize].0;
             if ["Abort", "Heap", "Globals"].contains(&name) {
@@ -682,14 +686,14 @@ impl<'a> Emit<'a> {
                 }));
             }
         }
-        unsupported(written, "a permission other than a root in a contract")
+        unsupported(at, "a permission other than a root in a contract")
     }
 
-    /// What the last name of a path type refers to.
-    fn def_of_type_path(&self, n: Node<'_>) -> Option<Def> {
+    /// What the last name of a path type in `file` refers to.
+    fn def_of_type_path(&self, file: FileId, n: Node<'_>) -> Option<Def> {
         let seg = n.children().filter(|c| c.kind() == K::PathSeg).last()?;
         let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let uses = &self.resolved.files[file.0 as usize].uses;
         uses.binary_search_by_key(&tok.index(), |u| u.at)
             .ok()
             .map(|i| uses[i].def)
@@ -771,20 +775,6 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        let callee_decl = self
-            .resolved
-            .world
-            .file(sig.file)
-            .parsed
-            .tree
-            .node(sig.node);
-        if crate::items::contract_entries(callee_decl, K::Needs)
-            .next()
-            .is_some()
-        {
-            // the entries a call passes are not in typed trees yet
-            return unsupported(n, "a call of a function with `needs`");
-        }
         if !sig.unit_needs.is_empty()
             || !sig.record_needs.is_empty()
             || !sig.record_gives.is_empty()
@@ -809,6 +799,51 @@ impl<'a> Emit<'a> {
                 impls,
             },
         ))
+    }
+
+    /// What a call passes for each entry of the callee's `needs`
+    /// (`fn.contract`): a hole for a proposition, a permission at its
+    /// exact type.
+    fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig) -> R<Vec<t::Entry>> {
+        let file = self.resolved.world.file(sig.file);
+        let callee_decl = file.parsed.tree.node(sig.node);
+        let mut out = Vec::new();
+        for entry in crate::items::contract_entries(callee_decl, K::Needs) {
+            if entry.child(K::If).is_some() {
+                return unsupported(n, "a call of a function with a conditional entry");
+            }
+            let Some(written) = entry
+                .children()
+                .find(|c| crate::items::is_type_node(c.kind()))
+            else {
+                return unsupported(n, "a call of a function with an entry with no type");
+            };
+            out.push(match written.kind() {
+                K::ProofType => t::Entry::Hole,
+                K::RefType => {
+                    let mode = if written.child(K::Mut).is_some() {
+                        t::Mode::Mut
+                    } else {
+                        t::Mode::Shr
+                    };
+                    let Some(inner) = written
+                        .children()
+                        .find(|c| crate::items::is_type_node(c.kind()))
+                    else {
+                        return unsupported(n, "a call of a function with a borrow of nothing");
+                    };
+                    t::Entry::Perm {
+                        ty: self.permission_ty_in(n, sig.file, inner)?,
+                        mode,
+                    }
+                }
+                _ => t::Entry::Perm {
+                    ty: self.permission_ty_in(n, sig.file, written)?,
+                    mode: t::Mode::Val,
+                },
+            });
+        }
+        Ok(out)
     }
 
     /// An argument passed in mode `m`: by value, a move or a copy; by `&`
@@ -1518,7 +1553,11 @@ impl<'a> Emit<'a> {
                     return unsupported(n, format!("`{op}` through a member with other arguments"));
                 }
                 let args = vec![self.argument(a, modes[0])?, self.argument(b, modes[1])?];
-                let call = t::ExprKind::Call { callee, args };
+                let call = t::ExprKind::Call {
+                    callee,
+                    args,
+                    needs: Vec::new(),
+                };
                 match (op, sig.name.as_str()) {
                     ("==", "eq") | ("!=", "ne") => Ok(call),
                     ("!=", "eq") => {
@@ -1659,7 +1698,12 @@ impl<'a> Emit<'a> {
             .zip(modes)
             .map(|(a, m)| self.argument(a, m))
             .collect::<R<Vec<_>>>()?;
-        Ok(t::ExprKind::Call { callee, args })
+        let needs = self.call_needs(n, sig)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
     }
 
     /// `recv.m(args)`: a call with the receiver first, borrowed or read as
@@ -1687,7 +1731,12 @@ impl<'a> Emit<'a> {
         for (a, p) in written.into_iter().zip(&sig.params) {
             args.push(self.argument(a, p.mode)?);
         }
-        Ok(t::ExprKind::Call { callee, args })
+        let needs = self.call_needs(n, sig)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
     }
 
     /// `match`: the arms first, so that the scrutinee is read by a move
