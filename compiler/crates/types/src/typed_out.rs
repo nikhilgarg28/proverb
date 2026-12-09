@@ -753,7 +753,9 @@ impl<'a> Emit<'a> {
         };
         let pat_ty = self.ty(p, ty)?;
         let subs = |p: Node<'a>| -> Vec<Node<'a>> {
-            p.children().filter(|c| is_pattern(c.kind())).collect()
+            p.children()
+                .filter(|c| is_pattern(c.kind()) || c.kind() == K::RestPat)
+                .collect()
         };
         let kind = match p.kind() {
             K::WildPat => t::PatKind::Wild,
@@ -788,6 +790,25 @@ impl<'a> Emit<'a> {
                 };
                 let arity = self.view.list(l).len();
                 t::PatKind::Tuple(self.with_rest(p, &subs(p), arity)?)
+            }
+            K::TupleStructPat
+                if matches!(self.variant_def(p), Some(Def::Item(id))
+                    if self.sigs.adts.get(&id).is_some_and(|a| a.tuple)) =>
+            {
+                // `Name(p, ..)`: a struct pattern by position
+                let Kind::Adt(id, _) = self.view.kind(ty) else {
+                    return unsupported(p, "a struct pattern of a value that is not a struct");
+                };
+                let arity = self.sigs.adts[&id].fields.len();
+                let parts = self.with_rest(p, &subs(p), arity)?;
+                t::PatKind::Struct {
+                    fields: parts
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, part)| (i.to_string(), part))
+                        .collect(),
+                    rest: false,
+                }
             }
             K::TupleStructPat | K::PathPat => {
                 let (name, arity) = self.variant_of(p, ty)?;
@@ -896,6 +917,12 @@ impl<'a> Emit<'a> {
             Kind::Tuple(l) => {
                 let part = self.view.list(l)[i];
                 self.ty(p, part)
+            }
+            Kind::Adt(id, l) if self.sigs.adts[&id].tuple => {
+                let args = self.view.list(l).to_vec();
+                let args = self.ty_list(p, &args)?;
+                let field = self.sigs.adts[&id].fields[i].ty;
+                self.ty_with(p, field, &args)
             }
             Kind::Adt(id, l) => {
                 let Some(Def::Variant(_, v)) = self.variant_def(p) else {
@@ -1412,6 +1439,26 @@ impl<'a> Emit<'a> {
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
+            && let Some(Def::Item(id)) = self.variant_def(f)
+            && let Some(adt) = self.sigs.adts.get(&id).filter(|a| a.tuple)
+        {
+            // `Name(e, ..)`: a struct literal by position
+            let written: Vec<Node<'a>> = match n.child(K::Args) {
+                Some(list) => list.children().filter(|c| !c.is_token()).collect(),
+                None => Vec::new(),
+            };
+            if written.len() != adt.fields.len() {
+                return unsupported(n, "a struct with a different number of fields");
+            }
+            let fields = written
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| Ok((i.to_string(), self.value(a)?)))
+                .collect::<R<Vec<_>>>()?;
+            return Ok(t::ExprKind::Struct { fields, base: None });
+        }
+        if let Some(f) = n.children().find(|c| !c.is_token())
+            && f.kind() == K::PathExpr
             && let Some(Def::Variant(id, v)) = self.variant_def(f)
         {
             let variant = &self.sigs.adts[&id].variants[v as usize];
@@ -1667,7 +1714,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 type_params,
                 indices: Vec::new(),
                 fields,
-                tuple: false,
+                tuple: adt.tuple,
                 logical: adt.logical,
             })
         }

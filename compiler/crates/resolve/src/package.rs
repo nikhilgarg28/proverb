@@ -169,6 +169,9 @@ pub struct Item {
     /// the variants of an enum or union, or the constructors of a
     /// proposition, with where each is written
     pub variants: Vec<(String, Span)>,
+    /// A tuple struct (`types.struct.tuple`): its name is also its
+    /// constructor, a value (`mod.names.struct`).
+    pub constructor: bool,
 }
 
 pub struct Module {
@@ -703,6 +706,7 @@ impl World {
                 node,
                 name_span: name.span(),
                 variants,
+                constructor: kind == ItemKind::Struct && n.child(Kind::TupleFieldList).is_some(),
             };
             let item_id = ItemId(self.items.len() as u32);
             self.modules[module.0 as usize]
