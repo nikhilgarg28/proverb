@@ -1,0 +1,12 @@
+{
+  "question": "Do a function's parameters, result and contract clauses read in any order of clauses?",
+  "spec": [
+    "syntax.fn"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn div(n: u32, d: u32) -> (q: u32)\n    needs(@(d != 0))\n    gives(@(q <= n))\n{\n    n / d\n}\ntrusted \"the board fixes it\"\nextern fn now() -> u64;\nlogic fn double(n: Nat) -> Nat { n + n }\n"
+  }
+}

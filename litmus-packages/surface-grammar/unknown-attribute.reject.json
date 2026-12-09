@@ -1,0 +1,16 @@
+{
+  "question": "Is an attribute the specification does not define rejected, not ignored?",
+  "spec": [
+    "syntax.attr"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[inline]\nfn f() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unknown attribute `inline`"
+  }
+}
