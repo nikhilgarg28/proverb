@@ -24,16 +24,24 @@ a condition that states no proposition makes the name an error.
 r[ops.loop.gives]
 A loop may state what holds when it ends: `while c gives(h: @Q) { .. }`,
 `loop gives(h: @Q) { .. }`, `while let p = e gives(h: @Q) { .. }` and
-`for x in e gives(h: @Q) { .. }`. The block holds proofs only, each with
-an optional name. Each entry is a template over the places it reads, as a
-kept binding's type is (`logic.kept`), taken at their versions at the
-exit, and may name only what is in scope before the loop: not the body's
-locals, nor a `for` loop's variable. A loop's `gives` is the loop's own
-contract with the code after it: the code after the loop binds the
-entries, as `let y # h = f(x);` binds a call's (`fn.contract.explicit`).
-A named entry is in scope after the loop, and hides an outer name and the
-condition's name there; an unnamed one is a known fact there. No entry is
-in scope in the loop.
+`for x in e gives(h: @Q) { .. }`. The block holds what a function's
+`gives` holds (`fn.contract.only`): proofs and permissions, each with an
+optional name and, for a permission, a mode. Each entry is a template over
+the places it reads, as a kept binding's type is (`logic.kept`), taken at
+their versions at the exit, and may name only what is in scope before the
+loop: not the body's locals, nor a `for` loop's variable.
+
+A loop with a `gives` is an expression with a contract, as a call is: its
+value is what its `break`s give (`()` for `while` and `for`), and its
+entries are bound where it is used, as a call's are
+(`fn.contract.explicit`): `let r # (e) = loop gives(@Q) { .. };` binds
+the value and the proof, `let _ # (e) = while c gives(@Q) { .. };` the
+proof alone, and `let r # {h: e} = ..` by name. Entries not bound this
+way enter the scope after the loop unnamed: proofs become known facts,
+and permissions become available for later calls to find. The names in
+the `gives` block itself are the loop's own, as a function's are
+(`fn.contract.scope`): they label the entries for `break # {h: p}` and are
+in scope in later entries of the block, nowhere else.
 
 The loop's exits are the exit taken when its condition is false (for a
 `for` loop, when the iteration ends; a `loop` has none) and each `break`
@@ -46,8 +54,10 @@ entry is a hole (`logic.hole`) unless given explicitly:
   does not write (`core.check.loop`); facts from before the loop about a
   place the loop writes are not known there. For a `for` loop it knows the
   kept bindings and the facts about places the loop does not write.
-- each `break` knows the facts at the `break`. `break # (p, ..)` or
-  `break # {h: p}` passes the entries explicitly; `break v # (p)` passes a
+- each `break` knows the facts at the `break`. A proof entry is a hole
+  there, and a permission entry is found by exact type, as at a `return`
+  (`fn.contract.return`). `break # (p, ..)` or `break # {h: p}` passes
+  the entries explicitly; `break v # (p)` passes a
   value and the proofs, the `#` belonging to the `break` as it does to a
   `return` (`fn.contract.return`), so a call's own entries are written
   in parentheses: `break (f(x) # (q)) # (p)`. `break # (..)` on a loop
@@ -63,11 +73,101 @@ the code after it is unreachable. A `gives` cannot mention the value a
 
 ```
 let mut i = 0;
-while i < n gives(e: @(!(i < n) || i === stop)) {
+let _ # (e) = while i < n gives(@(!(i < n) || i === stop)) {
     if i == stop { break; }               // proves the right side
     i = i + 1;
-}                                         // the false condition proves the left side
+};                                        // the false condition proves the left side
 after(i, n, stop)#(e);
+```
+
+### Examples
+
+A loop invariant is a kept proof binding (`logic.kept`); there is no
+other construct. The classic sum keeps `s === tri(i)`, and the named
+condition gives `!(i < n)` after the loop:
+
+```
+fn sum_to(n: u32) -> (s: Nat) gives(@(s === tri(n))) {
+    let mut i: u32 = 0;
+    let mut s: Nat = 0;
+    let mut inv: @(s === tri(i) && i <= n) = _;
+    while h: i < n {
+        i = i + 1;                        // h: i < n, so i + 1 fits
+        s = s + i;
+        inv = _;                          // re-proved at the new i and s
+    }
+    s                                     // h: !(i < n) and inv give i === n
+}
+```
+
+A search that stops early needs a `gives`, since its `break` and its
+false condition know different things; the kept `miss` says what was
+passed over:
+
+```
+fn find(v: &[u32], k: u32) -> (i: usize) gives(@(i < v.len() ==> v[i] === k),
+                                         @(forall |j: Nat| j < i ==> v[j] !== k)) {
+    let mut i = 0;
+    let mut miss: @(forall |j: Nat| j < i ==> v[j] !== k) = _;
+    let _ # (found) = while h: i < v.len() gives(@(i < v.len() ==> v[i] === k)) {
+        if v[i] == k { break; }           // v[i] === k
+        i = i + 1;
+        miss = _;                         // v[i - 1] !== k was tested
+    };                                    // !(i < v.len()) makes it hold
+    i # (found, miss)
+}
+```
+
+A `for` loop over a range binds its counter in the body only
+(`ops.for`), and a kept binding cannot mention it (`ops.for.kept`). Its
+`gives` therefore states facts about other state, kept or untouched:
+
+```
+let mut any = false;
+let mut seen: @(any === true ==> exists |j: Nat| j < n && v[j] === 0) = _;
+let _ # (e) = for i in 0..n gives(@(any === true ==> exists |j: Nat| j < n && v[j] === 0)) {
+    if v[i] == 0 { any = true; seen = _; break; }
+};
+```
+
+A fact about the counter's progress is written with `while` over a
+`let mut` counter, as `ops.for.kept` says. A `for x in it` loop's end is
+the `break` of its `None` arm (`ops.for.iter`), and the iterator is
+hidden; a fact about the iterator is written with `while let` over a
+named one, whose false exit knows `!matches!(it.next() result, Some(_))`
+through the iterator's own contract:
+
+```
+let mut it = v.iter();
+let mut total: Nat = 0;
+let mut inv: @(total === sum(consumed(it))) = _;
+while let Some(x) = it.next() {
+    total = total + *x;
+    inv = _;
+}
+// inv holds at the end; with `it` exhausted, consumed(it) is all of v
+```
+
+An inner loop's `break` leaves only the inner loop; `continue` is not an
+exit; `loop` returns its value and its proofs together:
+
+```
+let r # (pos) = loop gives(@(i > 0)) {
+    i = i + 1;
+    if i < 3 { continue; }                // not an exit
+    while j < n { if j == i { break; } j = j + 1; }   // leaves the inner loop only
+    break i # (prove!(i > 0));            // the value and the proof
+};
+```
+
+A permission entry works as a function's: each exit passes one of that
+type, found or explicit, and the code after binds it.
+
+```
+let _ # (d) = loop gives(d: Deed<C>(a, s)) {
+    ..
+    if done { break # {d: whole}; }       // the permission this exit has
+};
 ```
 
 ## Revised rules

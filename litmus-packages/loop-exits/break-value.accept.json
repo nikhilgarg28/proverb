@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn pos(n: u32) needs(@(n > 0)) {}\nfn f() {\n    let mut i = 0;\n    let r = loop gives(e: @(i > 0)) {\n        i = i + 1;\n        if i > 3 { break i # (prove!(i > 0)); }\n    };\n    pos(i)#(e);\n}\n"
+    "app/src/lib.prvb": "fn pos(n: u32) needs(@(n > 0)) {}\nfn f() {\n    let mut i = 0;\n    let r # (e) = loop gives(@(i > 0)) {\n        i = i + 1;\n        if i > 3 { break i # (prove!(i > 0)); }\n    };\n    pos(i)#(e);\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
