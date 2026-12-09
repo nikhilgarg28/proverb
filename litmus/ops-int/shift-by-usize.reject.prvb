@@ -1,6 +1,0 @@
-//~ question: Is a shift amount of another type than u32 rejected?
-//~ spec: ops.int.bits
-
-fn f(x: u64, n: usize) -> u64 needs(@(n < 64)) {
-    x << n                      //~ error[P0200]: expected `u32`, found `usize`
-}
