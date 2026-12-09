@@ -9,8 +9,5 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\nfn check(t: Ticket) { debug!(f\"ticket {t.id}\"); consume(t); }\n",
     "app/scenario.txt": "Build in normal mode with debug enabled and disabled. Both configurations accept. Enabled prints ticket; disabled performs neither formatting nor output. The explicit consume is required in both.\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
   }
 }
