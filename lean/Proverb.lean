@@ -42,6 +42,7 @@ import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.Prim
 import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.Erase
+import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
 import Proverb.CoreSpec.Deeds
 import Proverb.CoreSpec.DeedLitmus
