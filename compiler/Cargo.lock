@@ -618,6 +618,7 @@ dependencies = [
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
+ "proverb-typed",
  "proverb-types",
  "serde",
  "serde_json",
@@ -689,6 +690,14 @@ dependencies = [
  "proverb-syntax",
  "proverb-target",
  "proverb-types",
+ "serde_json",
+]
+
+[[package]]
+name = "proverb-typed"
+version = "0.0.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 

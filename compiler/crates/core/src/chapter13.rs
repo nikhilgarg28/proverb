@@ -205,6 +205,9 @@ pub enum Ty {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Const {
     Int {
+        /// Written as a decimal string, so a value beyond 64 bits survives a
+        /// reader that holds JSON numbers as floats.
+        #[serde(with = "decimal")]
         value: i128,
         width: u32,
         signed: bool,
@@ -755,6 +758,20 @@ pub struct Fixture {
     pub accept: bool,
     pub error: Option<error::CoreError>,
     pub program: Program,
+}
+
+/// An `i128` as a decimal string in JSON.
+mod decimal {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(v: &i128, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&v.to_string())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<i128, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(D::Error::custom)
+    }
 }
 
 pub mod check;

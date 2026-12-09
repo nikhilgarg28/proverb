@@ -156,6 +156,14 @@ fn payload_names(h: &str, n: usize) -> Vec<String> {
 
 /// What an arm of a `case` knows (`armFacts`): each payload component as a
 /// new logical variable, and `h : @(t === V(y..))`.
+/// What a jump to a join point found: the locals that differ from the
+/// join point's, and the locals moved-out at it.
+#[derive(Debug, Clone)]
+struct Jump {
+    differ: Vec<String>,
+    moved: Vec<String>,
+}
+
 fn arm_facts(
     k: &Kernel<'_>,
     ty: &Ty,
@@ -210,7 +218,9 @@ type Writes = Vec<(RPlace, Tm)>;
 pub struct Checker<'k, 'p> {
     k: &'k Kernel<'p>,
     next: usize,
-    diffs: Vec<(String, Vec<String>)>,
+    /// For each jump to a join point being checked: the locals that differ
+    /// from the join point's, and the locals moved-out there.
+    diffs: Vec<(String, Jump)>,
 }
 
 impl<'k, 'p> Checker<'k, 'p> {
@@ -1335,17 +1345,42 @@ impl<'k, 'p> Checker<'k, 'p> {
             .collect())
     }
 
-    fn record_diffs(&mut self, j: &str, d: Vec<String>) {
-        self.diffs.insert(0, (j.to_string(), d));
+    fn record_diffs(&mut self, j: &str, jump: Jump) {
+        self.diffs.insert(0, (j.to_string(), jump));
     }
 
-    /// The locals recorded for `j`, which are then forgotten.
-    fn take_diffs(&mut self, j: &str) -> Vec<String> {
+    /// The jumps recorded for `j`, which are then forgotten.
+    fn take_jumps(&mut self, j: &str) -> Vec<Jump> {
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.diffs)
             .into_iter()
             .partition(|e| e.0 == j);
         self.diffs = rest;
-        erase_dups(mine.into_iter().flat_map(|e| e.1).collect())
+        mine.into_iter().map(|e| e.1).collect()
+    }
+
+    /// Put back the jumps of an enclosing join point of the same name.
+    fn put_jumps(&mut self, j: &str, jumps: Vec<Jump>) {
+        let mut put: Vec<(String, Jump)> = jumps.into_iter().map(|e| (j.to_string(), e)).collect();
+        put.append(&mut self.diffs);
+        self.diffs = put;
+    }
+
+    /// The locals that differ at some jump to `j`, and those moved-out at
+    /// every jump to it, which are then forgotten.
+    fn take_diffs(&mut self, j: &str) -> (Vec<String>, Vec<String>) {
+        let jumps = self.take_jumps(j);
+        let d = erase_dups(
+            jumps
+                .iter()
+                .flat_map(|e| e.differ.iter().cloned())
+                .collect(),
+        );
+        let moved = d
+            .iter()
+            .filter(|x| jumps.iter().all(|e| e.moved.contains(x)))
+            .cloned()
+            .collect();
+        (d, moved)
     }
 
     /// `Arrives`, with the unavailable locals computed.
@@ -1358,10 +1393,17 @@ impl<'k, 'p> Checker<'k, 'p> {
             "a linear permission is left in L at a jump"
         );
         let d = Self::differing(&sig.listed, s, &sig.base)?;
+        let moved: Vec<String> = s
+            .locals
+            .iter()
+            .filter(|e| e.1.content == Content::Moved)
+            .map(|e| e.0.clone())
+            .collect();
         need!(
-            d.iter().all(|x| self.mergeable(&sig.base, x)),
+            d.iter()
+                .all(|x| self.mergeable(&sig.base, x) || moved.contains(x)),
             Rule::CheckJoin,
-            "a place differs from its state at the join point and is not a plain unborrowed local"
+            "a place differs from its state at the join point and is neither moved-out nor a plain unborrowed local"
         );
         need!(
             s.holds == sig.base.holds,
@@ -1373,7 +1415,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             Rule::CheckJoin,
             "a lent permission differs from its state at the join point"
         );
-        self.record_diffs(j, d);
+        self.record_diffs(j, Jump { differ: d, moved });
         Ok(())
     }
 
@@ -1384,6 +1426,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         listed: &[(String, String)],
         params: &[(String, LogicalTy)],
         unavailable: &[String],
+        moved: &[String],
     ) -> Chk<State> {
         let k = self.k;
         let names: Vec<&String> = listed
@@ -1415,9 +1458,9 @@ impl<'k, 'p> Checker<'k, 'p> {
         need!(
             unavailable
                 .iter()
-                .all(|x| self.mergeable(base, x) && !is_listed(x)),
+                .all(|x| (self.mergeable(base, x) || moved.contains(x)) && !is_listed(x)),
             Rule::CheckJoin,
-            "a local that merges as unavailable is not plain and unborrowed"
+            "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path"
         );
         let mut logic = base.logic.clone();
         logic.extend(typed);
@@ -1693,9 +1736,11 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Rule::SyntaxStatements,
                     "the payload's logical fields do not match the variant"
                 );
-                let mut values = terms;
-                values.extend(logical.iter().cloned());
-                Ok((ty.clone(), k.variant(ty, v, values), s1))
+                Ok((
+                    ty.clone(),
+                    k.variant(ty, v, merge_payload(&us, terms, logical)),
+                    s1,
+                ))
             }
             RVal::Tuple { elems } => {
                 let (types, ts, s1) = self.operands(s, elems)?;
@@ -2481,7 +2526,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 body,
                 rest,
             } => {
-                let outer = self.take_diffs(name);
+                let outer = self.take_jumps(name);
                 let js = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
@@ -2489,9 +2534,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
-                let u = self.take_diffs(name);
-                self.record_diffs(name, outer);
-                let sb = self.enters(&s, listed, params, &u)?;
+                let (u, moved) = self.take_diffs(name);
+                self.put_jumps(name, outer);
+                let sb = self.enters(&s, listed, params, &u, &moved)?;
                 self.check_stmt(sig, j, sb, body)
                     .map_err(|e| e.here().child(0))
                     .map(|()| None)
@@ -2523,8 +2568,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     params: exit_params.clone(),
                     base: s.clone(),
                 };
-                let outer_head = self.take_diffs(l);
-                let outer_exit = self.take_diffs(&exit_name);
+                let outer_head = self.take_jumps(l);
+                let outer_exit = self.take_jumps(&exit_name);
                 self.arrives(&s, l, &head, inits)?;
                 self.take_diffs(l);
                 let saved = self.diffs.clone();
@@ -2535,11 +2580,13 @@ impl<'k, 'p> Checker<'k, 'p> {
                         break;
                     }
                     self.diffs = saved.clone();
-                    let sb = self.enters(&s, listed, params, &u)?;
+                    // No local is moved-out on every arrival at the head
+                    // that is not moved-out before the loop.
+                    let sb = self.enters(&s, listed, params, &u, &[])?;
                     let inner_exit = Joins::Cons(&exit_name, &exit, &j);
                     self.check_stmt(sig, Joins::Cons(l, &head, &inner_exit), sb, body)
                         .map_err(|e| e.here().child(0))?;
-                    let d = self.take_diffs(l);
+                    let (d, _) = self.take_diffs(l);
                     if d.iter().all(|x| u.contains(x)) {
                         stable = true;
                     } else {
@@ -2552,10 +2599,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Rule::CheckLoop,
                     "the locals unavailable at the loop head do not settle"
                 );
-                let ue = self.take_diffs(&exit_name);
-                self.record_diffs(l, outer_head);
-                self.record_diffs(&exit_name, outer_exit);
-                let sa = self.enters(&s, exit_listed, exit_params, &ue)?;
+                let (ue, moved_e) = self.take_diffs(&exit_name);
+                self.put_jumps(l, outer_head);
+                self.put_jumps(&exit_name, outer_exit);
+                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e)?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
                     .map(|()| None)
@@ -3078,6 +3125,23 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
 /// Every erased function has a body unless it is trusted, the erased
 /// functions call each other with no cycle, and every body checks
 /// (`Kernel.Program.check`).
+/// A payload's values in the order of its types: the runtime values and
+/// the logical values, each in its own order (`Context.mergePayload`).
+fn merge_payload(us: &[Ty], ts: Vec<Tm>, lts: &[Tm]) -> Vec<Tm> {
+    let (mut ts, mut lts) = (ts.into_iter(), lts.iter().cloned());
+    let mut out = vec![];
+    for u in us {
+        let next = if u.is_logical() {
+            lts.next()
+        } else {
+            ts.next()
+        };
+        let Some(t) = next else { break };
+        out.push(t);
+    }
+    out
+}
+
 /// The width and signedness of an integer type.
 fn int_of(t: &Ty) -> Option<(u32, bool)> {
     match t {

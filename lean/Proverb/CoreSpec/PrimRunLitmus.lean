@@ -12,10 +12,7 @@ compiled by every backend, and `cargo xtask lean-compare erase` compares
 their erasure. The cases sit at the edges of each mode
 (issues/ir-primitive-modes.md): results that fit and results that do not,
 `MIN / -1`, `MIN % -1`, zero divisors, and conversions across signedness
-and width. Shifts are left out until their meaning is decided. A 128-bit
-case keeps its constants within 64 bits, since the corpus's JSON does not
-yet carry wider ones exactly to the compiler; overflow at 128 bits is
-tested by the compiler's own integer tests.
+and width. Shifts are left out until their meaning is decided.
 -/
 namespace Proverb.CoreSpec.Kernel.PrimRunLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
@@ -96,6 +93,19 @@ def cases : List RunCase := [
   arith "a bitwise exclusive or" .xor .checked u8 8 false 240 255,
   wide "a checked 128-bit multiplication that fits" .mul .checked true
     (2 ^ 40) (-(2 ^ 20)) (-(2 ^ 60)),
+  wide "a wide checked 128-bit multiplication that fits" .mul .checked true
+    (-(2 ^ 62)) (2 ^ 64) (-(2 ^ 126)),
+  wide "a wrapping 128-bit addition past the maximum" .add .wrapping true
+    (2 ^ 127 - 1) 1 (-(2 ^ 127)),
+  wide "a checked 128-bit addition past the maximum" .add .checked true (2 ^ 127 - 1) 1 0,
+  wide "a checked 128-bit division of the minimum by minus one" .div .checked true
+    (-(2 ^ 127)) (-1) 0,
+  wide "a wrapping 128-bit division of the minimum by minus one" .div .wrapping true
+    (-(2 ^ 127)) (-1) (-(2 ^ 127)),
+  wide "a wrapping unsigned 128-bit multiplication past the maximum" .mul .wrapping false
+    (2 ^ 64) (2 ^ 64) 0,
+  wide "a checked unsigned 128-bit multiplication past the maximum" .mul .checked false
+    (2 ^ 64) (2 ^ 64) 0,
   wide "a wrapping 128-bit division rounds toward zero" .div .wrapping true (-7) 2 (-3),
   wide "a checked 128-bit remainder by zero" .rem .checked true 7 0 0,
   wide "a checked unsigned 128-bit subtraction below zero" .sub .checked false 1 2 0,

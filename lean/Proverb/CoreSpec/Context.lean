@@ -92,6 +92,20 @@ def CTy.isLogical : CTy Tm LT → Bool
   | .logical _ => true
   | _ => false
 
+/-- A payload's values in the order of its types `Us`: the runtime values
+`ts` and the logical values `lts`, each in its own order. -/
+def mergePayload {α : Type} : List (CTy Tm LT) → List α → List α → List α
+  | U :: Us, ts, lts =>
+    if U.isLogical then
+      match lts with
+      | l :: ls => l :: mergePayload Us ts ls
+      | [] => []
+    else
+      match ts with
+      | t :: ts => t :: mergePayload Us ts lts
+      | [] => []
+  | [], _, _ => []
+
 /-- What the core takes from the logic (`core.syntax.terms`): the kernel
 judgement, the types and terms that describe runtime values, and the
 propositions the rules ask proofs of. The core defines none of them. -/
@@ -309,6 +323,9 @@ structure JoinSig (Tm LT : Type) where
   params : List (String × LT)
   base : State Tm LT
   unavailable : List String := []
+  /-- Unavailable locals that every jump has moved-out, which need not be
+  plain (`values.open.join`). -/
+  moved : List String := []
 
 /-- `J`. A loop contributes its head under its name and its exit under the
 name with `.exit` appended. -/
