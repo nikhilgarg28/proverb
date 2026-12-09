@@ -1,6 +1,6 @@
 # RFC 0040: What a loop's exits prove
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/loop-exits.md
 - **Supersedes:** none
 
@@ -23,7 +23,7 @@ its condition ended, keeping the language self-consistent and every proof
 explicitly capturable. Core needs nothing new: a loop's exit is a join
 point with parameters (`core.check.loop`), and each proof is one.
 
-Accepting this RFC authorizes the proposed chapter 40 and its 8 package
+Accepting this RFC authorizes the proposed chapter 40 and its 20 package
 examples. Nothing has run; every example is `unparsed`, since the parser
 reads neither `while h:` nor a loop's `gives` yet.
 
@@ -64,8 +64,16 @@ With this RFC:
   `while let`, `for` and `loop` alike.
 - **Explicit capture.** Every proof an exit produces can be written: the
   condition by its name, each `break`'s by `# (..)`, and the result by
-  the `gives` entry's name. Nothing is known after a loop that cannot be
-  named.
+  the `gives` entry's name. The condition-false exit has no place to write
+  a proof term, so an explicit proof there is written by making that exit
+  a `break`: `loop { if h: !c { break # (p); } .. }`, which means the same
+  loop (L6). Nothing is known after a loop that cannot be named.
+- **Scope and versions.** `gives` entries are templates over the exit's
+  versions, as kept bindings are; they name only what is in scope before
+  the loop; their names bind after the loop, as a call's `# h` does, and
+  hide outer names there. The condition-false exit knows only `!C`, kept
+  bindings and facts about places the loop does not write
+  (`core.check.loop`).
 - **No loop invariant construct.** Kept bindings (`logic.kept`) are
   already in scope at every exit, so they can prove a `gives` (example
   `kept-at-exit`). `logic.kept`'s statement that there is no invariant
@@ -84,8 +92,8 @@ exists. This is `core.check.loop` as it stands.
 
 | Rule | Examples |
 |---|---|
-| `ops.loop.named` | `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/while-let-exit.accept.json` |
-| `ops.loop.gives` | `litmus-packages/loop-exits/gives-disjunction.accept.json`, `litmus-packages/loop-exits/gives-unproved-break.reject.json`, `litmus-packages/loop-exits/break-explicit.accept.json`, `litmus-packages/loop-exits/loop-gives.accept.json`, `litmus-packages/loop-exits/kept-at-exit.accept.json` |
+| `ops.loop.gives` | `litmus-packages/loop-exits/body-local.reject.json`, `litmus-packages/loop-exits/break-explicit.accept.json`, `litmus-packages/loop-exits/break-proofs-without-gives.reject.json`, `litmus-packages/loop-exits/break-value.accept.json`, `litmus-packages/loop-exits/continue-not-exit.accept.json`, `litmus-packages/loop-exits/for-gives.accept.json`, `litmus-packages/loop-exits/gives-disjunction.accept.json`, `litmus-packages/loop-exits/gives-name-in-body.reject.json`, `litmus-packages/loop-exits/gives-unproved-break.reject.json`, `litmus-packages/loop-exits/inner-break.reject.json`, `litmus-packages/loop-exits/kept-at-exit.accept.json`, `litmus-packages/loop-exits/loop-gives.accept.json`, `litmus-packages/loop-exits/no-exit.accept.json`, `litmus-packages/loop-exits/stale-before-loop.reject.json`, `litmus-packages/loop-exits/unnamed-entry.accept.json`, `litmus-packages/loop-exits/while-let-gives.accept.json`, `litmus-packages/loop-exits/wrong-explicit.reject.json` |
+| `ops.loop.named` | `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/while-let-exit.accept.json` |
 
 ## Revised rules
 
@@ -93,6 +101,8 @@ exists. This is `core.check.loop` as it stands.
 |---|---|
 | `logic.facts.loop-exit` | After a loop with a `break`, its `gives` is known too. |
 | `syntax.expr` | `while` takes `name :`; loops take `gives(..)`; `break` takes `# (proofs)`. |
+| `syntax.lex.contextual` | `gives` before `(` after a loop's complete head. |
+| `ops.match.while-let` | A loop's `gives` gives facts after the loop too. |
 
 ## Interactions
 
@@ -128,9 +138,11 @@ loop; a `break` must establish what the loop's caller expects. Lean's
 
 ## Unresolved questions
 
-Decisions L1 to L5 are on [loop-exits](../../issues/loop-exits.md), each
-with a recommendation, awaiting the owner; they block the build. Loop
-labels do not exist in the language; a labeled `break` would prove the
+Decisions L1 to L6 are on [loop-exits](../../issues/loop-exits.md), each
+with a recommendation, awaiting the owner; they block the build. A
+`gives` cannot name the value a `break v` gives the loop (there is no
+result name for a loop); a later RFC may add one. Loop labels do not
+exist in the language; a labeled `break` would prove the
 `gives` of the loop it leaves, when labels come.
 
 Implementation sequence, in one build PR after acceptance: (1) parser

@@ -22,9 +22,22 @@ with every proof explicitly capturable.
 | L3 | How does a `break` pass proofs? | (a) `break # (p)` / `break e # (p)`, as `return e # (p)`; holes otherwise; (b) holes only | (a) |
 | L4 | Which loops take `gives`? | (a) `while`, `while let`, `for` and `loop`; (b) `while` only | (a) |
 | L5 | May a loop's `gives` hold permissions? | (a) not in this RFC: proofs only; permissions stay kept bindings; (b) yes, each exit passing them by exact type | (a) |
+| L6 | How is an explicit proof given at the condition-false exit? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) a `while c gives(..) { .. } else # (p)` clause | (a) |
 
 ## Log
 
 ### 2026-12-09
 
 Raised with RFC 0040 at the owner's request.
+
+### 2026-12-09, review
+
+A fresh review found: stale facts at the condition-false exit (now only
+`!C`, kept bindings and unwritten places, with a reject); no versions or
+scope for entries (templates as kept bindings, names before the loop);
+`while h: let` after the loop contradicted RFC 0039 (now unnamed, as after
+`if h: let`'s else); no explicit form at the condition-false exit (L6);
+binding of entry names and shadowing; `for` exits; what is and is not an
+exit; `break # (..)` without `gives`; `break f(x) # (p)` (the `#` is the
+break's, as for `return`); the contextual `gives`; `kept-at-exit` and
+`break-explicit` and two error texts; and 11 missing examples, added.

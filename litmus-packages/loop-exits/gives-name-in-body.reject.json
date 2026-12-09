@@ -1,0 +1,20 @@
+{
+  "question": "Is a `gives` name out of scope inside the loop?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pos(n: u32) needs(@(n > 0)) {}\nfn f(n: u32) {\n    let mut i = 1;\n    while i < n gives(e: @(i > 0)) {\n        pos(i)#(e);\n        i = i + 1;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing named `e` is in scope"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
+  }
+}
