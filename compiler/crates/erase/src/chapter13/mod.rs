@@ -215,7 +215,7 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
     };
     let mut out: Vec<String> = vec![];
     for b in &p.bounds {
-        for j in impls.bound_closure(b) {
+        for j in impls.bound_closure(&b.r#trait) {
             if !out.contains(&j) {
                 out.push(j);
             }

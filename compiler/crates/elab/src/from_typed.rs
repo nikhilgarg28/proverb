@@ -70,6 +70,58 @@ pub struct Env {
     pub drop_fns: BTreeSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: BTreeMap<String, LogicalAdt>,
+    /// Each logic fn's type and value as Core terms, by path, lowered once:
+    /// its definition, and what `unfold!` of a call of it unfolds to
+    /// (`logic.unfold`).
+    pub logic_fns: BTreeMap<String, (c::Tm, c::Tm)>,
+    /// How many entries each function's `gives` has, by path: a call binds
+    /// a name for each (`core.check.call`).
+    pub gives: BTreeMap<String, usize>,
+    /// The interface of each trait with logical members, by the trait's
+    /// path (`core.check.trait`).
+    pub interfaces: BTreeMap<String, Interface>,
+    /// The paths of the logic fns, a trait's logical members included.
+    pub logic_decls: BTreeSet<String>,
+    /// Each implementation's members, by its path: member name to the
+    /// path of the item that implements it.
+    pub impl_members: BTreeMap<String, BTreeMap<String, String>>,
+    /// Each implementation's witness and its associated types' snapshot
+    /// types, by its path, where its trait has logical members.
+    pub witnesses: BTreeMap<String, (c::Tm, Vec<c::Tm>)>,
+    /// Each logic fn's type parameters with their bounds' traits, in
+    /// order, by its path: what a call passes before its arguments.
+    pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
+}
+
+/// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
+/// logical structure `name` over the receiver `Self`, the trait's
+/// parameters and its associated types (named as Core names a bound's,
+/// `Self::I::N`), with one field per member, its type a function type
+/// over those.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interface {
+    pub name: String,
+    pub params: Vec<String>,
+    /// The trait's associated types, by their own names: the last
+    /// parameters.
+    pub assocs: Vec<String>,
+    pub members: Vec<(String, c::Tm)>,
+}
+
+impl Interface {
+    /// The interface as Core's family of types: a function of its
+    /// parameters, each in `Type`, to the structure at them.
+    fn family(&self) -> c::Tm {
+        let n = self.params.len() as u32;
+        let whole = c::kernel::apps(
+            c::kernel::c(&self.name, &[]),
+            (0..n).map(|j| c::Tm::Bound { i: n - 1 - j }),
+        );
+        (0..n).fold(whole, |body, _| c::Tm::Lam {
+            domain: Box::new(c::Tm::Sort { u: 1 }),
+            body: Box::new(body),
+        })
+    }
 }
 
 /// A logical struct or enum (`core.decl.inductive`): its type parameters
@@ -137,10 +189,40 @@ impl Env {
             adts: (vec![], vec![]),
             drop_fns: BTreeSet::new(),
             logical_adts: BTreeMap::new(),
+            logic_fns: BTreeMap::new(),
+            gives: BTreeMap::new(),
+            interfaces: BTreeMap::new(),
+            logic_decls: BTreeSet::new(),
+            impl_members: BTreeMap::new(),
+            witnesses: BTreeMap::new(),
+            logic_generics: BTreeMap::new(),
         };
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
+                t::DeclKind::Fn(f) if !f.gives.is_empty() => {
+                    env.gives.insert(path, f.gives.len());
+                }
+                t::DeclKind::LogicFn(f) => {
+                    let generics = f
+                        .type_params
+                        .iter()
+                        .map(|q| {
+                            let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                            (q.name.clone(), bounds.collect())
+                        })
+                        .collect();
+                    env.logic_generics.insert(path.clone(), generics);
+                    env.logic_decls.insert(path);
+                }
+                t::DeclKind::Impl(i) => {
+                    let members = i
+                        .members
+                        .iter()
+                        .map(|(m, f)| (m.clone(), d.path_of(*f).to_string()))
+                        .collect();
+                    env.impl_members.insert(path, members);
+                }
                 t::DeclKind::Perm(_) => {
                     env.perms.insert(path);
                 }
@@ -170,6 +252,75 @@ impl Env {
                 a.ctors = cs;
             }
         }
+        // A trait's logical members, from their declarations; a trait one
+        // of whose members does not lower has no interface, and the member
+        // reports why.
+        let by_path: BTreeMap<&str, &t::TypedDecl> =
+            decls.iter().map(|d| (d.path_of(d.path), d)).collect();
+        let mut interfaces = BTreeMap::new();
+        for d in decls {
+            let t::DeclKind::Trait(tr) = &d.kind else {
+                continue;
+            };
+            let path = d.path_of(d.path).to_string();
+            let mut members = vec![];
+            let mut lowered = true;
+            for (m, p) in &tr.members {
+                let Some(md) = by_path.get(d.path_of(*p)) else {
+                    continue;
+                };
+                let t::DeclKind::LogicFn(f) = &md.kind else {
+                    continue;
+                };
+                match (Types { env: &env, d: md }).member_type(f) {
+                    Ok(ty) => members.push((m.clone(), ty)),
+                    Err(_) => lowered = false,
+                }
+            }
+            if members.is_empty() || !lowered {
+                continue;
+            }
+            let params = std::iter::once("Self".to_string())
+                .chain(tr.type_params.iter().map(|q| q.name.clone()))
+                .chain(
+                    tr.assocs
+                        .iter()
+                        .map(|n| c::kernel::assoc_name("Self", &path, n)),
+                )
+                .collect();
+            let name = format!("{path}.interface");
+            let assocs = tr.assocs.clone();
+            interfaces.insert(
+                path,
+                Interface {
+                    name,
+                    params,
+                    assocs,
+                    members,
+                },
+            );
+        }
+        env.interfaces = interfaces;
+        // The witness of each implementation of a trait with logical members,
+        // with its associated types' snapshot types, for its declaration and
+        // for the calls that pass it.
+        let mut witnesses = BTreeMap::new();
+        for d in decls {
+            let t::DeclKind::Impl(i) = &d.kind else {
+                continue;
+            };
+            let Some(tr) = &i.r#trait else {
+                continue;
+            };
+            let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
+                continue;
+            };
+            let tys = Types { env: &env, d };
+            if let Ok(w) = tys.witness(d.node, iface, i, tr) {
+                witnesses.insert(d.path_of(d.path).to_string(), w);
+            }
+        }
+        env.witnesses = witnesses;
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -222,6 +373,18 @@ impl Env {
             }
         }
         env.adts = adts;
+        // A logic fn that does not lower keeps none, and its own
+        // elaboration reports why.
+        let mut logic_fns = BTreeMap::new();
+        for d in decls {
+            if let t::DeclKind::LogicFn(f) = &d.kind {
+                let tys = Types { env: &env, d };
+                if let Ok(v) = tys.logic_fn(f, &local_names(f)) {
+                    logic_fns.insert(d.path_of(d.path).to_string(), v);
+                }
+            }
+        }
+        env.logic_fns = logic_fns;
         env
     }
 
@@ -277,7 +440,7 @@ pub enum Elaborated {
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
     /// declarations (`core.syntax.decls`).
-    Trait(c::TraitDecl),
+    Trait(c::TraitDecl, Option<proverb_core::proof_kernel::Inductive>),
     /// An implementation of a trait.
     Impl(c::Impl),
     /// A `logic fn`: a definition of the kernel (`logic.fn`).
@@ -331,9 +494,18 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 prims,
             })))
         }
+        // A trait's logical member is a field of its interface.
+        t::DeclKind::LogicFn(f) if env.members.contains_key(&name) => {
+            if f.body.is_some() {
+                return unsupported(d.node, "a logical member with a default body");
+            }
+            Ok(Elaborated::Nothing)
+        }
         t::DeclKind::LogicFn(f) => {
-            let names = local_names(f);
-            let (ty, value) = tys.logic_fn(f, &names)?;
+            let (ty, value) = match env.logic_fns.get(&name) {
+                Some(v) => v.clone(),
+                None => tys.logic_fn(f, &local_names(f))?,
+            };
             let lower = |t: &c::Tm| {
                 c::kernel::lower_closed(t)
                     .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
@@ -408,22 +580,38 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
                 .map(|b| {
-                    if b.args.is_empty() {
-                        Ok(tys.path(b.r#trait))
-                    } else {
-                        unsupported(d.node, "a supertrait with type arguments")
-                    }
+                    Ok(c::Bound {
+                        r#trait: tys.path(b.r#trait),
+                        args: b
+                            .args
+                            .iter()
+                            .map(|a| tys.ty(d.node, *a))
+                            .collect::<R<_>>()?,
+                    })
                 })
                 .collect::<R<Vec<_>>>()?;
-            Ok(Elaborated::Trait(c::TraitDecl {
+            let iface = env.interfaces.get(&name);
+            let inductive = match iface {
+                Some(i) => {
+                    let fields = i.members.clone();
+                    Some(tys.inductive_from(&i.name, &i.params, vec![("mk".into(), fields)])?)
+                }
+                None => None,
+            };
+            let interface = match iface {
+                Some(i) => i.family(),
+                None => trivial_interface(1 + tr.type_params.len() + tr.assocs.len()),
+            };
+            let trait_decl = c::TraitDecl {
                 supers,
                 name,
-                interface: trivial_interface(),
+                interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
                 assocs: tr.assocs.clone(),
                 members: vec![],
                 defaults: vec![],
-            }))
+            };
+            Ok(Elaborated::Trait(trait_decl, inductive))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
@@ -432,13 +620,21 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if tys.path(tr.r#trait) == MODEL {
                 return Ok(Elaborated::Nothing);
             }
+            let r#trait = tys.path(tr.r#trait);
+            let witness = match (env.interfaces.get(&r#trait), env.witnesses.get(&name)) {
+                (Some(_), Some((w, _))) => w.clone(),
+                // Elaborated again to report why it does not lower.
+                (Some(iface), None) => tys.witness(d.node, iface, i, tr)?.0,
+                (None, _) => c::kernel::c("PUnit.unit", &[1]),
+            };
             // Its functions take its parameters first, as the typed tree
-            // declares them (`core.check.trait`).
+            // declares them (`core.check.trait`). Its logical members are
+            // in its witness.
             Ok(Elaborated::Impl(c::Impl {
                 type_params: tys.ty_params(d.node, &i.type_params)?,
                 ty: tys.ty(d.node, i.self_ty)?,
-                r#trait: tys.path(tr.r#trait),
-                witness: c::kernel::c("PUnit.unit", &[1]),
+                r#trait,
+                witness,
                 args: tr
                     .args
                     .iter()
@@ -453,6 +649,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .members
                     .iter()
                     .map(|(m, f)| (m.clone(), tys.path(*f)))
+                    .filter(|(_, f)| !env.logic_decls.contains(f))
                     .collect(),
             }))
         }
@@ -460,14 +657,15 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     }
 }
 
-/// The logical family of a trait with no logical members or laws: every
-/// type's interface is `PUnit`, and every implementation's witness is its
-/// one value.
-fn trivial_interface() -> c::Tm {
-    c::Tm::Lam {
+/// The logical family of a trait with no logical members or laws: over the
+/// receiver, the trait's arguments and its associated types (`arity` in
+/// all), every interface is `PUnit`, and every implementation's witness is
+/// its one value (`TraitDecl.dictTy`).
+fn trivial_interface(arity: usize) -> c::Tm {
+    (0..arity).fold(c::kernel::c("PUnit", &[1]), |body, _| c::Tm::Lam {
         domain: Box::new(c::Tm::Sort { u: 1 }),
-        body: Box::new(c::kernel::c("PUnit", &[1])),
-    }
+        body: Box::new(body),
+    })
 }
 
 /// Where the statements of one elaborated function come from: its file,
@@ -512,7 +710,9 @@ pub fn elaborate_program_with_origins(
     for d in decls {
         let path = d.path_of(d.path).to_string();
         let elaborated = elaborate(env, d)?;
-        if let Some(m) = env.members.get(&path) {
+        if let Some(m) = env.members.get(&path)
+            && !env.logic_decls.contains(&path)
+        {
             let Elaborated::Fn(f) = &elaborated else {
                 return unsupported(d.node, "this kind of trait member");
             };
@@ -550,7 +750,10 @@ pub fn elaborate_program_with_origins(
             }
             Elaborated::Struct(s) => p.structs.push(s),
             Elaborated::Enum(e) => p.enums.push(e),
-            Elaborated::Trait(t) => p.traits.push(t),
+            Elaborated::Trait(t, i) => {
+                p.traits.push(t);
+                p.inductives.extend(i);
+            }
             Elaborated::Impl(i) => p.impls.push(i),
             Elaborated::Definition(def) => p.definitions.push(def),
             Elaborated::Inductive(i) => p.inductives.push(i),
@@ -924,11 +1127,10 @@ impl Types<'_> {
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
                     .map(|b| {
-                        if b.args.is_empty() {
-                            Ok(self.path(b.r#trait))
-                        } else {
-                            unsupported(node, "a bound with type arguments")
-                        }
+                        Ok(c::Bound {
+                            r#trait: self.path(b.r#trait),
+                            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+                        })
                     })
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
@@ -1121,6 +1323,10 @@ enum Frame {
     Unpack {
         p: c::Place,
     },
+    /// Close an open struct whose fields are all whole (`core.check.pack`).
+    Pack {
+        p: c::Place,
+    },
     /// Open a whole owned `!Discard` struct and consume its obligation
     /// (`core.check.destruct`): a by-value pattern takes it apart.
     Destruct {
@@ -1162,6 +1368,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::Pack { p } => (
+                    c::Stmt::Pack {
+                        p,
+                        proofs: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
@@ -1751,6 +1966,132 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// `p.f.. = v` (`elab.overwrite` on a field): the new value first, then
+    /// each whole place on the path is opened with `unpack`, the old field
+    /// value ends, the field is written, and each place on the path whose
+    /// fields are then all whole is closed again with `pack`, innermost
+    /// first (`core.check.unpack`, `core.check.pack`).
+    fn assign_field(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        p: c::Place,
+        value: &t::Expr,
+        dest: Dest,
+    ) -> R<()> {
+        fn path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
+            match p {
+                c::Place::Loc { x } => Some(x),
+                c::Place::Field { p, f } => {
+                    let x = path(p, out)?;
+                    out.push(f);
+                    Some(x)
+                }
+                _ => None,
+            }
+        }
+        let mut fs = Vec::new();
+        let Some(x) = path(&p, &mut fs).map(str::to_string) else {
+            return unsupported(e.node, "an assignment through this place");
+        };
+        let fs: Vec<String> = fs.into_iter().map(str::to_string).collect();
+        if !self.seg.flow.whole.contains(&x) && !self.seg.flow.open.contains_key(&x) {
+            return unsupported(e.node, "an assignment to a field of a moved value");
+        }
+        let mut o = self.operand(value)?;
+        if self.ended() {
+            return Ok(());
+        }
+        if let c::Operand::Copy { p: q } | c::Operand::Move { p: q } = &o
+            && root(q) == Some(x.as_str())
+        {
+            let ty = self.ty(value)?;
+            let t = self.temp(ty.clone());
+            self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
+            let tp = c::Place::Loc { x: t.clone() };
+            o = if self.copy(&ty) {
+                c::Operand::Copy { p: tp }
+            } else {
+                self.seg.flow.whole.remove(&t);
+                c::Operand::Move { p: tp }
+            };
+        }
+        // Open the path down to the field's parent.
+        let (last, inner) = fs.split_last().expect("a field place");
+        let mut at = c::Place::Loc { x: x.clone() };
+        let mut prefixes = vec![at.clone()];
+        let mut unpacks = Vec::new();
+        if self.seg.flow.whole.remove(&x) {
+            self.seg.flow.open.insert(x.clone(), Opened::new());
+            unpacks.push(at.clone());
+        }
+        let old = {
+            let mut open = self.seg.flow.open.get_mut(&x).expect("the root is open");
+            for f in inner {
+                at = c::Place::Field {
+                    p: Box::new(at),
+                    f: f.clone(),
+                };
+                prefixes.push(at.clone());
+                let part = open.entry(f.clone()).or_insert_with(|| {
+                    unpacks.push(at.clone());
+                    Part::Open(Opened::new())
+                });
+                match part {
+                    Part::Open(next) => open = next,
+                    Part::Moved => {
+                        return unsupported(e.node, "an assignment to a field of a moved value");
+                    }
+                }
+            }
+            open.remove(last)
+        };
+        for q in unpacks {
+            self.push(Frame::Unpack { p: q });
+        }
+        // The old value ends; a field moved out has none.
+        let ty = self.ty(place)?;
+        match old {
+            None if self.plain(&ty) => self.push(Frame::Clear { p: p.clone() }),
+            None => self.drop_value(p.clone(), &ty)?,
+            Some(Part::Moved) => {}
+            Some(Part::Open(fields)) => self.drop_open(p.clone(), &ty, &fields)?,
+        }
+        self.write_at(e.node, p, c::RVal::Use { o });
+        // Close each place on the path whose fields are all whole again.
+        for (depth, q) in prefixes.iter().enumerate().rev() {
+            let mut open = match self.seg.flow.open.get_mut(&x) {
+                Some(open) => open,
+                None => break,
+            };
+            for f in &inner[..depth] {
+                match open.get_mut(f) {
+                    Some(Part::Open(next)) => open = next,
+                    _ => unreachable!("the path was opened"),
+                }
+            }
+            if !open.is_empty() {
+                break;
+            }
+            self.push(Frame::Pack { p: q.clone() });
+            if depth == 0 {
+                self.seg.flow.open.remove(&x);
+                self.seg.flow.whole.insert(x.clone());
+            } else {
+                let mut parent = self.seg.flow.open.get_mut(&x).expect("open");
+                for f in &inner[..depth - 1] {
+                    match parent.get_mut(f) {
+                        Some(Part::Open(next)) => parent = next,
+                        _ => unreachable!("the path was opened"),
+                    }
+                }
+                parent.remove(&inner[depth - 1]);
+            }
+        }
+        self.unit_into(dest);
+        Ok(())
+    }
+
     /// Record a move out of `p` (`values.open.move`). A move of a field
     /// opens the owned local it is in, and each enclosing field, with
     /// `unpack` where it is whole. Anything else the move breaks, Core
@@ -2183,7 +2524,7 @@ impl<'a> Body<'a> {
                 let p = self.place(place)?;
                 let initialized = match &p {
                     c::Place::Loc { x } => self.seg.flow.whole.contains(x),
-                    _ => return unsupported(e.node, "an assignment to a part of a place"),
+                    _ => return self.assign_field(e, place, p, value, dest),
                 };
                 if !initialized {
                     self.expr_into(value, Dest::Place(p, e.node))?;
@@ -2688,6 +3029,12 @@ impl<'a> Body<'a> {
     /// proposition.
     fn fact(&mut self, x: String, e: &t::Expr) -> R<()> {
         let (prop, value) = match &e.kind {
+            t::ExprKind::Unfold { call } => {
+                let mut sc = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+                let r = self.tys.unfold(call, &mut sc)?;
+                self.next_id = sc.next_id.unwrap_or(self.next_id);
+                r
+            }
             t::ExprKind::Prove(p) => {
                 let prop = self.logic_term(p)?;
                 let id = self.next_id;
@@ -2842,11 +3189,17 @@ impl<'a> Body<'a> {
             } => {
                 let f = self.target(e.node, callee)?;
                 let largs = self.entries(e.node, needs)?;
+                // A name for each fact the callee gives, which joins `L`
+                // for what follows the call.
+                let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
+                let binds = (0..gives.unwrap_or(0))
+                    .map(|_| self.fresh("given"))
+                    .collect();
                 c::RVal::Call {
                     f,
                     args: self.args(args)?,
                     largs,
-                    binds: vec![],
+                    binds,
                     apart: vec![],
                 }
             }

@@ -715,6 +715,19 @@ fn arm(out: &mut String, d: usize, head: &str, body: &Stmt) {
     line(out, d + 1, "}");
 }
 
+/// `I`, or `I<T, ..>` with its arguments.
+pub fn bound(b: &Bound) -> String {
+    if b.args.is_empty() {
+        b.r#trait.clone()
+    } else {
+        format!(
+            "{}<{}>",
+            b.r#trait,
+            commas(b.args.iter().map(ty).collect::<Vec<_>>())
+        )
+    }
+}
+
 fn ty_param(p: &TyParam) -> String {
     let mut bounds: Vec<&str> = Vec::new();
     if p.maybe_linear {
@@ -723,7 +736,8 @@ fn ty_param(p: &TyParam) -> String {
     if p.copy {
         bounds.push("Copy");
     }
-    bounds.extend(p.bounds.iter().map(String::as_str));
+    let named: Vec<String> = p.bounds.iter().map(bound).collect();
+    bounds.extend(named.iter().map(String::as_str));
     if bounds.is_empty() {
         p.name.clone()
     } else {
@@ -917,7 +931,10 @@ fn trait_decl(t: &TraitDecl) -> String {
     let supers = if t.supers.is_empty() {
         String::new()
     } else {
-        format!(": {}", t.supers.join(" + "))
+        format!(
+            ": {}",
+            t.supers.iter().map(bound).collect::<Vec<_>>().join(" + ")
+        )
     };
     let mut out = format!(
         "trait {}{}{supers} {{\n",

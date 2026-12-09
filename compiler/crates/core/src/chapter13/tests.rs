@@ -62,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 453);
+    assert_eq!(count, 468);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -193,7 +193,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 453);
+    assert_eq!(paths.len(), 468);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -201,4 +201,67 @@ fn the_printer_agrees_with_the_model_on_every_program() {
         paths.len(),
         differ.join("\n")
     );
+}
+
+/// The snapshot a proved unsigned operation gives for its result is well
+/// typed: its fit follows from the proof parameter, at every width.
+#[test]
+fn an_exact_result_snapshot_checks() {
+    use super::check::prim_value;
+    use super::kernel::{Kernel, apps, c, int_model, nat_lt, pow2};
+    use super::{ArithOp, Intrinsic, LogicalTy, OpMode, Ty};
+    let k = Kernel::new(super::prelude());
+    for w in [8, 16, 32, 64, 128] {
+        let t = Ty::Int {
+            width: w,
+            signed: false,
+        };
+        for op in [ArithOp::Add, ArithOp::Mul] {
+            let name = if op == ArithOp::Add {
+                "Nat.add"
+            } else {
+                "Nat.mul"
+            };
+            let exact = apps(
+                c(name, &[]),
+                [int_model(w, false, "x"), int_model(w, false, "y")],
+            );
+            let l = vec![
+                ("x".to_string(), k.snap(&t)),
+                ("y".to_string(), k.snap(&t)),
+                (
+                    "pf".to_string(),
+                    LogicalTy::Ty {
+                        r#type: nat_lt(exact, pow2(w)),
+                    },
+                ),
+            ];
+            let i = Intrinsic::Arith {
+                op,
+                mode: OpMode::Proved,
+            };
+            let v = prim_value(i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
+            assert_eq!(k.check(&l, &v, &k.snap(&t)), Ok(()), "width {w}");
+        }
+    }
+}
+
+#[test]
+fn a_definition_the_kernel_does_not_admit_is_named() {
+    use crate::proof_kernel::{Definition, Term};
+    let mut p = super::prelude().clone();
+    let k = |n: &str| Term::Constant {
+        name: n.into(),
+        levels: vec![],
+    };
+    // `ok : Prop := Bool.true`, a bool where a proposition is claimed.
+    p.definitions.push(Definition {
+        name: "ok".into(),
+        r#type: Term::Sort { level: 0 },
+        value: k("Bool.true"),
+        opaque_body: false,
+    });
+    let e = super::check::check_program(&p).expect_err("not admitted");
+    assert_eq!(e.rule, super::error::Rule::SyntaxDecls);
+    assert!(e.detail.contains("`ok`"), "{}", e.detail);
 }
