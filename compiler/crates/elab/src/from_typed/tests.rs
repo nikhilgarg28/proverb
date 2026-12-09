@@ -808,7 +808,12 @@ impl B {
     }
 
     fn arm(&mut self, pat: t::Pat, guard: Option<Expr>, body: Expr) -> t::Arm {
-        t::Arm { pat, guard, body }
+        t::Arm {
+            pat,
+            guard,
+            body,
+            name: None,
+        }
     }
 
     fn match_(&mut self, ty: TyId, scrutinee: Expr, arms: Vec<t::Arm>) -> Expr {
