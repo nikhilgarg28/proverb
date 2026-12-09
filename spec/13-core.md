@@ -722,7 +722,10 @@ holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
 `bool` is `Bool.not` of its operand, so each arm of a `case` on the result
 knows the comparison's outcome; the prelude's reflection lemmas turn such a
-fact into the comparison or its negation. A proved `+`, `*` or `<<` on
+fact into the comparison or its negation. The prelude's lemmas are checked
+definitions like any other: some are written as terms, and others are
+proved with Lean's tactics and exported with the library definitions they
+use, so both kernels check every term and no axiom enters. A proved `+`, `*` or `<<` on
 unsigned operands gives the snapshot of its exact result, whose fit in the
 type follows from the operation's proof parameter; the results of other
 operations are fresh variables for now.

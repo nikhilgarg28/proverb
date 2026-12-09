@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.NatLemmas
 
 /-!
 # Integer order and arithmetic in the model's logic
@@ -505,7 +506,7 @@ def definitions : List ProofKernel.Definition :=
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
-   eqNe true, eqNe false]
+   eqNe true, eqNe false] ++ NatLemmas.definitions
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=
