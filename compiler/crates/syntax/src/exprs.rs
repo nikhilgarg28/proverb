@@ -328,7 +328,10 @@ impl P<'_> {
         if self.at_any(&[Minus, Bang, Star, Amp, DotDot, DotDotEq, Move, Pipe]) {
             self.expected("a proof after `by`: a name, a call, or a proof in parentheses");
         } else {
-            self.postfix_expr();
+            let start = self.pos;
+            let procedure = self.at_procedure();
+            let proof = self.postfix_expr();
+            self.procedure(procedure, start, proof);
         }
         let done = self.close(m, ByExpr);
         if ends && !self.at_any(&[Semi, Comma, RParen, RBracket, RBrace, Eof]) {
@@ -346,6 +349,24 @@ impl P<'_> {
             });
         }
         done
+    }
+
+    /// Whether the proof after `by` starts with the name of a procedure,
+    /// `compute` or `linear` (`logic.prove`).
+    fn at_procedure(&self) -> bool {
+        self.at_word(0, "compute") || self.at_word(0, "linear")
+    }
+
+    /// A proof that is a procedure's name alone, one word with nothing
+    /// after it, is a `ComputeProof`.
+    fn procedure(&mut self, procedure: bool, start: usize, proof: Option<Closed>) {
+        if procedure
+            && self.pos == start + 1
+            && let Some(proof) = proof
+        {
+            let p = self.open_before(proof);
+            self.close(p, ComputeProof);
+        }
     }
 
     /// The span of the operator of `tokens` tokens at the current token.
@@ -784,15 +805,9 @@ impl P<'_> {
                 if self.at_word(0, "by") {
                     self.bump();
                     let start = self.pos;
-                    let compute = self.at_word(0, "compute");
+                    let procedure = self.at_procedure();
                     let witness = self.expr_bp(0);
-                    if compute
-                        && self.pos == start + 1
-                        && let Some(witness) = witness
-                    {
-                        let procedure = self.open_before(witness);
-                        self.close(procedure, ComputeProof);
-                    }
+                    self.procedure(procedure, start, witness);
                 }
                 ProveExpr
             }

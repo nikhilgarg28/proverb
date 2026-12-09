@@ -445,6 +445,19 @@ def cfgArguments (text : ByteArray) : Bool :=
     let j := if kind j == "Comma" then j + 1 else j
     kind j == "Eof"
 
+
+/-- Whether the proof after `by` starts with the name of a procedure,
+`compute` or `linear` (`logic.prove`). -/
+def atProcedure : P Bool := do
+  return (← atWord 0 "compute") || (← atWord 0 "linear")
+
+/-- A proof that is a procedure's name alone, one word with nothing after
+it, is a `ComputeProof`. -/
+def procedure (named : Bool) (start : Nat) (proof : Nat) : P Unit := do
+  if named && (← get).pos == start + 1 then
+    let p ← openBefore proof
+    discard <| close p "ComputeProof"
+
 mutual
 
 -- Declarations.
@@ -1297,7 +1310,11 @@ partial def bySuffix (target : Nat) (ends : Bool) : P Nat := do
   let m ← openBefore target
   bump
   if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
-  else discard postfixExpr
+  else
+    let start := (← get).pos
+    let named ← atProcedure
+    let proof ← postfixExpr
+    procedure named start proof
   let done ← close m "ByExpr"
   if ends && !(← atAny ["Semi", "Comma", "RParen", "RBracket", "RBrace", "Eof"]) then
     fail PROOF_ENDS (← tok 0).start
@@ -1549,11 +1566,9 @@ partial def atom : P Nat := do
     if ← atWord 0 "by" then
       bump
       let start := (← get).pos
-      let compute ← atWord 0 "compute"
+      let named ← atProcedure
       let witness ← exprBp 0
-      if compute && (← get).pos == start + 1 then
-        let p ← openBefore witness
-        discard <| close p "ComputeProof"
+      procedure named start witness
     close m "ProveExpr"
   | _ => abandon; expected
 
