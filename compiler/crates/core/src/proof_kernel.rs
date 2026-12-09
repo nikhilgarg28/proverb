@@ -503,6 +503,20 @@ impl Kernel {
                 return Ok(Some(self.intern(Node::Nat(v))));
             }
         }
+        // The bit operations compute on numerals only, as Lean's kernel
+        // does on literals.
+        if matches!(name.as_str(), "Nat.land" | "Nat.lor" | "Nat.xor") && args.len() == 2 {
+            let a = self.whnf(context, args[0])?;
+            let b = self.whnf(context, args[1])?;
+            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
+                let v = match name.as_str() {
+                    "Nat.land" => a & b,
+                    "Nat.lor" => a | b,
+                    _ => a ^ b,
+                };
+                return Ok(Some(self.intern(Node::Nat(v))));
+            }
+        }
         // The deciders of equality and order: on numerals they compute, as
         // in Lean's kernel; on constructors they take Lean's defining
         // equations (`beq 0 0 = true`, `beq 0 (n+1) = beq (n+1) 0 = false`,

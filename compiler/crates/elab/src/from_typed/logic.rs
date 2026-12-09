@@ -942,10 +942,42 @@ impl Types<'_> {
                 let p_under = s.under(None, |s| at(s, 0, Sort::Prop))?;
                 k::and_prop(pi(p, q_under), pi(q, p_under))
             }
-            // The kernel prelude has no bit operations on `Nat` and `Int`
-            // yet (`ops.trait.logic`).
-            O::BitAnd | O::BitOr | O::BitXor | O::Shl | O::Shr | O::Complement => {
-                return unsupported(node, "a bit operation in logic");
+            // On `Nat` the kernel's own; on `Int` the prelude's, on the
+            // infinite two's complement bits (`ops.trait.logic`).
+            O::BitAnd | O::BitOr | O::BitXor => {
+                let (a, b) = two(s, result)?;
+                let name = match (op, result) {
+                    (O::BitAnd, Sort::Nat) => "Nat.land",
+                    (O::BitOr, Sort::Nat) => "Nat.lor",
+                    (O::BitXor, Sort::Nat) => "Nat.xor",
+                    (O::BitAnd, Sort::Int) => "Int.land",
+                    (O::BitOr, Sort::Int) => "Int.lor",
+                    (O::BitXor, Sort::Int) => "Int.xor",
+                    _ => return unsupported(node, "a bit operation of this type"),
+                };
+                k::nat_op(name, a, b)
+            }
+            // The count is a `Nat`: `a << n` is `a * 2^n`, `a >> n` the
+            // floor of `a / 2^n`.
+            O::Shl | O::Shr => {
+                if args.len() != 2 || sorts[1] != Sort::Nat {
+                    return unsupported(node, "a shift with this count");
+                }
+                let (a, n) = (at(s, 0, result)?, at(s, 1, Sort::Nat)?);
+                let name = match (op, result) {
+                    (O::Shl, Sort::Nat) => "shl",
+                    (O::Shr, Sort::Nat) => "shr",
+                    (O::Shl, Sort::Int) => "Int.shl",
+                    (O::Shr, Sort::Int) => "Int.shr",
+                    _ => return unsupported(node, "a shift of this type"),
+                };
+                k::nat_op(name, a, n)
+            }
+            O::Complement => {
+                if result != Sort::Int || args.len() != 1 {
+                    return unsupported(node, "a complement of this type");
+                }
+                k::app(k::c("Int.lnot", &[]), at(s, 0, Sort::Int)?)
             }
         })
     }
