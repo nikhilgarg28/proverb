@@ -11,8 +11,10 @@ trait of `std`: `a + b` calls `Add::add`, `x += e` calls
 `AddAssign::add_assign`, `v[i]` calls `Index::index`, `a < b` calls
 `PartialOrd::lt`. Each trait with an obligation follows the pattern RFC
 0003 set for the integer methods. It states when the operation is
-defined (`add_ok`) and what it gives (`add_value`) as logic members, and
-in logic code `a + b` on such a type means `add_value`. Its runtime
+defined (`add_ok`) as a logic member, and states its result with the
+logic's own `+`. Logic operators are traits of `std::logical` (`Sum`,
+`Difference`, `Product`, `Quotient`, `Remainder`, `Negation`), which
+`Nat` and `Int` implement and a type's model may implement. Its runtime
 member takes an assurance whose default is `Proved`, and gives back the
 bound and the result:
 
@@ -34,7 +36,7 @@ at the core's primitives, so code generic over `T: Add` compiles at
 primitive itself, and takes `by` (RFC 0036).
 
 This RFC adds chapter 38 (`ops.trait`, `ops.trait.shape`,
-`ops.trait.logic`, `ops.trait.forms`, `ops.trait.prim`,
+`ops.trait.logic`, `ops.trait.model`, `ops.trait.forms`, `ops.trait.prim`,
 `ops.trait.gives`, `ops.trait.assign`, `ops.index.trait`,
 `ops.trait.compare`). On acceptance `ops.index.trait` replaces
 `ops.index`, RFC 0003's `ops.assurance` is revised (`Bound<p>`, `weaken`,
@@ -78,25 +80,44 @@ path (`mod.std.lang`, RFC 0018).
 **The shape.** `Add` is the pattern (`ops.trait.shape`):
 
 ```
-pub trait Add<Rhs = Self> {
+pub trait Add<Rhs = Self>
+where
+    ModelOf<Self>: Sum<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Sum<ModelOf<Rhs>>>::Output>,
+{
     type Output;
     logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
-    logic fn add_value(a: ModelOf<Self>, b: ModelOf<Rhs>) -> ModelOf<Output>;
     fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Output)
         needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
-        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs));
+        gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs));
 }
 ```
 
-**Logic operators** (`ops.trait.logic`). In logic, `a + b` whose left
-operand has a runtime type `T` with an `Add` implementation means
-`T::add_value(a, b)`, as `a == b` on a type means its own equivalence
-(`logic.eq.equiv`). Integers keep the built-in `Nat` and `Int`
-arithmetic, and `std` proves that their `add_value` agrees with it. So
-`r === self + rhs` is the trait's own consistency, and generic code says
-`gives(@(r === a + b))`. A bare model value (of type `ModelOf<T>`) has
-no runtime type to look the operator up on, so `T::add_value(a, b)` is
-written there. No separate logic trait is needed.
+**Logic operators** (`ops.trait.logic`, `ops.trait.model`). In logic,
+`a + b` on `Nat` or `Int` is built in, and on any other logical type is
+`Sum::sum(a, b)`, as `a == b` is the type's `PartialEquiv` relation
+(`logic.eq.equiv`). The arithmetic operators each have such a trait,
+named for the result: `Sum`, `Difference`, `Product`, `Quotient`,
+`Remainder`, `Negation`. `Add` requires its operands' models to have
+`Sum`, and a bound `T: Add` implies that requirement, so generic code
+writes only `T: Add` and may use `+` on `T`'s models. The math is kept
+apart from the runtime operation, works on purely logical types (a
+`Rational`, a matrix) and on bare models, and laws such as
+associativity can later be stated once on the logical type. A type
+implements `Model` to choose its model, or keeps its structural model;
+either way its own package may implement `Sum` for `ModelOf<T>`. A
+field-wise `#[model(derive(Sum))]` can come later.
+
+`widen` covers one mismatch: `u32 - u32` is a `u32` whose model is
+`Nat`, but logic `Nat - Nat` is an `Int`. `Widen<T>` is the identity on
+every type and the inclusion of `Nat` in `Int`, so the trait states
+`widen(r) === self - rhs`. At a concrete type where the two are the
+same, a caller writes `r === a + b`.
+
+The logic has no bitwise or shift operators, and `!` on `u32` depends on
+the width. So `Shl`, `Shr`, `BitAnd`, `BitOr`, `BitXor` and `Not` keep a
+named logic member for their result (`bitand_value`, ...) until the
+logic has those operators.
 
 **Assurance with a bound type.** RFC 0003's entry was
 `@(A::exempt() || p)`. A caller with a proof `h` of `p` could not pass it
@@ -124,13 +145,11 @@ fact their body establishes about their result.
 impl Add for u32 {
     type Output = u32;
     logic fn add_ok(a: Nat, b: Nat) -> Prop { a + b < pow2(32) }
-    logic fn add_value(a: Nat, b: Nat) -> Nat { a + b }
     fn add<A: Assurance = Proved>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
         gives(@(Self::add_ok(self, rhs)), @(r === self + rhs))
     { .. }                                   // calls `u32::add<A>` (`ops.assurance`)
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(32))) { .. }
-    pub logic fn add_value_eq(a: Nat, b: Nat) -> @(Self::add_value(a, b) === a + b) { .. }
 }
 ```
 
@@ -138,7 +157,8 @@ impl Add for u32 {
 it (`logic.unfold.lookup`, RFC 0008): `unfold!` opens them only in the
 implementation's own context. A caller therefore states its needs as
 `Meters::add_ok(a, b)`, or rewrites with an equation the implementation
-exports. `std` exports `<op>_ok_eq` and `<op>_value_eq` for every
+exports. `std` exports `<op>_ok_eq`, and `<op>_value_eq` for the bit
+operations, for every
 integer implementation.
 
 **Compound assignment** (`ops.trait.assign`) has ten `OpAssign` traits,
@@ -183,6 +203,7 @@ is a logic member, and the natural form proves it. The panic of Rust's
 | `ops.trait` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/generic-operator.accept.json`, `litmus-packages/operator-traits/integer-operator-is-primitive.accept.json`, `litmus-packages/operator-traits/compound-assignment.accept.json` |
 | `ops.trait.shape` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/generic-operator.accept.json` |
 | `ops.trait.logic` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/generic-operator.accept.json` |
+| `ops.trait.model` | `litmus-packages/operator-traits/user-operator.accept.json` |
 | `ops.trait.forms` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/user-operator-no-fact.reject.json`, `litmus-packages/operator-traits/user-operator-asserted.accept.json`, `litmus-packages/operator-traits/user-operator-asserted-without-abort.reject.json`, `litmus-packages/operator-traits/user-operator-explicit.accept.json`, `litmus-packages/operator-traits/user-operator-by.reject.json`, `litmus-packages/operator-traits/index-explicit.accept.json` |
 | `ops.trait.prim` | `litmus-packages/operator-traits/generic-operator-at-integer.accept.json`, `litmus-packages/operator-traits/integer-operator-is-primitive.accept.json` |
 | `ops.trait.gives` | `litmus-packages/operator-traits/user-operator-gives-bound.accept.json` |
@@ -194,7 +215,8 @@ is a logic member, and the natural form proves it. The panic of Rust's
 `ops.trait.prim`, `ops.trait.gives` and `ops.trait.compare` have no
 rejected example: each states what `std` declares or gives, and a
 program cannot replace `std`. `ops.trait`, `ops.trait.shape` and
-`ops.trait.logic` say which member an operator calls and what it means;
+`ops.trait.logic` say which member an operator calls and what it means,
+and `ops.trait.model` only permits an implementation;
 a program is rejected through them only by the member's bound, which
 `ops.trait.forms`' rejected examples show. The four `ops.assurance`
 examples are RFC 0003's, rewritten to `Bound`, and so is RFC 0003's
@@ -204,8 +226,8 @@ examples are RFC 0003's, rewritten to `Bound`, and so is RFC 0003's
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Twenty-three operator traits in `std::ops` (thirteen operators and ten `OpAssign`), each a language item; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. `Assurance` gains `Bound<p>` and `weaken`, loses `exempt`, and `fail` takes the bound and its negation. Type checking types an operator on a non-integer operand, in runtime code, as a call of the member, and in logic code as its `_value` member |
-| Contracts, logic and proofs | Each trait has two logic members, opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry, at the normalized type `A::Bound<p>`. The integer `_ok_eq` and `_value_eq` lemmas and each `weaken` are proved, not trusted |
+| Types and interfaces | Twenty-three operator traits in `std::ops` (thirteen operators and ten `OpAssign`) and seven logic traits in `std::logical` (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`, `Widen`), each a language item; a package may implement traits for its types' models; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. `Assurance` gains `Bound<p>` and `weaken`, loses `exempt`, and `fail` takes the bound and its negation. Type checking types an operator on a non-integer operand, in runtime code, as a call of the member, and a logic operator on a logical type other than `Nat` and `Int` as a call of the logic trait's member |
+| Contracts, logic and proofs | Each operator trait has a logic `_ok` member (and the bit operations a `_value` member), and each logic trait one member, all opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry, at the normalized type `A::Bound<p>`. The integer `_ok_eq` and `_value_eq` lemmas and each `weaken` are proved, not trusted |
 | Ownership and permissions | Operands are taken by value, except that comparison borrows both, indexing borrows `v` and compound assignment borrows `x` mutably, as in Rust. `Index::Needs` is found by type, as any permission |
 | Erasure and runtime behavior | A trait call is an ordinary call: specialized or through a dictionary (`gen.compile`). `Bound<p>` is a proof type and erases. At `Proved` the integer implementations compile to the primitive with no test |
 | Modules, compilation and caching | None beyond RFC 0018's table |
@@ -226,11 +248,11 @@ examples are RFC 0003's, rewritten to `Bound`, and so is RFC 0003's
   taking the bound alone (this RFC's first draft). It doubles every
   member and needs a lemma to build the disjunction. `Bound<p>` makes the
   ordinary member take the proof directly.
-- **Logic arithmetic traits** (`LogicAdd` on the model type, beside
-  `PartialEquiv`). They would need implementations on structural models,
-  which programs cannot write today, and a widening from `Nat` to `Int`
-  for `Sub`. Binding logic `+` to the runtime type's `_value` member
-  needs neither.
+- **A logic member on each operator trait** (`add_value`), with logic
+  `a + b` on a runtime-typed operand meaning it (this RFC's second draft).
+  One trait per operator, but `+` then works only on values with a
+  runtime type, not on purely logical types or bare models, and laws are
+  restated per runtime type.
 - **Compound assignment as `x = x op e`**, no trait (the first draft).
   It moves out of `x`, so it fails for a non-`Copy` value behind `&mut`.
 
@@ -243,14 +265,13 @@ Dafny has no operator overloading. The assurance parameter is RFC 0003's.
 ## Unresolved questions
 
 The decisions are in [operator-traits](../../issues/operator-traits.md).
-The owner decided them on 2026-12-09 except the name of the `_value`
-members, which is open. The operators' language items are rows of RFC
+The owner decided all of them on 2026-12-09. The operators' language items are rows of RFC
 0018's table, added there.
 
 Implementation, after acceptance: std declares the traits, `Assurance`,
 `Proved`, `Asserted` and the integer implementations (std thread); type
 checking types operators on non-integer operands as member calls, and
-logic operators on such operands as `_value` calls (types); elaboration
+logic operators on other logical types as logic trait calls (types); elaboration
 fills the `bound` entry at its normalized type (elaboration).
 Verification: the package examples become compiler tests as the stages
 reach them.

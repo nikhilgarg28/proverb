@@ -36,46 +36,84 @@ same name. An operand is not dereferenced: with `a: &T`, `a < b` compares
 
 ## The shape of an operator trait
 
-r[ops.trait.shape]
-Each operator trait with an obligation has the shape of `Add`. It states,
-as logic members over the operands' models, when the operation is
-defined and what its result is. Its runtime member takes an assurance
-(`ops.assurance`) whose default is `Proved`, and gives back both the
-bound and the result:
+r[ops.trait.logic]
+The arithmetic operators of logic code are traits of `std::logical`, each
+with one logic function:
+
+| Operator in logic | Trait | Member |
+|---|---|---|
+| `a + b` | `Sum<Rhs = Self>` | `sum(a: Self, b: Rhs) -> Output` |
+| `a - b` | `Difference<Rhs = Self>` | `difference` |
+| `a * b` | `Product<Rhs = Self>` | `product` |
+| `a / b` | `Quotient<Rhs = Self>` | `quotient` |
+| `a % b` | `Remainder<Rhs = Self>` | `remainder` |
+| `-a` | `Negation` | `negation(a: Self) -> Output` |
 
 ```
-pub trait Add<Rhs = Self> {
+pub trait Sum<Rhs = Self> {
     type Output;
-    // when `a + b` is defined
-    logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
-    // what it is; logic `a + b` means this (`ops.trait.logic`)
-    logic fn add_value(a: ModelOf<Self>, b: ModelOf<Rhs>) -> ModelOf<Output>;
-    fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Output)
-        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
-        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs));
+    logic fn sum(a: Self, b: Rhs) -> Output;
 }
 ```
 
-`Neg` and `Not` have no `Rhs`, and their members take `self` alone. The
-members of the other traits are named after the operation as `Add`'s
-are: `sub_ok` and `sub_value`, `shl_ok` and `shl_value`, and so on. An
-implementation states its members' signatures as the trait does, the
-default `= Proved` included (`gen.trait.contract`). An implementation
-whose operation cannot fail defines its `_ok` member as `true`, and its
-operator then owes nothing.
+`Nat` and `Int` implement them with the meanings of `logic.ops.total`,
+and `Nat - Nat` is `Int`. On any other logical type, the operator is a
+call of the member: `a + b` is `Sum::sum(a, b)`, as `a == b` is the
+type's `PartialEquiv` relation (`logic.eq.equiv`). A runtime value in
+logic code stands for its model (`logic.capture`), so `self + rhs` with
+runtime operands is the sum of their models. `std::logical` also has
+`Widen<T>`, with `logic fn widen(a: Self) -> T`, implemented by every
+logical type for itself as the identity and by `Nat` for `Int` as the
+inclusion. The logic has no bitwise or shift operators, so `&`, `|`,
+`^`, `<<`, `>>` and `!` have no trait here.
 
-r[ops.trait.logic]
-In logic code, an operator of the table in `ops.trait` whose left operand
-has a runtime type `T` that is not a built-in scalar type means the
-`_value` member of `T`'s implementation, chosen by `T` and the right
-operand's runtime type: `a + b` is `<T as Add<R>>::add_value(a, b)`. On
-operands of built-in integer types it keeps its meaning on their models,
-`Nat` and `Int` (`logic.ops.total`). On a value whose type is only a
-logical type, such as a parameter of type `ModelOf<T>`, there is no
-runtime type to find the trait by, and the `_value` member is written by
-name. So `r === self + rhs` in `ops.trait.shape` states that the result
-is `add_value(self, rhs)`, and the trait agrees with itself by
-construction.
+r[ops.trait.model]
+A package may implement a trait for the model of a type it declares,
+whether the type implements `Model` itself or has its structural model
+(`types.logical.model.structural`): `impl Sum for ModelOf<Meters>`. The
+implementation is for that logical type, and no other package may write
+one. This is how a type with a structural model gains logic operators.
+
+r[ops.trait.shape]
+Each operator trait with an obligation has the shape of `Add`. It states
+when the operation is defined as a logic member over the operands'
+models, and requires the models to have the logic operator, so that its
+result is stated with it. Its runtime member takes an assurance
+(`ops.assurance`) whose default is `Proved`, and gives back both the
+bound and the result (`ops.trait.gives`):
+
+```
+pub trait Add<Rhs = Self>
+where
+    ModelOf<Self>: Sum<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Sum<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    // when `a + b` is defined
+    logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Output)
+        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+        gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs));
+}
+```
+
+`Sub`, `Mul`, `Div`, `Rem` and `Neg` have the same shape with
+`Difference`, `Product`, `Quotient`, `Remainder` and `Negation`. `widen`
+is the identity unless the logic result is wider than the output's
+model, as `u32 - u32`, whose model is `Nat` and whose logic difference
+is an `Int`. A bound `T: Add<R>` implies the trait's `where` clauses, so
+generic code writes only `T: Add<R>` and may use `+` on `T`'s models.
+
+`Shl`, `Shr`, `BitAnd`, `BitOr`, `BitXor` and `Not` have no logic
+operator to state their result with. Each has a logic member in its
+place, named after the operation (`shl_value`, `bitand_value`,
+`not_value`, ...), of type `ModelOf<Self>, ModelOf<Rhs> -> ModelOf<Output>`,
+and gives `@(r === Self::bitand_value(self, rhs))`. `Neg` and `Not` have
+no `Rhs`, and their members take `self` alone. An implementation states
+its members' signatures as the trait does, the default `= Proved`
+included (`gen.trait.contract`). An implementation whose operation
+cannot fail defines its `_ok` member as `true`, and its operator then
+owes nothing.
 
 r[ops.trait.forms]
 An operator on a non-primitive type is written in one of three forms,
@@ -96,19 +134,20 @@ r[ops.trait.prim]
 `BitAnd`, `BitOr`, `BitXor` and `Not`, and each of their `OpAssign`
 traits, for every built-in integer type, and `Neg` for every signed one,
 at `Rhs = Self` and `Output = Self`, except `Shl` and `Shr`, whose `Rhs`
-is `u32`. The `_ok` member of an operation with a row in `ops.by.prop`
-is that row's proposition, and `true` for `&`, `|`, `^`, `>>` and `!`.
-The `_value` member is the operation's exact result in logic
-(`ops.result-facts`, `ops.int.bits`). Each implementation also declares
-the public lemmas `<op>_ok_eq(a, b) -> @(Self::<op>_ok(a, b) === p)`,
-where `p` is that proposition, and `<op>_value_eq(a, b) ->
-@(Self::<op>_value(a, b) === v)`, where `v` is the result in `Nat` or
-`Int`, so that code which cannot open the bodies
-(`logic.unfold.lookup`) can rewrite with them. Each runtime member calls
-the method of the integer type with the same assurance
-(`ops.assurance`), whose body is a primitive. So code generic in
-`T: Add` compiles, at `T = u32`, to the primitive. A use of the operator
-on integer operands is the primitive itself, never a call of the trait.
+is `u32`. The models are `Nat` and `Int`, whose logic operators are
+built in, so the result is the operation's exact value, widened to
+`Int` for an unsigned `-`. The `_ok` member of an operation with a row
+in `ops.by.prop` is that row's proposition, and `true` for `&`, `|`,
+`^`, `>>` and `!`. The `_value` members of the bit operations are their
+results in logic (`ops.int.bits`). Each implementation also declares the
+public lemma `<op>_ok_eq(a, b) -> @(Self::<op>_ok(a, b) === p)`, where
+`p` is that proposition, and each bit operation `<op>_value_eq`, so that
+code which cannot open the bodies (`logic.unfold.lookup`) can rewrite
+with them. Each runtime member calls the method of the integer type with
+the same assurance (`ops.assurance`), whose body is a primitive. So code
+generic in `T: Add` compiles, at `T = u32`, to the primitive. A use of
+the operator on integer operands is the primitive itself, never a call
+of the trait.
 
 r[ops.trait.gives]
 A member of `std` that takes an assurance gives back, when it returns,
@@ -125,27 +164,30 @@ r[ops.trait.assign]
 `x op= e`, where `x` is not of a built-in scalar type, calls the member
 of the operation's `OpAssign` trait with `&mut x` as the receiver. Each
 `OpAssign` trait has the shape of `AddAssign`, which states its own
-bound and gives the final value through the operator's logic meaning
-(`ops.trait.logic`):
+bound and gives the final value with the logic operator:
 
 ```
-pub trait AddAssign<Rhs = Self>: Add<Rhs, Output = Self> {
+pub trait AddAssign<Rhs = Self>
+where
+    ModelOf<Self>: Sum<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Sum<ModelOf<Rhs>>>::Output>,
+{
     logic fn add_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn add_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
-        gives(@(Self::add_assign_ok(self, rhs)), @(final(self) === self + rhs));
+        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final(self)) === self + rhs));
 }
 ```
 
 The traits are `AddAssign`, `SubAssign`, `MulAssign`, `DivAssign`,
 `RemAssign`, `ShlAssign`, `ShrAssign`, `BitAndAssign`, `BitOrAssign` and
-`BitXorAssign`. Each requires the operator's trait at `Output = Self`, so
-that `self + rhs` in its `gives` has a meaning, and has a bound of its
-own, which an implementation may make weaker than the operator's. The
-three forms of `ops.trait.forms` apply: `x += e`,
-`x.add_assign<Asserted>(e)`, and `x.add_assign(e) # {bound: h}`. `x` is
-any place that may be borrowed mutably, a field behind `&mut` included.
-A type that implements `Add` and not `AddAssign` has no `+=`.
+`BitXorAssign`; those of the bit operations state their result with a
+`_value` member as their operator's trait does. An `OpAssign` trait does
+not require the operator's trait, as in Rust. The three forms of
+`ops.trait.forms` apply: `x += e`, `x.add_assign<Asserted>(e)`, and
+`x.add_assign(e) # {bound: h}`. `x` is any place that may be borrowed
+mutably, a field behind `&mut` included. A type that implements `Add`
+and not `AddAssign` has no `+=`.
 
 ## Indexing
 

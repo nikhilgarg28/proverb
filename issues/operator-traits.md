@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0037; std's `ops` and `cmp` modules; operators on non-primitive types in type checking and elaboration
-- **Rules:** `ops.trait`, `ops.trait.shape`, `ops.trait.logic`, `ops.trait.forms`, `ops.trait.prim`, `ops.trait.gives`, `ops.trait.assign`, `ops.index.trait`, `ops.trait.compare`, `ops.assurance` (revised)
+- **Rules:** `ops.trait`, `ops.trait.shape`, `ops.trait.logic`, `ops.trait.model`, `ops.trait.forms`, `ops.trait.prim`, `ops.trait.gives`, `ops.trait.assign`, `ops.index.trait`, `ops.trait.compare`, `ops.assurance` (revised)
 
 ## Scope
 
@@ -18,7 +18,7 @@ operator to a trait member of `std` that follows the same pattern.
 | # | Question | Options | Decided |
 |---|---|---|---|
 | O1 | Which traits take an assurance | (a) every operator trait, including `&`, `\|`, `^`, `>>`, `!`, whose integer implementations owe `true`; comparisons take none; (b) only those whose integer operation can fail | (a) |
-| O2 | What a trait says of the result | (a) a logic member giving the exact result, and logic `a + b` on the runtime type means it (`ops.trait.logic`); (b) separate logic traits on the model type (`LogicAdd`), like `PartialEquiv`; (c) a relation; (d) nothing | (a): the owner asked for the trait to agree with itself without a second trait |
+| O2 | What a trait says of the result | (a) the logic's own operator, through logic traits of `std::logical` named for the result (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`) that `Add` requires of its models, with `widen` for `Nat - Nat = Int`; (b) a logic member on each operator trait (`add_value`), meant by logic `a + b` on a runtime-typed operand; (c) a relation; (d) nothing | (a): `+` then works on every logical value, and laws can be stated once. Bit and shift operations keep a `_value` member until the logic has those operators |
 | O3 | How an explicit proof is given | (a) RFC 0003's `Assurance` gets `type Bound<p: Prop>` (`@p` at `Proved`, `@true` at `Asserted`), so `a.add(b) # {bound: h}`; (b) a `_by` member per trait over the old disjunction | (a), amending RFC 0003 |
 | O4 | Operand types | (a) `Add<Rhs = Self>` with an associated output type, as Rust; (b) `Self` only | (a) |
 | O5 | Compound assignment | (a) ten `OpAssign` traits, as Rust, taking `&mut self`; (b) `x = x op e`, no trait | (a): it is compatible, and serves a non-`Copy` value behind `&mut` |
@@ -27,7 +27,7 @@ operator to a trait member of `std` that follows the same pattern.
 | O8 | Comparison members | (a) programs write `eq` and `partial_cmp`; `ne`, `lt`, `le`, `gt`, `ge` are provided and not overridden; (b) overridable, which needs a model order in `gen.std` | (a) now |
 | O9 | Implementation logic bodies are opaque outside the implementation (RFC 0008) | (a) each implementation exports equation lemmas, `std` does so for the integers (`add_ok_eq`, `add_value_eq`), and `unfold!` is used inside the implementation; (b) a new transparency rule | (a) |
 | O10 | Whether a member gives its bound | (a) yes, at every assurance, and RFC 0003's integer methods too (`ops.trait.gives`); (b) the result only | (a): functions give the facts their body establishes |
-| O11 | The name of the `_value` members | (a) `model_add`, `model_sub`, ..., `model_index`; (b) `logic_add`, ...; (c) nouns (`sum`, `difference`, ...); (d) `add_value` as drafted | Open; recommended (a) |
+| O11 | The names of the logic traits | (a) nouns for the result (`Sum`, `Difference`, ...); (b) `LogicAdd`, ... | (a) |
 
 ## Log
 
@@ -77,4 +77,14 @@ trait's own member rather than a separate logic trait. Both RFC 0003
 amendments are in chapter 38's revision table, and RFC 0003's five
 assurance examples are rewritten to `Bound`. The owner asked for a better
 name than `add_value` (O11). The revision has not had a second review.
+
+### 2026-12-09, logic operators
+
+The owner chose separate logic traits (O2 (a)) over a member on each
+operator trait. A bound `T: Add` implies `Add`'s requirement on the
+models. A package may implement traits for its own types' models,
+structural ones included (`ops.trait.model`), and may implement `Model`
+itself. The owner named the traits for the result (O11). Rust's
+`std::iter::Sum` and `Product` use the same names; std's iterator traits
+will need other names.
 

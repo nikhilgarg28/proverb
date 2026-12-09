@@ -8,7 +8,7 @@
   "rfc": "0037",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::ops::Add;\n\nfn sum<T: Add<Output = T>>(a: T, b: T) -> (r: T)\n    needs(@(T::add_ok(a, b)))\n    gives(@(r === a + b))\n{\n    a + b\n}\n",
+    "app/main.prvb": "use std::ops::Add;\n\nfn sum<T: Add<Output = T>>(a: T, b: T) -> (r: T)\n    needs(@(T::add_ok(a, b)))\n    gives(@(widen(r) === a + b))\n{\n    a + b\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   },
   "unparsed": {
