@@ -1,6 +1,6 @@
 # RFC 0031: Recursive and nested logical types
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/recursive-logical-types.md
 - **Supersedes:** none
 
