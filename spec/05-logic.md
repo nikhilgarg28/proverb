@@ -74,8 +74,9 @@ is `a`. No runtime integer width bounds these logical operations. An
 out-of-range `update` on a sequence leaves it unchanged.
 
 r[logic.runtime-arith]
-A runtime `+`, `-` or `*` either aborts or returns. When it returns, the
-model of its result is the mathematical result. So a fact about `n + 1` in
+A runtime `+`, `-`, `*` or `<<` either aborts or returns. When it returns,
+the model of its result is the mathematical result (`x * 2^n` for
+`x << n`). So a fact about `n + 1` in
 runtime code is a fact about the sum.
 
 ## Propositions and proofs

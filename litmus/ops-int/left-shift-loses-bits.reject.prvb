@@ -1,7 +1,7 @@
-//~ question: Is a left shift whose result does not fit an overflow, not a dropped bit?
-//~ spec: ops.int.bits
+//~ question: Is the result of a left shift the exact product, not a truncation?
+//~ spec: ops.int.bits, ops.result-facts, logic.runtime-arith
 //~ rfc: 0031
 
-fn left() -> (r: i8) gives(@(r === -128)) {
-    64i8 << 1u32                //~ error[P0312]: cannot prove the result contract
+fn scale(x: u8) -> (r: u8) needs(@(x < 16)) gives(@(r === x * 8)) {
+    x << 4u32                   //~ error[P0312]: cannot prove the result contract
 }
