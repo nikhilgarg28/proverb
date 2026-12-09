@@ -2,7 +2,7 @@
 pub mod litmus;
 mod native;
 pub mod package_fixture;
-pub use native::{run_cranelift, run_llvm};
+pub use native::{run_cranelift, run_ir_native, run_llvm};
 use proverb_backend_c::{Binding, Options, c_function, c_type};
 use proverb_erase::{Checked, Program, Type, erase};
 use std::fs;
