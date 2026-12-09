@@ -1,6 +1,6 @@
 # RFC 0028: The surface grammar
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/surface-grammar.md
 - **Supersedes:** none
 

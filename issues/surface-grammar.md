@@ -1,7 +1,8 @@
 # The surface grammar is the parser's, not the specification's
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0028 on 2026-12-09, recorded on PR #140
 
 ## Scope
 
@@ -85,3 +86,7 @@ a type takes `derive(..)` for it (`gen.derive.args`). The old spellings
 are errors naming the new ones. RFC 0028 states the folds and revises
 `cfg.helpers`, `test.selection`, `gen.derive.model` and
 `gen.derive.model.relations`.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0028 (2026-12-09, 08:09 UTC) with every decision recorded above.
