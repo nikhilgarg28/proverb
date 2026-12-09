@@ -243,6 +243,7 @@ hold and every lent permission are as at the join statement
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ S2, ListedWhole S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
     unlisted sig.listed sig.unavailable S = unlisted sig.listed sig.unavailable sig.base ∧
+    (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
     S.holds = sig.base.holds ∧ lentPerms S2 = lentPerms sig.base
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
@@ -255,13 +256,13 @@ loop: the listed places whole at fresh variables, the unavailable locals
 moved-out, and `L` what was known at the statement with the variables and
 the parameters. -/
 def Enters (base : State Tm LT) (listed : List (String × String)) (params : List (String × LT))
-    (unavailable : List String) (entered : State Tm LT) : Prop :=
+    (unavailable moved : List String) (entered : State Tm LT) : Prop :=
   ∃ typed : List (String × LT),
     (listed.map Prod.snd ++ params.map Prod.fst).Nodup ∧
     (∀ v ∈ listed.map Prod.snd ++ params.map Prod.fst, base.fresh v) ∧
     Forall₂ (fun (xv : String × String) (vA : String × LT) =>
       vA.1 = xv.2 ∧ ∃ l, base.lookup xv.1 = some l ∧ vA.2 = K.snap l.ty) listed typed ∧
-    (∀ x ∈ unavailable, Mergeable D base x ∧ x ∉ listed.map Prod.fst) ∧
+    (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map Prod.fst) ∧
     entered =
       { locals := base.locals.map (fun e =>
           match listed.lookup e.1 with
@@ -732,23 +733,23 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J { S with known := (rp, v) :: S.known } s →
       Checks J S (.select p v pr s)
   /-- `core.check.join`. -/
-  | join {J S j listed params body rest U Sb} :
-      Enters K D S listed params U Sb →
+  | join {J S j listed params body rest U Mv Sb} :
+      Enters K D S listed params U Mv Sb →
       Checks J Sb body →
-      Checks ((j, { listed, params, base := S, unavailable := U }) :: J) S rest →
+      Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv }) :: J) S rest →
       Checks J S (.join j listed params body rest)
   | jump {J S j js args} :
       J.lookup j = some js → Arrives K S js args →
       Checks J S (.jump j args)
   /-- `core.check.loop`: entering is arriving at the head; the body knows the
   head's parameters; the statement after knows only the exit's. -/
-  | loop {J S l listed params inits exitListed exitParams body rest U Ue Sb Sa} :
+  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
       Arrives K S { listed, params, base := S, unavailable := U } inits →
-      Enters K D S listed params U Sb →
-      Enters K D S exitListed exitParams Ue Sa →
+      Enters K D S listed params U [] Sb →
+      Enters K D S exitListed exitParams Ue Me Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
           (l ++ ".exit", { listed := exitListed, params := exitParams, base := S,
-                           unavailable := Ue }) :: J) Sb body →
+                           unavailable := Ue, moved := Me }) :: J) Sb body →
       Checks J Sa rest →
       Checks J S (.loop l listed params inits exitListed exitParams body rest)
   | continue {J S l js args} :

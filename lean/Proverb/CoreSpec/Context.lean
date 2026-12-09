@@ -323,6 +323,9 @@ structure JoinSig (Tm LT : Type) where
   params : List (String × LT)
   base : State Tm LT
   unavailable : List String := []
+  /-- Unavailable locals that every jump has moved-out, which need not be
+  plain (`values.open.join`). -/
+  moved : List String := []
 
 /-- `J`. A loop contributes its head under its name and its exit under the
 name with `.exit` appended. -/

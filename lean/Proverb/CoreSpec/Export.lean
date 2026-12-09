@@ -6,7 +6,8 @@ import Proverb.CoreSpec.Kernel
 
 One JSON shape for a `Kernel.Program`, for comparing the compiler's core
 with `CoreSpec.Kernel` (question 7 of `issues/core-conformance-stages.md`).
-Every instance is derived: a structure is an object of its fields, a
+Every instance but `Const`'s is derived (an integer's value is a decimal
+string there): a structure is an object of its fields, a
 constructor with arguments is an object with the constructor's name as its
 one key, and a constructor with none is its name. That is the externally
 tagged form serde derives for the same declarations in Rust.
@@ -15,9 +16,33 @@ The environment of the kernel is not part of the form; the reader supplies
 it.
 -/
 namespace Proverb.CoreSpec
-open Lean (ToJson FromJson)
+open Lean (ToJson FromJson Json toJson)
 
-deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy, Const, Place, Operand, Arg, LArg, Callee,
+/-- A constant's JSON form. An integer's value is a decimal string, so a
+value beyond 64 bits survives a reader that holds JSON numbers as floats. -/
+instance : ToJson Const where
+  toJson
+    | .int value width signed =>
+      Json.mkObj [("int", Json.mkObj [("signed", toJson signed), ("value", toJson (toString value)),
+        ("width", toJson width)])]
+    | .bool value => Json.mkObj [("bool", Json.mkObj [("value", toJson value)])]
+    | .char scalar => Json.mkObj [("char", Json.mkObj [("scalar", toJson scalar)])]
+    | .unit => "unit"
+    | .str value => Json.mkObj [("str", Json.mkObj [("value", toJson value)])]
+
+instance : FromJson Const where
+  fromJson? j := do
+    if j == "unit" then return .unit
+    if let .ok o := j.getObjVal? "int" then
+      let text ← o.getObjValAs? String "value"
+      let some value := text.toInt? | throw s!"not an integer: {text}"
+      return .int value (← o.getObjValAs? Nat "width") (← o.getObjValAs? Bool "signed")
+    if let .ok o := j.getObjVal? "bool" then return .bool (← o.getObjValAs? Bool "value")
+    if let .ok o := j.getObjVal? "char" then return .char (← o.getObjValAs? Nat "scalar")
+    if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
+    throw "not a constant"
+
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy, Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel
