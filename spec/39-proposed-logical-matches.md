@@ -1,8 +1,8 @@
 # 39. Proposed: `matches!` in logic (RFC 0039)
 
 **Every rule in this chapter is from
-[RFC 0039](../design/rfcs/0039-logical-matches.md), which is proposed. None
-is accepted or implemented.** When it is built, `logic.matches` and
+[RFC 0039](../design/rfcs/0039-logical-matches.md), which the owner
+accepted on 2026-12-09. None is implemented yet.** When it is built, `logic.matches` and
 `logic.matches.use` move to chapter 5 after `logic.forms`,
 `ops.matches` moves to chapter 6 after `ops.match.while-let`, and
 `logic.match.refine`, `ops.match.named`, `ops.match.facts`,
@@ -58,6 +58,11 @@ constructor the proof is a proof of the arm it selects:
 - In an arm that `p` selects, the fact evaluates to `c` with `p`'s
   bindings replaced by the arm's parts, so the arm knows `c` of them.
 
+- From sameness to shape: where `m === Some(x)` is known, a hole whose
+  goal is `matches!(m, Some(_))` is closed: the goal at `Some(x)`
+  evaluates to `true` (`logic.hole`, revised below). Written out, the
+  proof is `rewrite m => Some(x) using h;` followed by the hole.
+
 The parts themselves are not taken out of a proof: as with any
 proposition (`logic.prop.match.proof`), a value is had by matching the
 value, not the proof. Both steps rely on `logic.match.refine`, revised
@@ -65,6 +70,9 @@ below, which lets the arms of a match on a run-time place see their facts
 with the place replaced.
 
 ```
+fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m === Some(x))) {
+    get(m)                            // matches!(m, Some(_)) from h
+}
 fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {
     match m {
         Some(x) => x,
@@ -104,7 +112,54 @@ fn f(m: Option<u32>) -> u32 {
 let small = matches!(n, 0..=9);   // a bool
 ```
 
+## What each form makes known
+
+This table gathers what `ops.match.facts`, `ops.match.named`,
+`logic.matches.use` and the rules they cite put in scope; it adds no rule.
+`s` is the scrutinee, a place, read as its model; "fact" is unnamed, `h`
+is the name when the arm is written `h: p =>`. "Later" is every arm after
+this one, and the code after the form where the table says so. A
+scrutinee that is not a place gives facts about an unnamed value only, and
+its arms cannot be named.
+
+| Pattern or form | Arm's fact | `h:` proves | Later arms know |
+|---|---|---|---|
+| literal `3` | `s === 3` | `s === 3` | `s !== 3` |
+| range `a..=b`, `a..b` | `matches!(s, a..=b)`, which is `a <= s && s <= b` (`s < b` for `..`) | `matches!(s, a..=b)` | its negation |
+| binding `x` | `x`'s model `=== s` | error (cannot fail) | nothing: no later arm is reached |
+| `_` | nothing | error (cannot fail) | nothing: no later arm is reached |
+| variant `V(x, y)`, unit `V` | `s === V(x, y)` | `s === V(x, y)` | `!matches!(s, V(_, _))` |
+| struct `P { a, b }` | `s === P { a, b }` | `s === P { a, b }` | `!matches!(s, P { a, b })` with the parts fresh |
+| tuple `(x, 0)` | `s === (x, 0)` | `s === (x, 0)` | `!matches!(s, (_, 0))` |
+| with `_` or `..` inside: `V(x, _)`, `P { a, .. }` | `matches!(s, V(y, _) if y === x)` | the same | `!matches!(s, V(_, _))` |
+| `x @ p` | `p`'s fact, and `x`'s model `=== s` | `matches!(s, y @ q if y === x ..)` | as for `p` |
+| alternatives `p \| q` | `matches!(s, p \| q)`, with ties for their shared names | the same | its negation |
+| slice `[a, .., z]` | the length (`s.len() >= 2`), each named part `=== s[i]` (`ops.pat.slice`) | error: a slice's model is not structural | the length is not that (`s.len() < 2`) |
+| through `&` or by-reference bindings | as the pattern without `&`; each binding's model is its part's | the same | the same |
+| any arm `p if g` | the arm's fact, then `G` (what `g` states) | the arm's fact, without `G` | `!matches!(s, p if G)` |
+| arm closed by a known fact | an arm its pattern excludes, given a known `matches!` or `===` fact, has `false`: `unreachable(_)` | — | — |
+
+| Form | First branch or body | `h` | Else, or after |
+|---|---|---|---|
+| `if let p = e { .. } else { .. }` | the arm `p`'s fact | cannot be named (`ops.match.named`) | `!matches!(e, p)` |
+| `if let` chain `let p = e && c` | `p`'s fact and `C` | cannot be named | the first failed link's negation, the links before it holding (`ops.match.if-let`) |
+| `let p = e else { b };` | after the `let`: the arm `p`'s fact | cannot be named | in `b`: `!matches!(e, p)` |
+| `while let p = e { .. }` | each iteration: the arm `p`'s fact | cannot be named | after the loop, with `e` a place and no `break`: `!matches!(e, p)` |
+| `if c { .. }` (`c` a `bool`) | `C` | `if h: c`: `h: @C` | `!C`, also in every later branch of the chain |
+| `if matches!(e, p if g)` | `matches!(e, p if G)` | `h: @matches!(e, p if G)` | its negation; nothing if `g` states no proposition |
+| a known `h: @matches!(s, p)` used in `match s` | the arm `p` selects knows `p`'s guard of its parts; the arms it excludes have `false` | — | — |
+| a known `s === V(x)` | a goal `matches!(s, q)` is taken at `V(x)` and evaluates (`logic.hole`) | — | — |
+
 ## Revised rules
+
+`logic.hole`, revised: the first of its three steps reads "a fact already
+known at that point, up to evaluation, where the goal may first be taken
+at `v` in place of `x` for each known fact `x === v` whose `x` is a
+variable or a place's model and whose `v` has no variable or is a
+constructor applied to terms". So a known `m === Some(x)` closes
+`matches!(m, Some(_))`, and `n === 3` closes `n < 5`. Nothing else is
+rewritten: `logic.eq.use` and `logic.hole.narrow` hold for every other
+equality, and an explicit `rewrite` remains the way to ask for more.
 
 `logic.match.refine`, revised: its last sentence reads "A scrutinee that
 is not a variable is not replaced anywhere; the arm is given the fact
