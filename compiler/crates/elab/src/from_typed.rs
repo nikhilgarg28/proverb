@@ -133,13 +133,19 @@ fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
 /// One elaborated declaration.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Elaborated {
-    Fn {
-        name: String,
-        sig: c::FnSig,
-        body: Option<Box<c::Stmt>>,
-    },
+    Fn(Box<ElabFn>),
     Struct(c::StructDecl),
     Enum(c::EnumDecl),
+}
+
+/// An elaborated function: its Core signature and body, and where each
+/// statement of the body comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElabFn {
+    pub name: String,
+    pub sig: c::FnSig,
+    pub body: Option<c::Stmt>,
+    pub origins: Origins,
 }
 
 /// Elaborate one declaration.
@@ -150,11 +156,19 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
             let sig = tys.sig(f, &names)?;
-            let body = match &f.body {
-                Some(b) => Some(Box::new(Body::new(tys, f, names).run(b)?)),
-                None => None,
+            let (body, origins) = match &f.body {
+                Some(b) => {
+                    let (s, chain) = Body::new(tys, f, names, d.node).run(b)?;
+                    (Some(s), Origins { chain })
+                }
+                None => (None, Origins::default()),
             };
-            Ok(Elaborated::Fn { name, sig, body })
+            Ok(Elaborated::Fn(Box::new(ElabFn {
+                name,
+                sig,
+                body,
+                origins,
+            })))
         }
         t::DeclKind::Struct(s) => {
             if !s.indices.is_empty() {
@@ -200,9 +214,12 @@ pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     let mut p = c::Program::default();
     for d in decls {
         match elaborate(env, d)? {
-            Elaborated::Fn { name, sig, body } => {
+            Elaborated::Fn(f) => {
+                let ElabFn {
+                    name, sig, body, ..
+                } = *f;
                 if let Some(b) = body {
-                    p.bodies.push((name.clone(), *b));
+                    p.bodies.push((name.clone(), b));
                 }
                 p.fns.push((name, sig));
             }
@@ -421,6 +438,47 @@ fn mode(m: t::Mode) -> c::Mode {
 // ---------------------------------------------------------------------------
 // Bodies
 
+/// The source node a Core statement comes from, and the origins of the
+/// chains it holds, in the order of the core error path
+/// (`chapter13::error::CoreError::path`): a `case`'s arms, a join point's
+/// body then rest, a loop's body then exit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub node: t::NodeId,
+    pub children: Vec<Vec<Origin>>,
+}
+
+/// The origins of a body: one per statement of its chain.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Origins {
+    pub chain: Vec<Origin>,
+}
+
+impl Origins {
+    /// The node of the statement a core error's path names: `[n]` is the
+    /// `n`th statement of the chain, `[n, i, ..]` the rest of the path in
+    /// the `i`th chain statement `n` holds.
+    pub fn node_at(&self, path: &[u32]) -> Option<t::NodeId> {
+        let mut chain = &self.chain;
+        let mut path = path;
+        loop {
+            let (n, rest) = path.split_first()?;
+            let o = chain.get(*n as usize)?;
+            let Some((i, more)) = rest.split_first() else {
+                return Some(o.node);
+            };
+            if more.is_empty() {
+                return Some(o.node);
+            }
+            chain = o.children.get(*i as usize)?;
+            path = more;
+        }
+    }
+}
+
+/// A statement with the origins of its chain.
+type Closed = (c::Stmt, Vec<Origin>);
+
 /// A statement waiting for the rest of its block.
 enum Frame {
     Var {
@@ -438,48 +496,66 @@ enum Frame {
     Join {
         j: String,
         listed: Vec<(String, String)>,
-        rest: c::Stmt,
+        rest: Closed,
     },
     /// A loop: the rest of the block is its exit.
     Loop {
         l: String,
         listed: Vec<(String, String)>,
         exit_listed: Vec<(String, String)>,
-        body: c::Stmt,
+        body: Closed,
     },
 }
 
-fn close(frames: Vec<Frame>, tail: c::Stmt) -> c::Stmt {
-    frames.into_iter().rev().fold(tail, |rest, f| {
-        let rest = Box::new(rest);
-        match f {
-            Frame::Var { x, ty } => c::Stmt::Var { x, ty, rest },
-            Frame::Assign { p, r } => c::Stmt::Assign { p, r, rest },
-            Frame::End { x } => c::Stmt::EndE { x, rest },
-            Frame::Join { j, listed, rest: r } => c::Stmt::Join {
-                j,
-                listed,
-                params: vec![],
-                body: rest,
-                rest: Box::new(r),
-            },
-            Frame::Loop {
-                l,
-                listed,
-                exit_listed,
-                body,
-            } => c::Stmt::Loop {
-                l,
-                listed,
-                params: vec![],
-                inits: vec![],
-                exit_listed,
-                exit_params: vec![],
-                body: Box::new(body),
-                rest,
-            },
-        }
-    })
+fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
+    frames
+        .into_iter()
+        .rev()
+        .fold(tail, |(rest, chain), (node, f)| {
+            let rest = Box::new(rest);
+            let (stmt, children, chain) = match f {
+                Frame::Var { x, ty } => (c::Stmt::Var { x, ty, rest }, vec![], chain),
+                Frame::Assign { p, r } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
+                Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
+                Frame::Join {
+                    j,
+                    listed,
+                    rest: (r, rchain),
+                } => (
+                    c::Stmt::Join {
+                        j,
+                        listed,
+                        params: vec![],
+                        body: rest,
+                        rest: Box::new(r),
+                    },
+                    vec![chain, rchain],
+                    vec![],
+                ),
+                Frame::Loop {
+                    l,
+                    listed,
+                    exit_listed,
+                    body: (b, bchain),
+                } => (
+                    c::Stmt::Loop {
+                        l,
+                        listed,
+                        params: vec![],
+                        inits: vec![],
+                        exit_listed,
+                        exit_params: vec![],
+                        body: Box::new(b),
+                        rest,
+                    },
+                    vec![bchain, chain],
+                    vec![],
+                ),
+            };
+            let mut out = vec![Origin { node, children }];
+            out.extend(chain);
+            (stmt, out)
+        })
 }
 
 /// What elaboration knows of the locals at a point: those in scope, in
@@ -493,12 +569,12 @@ struct Flow {
 /// The statements of one path through a body, from its start or from an
 /// arm's.
 struct Seg {
-    frames: Vec<Frame>,
+    frames: Vec<(t::NodeId, Frame)>,
     flow: Flow,
     /// The locals of an enclosing scope it writes.
     written: BTreeSet<String>,
     /// The statement that ended the path, after which nothing runs.
-    tail: Option<c::Stmt>,
+    tail: Option<Closed>,
 }
 
 impl Seg {
@@ -516,7 +592,9 @@ impl Seg {
 #[derive(Clone)]
 enum Dest {
     Discard,
-    Place(c::Place),
+    /// A place, and the node of the form that writes it (a `let`, an
+    /// assignment, or the value a temporary holds).
+    Place(c::Place, t::NodeId),
 }
 
 /// A loop being elaborated, and the flows that arrive at its head and
@@ -538,6 +616,8 @@ enum Exit {
 
 struct Body<'a> {
     tys: Types<'a>,
+    /// The node of the source form being elaborated.
+    at: t::NodeId,
     names: Vec<String>,
     fresh: u32,
     seg: Seg,
@@ -562,7 +642,7 @@ fn root(p: &c::Place) -> Option<&str> {
 }
 
 impl<'a> Body<'a> {
-    fn new(tys: Types<'a>, f: &'a t::FnDecl, names: Vec<String>) -> Body<'a> {
+    fn new(tys: Types<'a>, f: &'a t::FnDecl, names: Vec<String>, at: t::NodeId) -> Body<'a> {
         let params: Vec<String> = f
             .params
             .iter()
@@ -574,6 +654,7 @@ impl<'a> Body<'a> {
         };
         Body {
             tys,
+            at,
             names,
             fresh: 0,
             seg: Seg::new(flow),
@@ -581,7 +662,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn run(mut self, b: &t::Block) -> R<c::Stmt> {
+    fn run(mut self, b: &t::Block) -> R<Closed> {
         for s in &b.stmts {
             self.stmt(s)?;
         }
@@ -591,7 +672,8 @@ impl<'a> Body<'a> {
                 None => c::Operand::Const { c: c::Const::Unit },
             };
             if self.seg.tail.is_none() {
-                self.seg.tail = Some(c::Stmt::Ret { o, gives: vec![] });
+                self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
+                self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
@@ -601,6 +683,21 @@ impl<'a> Body<'a> {
     fn fresh(&mut self, what: &str) -> String {
         self.fresh += 1;
         format!("${what}{}", self.fresh)
+    }
+
+    /// End the path with `s`, which holds the chains `children`.
+    fn end_with(&mut self, s: c::Stmt, children: Vec<Vec<Origin>>) {
+        self.seg.tail = Some((
+            s,
+            vec![Origin {
+                node: self.at,
+                children,
+            }],
+        ));
+    }
+
+    fn push(&mut self, f: Frame) {
+        self.seg.frames.push((self.at, f));
     }
 
     fn ended(&self) -> bool {
@@ -619,7 +716,7 @@ impl<'a> Body<'a> {
 
     fn declare(&mut self, x: String, ty: c::Ty) {
         self.seg.flow.scope.push(x.clone());
-        self.seg.frames.push(Frame::Var { x, ty });
+        self.push(Frame::Var { x, ty });
     }
 
     fn temp(&mut self, ty: c::Ty) -> String {
@@ -636,13 +733,19 @@ impl<'a> Body<'a> {
             }
             self.seg.written.insert(x);
         }
-        self.seg.frames.push(Frame::Assign { p, r });
+        self.push(Frame::Assign { p, r });
+    }
+
+    fn write_at(&mut self, at: t::NodeId, p: c::Place, r: c::RVal) {
+        let outer = mem::replace(&mut self.at, at);
+        self.write(p, r);
+        self.at = outer;
     }
 
     fn end(&mut self, x: &str) {
         self.seg.flow.scope.retain(|y| y != x);
         self.seg.flow.whole.remove(x);
-        self.seg.frames.push(Frame::End { x: x.to_string() });
+        self.push(Frame::End { x: x.to_string() });
     }
 
     /// End every local declared after the first `depth`, latest first.
@@ -673,7 +776,7 @@ impl<'a> Body<'a> {
         depth: usize,
         exit: Exit,
         f: impl FnOnce(&mut Self) -> R<()>,
-    ) -> R<(c::Stmt, Option<Flow>, BTreeSet<String>)> {
+    ) -> R<(Closed, Option<Flow>, BTreeSet<String>)> {
         let child = Seg::new(self.seg.flow.clone());
         let parent = mem::replace(&mut self.seg, child);
         let r = f(self).map(|()| {
@@ -682,13 +785,14 @@ impl<'a> Body<'a> {
             }
             self.end_to(depth);
             let flow = self.seg.flow.clone();
-            self.seg.tail = Some(match exit {
+            let s = match exit {
                 Exit::Jump(j) => c::Stmt::Jump { j, args: vec![] },
                 Exit::Continue(i) => c::Stmt::Continue {
                     l: self.loops[i].l.clone(),
                     args: vec![],
                 },
-            });
+            };
+            self.end_with(s, vec![]);
             Some(flow)
         });
         let mut child = mem::replace(&mut self.seg, parent);
@@ -725,6 +829,10 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let depth = self.seg.flow.scope.len();
+        self.at = match s {
+            t::Stmt::Let { pat, .. } => pat.node,
+            t::Stmt::Expr(e) => e.node,
+        };
         match s {
             t::Stmt::Let { pat, init, els } => {
                 if els.is_some() {
@@ -742,7 +850,7 @@ impl<'a> Body<'a> {
                 let ty = self.tys.ty(pat.node, pat.ty)?;
                 self.declare(x.clone(), ty);
                 if let Some(e) = init {
-                    self.expr_into(e, Dest::Place(c::Place::Loc { x }))?;
+                    self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
@@ -769,13 +877,11 @@ impl<'a> Body<'a> {
     }
 
     fn unit_into(&mut self, dest: Dest) {
-        if let (Dest::Place(p), false) = (dest, self.ended()) {
-            self.write(
-                p,
-                c::RVal::Use {
-                    o: c::Operand::Const { c: c::Const::Unit },
-                },
-            );
+        if let (Dest::Place(p, at), false) = (dest, self.ended()) {
+            let unit = c::RVal::Use {
+                o: c::Operand::Const { c: c::Const::Unit },
+            };
+            self.write_at(at, p, unit);
         }
     }
 
@@ -783,6 +889,13 @@ impl<'a> Body<'a> {
 
     /// Elaborate `e` and put its value in `dest`.
     fn expr_into(&mut self, e: &t::Expr, dest: Dest) -> R<()> {
+        let outer = mem::replace(&mut self.at, e.node);
+        let r = self.expr_at(e, dest);
+        self.at = outer;
+        r
+    }
+
+    fn expr_at(&mut self, e: &t::Expr, dest: Dest) -> R<()> {
         if self.ended() {
             return Ok(());
         }
@@ -814,10 +927,8 @@ impl<'a> Body<'a> {
                 }
                 self.end_to(self.loops[i].depth);
                 self.loops[i].breaks.push(self.seg.flow.clone());
-                self.seg.tail = Some(c::Stmt::Break {
-                    l: self.loops[i].l.clone(),
-                    args: vec![],
-                });
+                let l = self.loops[i].l.clone();
+                self.end_with(c::Stmt::Break { l, args: vec![] }, vec![]);
                 Ok(())
             }
             K::Continue { label } => {
@@ -831,17 +942,17 @@ impl<'a> Body<'a> {
                     None => c::Operand::Const { c: c::Const::Unit },
                 };
                 if !self.ended() {
-                    self.seg.tail = Some(c::Stmt::Ret { o, gives: vec![] });
+                    self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
                 }
                 Ok(())
             }
             K::Abort => {
-                self.seg.tail = Some(c::Stmt::Abort);
+                self.end_with(c::Stmt::Abort, vec![]);
                 Ok(())
             }
             K::Assign { place, value } => {
                 let p = self.place(place)?;
-                self.expr_into(value, Dest::Place(p))?;
+                self.expr_into(value, Dest::Place(p, e.node))?;
                 self.unit_into(dest);
                 Ok(())
             }
@@ -851,7 +962,7 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 match dest {
-                    Dest::Place(p) => self.write(p, r),
+                    Dest::Place(p, at) => self.write_at(at, p, r),
                     Dest::Discard => {
                         let effect = !matches!(
                             r,
@@ -877,10 +988,8 @@ impl<'a> Body<'a> {
         }
         self.end_to(self.loops[i].depth);
         self.loops[i].conts.push(self.seg.flow.clone());
-        self.seg.tail = Some(c::Stmt::Continue {
-            l: self.loops[i].l.clone(),
-            args: vec![],
-        });
+        let l = self.loops[i].l.clone();
+        self.end_with(c::Stmt::Continue { l, args: vec![] }, vec![]);
     }
 
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
@@ -917,23 +1026,27 @@ impl<'a> Body<'a> {
             o,
             h,
             arms: vec![
-                ("true".into(), (vec![], s1)),
-                ("false".into(), (vec![], s2)),
+                ("true".into(), (vec![], s1.0)),
+                ("false".into(), (vec![], s2.0)),
             ],
         };
+        let children = vec![s1.1, s2.1];
         let written: BTreeSet<String> = w1.union(&w2).cloned().collect();
         self.seg.written.extend(written.iter().cloned());
         let arrivals: Vec<Flow> = a1.into_iter().chain(a2).collect();
         if arrivals.is_empty() {
-            self.seg.tail = Some(case);
+            self.end_with(case, children);
             return Ok(());
         }
         let (whole, listed) = self.merge(&base.scope, &arrivals, &written);
-        self.seg.frames.push(Frame::Join {
-            j,
-            listed,
-            rest: case,
-        });
+        let rest = (
+            case,
+            vec![Origin {
+                node: self.at,
+                children,
+            }],
+        );
+        self.push(Frame::Join { j, listed, rest });
         self.seg.flow = Flow {
             scope: base.scope,
             whole,
@@ -994,7 +1107,7 @@ impl<'a> Body<'a> {
             .map(|x| (x.clone(), self.fresh("v")))
             .collect();
         let (whole, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
-        self.seg.frames.push(Frame::Loop {
+        self.push(Frame::Loop {
             l,
             listed,
             exit_listed,
@@ -1005,7 +1118,7 @@ impl<'a> Body<'a> {
             whole,
         };
         if cx.breaks.is_empty() {
-            self.seg.tail = Some(c::Stmt::Abort);
+            self.end_with(c::Stmt::Abort, vec![]);
         }
         Ok(())
     }
@@ -1028,22 +1141,31 @@ impl<'a> Body<'a> {
         self.end_to(depth);
         self.loops[i].breaks.push(self.seg.flow.clone());
         mem::swap(&mut self.seg, &mut exit);
+        let brk = c::Stmt::Break {
+            l: self.loops[i].l.clone(),
+            args: vec![],
+        };
+        let at = self.at;
         let s2 = close(
             exit.frames,
-            c::Stmt::Break {
-                l: self.loops[i].l.clone(),
-                args: vec![],
-            },
+            (
+                brk,
+                vec![Origin {
+                    node: at,
+                    children: vec![],
+                }],
+            ),
         );
         let h = self.fresh("h");
-        self.seg.tail = Some(c::Stmt::Case {
+        let case = c::Stmt::Case {
             o,
             h,
             arms: vec![
-                ("true".into(), (vec![], s1)),
-                ("false".into(), (vec![], s2)),
+                ("true".into(), (vec![], s1.0)),
+                ("false".into(), (vec![], s2.0)),
             ],
-        });
+        };
+        self.end_with(case, vec![s1.1, s2.1]);
         Ok(())
     }
 
@@ -1093,7 +1215,7 @@ impl<'a> Body<'a> {
                 let copy = ty.is_copy();
                 let x = self.temp(ty);
                 let p = c::Place::Loc { x: x.clone() };
-                self.expr_into(e, Dest::Place(p.clone()))?;
+                self.expr_into(e, Dest::Place(p.clone(), e.node))?;
                 Ok(if copy {
                     c::Operand::Copy { p }
                 } else {
@@ -1155,7 +1277,7 @@ impl<'a> Body<'a> {
             _ => {
                 let x = self.temp(self.ty(e)?);
                 let p = c::Place::Loc { x };
-                self.expr_into(e, Dest::Place(p.clone()))?;
+                self.expr_into(e, Dest::Place(p.clone(), e.node))?;
                 Ok(p)
             }
         }

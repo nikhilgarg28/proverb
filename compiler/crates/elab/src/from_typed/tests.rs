@@ -707,3 +707,39 @@ fn elaboration_depends_only_on_the_declaration_and_the_env() {
         .collect();
     assert!(alone.iter().eq(again.iter().rev()));
 }
+
+/// A core error's path leads back to the source form it comes from.
+#[test]
+fn a_core_error_maps_back_to_its_source_node() {
+    let mut b = B::default();
+    let (i32, unit, bool) = (b.i32(), b.unit(), b.bool());
+    let cond = b.local("c", bool);
+    let x = b.local("x", i32);
+    let one = b.int(1);
+    let let_x = b.let_(x, Some(one));
+    let px = b.place(x);
+    let two = b.int(2);
+    let assign = b.e(
+        unit,
+        K::Assign {
+            place: Box::new(px),
+            value: Box::new(two),
+        },
+    );
+    let at = assign.node;
+    let then = b.block(unit, vec![t::Stmt::Expr(assign)], None);
+    let c0 = b.copy(cond);
+    let iff = b.if_(unit, c0, then, None);
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![let_x, t::Stmt::Expr(iff)], Some(tail));
+    let f = b.func("app::again", vec![(cond, t::Mode::Val)], i32, body);
+    let decls = [f];
+    let p = elaborated(&decls);
+    let e = check_program(&p).expect_err("rejected");
+    assert_eq!(e.rule, Rule::CheckAssign);
+    assert!(e.path.len() > 1, "inside an arm: {:?}", e.path);
+    let Elaborated::Fn(f) = elaborate(&env(&decls), &decls[0]).unwrap() else {
+        panic!("a function")
+    };
+    assert_eq!(f.origins.node_at(&e.path), Some(at));
+}
