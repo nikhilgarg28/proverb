@@ -4,6 +4,7 @@
 //! source, and the diagnostics for whatever in it is not Proverb. The
 //! grammar accepted is written out in `GRAMMAR.md`.
 
+mod builtin;
 pub mod codes;
 pub mod configuration;
 pub mod diag;

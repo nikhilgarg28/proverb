@@ -1,0 +1,36 @@
+error[P0010]: `assert!` takes a condition and an optional message
+ --> bang-forms.prvb:1:23
+  |
+1 | fn a(x: u32) { assert!(); }
+  |                       ^^ no arguments
+
+error[P0010]: `assert_eq!` takes two values and an optional message
+ --> bang-forms.prvb:2:26
+  |
+2 | fn b(x: u32) { assert_eq!(x); }
+  |                          ^^^ one argument
+
+error[P0010]: `assert!` takes a condition and an optional message
+ --> bang-forms.prvb:3:23
+  |
+3 | fn c(x: u32) { assert!(x == 1, "one", "two"); }
+  |                       ^^^^^^^^^^^^^^^^^^^^^^ 3 arguments
+
+error[P0010]: `debug!` takes one formatting literal, `f".."`
+ --> bang-forms.prvb:4:23
+  |
+4 | fn d(x: u32) { debug!("plain"); }
+  |                       ^^^^^^^ not a formatting literal
+
+error[P0010]: the built-in form `snap!` cannot be qualified
+ --> bang-forms.prvb:5:29
+  |
+5 | fn e(x: u32) { let s = std::snap!(x); }
+  |                             ^^^^ the bang form is a bare name
+
+error[P0010]: expected `(` after `held!`, found `x`
+ --> bang-forms.prvb:6:16
+  |
+6 | fn f() { held! x; }
+  |                ^ expected `(` after `held!`
+
