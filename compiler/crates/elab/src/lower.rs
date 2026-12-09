@@ -6141,7 +6141,7 @@ impl<'a> Lw<'a> {
             && scrut.kind() != K::RefExpr
             && self
                 .ty_of(subject)
-                .is_ok_and(|ty| self.tys.kind(ty) == Kind::Unknown)
+                .is_ok_and(|ty| matches!(self.tys.kind(ty), Kind::Unknown | Kind::Proof))
         {
             self.proof_event(ProofEvent::Statement(e.index()), e.span())?;
             self.emit(Stmt::EliminateFalse);
