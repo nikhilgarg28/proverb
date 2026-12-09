@@ -259,7 +259,10 @@ pub fn emit_impl(
         }
         // its indices are the locals of its value, which may name them
         let member = e.node(a.node);
-        let Some(written) = member.children().find(|c| crate::items::is_type_node(c.kind())) else {
+        let Some(written) = member
+            .children()
+            .find(|c| crate::items::is_type_node(c.kind()))
+        else {
             return unsupported(member, "an associated type with no definition");
         };
         let body = associated.get(k).and_then(|b| b.as_ref()).unwrap_or(&empty);
