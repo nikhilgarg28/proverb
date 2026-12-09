@@ -217,17 +217,7 @@ impl Fx<'_, '_> {
                 return Ok((l.size.clone(), l.align.clone()));
             }
             // From the member table of the bound, read once on entry.
-            let table = *self
-                .sh()
-                .tables
-                .get(&(p.clone(), r#trait.clone()))
-                .ok_or_else(|| unsupported("an associated type through a bound not declared"))?;
-            let at = runtime_members(self.cx, r#trait)?.len()
-                + 2 * trait_decl(self.cx, r#trait)?
-                    .assocs
-                    .iter()
-                    .position(|a| a == name)
-                    .ok_or_else(|| unsupported("an associated type its trait does not declare"))?;
+            let (table, at) = self.assoc_entry(p, r#trait, name)?;
             let entry = Place::local(table).deref();
             let size = self.entry_u64(Value::Use(Operand::Read(entry.clone().field(at))));
             let align = self.entry_u64(Value::Use(Operand::Read(entry.field(at + 1))));
@@ -250,6 +240,24 @@ impl Fx<'_, '_> {
         }
         let id = self.type_id(rt);
         Ok((Operand::SizeOf(id), Operand::AlignOf(id)))
+    }
+
+    /// The member table of the bound `trait` of the type parameter `p`, and
+    /// the position in it of the entries of its associated type `name`: its
+    /// size, its alignment and the drop entry of its record.
+    fn assoc_entry(&mut self, p: &str, r#trait: &str, name: &str) -> Result<(LocalId, usize)> {
+        let table = *self
+            .sh()
+            .tables
+            .get(&(p.to_string(), r#trait.to_string()))
+            .ok_or_else(|| unsupported("an associated type through a bound not declared"))?;
+        let at = runtime_members(self.cx, r#trait)?.len()
+            + 3 * trait_decl(self.cx, r#trait)?
+                .assocs
+                .iter()
+                .position(|a| a == name)
+                .ok_or_else(|| unsupported("an associated type its trait does not declare"))?;
+        Ok((table, at))
     }
 
     /// Fields in order, each at the next multiple of its alignment.
@@ -495,6 +503,17 @@ impl Fx<'_, '_> {
                     }
                 }
             }
+            c::RVal::Tuple { elems } => {
+                let Ty::Tuple { elems: ts } = t else {
+                    return Err(unsupported("a tuple value of another type"));
+                };
+                let layout = self.layout(t)?;
+                for (i, (et, o)) in ts.iter().zip(elems).enumerate() {
+                    if let Some(at) = layout.fields[i].clone() {
+                        self.write_part(l, at, et, o)?;
+                    }
+                }
+            }
             c::RVal::Call { f, args, .. } => {
                 let dest = Operand::Read(Place::local(l));
                 let Some(v) = self.call_shared(f, args, Some(dest))? else {
@@ -586,9 +605,13 @@ impl Fx<'_, '_> {
                     unsupported("a call of a function the program does not declare")
                 })?;
                 if sig.intrinsic == Some(c::Intrinsic::Drop) {
-                    // `drop<T>`: the drop glue, empty while the core has no
-                    // type that implements `Drop`.
-                    return Ok(Some(Value::Use(Operand::Unit)));
+                    // `drop<T>(move p)` (`core.ctx.drop`): the drop entry of
+                    // `T`'s record on `p`.
+                    let ([t], [CArg::Val { o }]) = (types.as_slice(), args) else {
+                        return Err(unsupported("a drop of other than one value"));
+                    };
+                    let l = self.dyn_source(o)?;
+                    return Ok(Some(self.drop_dyn(l, t)?));
                 }
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
@@ -843,18 +866,8 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         result: result.clone(),
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
-    // Each parameter's size and alignment, loaded from its record.
     for p in &sig.type_params {
-        let r = records[&p.name];
-        let rp = fx.temp(RTy::Ptr(Box::new(RTy::Record(0))));
-        let pid = fx.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
-        fx.entry(Stmt::Assign(
-            Place::local(rp),
-            Value::PointerCast(Operand::Read(Place::local(r)), pid),
-        ));
-        let size = fx.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(0))));
-        let align = fx.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(1))));
-        fx.sh().params.insert(p.name.clone(), (size, align));
+        fx.load_witness(&p.name, records[&p.name]);
     }
     for (x, l, t) in dyn_params {
         fx.names.insert(x, Bind::Dyn(l, t));
@@ -957,7 +970,11 @@ impl Fx<'_, '_> {
             return Ok(o.clone());
         }
         let o = if !self.is_dyn(t) {
-            let k = match self.tables.iter().position(|(r, u)| *r == Table::Record && u == t) {
+            let k = match self
+                .tables
+                .iter()
+                .position(|(r, u)| *r == Table::Record && u == t)
+            {
                 Some(k) => k,
                 None => {
                     self.tables.push((Table::Record, t.clone()));
@@ -979,13 +996,13 @@ impl Fx<'_, '_> {
             for u in &args {
                 recs.push(self.record(u)?);
             }
+            let drop = self.record_drop_dyn(t)?;
             let n = recs.len();
             let rec = self.temp(RTy::Record(n));
-            let none = self.record_drop_none();
             let at = |i| Place::local(rec).field(i);
             self.entry(Stmt::Assign(at(0), Value::Use(size)));
             self.entry(Stmt::Assign(at(1), Value::Use(align)));
-            self.entry(Stmt::Assign(at(2), Value::Use(Operand::Function(none))));
+            self.entry(Stmt::Assign(at(2), Value::Use(drop)));
             if n > 0 {
                 self.entry(Stmt::Assign(at(3), Value::Array(recs)));
             }
@@ -993,6 +1010,224 @@ impl Fx<'_, '_> {
         };
         self.sh().built.push((t.clone(), o.clone()));
         Ok(o)
+    }
+
+    /// The drop entry of the record of the dynamic type `t`, not a type
+    /// parameter: none for a plain type; an associated type's from its
+    /// bound's member table; for a struct, enum or tuple, the shared glue of
+    /// its constructor, which reads its arguments' records from the record.
+    fn record_drop_dyn(&mut self, t: &Ty) -> Result<Operand> {
+        if self.cx.classes().plain(t) {
+            return Ok(Operand::Function(self.record_drop_none()));
+        }
+        match t {
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } => {
+                let Some(Ty::Param { name: p }) = args.first() else {
+                    return Err(unsupported("an associated type of a generic type"));
+                };
+                let (table, at) = self.assoc_entry(p, r#trait, name)?;
+                Ok(self.entry_read(Place::local(table).deref().field(at + 2), record_drop_abi()))
+            }
+            Ty::Named { .. } | Ty::Tuple { .. } => {
+                let (name, open) = open_ctor(self.cx, t)?;
+                let key = (name.clone(), vec![]);
+                if let Some(id) = self.callee_ids.get(&key) {
+                    return Ok(Operand::Function(*id));
+                }
+                self.callees.push(Instance {
+                    name,
+                    types: vec![open],
+                    key: key.clone(),
+                    kind: Kind::SharedGlue,
+                });
+                self.callee_ids.insert(key, self.callees.len() - 1);
+                Ok(Operand::Function(self.callees.len() - 1))
+            }
+            _ => Err(unsupported("the drop of a value of this generic type")),
+        }
+    }
+
+    /// The value at `p`, of runtime type `rt`, read into a temporary on
+    /// entry.
+    fn entry_read(&mut self, p: Place, rt: RTy) -> Operand {
+        let t = self.temp(rt);
+        self.entry(Stmt::Assign(Place::local(t), Value::Use(Operand::Read(p))));
+        Operand::Read(Place::local(t))
+    }
+
+    /// The size and alignment of type parameter `p`, loaded on entry from
+    /// its record, the byte pointer in `r`.
+    fn load_witness(&mut self, p: &str, r: LocalId) {
+        let rp = self.temp(RTy::Ptr(Box::new(RTy::Record(0))));
+        let pid = self.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
+        self.entry(Stmt::Assign(
+            Place::local(rp),
+            Value::PointerCast(Operand::Read(Place::local(r)), pid),
+        ));
+        let size = self.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(0))));
+        let align = self.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(1))));
+        self.sh().params.insert(p.to_string(), (size, align));
+    }
+
+    /// The end of the dynamic value at the address in `l`, of type `t`
+    /// (`core.ctx.drop`): a call of the drop entry of `t`'s record.
+    fn drop_dyn(&mut self, l: LocalId, t: &Ty) -> Result<Value> {
+        let r = self.record(t)?;
+        let rp = self.temp(RTy::Ptr(Box::new(RTy::Record(0))));
+        let pid = self.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
+        self.emit(Stmt::Assign(
+            Place::local(rp),
+            Value::PointerCast(r.clone(), pid),
+        ));
+        let entry = Operand::Read(Place::local(rp).deref().field(2));
+        Ok(Value::CallPtr(
+            entry,
+            vec![Arg::Value(r), Arg::Value(Operand::Read(Place::local(l)))],
+        ))
+    }
+
+    /// The shared glue's work on the dynamic value at the address in `x`,
+    /// of type `t`: its `Drop` implementation's function, through its shared
+    /// body; else the end of each part that may have cleanup, in order; for
+    /// an enum, those of the variant it holds.
+    fn glue_dyn(&mut self, x: LocalId, t: &Ty) -> Result<StmtId> {
+        let decl_drop = match t {
+            Ty::Named { name, args, .. } => self
+                .cx
+                .p
+                .structs
+                .iter()
+                .find(|d| d.name == *name)
+                .map(|d| &d.drop)
+                .or_else(|| {
+                    self.cx
+                        .p
+                        .enums
+                        .iter()
+                        .find(|d| d.name == *name)
+                        .map(|d| &d.drop)
+                })
+                .and_then(|d| d.clone())
+                .map(|f| (f, args.clone())),
+            _ => None,
+        };
+        if let Some((f, args)) = decl_drop {
+            let sig =
+                self.cx.fns.get(f.as_str()).copied().ok_or_else(|| {
+                    unsupported("a call of a function the program does not declare")
+                })?;
+            if sig
+                .type_params
+                .iter()
+                .any(|p| !bound_tables(self.cx, p).is_empty())
+            {
+                return Err(unsupported(
+                    "a Drop implementation with bounds, through a shared body",
+                ));
+            }
+            let mut out = vec![];
+            for u in &args {
+                let r = self.record(u)?;
+                out.push(Arg::Value(r));
+            }
+            out.push(Arg::Value(Operand::Read(Place::local(x))));
+            let g = self.shared_callee(&f);
+            let u = self.temp(RTy::unit());
+            return Ok(self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out))));
+        }
+        let layout = self.layout(t)?;
+        let parts = |fx: &mut Self, ts: &[Ty], offs: &[Option<Operand>]| -> Result<Vec<StmtId>> {
+            let mut out = vec![];
+            for (u, at) in ts.iter().zip(offs) {
+                let Some(at) = at else { continue };
+                let skip = if fx.is_dyn(u) {
+                    fx.cx.classes().plain(u)
+                } else {
+                    !fx.cleanup(u)?
+                };
+                if skip {
+                    continue;
+                }
+                let start = fx.stmts.len();
+                let value = match fx.dyn_part(x, at.clone(), u.clone())? {
+                    PlaceL::Dyn(p, u) => fx.drop_dyn(p, &u)?,
+                    PlaceL::Whole(q, u) => {
+                        let g = fx.glue(&u)?;
+                        Value::Call(g, vec![Arg::Mutable(q)])
+                    }
+                    _ => unreachable!("a part is dynamic or whole"),
+                };
+                let tmp = fx.temp(RTy::unit());
+                fx.emit(Stmt::Assign(Place::local(tmp), value));
+                fx.flush(start, &mut out);
+            }
+            Ok(out)
+        };
+        match t {
+            Ty::Tuple { elems } => {
+                let stmts = parts(self, elems, &layout.fields)?;
+                Ok(self.emit(Stmt::Block(stmts)))
+            }
+            Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
+                let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
+                let stmts = parts(self, &fs, &layout.fields)?;
+                Ok(self.emit(Stmt::Block(stmts)))
+            }
+            Ty::Named { .. } => {
+                let variants = self.cx.enum_variants(t)?;
+                let start = self.stmts.len();
+                let tag_ptr = self.offset(
+                    x,
+                    u64_const(0),
+                    RTy::Int {
+                        bits: 32,
+                        signed: false,
+                    },
+                );
+                let tag = self.temp(RTy::Int {
+                    bits: 32,
+                    signed: false,
+                });
+                self.emit(Stmt::Assign(
+                    Place::local(tag),
+                    Value::Use(Operand::Read(Place::local(tag_ptr).deref())),
+                ));
+                let mut head = vec![];
+                self.flush(start, &mut head);
+                let mut arms = vec![];
+                for (vi, (_, ts)) in variants.iter().enumerate() {
+                    let stmts = parts(self, ts, &layout.variants[vi])?;
+                    arms.push((vi, self.emit(Stmt::Block(stmts))));
+                }
+                // The last arm is the `else` of a test of each other's tag.
+                let mut chain = match arms.pop() {
+                    Some((_, arm)) => arm,
+                    None => self.emit(Stmt::Block(vec![])),
+                };
+                for (vi, arm) in arms.into_iter().rev() {
+                    let is = self.temp(RTy::Bool);
+                    let test = self.emit(Stmt::Assign(
+                        Place::local(is),
+                        Value::Prim(
+                            Op::Eq,
+                            Overflow::Checked,
+                            Operand::Read(Place::local(tag)),
+                            Operand::U32(vi as u32),
+                        ),
+                    ));
+                    let branch = self.emit(Stmt::If(Operand::Read(Place::local(is)), arm, chain));
+                    chain = self.emit(Stmt::Block(vec![test, branch]));
+                }
+                head.push(chain);
+                Ok(self.emit(Stmt::Block(head)))
+            }
+            _ => Err(unsupported("the drop of a value of this generic type")),
+        }
     }
 
     /// A pointer as a byte pointer.
@@ -1241,4 +1476,132 @@ fn ret_closed(sig: &c::FnSig) -> &Ty {
         FnResult::Owned { ty } => ty,
         FnResult::Places { .. } => unreachable!("an owned result"),
     }
+}
+
+/// The type of a record's drop entry: `fn(record: *u8, value: *u8)`.
+fn record_drop_abi() -> RTy {
+    RTy::FnPtr(
+        vec![
+            (crate::Mode::Value, byte_ptr()),
+            (crate::Mode::Value, byte_ptr()),
+        ],
+        Box::new(RTy::unit()),
+    )
+}
+
+/// The name of the shared glue of the constructor of the struct, enum or
+/// tuple type `t`, and the type with each argument a type parameter: the
+/// constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple.
+fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty)> {
+    match t {
+        Ty::Named { name, .. } => {
+            let params: Vec<String> =
+                match (cx.structs.get(name.as_str()), cx.enums.get(name.as_str())) {
+                    (Some(d), _) => d.type_params.iter().map(|q| q.name.clone()).collect(),
+                    (None, Some(d)) => d.type_params.iter().map(|q| q.name.clone()).collect(),
+                    (None, None) => {
+                        return Err(unsupported("a named type that is not a struct or an enum"));
+                    }
+                };
+            let open = Ty::Named {
+                name: name.clone(),
+                args: params.into_iter().map(|name| Ty::Param { name }).collect(),
+                indices: vec![],
+            };
+            Ok((format!("{}<{name}>", super::super::SHARED_GLUE), open))
+        }
+        Ty::Tuple { elems } => {
+            let open = Ty::Tuple {
+                elems: (0..elems.len())
+                    .map(|i| Ty::Param {
+                        name: format!("T{i}"),
+                    })
+                    .collect(),
+            };
+            Ok((
+                format!("{}<tuple {}>", super::super::SHARED_GLUE, elems.len()),
+                open,
+            ))
+        }
+        _ => Err(unsupported("the drop of a value of this generic type")),
+    }
+}
+
+/// The shared glue of a constructor, `fn(record: *u8, value: *u8)`: the
+/// drop entry of the records made in a shared body for its dynamic types
+/// (issues/witness-table-dictionaries.md, R1). Its type parameters' records
+/// are the record's arguments.
+pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let [t] = inst.types.as_slice() else {
+        return Err(unsupported("shared glue of other than one type"));
+    };
+    let names: Vec<String> = match t {
+        Ty::Named { args, .. } | Ty::Tuple { elems: args } => args
+            .iter()
+            .map(|a| match a {
+                Ty::Param { name } => name.clone(),
+                _ => unreachable!("an open constructor"),
+            })
+            .collect(),
+        _ => return Err(unsupported("shared glue of this type")),
+    };
+    let mut fx = Fx::new(cx, vec![]);
+    let record = fx.new_local("record", byte_ptr());
+    let x = fx.new_local("x", byte_ptr());
+    let params = [record, x]
+        .into_iter()
+        .map(|local| Param {
+            local,
+            mode: Mode::Value,
+        })
+        .collect();
+    let mark = fx.new_local("mark", u64_rty());
+    fx.shared = Some(Shared {
+        params: FxMap::default(),
+        records: FxMap::default(),
+        built: vec![],
+        tables: FxMap::default(),
+        out: None,
+        mark,
+        prologue: vec![],
+        prologue_ids: HashSet::new(),
+        layouts: vec![],
+        result: RTy::unit(),
+    });
+    fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
+    let n = names.len();
+    let rp = fx.temp(RTy::Ptr(Box::new(RTy::Record(n))));
+    let pid = fx.type_id(RTy::Ptr(Box::new(RTy::Record(n))));
+    fx.entry(Stmt::Assign(
+        Place::local(rp),
+        Value::PointerCast(Operand::Read(Place::local(record)), pid),
+    ));
+    for (i, p) in names.iter().enumerate() {
+        let r = fx.new_local(&format!("{p}.record"), byte_ptr());
+        fx.entry(Stmt::Assign(
+            Place::local(r),
+            Value::Use(Operand::Read(
+                Place::local(rp)
+                    .deref()
+                    .field(3)
+                    .element(Index::Literal(i as u64)),
+            )),
+        ));
+        fx.sh().records.insert(p.clone(), r);
+        fx.load_witness(p, r);
+    }
+    let work = fx.glue_dyn(x, t)?;
+    let release = fx.emit(Stmt::SlotRelease(Operand::Read(Place::local(mark))));
+    let ret = fx.emit(Stmt::Return(Operand::Unit));
+    let mut all = fx.sh().prologue.clone();
+    all.extend([work, release, ret]);
+    let body = fx.emit(Stmt::Block(all));
+    let result = fx.type_id(RTy::unit());
+    Ok(fx.finish(
+        inst.name.clone(),
+        crate::Linkage::Internal,
+        params,
+        result,
+        Some(body),
+    ))
 }
