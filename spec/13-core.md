@@ -796,7 +796,13 @@ each supertrait of `I` holds for `T` under the implementation's own
 parameters and bounds, and no trait is its own supertrait. A member with a
 default body names in the trait the function that is the body, over `Self: I`
 and the trait's parameters and then the member's own; an implementation that
-names no function for the member uses it at its receiver and arguments. The kernel checks logical calls
+names no function for the member uses it at its receiver and arguments.
+A trait's logical members are its interface, a family of types over the
+receiver's snapshot type, the snapshot types of the trait's arguments and
+of its associated types, in that order; a bound brings a variable of the
+interface at the bounded parameter, and an implementation gives a witness,
+which is checked to have the interface at its receiver, arguments and
+associated types. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 

@@ -3394,6 +3394,29 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 )
             }
         }
+        // The witness has the trait's interface type at the implementation's
+        // receiver, arguments and associated types, under its parameters.
+        {
+            let mut under = Kernel::new(p);
+            under.scope = i.type_params.clone();
+            let assocs = t
+                .assocs
+                .iter()
+                .map(|n| under.image(lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .collect();
+            let args = i.args.iter().map(|u| under.image(u)).collect();
+            let want = super::kernel::dict_ty(t, under.image(&i.ty), args, assocs);
+            if under
+                .check(&[], &i.witness, &LogicalTy::Ty { r#type: want })
+                .is_err()
+            {
+                fail!(
+                    Rule::CheckTrait,
+                    "the witness of the implementation of {} does not have the trait's interface type",
+                    i.r#trait
+                )
+            }
+        }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
                 if lookup(&t.defaults, m.as_str()).is_some() {

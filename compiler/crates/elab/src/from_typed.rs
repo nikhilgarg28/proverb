@@ -447,7 +447,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             Ok(Elaborated::Trait(c::TraitDecl {
                 supers,
                 name,
-                interface: trivial_interface(),
+                interface: trivial_interface(1 + tr.type_params.len() + tr.assocs.len()),
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
                 assocs: tr.assocs.clone(),
                 members: vec![],
@@ -489,14 +489,15 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     }
 }
 
-/// The logical family of a trait with no logical members or laws: every
-/// type's interface is `PUnit`, and every implementation's witness is its
-/// one value.
-fn trivial_interface() -> c::Tm {
-    c::Tm::Lam {
+/// The logical family of a trait with no logical members or laws: over the
+/// receiver, the trait's arguments and its associated types (`arity` in
+/// all), every interface is `PUnit`, and every implementation's witness is
+/// its one value (`TraitDecl.dictTy`).
+fn trivial_interface(arity: usize) -> c::Tm {
+    (0..arity).fold(c::kernel::c("PUnit", &[1]), |body, _| c::Tm::Lam {
         domain: Box::new(c::Tm::Sort { u: 1 }),
-        body: Box::new(c::kernel::c("PUnit", &[1])),
-    }
+        body: Box::new(body),
+    })
 }
 
 /// Where the statements of one elaborated function come from: its file,
