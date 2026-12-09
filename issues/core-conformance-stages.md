@@ -170,6 +170,11 @@ for deeds are rewritten in chapter 13 form (`DeedLitmus.lean`), and the
 model's checker and the chapter 13 checker give the same verdict on all 122
 programs.
 
+Stage B has begun on the route of question 8 (a): `compiler/crates/core/src/chapter13/`
+holds a port of `CoreSpec.Exec` over the Rust proof kernel, and it gives the
+model's verdict and message on all 153 programs of `litmus-chapter13/` (the
+122 deed programs and the 31 of `CoreSpec.KernelLitmus`).
+
 ## Log
 
 ### 2026-12-08, core-conformance step 2
@@ -188,3 +193,14 @@ generators; the rest wait on question 5 or on stages D to F.
 
 Question 7 decided by the owner: compare with `CoreSpec.Kernel`. The model
 exports `litmus-chapter13/` and the compiler reads it. Question 8 added.
+
+### 2026-12-09, question 8 decided
+
+The owner chose 8 (a): a second checker, a port of `CoreSpec.Exec`, beside
+the old one. By the text of 8 (a), the signature is `chapter13::FnSig`, which
+settles question 6 on the shape recommended there. The port is
+`compiler/crates/core/src/chapter13/{kernel,context,check}.rs`; its test
+requires the model's verdict and exact message on every program of
+`litmus-chapter13/`, and with `L |- t : A` made to accept everything, 20
+of them disagree. The 31 programs of `lean/CoreSpecKernelTests.lean` moved
+to `CoreSpec.KernelLitmus` and are exported too.

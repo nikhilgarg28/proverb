@@ -51,5 +51,36 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 122);
+    assert_eq!(count, 153);
+}
+
+/// The compiler's chapter 13 checker gives every program of the corpus the
+/// model's verdict, and rejects with the model's message.
+#[test]
+fn the_checker_agrees_with_the_model_on_every_program() {
+    let prelude: Program = serde_json::from_value(read(&corpus().join("prelude.json"))).unwrap();
+    let mut paths: Vec<_> = std::fs::read_dir(corpus())
+        .expect("the corpus directory")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().is_some_and(|n| n != "prelude.json"))
+        .collect();
+    paths.sort();
+    let mut disagreements = vec![];
+    for path in &paths {
+        let fixture: Fixture = serde_json::from_value(read(path)).unwrap();
+        let verdict = super::check::check_program(&fixture.program.after(&prelude));
+        if verdict.as_ref().err() != fixture.error.as_ref() {
+            disagreements.push(format!(
+                "{}: model {:?}, compiler {:?}",
+                fixture.name, fixture.error, verdict
+            ));
+        }
+    }
+    assert!(
+        disagreements.is_empty(),
+        "{} of {} disagree:\n{}",
+        disagreements.len(),
+        paths.len(),
+        disagreements.join("\n")
+    );
 }

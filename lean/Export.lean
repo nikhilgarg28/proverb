@@ -570,7 +570,7 @@ def main (args : List String) : IO UInt32 := do
       let base := CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env})
       let prelude := base.exported
       IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
-      let programs := CoreSpec.Kernel.DeedLitmus.programs base
+      let programs := CoreSpec.Kernel.DeedLitmus.programs base ++ CoreSpec.Kernel.KernelLitmus.programs base
       for (name, P) in programs do
         let f ← match CoreSpec.Kernel.fixture prelude name P with
           | .ok f => pure f
