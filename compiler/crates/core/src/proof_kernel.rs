@@ -16,7 +16,7 @@ pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
 use num_bigint::BigUint;
-use num_traits::{One, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -501,6 +501,27 @@ impl Kernel {
                     _ => a % b,
                 };
                 return Ok(Some(self.intern(Node::Nat(v))));
+            }
+        }
+        // A power computes on numerals, as Lean's kernel does (for an
+        // exponent below 2^24); otherwise it takes Lean's defining
+        // equations, `m ^ 0 = 1` and `m ^ (n+1) = m ^ n * m`.
+        if name == "Nat.pow" && args.len() == 2 {
+            let b = self.whnf(context, args[1])?;
+            if matches!(self.node(b), Node::Nat(n) if n.is_zero()) {
+                return Ok(Some(self.intern(Node::Nat(BigUint::one()))));
+            }
+            let a = self.whnf(context, args[0])?;
+            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b))
+                && let Some(e) = b.to_u32().filter(|e| *e < 1 << 24)
+            {
+                let v = a.pow(e);
+                return Ok(Some(self.intern(Node::Nat(v))));
+            }
+            if let Some(Some(pred)) = self.natural_constructor(context, b)? {
+                let recursive = self.apps(head, &[args[0], pred]);
+                let mul = self.constant("Nat.mul");
+                return Ok(Some(self.apps(mul, &[recursive, args[0]])));
             }
         }
         // The bit operations compute on numerals only, as Lean's kernel

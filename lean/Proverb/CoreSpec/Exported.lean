@@ -79,6 +79,8 @@ partial def notationApp (e : Expr) : M KT := do
   | .const ``HMul.hMul _, #[t, _, _, _, a, b] => if natTy t then op "Nat.mul" a b else plain e
   | .const ``HDiv.hDiv _, #[t, _, _, _, a, b] => if natTy t then op "Nat.div" a b else plain e
   | .const ``HMod.hMod _, #[t, _, _, _, a, b] => if natTy t then op "Nat.mod" a b else plain e
+  | .const ``HPow.hPow _, #[t, u, _, _, a, b] =>
+    if natTy t && natTy u then op "Nat.pow" a b else plain e
   | .const ``LE.le _, #[t, _, a, b] => if natTy t then op "Nat.le" a b else plain e
   | .const ``GE.ge _, #[t, _, a, b] => if natTy t then op "Nat.le" b a else plain e
   | .const ``LT.lt _, #[t, _, a, b] =>
