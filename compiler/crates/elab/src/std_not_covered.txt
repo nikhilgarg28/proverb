@@ -558,27 +558,27 @@ fn std::prim::impl#0::to_le_bytes	typed trees: this logical expression (IndexExp
 fn std::prim::impl#0::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#1::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#1::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#2::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#3::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#3::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#4::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#5::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#5::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#6::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#7::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#7::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#8::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#9::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#9::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#10::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#11::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#11::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#12::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#13::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#13::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#14::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#15::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#15::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#16::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#17::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#17::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#18::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#19::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#19::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#20::bitxor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#21::neg	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#21::neg	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#22::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#22::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#23::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -617,27 +617,27 @@ fn std::prim::impl#24::to_le_bytes	typed trees: this logical expression (IndexEx
 fn std::prim::impl#24::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#24::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#24::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#25::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#25::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#26::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#27::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#27::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#28::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#29::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#29::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#30::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#31::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#31::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#32::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#33::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#33::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#34::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#35::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#35::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#36::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#37::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#37::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#38::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#39::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#39::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#40::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#41::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#41::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#42::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#43::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#43::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#44::bitxor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#45::neg	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#45::neg	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#46::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#46::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#47::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -676,27 +676,27 @@ fn std::prim::impl#48::to_le_bytes	typed trees: this logical expression (IndexEx
 fn std::prim::impl#48::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#48::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#48::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#49::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#49::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#50::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#51::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#51::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#52::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#53::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#53::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#54::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#55::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#55::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#56::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#57::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#57::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#58::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#59::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#59::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#60::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#61::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#61::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#62::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#63::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#63::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#64::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#65::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#65::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#66::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#67::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#67::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#68::bitxor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#69::neg	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#69::neg	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#70::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#70::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#71::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -735,27 +735,27 @@ fn std::prim::impl#72::to_le_bytes	typed trees: this logical expression (IndexEx
 fn std::prim::impl#72::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#72::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#72::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#73::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#73::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#74::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#75::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#75::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#76::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#77::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#77::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#78::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#79::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#79::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#80::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#81::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#81::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#82::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#83::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#83::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#84::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#85::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#85::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#86::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#87::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#87::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#88::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#89::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#89::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#90::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#91::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#91::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#92::bitxor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#93::neg	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#93::neg	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#94::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#94::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#95::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -794,27 +794,27 @@ fn std::prim::impl#96::to_le_bytes	typed trees: this logical expression (IndexEx
 fn std::prim::impl#96::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#96::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#96::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#97::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#97::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#98::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#99::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#99::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#100::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#101::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#101::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#102::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#103::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#103::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#104::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#105::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#105::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#106::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#107::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#107::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#108::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#109::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#109::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#110::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#111::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#111::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#112::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#113::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#113::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#114::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#115::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#115::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#116::bitxor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#117::neg	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#117::neg	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#118::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#118::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#119::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -853,27 +853,27 @@ fn std::prim::impl#120::to_le_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#120::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#120::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#120::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#121::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#121::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#122::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#123::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#123::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#124::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#125::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#125::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#126::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#127::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#127::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#128::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#129::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#129::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#130::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#131::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#131::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#132::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#133::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#133::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#134::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#135::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#135::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#136::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#137::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#137::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#138::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#139::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#139::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#140::bitxor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#141::neg	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#141::neg	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#142::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#142::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#143::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -912,25 +912,25 @@ fn std::prim::impl#144::to_le_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#144::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#144::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#144::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#145::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#145::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#146::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#147::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#147::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#148::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#149::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#149::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#150::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#151::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#151::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#152::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#153::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#153::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#154::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#155::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#155::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#156::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#157::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#157::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#158::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#159::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#159::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#160::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#161::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#161::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#162::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#163::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#163::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#164::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#165::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#166::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -968,25 +968,25 @@ fn std::prim::impl#167::to_le_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#167::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#167::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#167::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#168::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#168::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#169::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#170::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#170::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#171::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#172::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#172::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#173::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#174::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#174::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#175::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#176::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#176::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#177::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#178::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#178::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#179::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#180::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#180::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#181::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#182::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#182::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#183::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#184::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#184::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#185::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#186::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#186::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#187::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#188::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#189::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -1024,25 +1024,25 @@ fn std::prim::impl#190::to_le_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#190::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#190::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#190::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#191::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#191::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#192::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#193::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#193::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#195::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#195::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#196::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#197::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#197::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#198::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#199::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#199::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#200::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#201::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#201::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#202::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#203::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#203::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#204::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#205::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#205::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#206::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#207::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#207::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#208::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#209::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#209::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#210::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#211::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#212::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -1080,25 +1080,25 @@ fn std::prim::impl#213::to_le_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#213::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#213::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#213::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#214::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#214::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#215::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#216::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#216::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#217::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#218::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#218::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#219::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#220::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#220::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#222::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#222::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#223::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#224::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#224::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#225::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#226::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#226::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#227::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#228::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#228::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#229::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#230::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#230::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#231::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#232::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#232::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#233::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#234::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#235::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -1136,25 +1136,25 @@ fn std::prim::impl#236::to_le_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#236::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#236::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#236::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#237::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#237::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#238::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#239::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#239::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#240::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#241::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#241::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#242::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#243::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#243::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#244::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#245::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#245::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#246::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#247::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#247::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#249::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#249::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#250::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#251::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#251::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#252::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#253::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#253::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#254::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#255::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#255::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#256::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#257::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#258::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -1192,25 +1192,25 @@ fn std::prim::impl#259::to_le_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#259::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#259::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#259::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#260::add	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#260::add	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#261::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#262::sub	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#262::sub	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#263::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#264::mul	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#264::mul	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#265::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#266::div	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#266::div	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#267::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#268::rem	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#268::rem	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#269::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#270::shl	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#270::shl	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#271::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#272::shr	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#272::shr	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#273::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#274::bitand	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#274::bitand	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#275::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#276::bitor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#276::bitor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#277::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::prim::impl#278::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::prim::impl#278::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#279::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#280::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#281::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet

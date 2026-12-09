@@ -225,7 +225,7 @@ where
     logic fn add_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn add_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
-        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final(self)) === self + rhs));
+        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs));
 }
 
 // `x -= e`
@@ -237,7 +237,7 @@ where
     logic fn sub_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn sub_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
-        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final(self)) === self - rhs));
+        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs));
 }
 
 // `x *= e`
@@ -249,7 +249,7 @@ where
     logic fn mul_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn mul_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
-        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final(self)) === self * rhs));
+        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs));
 }
 
 // `x /= e`
@@ -261,7 +261,7 @@ where
     logic fn div_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn div_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
-        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final(self)) === self / rhs));
+        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs));
 }
 
 // `x %= e`
@@ -273,7 +273,7 @@ where
     logic fn rem_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn rem_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
-        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final(self)) === self % rhs));
+        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs));
 }
 
 // `x &= e`
@@ -285,7 +285,7 @@ where
     logic fn bitand_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn bitand_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::bitand_assign_ok(self, rhs)}>)
-        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final(self)) === self & rhs));
+        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs));
 }
 
 // `x |= e`
@@ -297,7 +297,7 @@ where
     logic fn bitor_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn bitor_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::bitor_assign_ok(self, rhs)}>)
-        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final(self)) === self | rhs));
+        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs));
 }
 
 // `x ^= e`
@@ -309,7 +309,7 @@ where
     logic fn bitxor_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn bitxor_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::bitxor_assign_ok(self, rhs)}>)
-        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final(self)) === self ^ rhs));
+        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs));
 }
 
 // `x <<= e`
@@ -321,7 +321,7 @@ where
     logic fn shl_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn shl_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
-        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final(self)) === self << rhs));
+        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs));
 }
 
 // `x >>= e`
@@ -333,7 +333,7 @@ where
     logic fn shr_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn shr_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: A::Bound<{Self::shr_assign_ok(self, rhs)}>)
-        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final(self)) === self >> rhs));
+        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs));
 }
 
 // Indexing (`ops.index.trait`): unless `v` is an array or a slice, `v[i]`
