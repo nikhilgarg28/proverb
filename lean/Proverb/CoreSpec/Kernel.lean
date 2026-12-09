@@ -241,8 +241,8 @@ structure EnumDecl where
   name : String
   typeParams : List TyParam := []
   variants : List (String × List Ty)
-  /-- Declared with no cleanup: not `!Discard`, no `Drop`, no permission
-  in a payload. The enum is plain when its payloads' types are too. -/
+  /-- Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+  plain when this holds and its payloads' types are plain. -/
   plain : Bool := false
 
 /-- A struct. A field's type may mention the type parameters and the
@@ -789,6 +789,13 @@ def isPlainF (P : Program) : Nat → Ty → Bool
 
 def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
 
+/-- `core.ctx.drop`: a `drop` exists for the type. Today that is a type
+parameter of the function being checked that is not marked `?Discard`; a
+type implementing `Drop` is not yet in the model. -/
+def isDroppable (P : Program) : Ty → Bool
+  | .param n => (P.scope.find? (·.name == n)).any (!·.maybeLinear)
+  | _ => false
+
 /-- A struct type declared `!Discard`. -/
 def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
@@ -854,7 +861,7 @@ def decls (P : Program) : Decls KTm KTy where
   implements T I := implementsTy P T I = true
   copy T := isCopy T = true
   plain T := isPlain P T = true
-  droppable _ := False
+  droppable T := isDroppable P T = true
   fields := fieldsOf P
   dependedOn _ _ := False
   destructible _ := True
@@ -881,7 +888,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   implements := implementsTy P
   copy := isCopy
   plain := isPlain P
-  droppable _ := false
+  droppable := isDroppable P
   dependedOn _ _ := false
   destructible _ := true
   linear := isLinearStruct P

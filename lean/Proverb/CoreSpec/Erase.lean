@@ -638,6 +638,10 @@ def intrinsic (i : Intrinsic) (ret : Result KTm KTy) (as : List IArg) : LM IValu
     pure (.prim op .checked a b)
   | .not, [a] => pure (.not a)
   | .neg mode, [a] => pure (.neg mode a)
+  -- `drop<T>` (`core.ctx.drop`) at the type erasure instantiates: the
+  -- drop glue of that type. The core has no type that implements `Drop`
+  -- yet, so the glue of every type is empty and the drop is no operation.
+  | .drop, [_] => pure (.use .unit)
   | .convert mode, [a] =>
     match ret with
     | .owned (.int 32 false) => pure (.convert mode a .u32)

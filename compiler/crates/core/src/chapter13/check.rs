@@ -1192,6 +1192,12 @@ impl<'k, 'p> Checker<'k, 'p> {
             return Err(no_sig(&f.callee));
         };
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+        need!(
+            fs.intrinsic != Some(super::Intrinsic::Drop)
+                || f.types.iter().all(|t| self.k.droppable(t)),
+            Rule::CtxDrop,
+            "no drop exists for the type"
+        );
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
         let (s2, inst2, lws, lused, pu) = self.largs(fs.erased, s1, largs, &fs.needs, inst1)?;
         used.extend(lused);
@@ -3170,16 +3176,27 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, Intrinsic as I, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
-    if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
-        || !sig.needs.is_empty()
-        || !sig.type_params.is_empty()
-        || sig.erased
-    {
+    if !sig.params.iter().all(|q| q.1.0 == Mode::Val) || !sig.needs.is_empty() || sig.erased {
         return false;
     }
     let FnResult::Owned { ty: r } = &sig.ret else {
         return false;
     };
+    if i == I::Drop {
+        return match (sig.type_params.as_slice(), ins.as_slice()) {
+            ([t], [Ty::Param { name }]) => {
+                *name == t.name
+                    && t.bounds.is_empty()
+                    && sig.generic.is_empty()
+                    && sig.gives.is_empty()
+                    && *r == Ty::Tuple { elems: vec![] }
+            }
+            _ => false,
+        };
+    }
+    if !sig.type_params.is_empty() {
+        return false;
+    }
     let logicals = sig.generic.len();
     match (i, ins.as_slice()) {
         (I::Arith { op, mode }, [a, b]) => {

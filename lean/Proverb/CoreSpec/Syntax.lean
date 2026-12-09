@@ -220,6 +220,8 @@ structure NeedsParam (LT : Type) where
 structure TyParam where
   name : String
   bounds : List String := []
+  /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
+  maybeLinear : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -254,6 +256,9 @@ inductive Intrinsic where
   | not
   | neg (mode : OpMode)
   | convert (mode : OpMode)
+  /-- `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type that
+  is `Discard` and not plain. -/
+  | drop
   deriving Repr, DecidableEq, Inhabited
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`

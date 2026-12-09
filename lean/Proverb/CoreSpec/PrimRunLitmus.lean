@@ -185,7 +185,22 @@ def cases : List RunCase := shiftCases ++ [
   { name := "a checked conversion of a large unsigned value to signed", op := .convert .checked,
     ins := [u64], ret := i64, args := [int 9223372036854775808 64 false] }]
 
+/-- `fn ignore<T>(x: T)` drops `x` (`core.ctx.drop`), and `main` calls it
+at each of `types` before returning 42: erasure instantiates the drop at
+each type, and nothing it does can be seen. -/
+def dropProgram (P : Program) (types : List (Ty × Operand KTm KTy)) : Program :=
+  let done : S := .ret (int 42 32 true) []
+  let body := (types.zipIdx).foldr (init := done) fun ((T, v), i) k =>
+    .var s!"u{i}" (.tuple []) (.assign (loc s!"u{i}")
+      (.call { callee := .fn "ignore", types := [T] } [.val v] [] [] []) k)
+  { P with
+    fns := P.fns ++ [("drop", dropPrimSig), ("ignore", ignoreSig false),
+      ("main", { params := [], ret := .owned i32 })]
+    bodies := P.bodies ++ [("ignore", ignoreBody), ("main", body)] }
+
 def programs (base : Program) : List (String × Program) :=
-  cases.map fun t => (s!"primitive runs, {t.name}", t.program base)
+  cases.map (fun t => (s!"primitive runs, {t.name}", t.program base)) ++
+  [("primitive runs, a drop at two instances",
+    dropProgram base [(i32, int 5 32 true), (.int 8 false, int 7 8 false)])]
 
 end Proverb.CoreSpec.Kernel.PrimRunLitmus

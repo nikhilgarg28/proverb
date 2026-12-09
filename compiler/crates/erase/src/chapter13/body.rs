@@ -549,6 +549,11 @@ impl Fx<'_, '_> {
             }
             (c::Intrinsic::Not, [a]) => Value::Not(a.clone()),
             (c::Intrinsic::Neg { mode: m }, [a]) => Value::Neg(mode(m), a.clone()),
+            // `drop<T>` (`core.ctx.drop`) at the type erasure instantiates:
+            // the drop glue of that type. The core has no type that
+            // implements `Drop` yet, so the glue of every type is empty and
+            // the drop is no operation.
+            (c::Intrinsic::Drop, [_]) => Value::Use(Operand::Unit),
             (c::Intrinsic::Convert { mode: m }, [a]) => {
                 let rt = result_rty(self.cx, ret)?;
                 Value::Convert(mode(m), a.clone(), self.type_id(rt))

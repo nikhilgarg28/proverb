@@ -312,6 +312,10 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (operands : List (List Cell)) :
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
   tick
   let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+  -- `drop<T>` (`core.ctx.drop`) ends a whole value. The core has no type
+  -- that implements `Drop` yet, so at every type the drop does nothing
+  -- that can be seen: the value is simply no longer used.
+  if sig.intrinsic == some .drop then return .ret []
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     return .ret (← prim i R (← args.mapM (read P)))
