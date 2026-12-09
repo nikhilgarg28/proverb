@@ -2,7 +2,8 @@
   "question": "Does a `with` block enter a scope, bind its value and exit at the closing brace?",
   "spec": [
     "ops.with",
-    "ops.with.token"
+    "ops.with.token",
+    "ops.with.as"
   ],
   "rfc": "0030",
   "entry": "app",
