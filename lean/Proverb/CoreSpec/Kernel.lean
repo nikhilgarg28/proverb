@@ -869,17 +869,28 @@ def PermRecord.fns (r : PermRecord) : List (String × FnSig KTm KTy) :=
 
 /-! ## Lowering to the kernel -/
 
-/-- The shape of a term that names a struct value, read from the context. -/
-partial def shapeOf (L : List (String × KTy)) : KTm → Except String Shape
+/-- The snapshot shape a binder's domain names, if it is one. -/
+def KTm.shape? : KTm → Option Shape
+  | .shapeTy s => some s
+  | _ => none
+
+/-- The shape of a term that names a struct or enum value, read from the
+context, or for a variable the term binds, from the binder's domain
+(`bound`, innermost last). -/
+partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := []) : KTm → Except String Shape
+  | .bound i =>
+    match bound.reverse[i]? with
+    | some (some s) => pure s
+    | _ => throw "a bound variable that is not a described runtime value"
   | .var x =>
     match L.lookup x with
     | some (.snap s) => pure s
     | _ => throw s!"{x} is not a described runtime value"
   | .field t f => do
-    let .record _ fs ← shapeOf L t | throw s!"a field {f} of a value that is not a struct"
+    let .record _ fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
     let some s := fs.toList.lookup f | throw s!"no field {f}"
     pure s
-  | .setField t _ _ => shapeOf L t
+  | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
 
@@ -891,87 +902,87 @@ private def varIndex (names : List String) (depth : Nat) (x : String) : Except S
   | none => throw s!"no logical variable {x} in scope"
 
 mutual
-partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (depth : Nat) :
+partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     KTm → Except String KTerm
-  | .var x => return .bound (← varIndex names depth x)
+  | .var x => return .bound (← varIndex names bound.length x)
   | .bound i => pure (.bound i)
   | .sort u => pure (.sort u)
   | .const n us => pure (.constant n us)
-  | .app f a => return .app (← lower inds L names depth f) (← lower inds L names depth a)
-  | .lam d b => return .lam (← lower inds L names depth d) (← lower inds L names (depth + 1) b)
-  | .pi d b => return .pi (← lower inds L names depth d) (← lower inds L names (depth + 1) b)
+  | .app f a => return .app (← lower inds L names bound f) (← lower inds L names bound a)
+  | .lam d b => return .lam (← lower inds L names bound d) (← lower inds L names (bound ++ [d.shape?]) b)
+  | .pi d b => return .pi (← lower inds L names bound d) (← lower inds L names (bound ++ [d.shape?]) b)
   | .letE A v b =>
-    return .letE (← lower inds L names depth A) (← lower inds L names depth v) (← lower inds L names (depth + 1) b)
+    return .letE (← lower inds L names bound A) (← lower inds L names bound v) (← lower inds L names (bound ++ [A.shape?]) b)
   | .nat n => pure (.nat (toString n))
   | .field t f => do
-    let .record n fs ← shapeOf L t | throw s!"a field {f} of a value that is not a struct"
+    let .record n fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
     let some i := fs.toList.findIdx? (·.1 == f) | throw s!"no field {f}"
-    let types ← fs.toList.mapM fun e => lowerShape inds L names depth e.2
-    RuntimeModel.project types (RuntimeModel.marker { name := n }).1 (← lower inds L names depth t) i
+    let types ← fs.toList.mapM fun e => lowerShape inds L names bound e.2
+    RuntimeModel.project types (RuntimeModel.marker { name := n }).1 (← lower inds L names bound t) i
   | .setField t f v => do
-    let s ← shapeOf L t
+    let s ← shapeOf L bound t
     let .record _ fs := s | throw s!"a field {f} of a value that is not a struct"
     unless fs.toList.any (·.1 == f) do throw s!"no field {f}"
     let values := fs.toList.map fun e => if e.1 == f then v else .field t e.1
-    lower inds L names depth (.record s (.ofList values))
+    lower inds L names bound (.record s (.ofList values))
   | .record s vs => do
     let .record n fs := s | throw "a struct value of a type that is not a struct"
-    let types ← fs.toList.mapM fun e => lowerShape inds L names depth e.2
-    let values ← vs.toList.mapM (lower inds L names depth)
+    let types ← fs.toList.mapM fun e => lowerShape inds L names bound e.2
+    let values ← vs.toList.mapM (lower inds L names bound)
     let (tail, unit) := RuntimeModel.marker { name := n }
     RuntimeModel.productValue types tail values unit
   | .variant s v vs => do
     let .enum _ variants := s | throw "an enum value of a type that is not an enum"
     let some i := variants.toList.findIdx? (·.1 == v) | throw s!"no variant {v}"
-    let payloads ← variants.toList.mapM fun e => payloadTypes inds L names depth e.2
-    EnumModel.payloadValue payloads i (← vs.toList.mapM (lower inds L names depth))
+    let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
+    EnumModel.payloadValue payloads i (← vs.toList.mapM (lower inds L names bound))
   | .isBool t b =>
     return kapps (kc "Eq" [1])
-      [kc "Bool", ← lower inds L names depth t, kc (if b then "Bool.true" else "Bool.false")]
-  | .shapeTy s => lowerShape inds L names depth s
+      [kc "Bool", ← lower inds L names bound t, kc (if b then "Bool.true" else "Bool.false")]
+  | .shapeTy s => lowerShape inds L names bound s
   | .cases s t R arms => do
     let .enum _ variants := s | throw "a case analysis of a value that is not an enum"
-    let payloads ← variants.toList.mapM fun e => payloadTypes inds L names depth e.2
-    let arms ← arms.toList.mapM (lower inds L names depth)
-    EnumModel.cases payloads (← lower inds L names depth R) arms (← lower inds L names depth t)
+    let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
+    let arms ← arms.toList.mapM (lower inds L names bound)
+    EnumModel.cases payloads (← lower inds L names bound R) arms (← lower inds L names bound t)
   | .model t R => do
-    let x ← lowered inds L names depth (← shapeOf L t)
-    EnumModel.modelTerm inds x (← lower inds L names depth t) (← lower inds L names depth R)
+    let x ← lowered inds L names bound (← shapeOf L bound t)
+    EnumModel.modelTerm inds x (← lower inds L names bound t) (← lower inds L names bound R)
   | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
   | .hole _ => throw "a proof is left to find"
   | .now _ x => throw s!"the value of {x} here is left to fill in"
-partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (depth : Nat) :
+partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String KTerm
-  | .scalar A => lower inds L names depth A
+  | .scalar A => lower inds L names bound A
   | .record n fs => do
-    let types ← fs.toList.mapM fun e => lowerShape inds L names depth e.2
+    let types ← fs.toList.mapM fun e => lowerShape inds L names bound e.2
     pure (RuntimeModel.productType types (RuntimeModel.marker { name := n }).1)
   | .enum _ variants => do
-    let payloads ← variants.toList.mapM fun e => payloadTypes inds L names depth e.2
+    let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     pure (EnumModel.payloadType payloads)
 /-- A shape with its kernel types, for `EnumModel.modelTerm`. -/
-partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (depth : Nat) :
+partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String EnumModel.Lowered
-  | s@(.scalar _) => return .scalar (← lowerShape inds L names depth s)
+  | s@(.scalar _) => return .scalar (← lowerShape inds L names bound s)
   | s@(.record n fs) => do
-    let fields ← fs.toList.mapM fun e => lowered inds L names depth e.2
-    return .record (← lowerShape inds L names depth s) fields (RuntimeModel.marker { name := n }).1
+    let fields ← fs.toList.mapM fun e => lowered inds L names bound e.2
+    return .record (← lowerShape inds L names bound s) fields (RuntimeModel.marker { name := n }).1
   | s@(.enum _ vs) => do
     let variants ← vs.toList.mapM fun e => match e.2 with
-      | .record _ fs => fs.toList.mapM fun f => lowered inds L names depth f.2
+      | .record _ fs => fs.toList.mapM fun f => lowered inds L names bound f.2
       | _ => throw "a payload that is not a record"
-    return .enum (← lowerShape inds L names depth s) variants
+    return .enum (← lowerShape inds L names bound s) variants
 /-- The types of a payload's components. -/
-partial def payloadTypes (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (depth : Nat) :
+partial def payloadTypes (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String (List KTerm)
-  | .record _ fs => fs.toList.mapM fun e => lowerShape inds L names depth e.2
+  | .record _ fs => fs.toList.mapM fun e => lowerShape inds L names bound e.2
   | _ => throw "a payload that is not a record"
 end
 
-def lowerTy (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (depth : Nat) :
+def lowerTy (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     KTy → Except String KTerm
-  | .ty A => lower inds L names depth A
-  | .snap s => lowerShape inds L names depth s
+  | .ty A => lower inds L names bound A
+  | .snap s => lowerShape inds L names bound s
   | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
   | .root _ => throw "a root permission type is not a type of the kernel"
   | .none => throw "a type that is not represented in the kernel logic"
@@ -982,7 +993,7 @@ an unrepresented type is not bound, so a term that mentions it is
 rejected. -/
 def telescope (inds : List ProofKernel.Inductive) (L : List (String × KTy)) : List String × List KTerm :=
   L.foldl (fun (names, types) (x, A) =>
-    match lowerTy inds L names 0 A with
+    match lowerTy inds L names [] A with
     | .ok T => (names ++ [x], types ++ [T])
     | .error _ => (names, types)) ([], [])
 
@@ -990,8 +1001,8 @@ def telescope (inds : List ProofKernel.Inductive) (L : List (String × KTy)) : L
 def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except String Unit := do
   let L := scopeContext P ++ L
   let (names, types) := telescope P.inductives L
-  let term ← lower P.inductives L names 0 t
-  let type ← lowerTy P.inductives L names 0 A
+  let term ← lower P.inductives L names [] t
+  let type ← lowerTy P.inductives L names [] A
   ProofKernel.check P.env
     { inductives := P.inductives, definitions := P.definitions
       term := types.foldr .lam term
@@ -1024,14 +1035,14 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
   match A, B with
   | .perm n is, .perm m js =>
     unless n == m do throw "permission types of different names"
-    let is ← is.toList.mapM (lower P.inductives L names 0)
-    let js ← js.toList.mapM (lower P.inductives L names 0)
+    let is ← is.toList.mapM (lower P.inductives L names [])
+    let js ← js.toList.mapM (lower P.inductives L names [])
     unless is.length == js.length do throw "permission types with different numbers of indices"
     for (i, j) in is.zip js do sameTerm P types i j
   | .root r, .root r' => unless r == r' do throw "different root permission types"
   | _, _ =>
-    let a ← lowerTy P.inductives L names 0 A
-    let b ← lowerTy P.inductives L names 0 B
+    let a ← lowerTy P.inductives L names [] A
+    let b ← lowerTy P.inductives L names [] B
     ProofKernel.check P.env
       { inductives := P.inductives, definitions := P.definitions
         term := types.foldr .lam (.lam a (.bound 0))

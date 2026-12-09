@@ -21,6 +21,7 @@ use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_typed as t;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,11 +141,7 @@ impl Types<'_> {
             {
                 Sort::Other(ty)
             }
-            t::Ty::Adt { path, .. }
-                if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
-            {
-                Sort::Other(ty)
-            }
+            t::Ty::Adt { path, .. } if self.adt(self.d.path_of(*path)).is_some() => Sort::Other(ty),
             _ => return unsupported(node, "a logical value of this type"),
         })
     }
@@ -179,30 +176,43 @@ impl Types<'_> {
                 unsupported(node, "a logical type with indices")
             }
             t::Ty::Adt { path, args, .. } => {
+                let Some(adt) = self.adt(self.d.path_of(*path)) else {
+                    return unsupported(node, "a logical value of this type");
+                };
                 let args = args
                     .iter()
-                    .map(|a| self.logical_type(node, *a))
+                    .map(|a| self.model_type(node, *a))
                     .collect::<R<Vec<_>>>()?;
-                Ok(k::apps(k::c(self.d.path_of(*path), &[]), args))
+                Ok(k::apps(k::c(&adt.name, &[]), args))
             }
             _ => self.logical_type(node, ty),
         }
     }
 
-    /// A logical struct or enum type's declaration and arguments.
+    /// A logical struct or enum, or the model of a runtime one, by the
+    /// declaration's path.
+    fn adt(&self, path: &str) -> Option<&super::LogicalAdt> {
+        self.env
+            .logical_adts
+            .get(path)
+            .or_else(|| self.env.models.get(path))
+    }
+
+    /// A logical struct or enum type's inductive type (its name and
+    /// declaration) and arguments; for a runtime struct or enum, its
+    /// model's.
     fn adt_at(&self, node: t::NodeId, ty: t::TyId) -> R<(&str, &super::LogicalAdt, Vec<c::Tm>)> {
         let t::Ty::Adt { path, args, .. } = self.d.ty(ty) else {
             return unsupported(node, "a logical value of this type");
         };
-        let path = self.d.path_of(*path);
-        let Some(adt) = self.env.logical_adts.get(path) else {
+        let Some(adt) = self.adt(self.d.path_of(*path)) else {
             return unsupported(node, "a logical value of this type");
         };
         let args = args
             .iter()
-            .map(|a| self.logical_type(node, *a))
+            .map(|a| self.model_type(node, *a))
             .collect::<R<Vec<_>>>()?;
-        Ok((path, adt, args))
+        Ok((&adt.name, adt, args))
     }
 
     /// A constructor of a logical struct or enum applied to its fields
@@ -774,13 +784,24 @@ impl Types<'_> {
     /// The model of a run-time place.
     fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         let at = self.snapshot(e, s)?;
-        Ok(match self.d.ty(e.ty) {
+        self.model_of(e.node, e.ty, at)
+    }
+
+    /// The model of `at`, the snapshot of a value of `ty` (`logic.model`).
+    fn model_of(&self, node: t::NodeId, ty: t::TyId, at: c::Tm) -> R<c::Tm> {
+        Ok(match self.d.ty(ty) {
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
                 k::int_model_of(width, signed, at)
             }
             t::Ty::Bool => at,
-            _ => return unsupported(e.node, "the model of a value of this type"),
+            t::Ty::Adt { path, .. } if self.env.models.contains_key(self.d.path_of(*path)) => {
+                c::Tm::Model {
+                    t: Box::new(at),
+                    r: Box::new(self.model_type(node, ty)?),
+                }
+            }
+            _ => return unsupported(node, "the model of a value of this type"),
         })
     }
 
@@ -834,14 +855,7 @@ impl Types<'_> {
         let at = c::Tm::Var {
             x: k::final_name(&s.names[x.0 as usize]),
         };
-        Ok(match self.d.ty(param.ty) {
-            t::Ty::Int(i) => {
-                let (width, signed) = self.int(*i);
-                k::int_model_of(width, signed, at)
-            }
-            t::Ty::Bool => at,
-            _ => return unsupported(e.node, "the model of a value of this type"),
-        })
+        self.model_of(e.node, param.ty, at)
     }
 
     /// The snapshot of a run-time place a signature names.
@@ -1479,11 +1493,100 @@ fn sort_type(s: Sort) -> c::Tm {
 }
 
 impl super::LogicalAdt {
-    pub(super) fn of(params: &[t::TyParam]) -> super::LogicalAdt {
+    pub(super) fn of(name: &str, params: &[t::TyParam]) -> super::LogicalAdt {
         super::LogicalAdt {
+            name: name.to_string(),
             params: params.iter().map(|p| p.name.clone()).collect(),
             ctors: vec![],
         }
+    }
+}
+
+impl super::Env {
+    /// The models of runtime structs and enums (`logic.model`): each
+    /// declaration's constructors over its fields' models, and an
+    /// inductive type for each. A declaration keeps none when a field's
+    /// model does not lower, when its model is recursive (through any
+    /// other models), or when the kernel type does not lower.
+    pub(super) fn declare_models(&mut self, decls: &[t::TypedDecl]) {
+        let mut ctors = BTreeMap::new();
+        for d in decls {
+            let tys = Types { env: self, d };
+            if let Some(Ok(cs)) = tys.model_ctors() {
+                ctors.insert(d.path_of(d.path).to_string(), cs);
+            }
+        }
+        self.models.retain(|p, _| ctors.contains_key(p));
+        for (p, cs) in &ctors {
+            if let Some(a) = self.models.get_mut(p) {
+                a.ctors = cs.clone();
+            }
+        }
+        // The models each one's fields name, then those that reach
+        // themselves dropped, with any that name a dropped one.
+        let names: BTreeMap<String, String> = self
+            .models
+            .iter()
+            .map(|(p, a)| (a.name.clone(), p.clone()))
+            .collect();
+        let uses: BTreeMap<String, BTreeSet<String>> = self
+            .models
+            .iter()
+            .map(|(p, a)| {
+                let used = names
+                    .iter()
+                    .filter(|(n, _)| {
+                        a.ctors
+                            .iter()
+                            .any(|(_, fs)| fs.iter().any(|(_, ty)| names_const(ty, n)))
+                    })
+                    .map(|(_, q)| q.clone())
+                    .collect();
+                (p.clone(), used)
+            })
+            .collect();
+        let reaches = |from: &str, to: &str| {
+            let mut seen = BTreeSet::new();
+            let mut todo = vec![from.to_string()];
+            while let Some(x) = todo.pop() {
+                for y in uses.get(&x).into_iter().flatten() {
+                    if y == to {
+                        return true;
+                    }
+                    if seen.insert(y.clone()) {
+                        todo.push(y.clone());
+                    }
+                }
+            }
+            false
+        };
+        let recursive: BTreeSet<String> = self
+            .models
+            .keys()
+            .filter(|p| reaches(p, p))
+            .cloned()
+            .collect();
+        let bad: BTreeSet<String> = self
+            .models
+            .keys()
+            .filter(|p| recursive.contains(*p) || recursive.iter().any(|r| reaches(p, r)))
+            .cloned()
+            .collect();
+        self.models.retain(|p, _| !bad.contains(p));
+        let mut inductives = vec![];
+        for d in decls {
+            let path = d.path_of(d.path);
+            let Some(a) = self.models.get(path) else {
+                continue;
+            };
+            let tys = Types { env: self, d };
+            if let Ok(i) = tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
+                inductives.push((path.to_string(), i));
+            }
+        }
+        self.models
+            .retain(|p, _| inductives.iter().any(|(q, _)| q == p));
+        self.model_inductives = inductives.into_iter().map(|(_, i)| i).collect();
     }
 }
 
@@ -1513,6 +1616,46 @@ impl Types<'_> {
                 })
                 .collect(),
         )
+    }
+
+    /// The constructors of the model of the declaration if it is a
+    /// runtime struct or enum (`logic.model`): `mk` for a struct, else each
+    /// variant, with its fields' models' types.
+    pub(super) fn model_ctors(&self) -> Option<R<Vec<super::LogicalCtor>>> {
+        let ctors: Vec<(&str, &[t::FieldDecl])> = match &self.d.kind {
+            t::DeclKind::Struct(s) if !s.logical => vec![("mk", &s.fields[..])],
+            t::DeclKind::Enum(e) if !e.logical => e
+                .variants
+                .iter()
+                .map(|(v, fs)| (v.as_str(), &fs[..]))
+                .collect(),
+            _ => return None,
+        };
+        let node = self.d.node;
+        Some(
+            ctors
+                .into_iter()
+                .map(|(c, fs)| {
+                    let fields = fs
+                        .iter()
+                        .map(|f| Ok((f.name.clone(), self.model_type(node, f.ty)?)))
+                        .collect::<R<Vec<_>>>()?;
+                    Ok((c.to_string(), fields))
+                })
+                .collect(),
+        )
+    }
+
+    /// The type of the model of a value of `ty` (`logic.model`): an
+    /// integer's is `Nat` or `Int`, a `bool`'s `Bool`, a runtime struct's
+    /// or enum's its model at the arguments' models, a type parameter's
+    /// the parameter, and a logical type's itself.
+    pub(super) fn model_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
+        match self.d.ty(ty) {
+            t::Ty::Int(i) => Ok(k::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
+            t::Ty::Bool => Ok(k::c("Bool", &[])),
+            _ => self.logical_type(node, ty),
+        }
     }
 
     /// A logical struct or enum as an inductive type of the kernel
