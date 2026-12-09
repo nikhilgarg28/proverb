@@ -1,0 +1,11 @@
+// A comparison's result is equivalent to the comparison of the models:
+// each direction is an implication the search proves by the decider's
+// `sound` and `complete` lemmas.
+//~ exit 42
+fn eq(a: u32, b: u32) -> (r: bool) gives(@(r <==> a == b)) { a == b }
+
+fn lt(a: u32, b: u32) -> (r: bool) gives(@(r <==> a < b)) { a < b }
+
+fn le(a: i32, b: i32) -> (r: bool) gives(@(r <==> a <= b)) { a <= b }
+
+fn main() -> u32 { if eq(42u32, 42u32) { 42u32 } else { 0u32 } }
