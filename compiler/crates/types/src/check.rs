@@ -208,6 +208,16 @@ pub struct Body {
 }
 
 impl CallImpl {
+    /// Each implementation it selects, nested ones too.
+    fn collect_impls(&self, into: &mut Vec<ImplId>) {
+        if let CallImpl::Impl { id, nested, .. } = self {
+            into.push(*id);
+            for n in nested {
+                n.collect_impls(into);
+            }
+        }
+    }
+
     /// The same, with every type mapped; `None` if one does not map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<CallImpl> {
         Some(match self {
@@ -503,9 +513,11 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
-    // logic fn bodies are not checked here yet
-    let runtime = block.filter(|b| !(f.logic && !f.permission_step) && !elided(*b));
-    if runtime.is_none() && !has_propositions(decl) {
+    let written = block.filter(|b| !elided(*b));
+    // a logic fn's body is logical code (`logic.fn`)
+    let logic = f.logic && !f.permission_step;
+    let names = |tok: u32| cx.reader.def(f.file, tok);
+    if written.is_none() && !has_propositions(decl, &names) {
         return FnResult::default();
     }
     let mut fcx = Fcx {
@@ -559,7 +571,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     };
     fcx.params(decl);
     fcx.signature(decl);
-    let Some(body) = runtime else {
+    let Some(body) = written else {
         let mut result = fcx.finish();
         result.logical = result.body.take();
         // the locals listed are a body's
@@ -571,24 +583,69 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         span,
         reason: Reason::Returns,
     });
+    if logic {
+        fcx.logical(|s| s.body(body, f.ret, why));
+        let mut result = fcx.finish();
+        result.logical = result.body.take();
+        return result;
+    }
     fcx.body(body, f.ret, why);
     fcx.finish()
 }
 
+/// What a token of the file names, as resolution found it.
+pub(crate) type Names<'n> = &'n dyn Fn(u32) -> Option<Def>;
+
 /// The propositions (`@( .. )`) written in a node, outermost ones only, in
-/// order.
-fn propositions_in<'t>(n: Node<'t>, out: &mut Vec<Node<'t>>) {
+/// order, and the associated types written with index terms
+/// (`A::Bound<{P}>`).
+fn propositions_in<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
-        if c.kind() == K::ProofType {
+        if c.kind() == K::ProofType || index_terms(c, names).is_some() {
             out.push(c);
         } else {
-            propositions_in(c, out);
+            propositions_in(c, names, out);
         }
     }
 }
 
+/// `T::Name<{e}, p, ..>`: the terms that index an associated type with
+/// logical parameters (`gen.assoc`), each a block or a bare name.
+pub(crate) fn index_terms<'t>(n: Node<'t>, names: Names<'_>) -> Option<Vec<Node<'t>>> {
+    if n.kind() != K::PathType || n.child(K::ValueArgs).is_some() {
+        return None;
+    }
+    let segs: Vec<Node<'_>> = n.children().filter(|c| c.kind() == K::PathSeg).collect();
+    let [first, last] = segs[..] else {
+        return None;
+    };
+    if first.child(K::GenericArgs).is_some() || first.child(K::ValueArgs).is_some() {
+        return None;
+    }
+    let name = last.child(K::Ident)?;
+    match names(name.index()) {
+        Some(Def::Member) => {}
+        Some(Def::Local(l)) if l.kind == proverb_resolve::LocalKind::Associated => {}
+        _ => return None,
+    }
+    let terms: Vec<Node<'_>> = last
+        .child(K::GenericArgs)?
+        .children()
+        .filter(|c| !c.is_token())
+        .collect();
+    let bare = |c: &Node<'_>| {
+        c.kind() == K::PathType
+            && c.child(K::ValueArgs).is_none()
+            && c.children().filter(|s| s.kind() == K::PathSeg).count() == 1
+            && c.children()
+                .filter(|s| s.kind() == K::PathSeg)
+                .all(|s| s.child(K::GenericArgs).is_none())
+    };
+    (!terms.is_empty() && terms.iter().all(|c| c.kind() == K::Block || bare(c))).then_some(terms)
+}
+
 /// The propositions of a declaration outside its body, in order.
-fn signature_propositions(decl: Node<'_>) -> Vec<Node<'_>> {
+fn signature_propositions<'t>(decl: Node<'t>, names: Names<'_>) -> Vec<Node<'t>> {
     let mut out = Vec::new();
     for c in decl
         .children()
@@ -597,15 +654,15 @@ fn signature_propositions(decl: Node<'_>) -> Vec<Node<'_>> {
         if c.kind() == K::ProofType {
             out.push(c);
         } else {
-            propositions_in(c, &mut out);
+            propositions_in(c, names, &mut out);
         }
     }
     out
 }
 
 /// Whether a signature holds a proposition.
-fn has_propositions(decl: Node<'_>) -> bool {
-    !signature_propositions(decl).is_empty()
+fn has_propositions(decl: Node<'_>, names: Names<'_>) -> bool {
+    !signature_propositions(decl, names).is_empty()
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -1250,7 +1307,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The logical code of the signature: each proposition, with the
     /// parameters, the `needs` entries and the named results in scope.
     fn signature(&mut self, decl: Node<'r>) {
-        let propositions = signature_propositions(decl);
+        let (reader, file) = (&self.cx.reader, self.file);
+        let propositions = signature_propositions(decl, &|tok| reader.def(file, tok));
         if propositions.is_empty() {
             return;
         }
@@ -1291,7 +1349,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `@( P )`: `P` is a proposition (`logic.prop`). A proposition named
     /// by a path, `@Name(..)`, is a declared `prop`, checked with proofs.
+    /// An associated type written with index terms, `A::Bound<{e}>`: each
+    /// term is logical code, of its parameter's type.
     fn proposition(&mut self, n: Node<'r>) {
+        let (reader, file) = (&self.cx.reader, self.file);
+        if let Some(terms) = index_terms(n, &|tok| reader.def(file, tok)) {
+            self.index_terms(n, &terms);
+            return;
+        }
         // `@true` and `@false` are `@(true)` and `@(false)`
         // (`syntax.type.proof`)
         let Some(p) = n.child(K::ParenExpr).or_else(|| n.child(K::Lit)) else {
@@ -1307,13 +1372,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
         });
     }
 
+    fn index_terms(&mut self, path: Node<'r>, terms: &[Node<'r>]) {
+        // the type's own errors are reported where it is lowered
+        let mut scratch = Vec::new();
+        let params = {
+            let mut lower = self.type_lowerer();
+            lower.diags = &mut scratch;
+            let ty = lower.ty(path);
+            match lower.interner.kind(ty) {
+                Kind::Associated(interface, member, _) => {
+                    crate::items::index_parameters(&mut lower, interface, member)
+                }
+                _ => Vec::new(),
+            }
+        };
+        for (i, &term) in terms.iter().enumerate() {
+            let exp =
+                params
+                    .get(i)
+                    .filter(|_| params.len() == terms.len())
+                    .map(|&(file, span, ty)| Exp {
+                        ty,
+                        why: Some(Why {
+                            file,
+                            span,
+                            reason: Reason::Param(
+                                &self.cx.reader.text(file)[span.start as usize..span.end as usize],
+                            ),
+                        }),
+                    });
+            self.logical(|s| s.check(term, exp.as_ref()));
+        }
+    }
+
     /// The propositions written in a type in a body.
     fn propositions(&mut self, ty: Node<'r>) {
         let mut found = Vec::new();
         if ty.kind() == K::ProofType {
             found.push(ty);
         } else {
-            propositions_in(ty, &mut found);
+            let (reader, file) = (&self.cx.reader, self.file);
+            propositions_in(ty, &|tok| reader.def(file, tok), &mut found);
         }
         for p in found {
             self.proposition(p);
@@ -1756,6 +1855,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     retain_implementations(&mut implementations, selected);
                     *call_impls.last_mut().unwrap() = self.call_impls(&required, &picked, 0);
                 }
+                // what the solver cannot represent may still be met
+                // directly: by the caller's own requirements, or by the
+                // implementation whose head is the requirement itself
+                Err(_) if self.cx.locals => {
+                    if let Some(picked) = self.direct_evidence(&required, 0) {
+                        let found = self.call_impls(&required, &picked, 0);
+                        if let Some(found) = &found {
+                            let mut ids = Vec::new();
+                            for c in found {
+                                c.collect_impls(&mut ids);
+                            }
+                            retain_implementations(&mut implementations, ids);
+                        }
+                        *call_impls.last_mut().unwrap() = found;
+                    }
+                }
                 _ => {}
             }
         }
@@ -1913,12 +2028,87 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
                         self.call_impls(&own, &picked, depth + 1)?
                     }
+                    Err(_) => {
+                        let picked = self.direct_evidence(&own, depth + 1)?;
+                        self.call_impls(&own, &picked, depth + 1)?
+                    }
                     _ => return None,
                 }
             };
             out.push(CallImpl::Impl { id, args, nested });
         }
         Some(out)
+    }
+
+    /// Evidence for `required` that needs no search: each requirement is
+    /// one the caller assumes (a bound of it, or a supertrait of one), or
+    /// the head of an implementation, at no parameters of its own or, for
+    /// a member of that implementation, at its own parameters. Coherence
+    /// keeps implementation heads apart, so such an implementation is the
+    /// only one; `None` where a requirement is neither.
+    fn direct_evidence(
+        &mut self,
+        required: &[TraitApplication],
+        depth: usize,
+    ) -> Option<Vec<crate::queries::Picked>> {
+        if depth > 64 {
+            return None;
+        }
+        let assumed = self.assumed_requirements();
+        let sigs = self.cx.sigs;
+        let mut picked = Vec::with_capacity(required.len());
+        for goal in required {
+            let goal = TraitApplication {
+                interface: goal.interface,
+                receiver: self.final_type(goal.receiver),
+                arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
+            };
+            if assumed.contains(&goal) {
+                picked.push(crate::queries::Picked::Bound);
+                continue;
+            }
+            let mut heads = sigs.impls.iter().enumerate().filter(|(i, imp)| {
+                (imp.generics.is_empty() || self.f.owner == Some(ImplId(*i as u32)))
+                    && imp.application().as_ref() == Some(&goal)
+            });
+            let (Some((i, _)), None) = (heads.next(), heads.next()) else {
+                return None;
+            };
+            picked.push(crate::queries::Picked::Impl(ImplId(i as u32)));
+        }
+        Some(picked)
+    }
+
+    /// The requirements the caller assumes: its bounds, and the
+    /// supertraits of each, transitively.
+    fn assumed_requirements(&mut self) -> Vec<TraitApplication> {
+        let mut out: Vec<TraitApplication> = Vec::new();
+        let mut todo: Vec<TraitApplication> = self.f.bounds.clone();
+        while let Some(b) = todo.pop() {
+            if out.contains(&b) || out.len() > 256 {
+                continue;
+            }
+            if let Some(t) = self.cx.sigs.traits.get(&b.interface) {
+                let args: Vec<Ty> = std::iter::once(b.receiver)
+                    .chain(b.arguments.iter().copied())
+                    .collect();
+                for sup in &t.bounds {
+                    if self.tys.kind(sup.receiver) == Kind::Param(0) {
+                        todo.push(TraitApplication {
+                            interface: sup.interface,
+                            receiver: self.tys.subst(sup.receiver, &args),
+                            arguments: sup
+                                .arguments
+                                .iter()
+                                .map(|t| self.tys.subst(*t, &args))
+                                .collect(),
+                        });
+                    }
+                }
+            }
+            out.push(b);
+        }
+        out
     }
 
     /// What meets the bounds of a trait member applied by an operator.
@@ -2937,7 +3127,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn infer(&mut self, n: Node<'r>) -> Ty {
         match n.kind() {
             K::Lit => self.lit(n),
-            K::PathExpr => self.path_value(n),
+            // a bare name written as an index term, `A::Bound<p>`
+            K::PathExpr | K::PathType => self.path_value(n),
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {
@@ -3273,6 +3464,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             format!("`{name}` is a type parameter, where a value is needed"),
                         );
                         return self.error_ty();
+                    }
+                    // a logical parameter is a value of the type it is
+                    // declared with, `p: Prop`
+                    if let Some(g) = generic.filter(|g| g.kind == GenericKind::Logical)
+                        && let Some(bound) = g.bound_nodes.first()
+                        && let Some(path) = self
+                            .cx
+                            .reader
+                            .tree(self.file)
+                            .node(*bound)
+                            .child(K::PathType)
+                    {
+                        return self.lower(path);
                     }
                     self.unknown()
                 }
@@ -5791,6 +5995,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if self.model_pending(t) {
                         return self.unknown();
                     }
+                    // on a `bool`, `!` is its negation, a `bool`
+                    if self.kind(t) == Kind::Bool {
+                        return t;
+                    }
                     let prop = self.mk(Kind::Prop);
                     let exp = Exp {
                         ty: prop,
@@ -6344,11 +6552,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((cond, then, els)) = n.conditional_parts() else {
             return self.unknown();
         };
-        let b = self.bool();
         let kw = n.child(K::If).map_or(n.span(), |k| k.span());
-        let cexp = Exp {
-            ty: b,
-            why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
+        // in logical code the condition is a proposition, a `bool` taken
+        // as one (`b === true`)
+        let cexp = if self.logic {
+            Exp {
+                ty: self.mk(Kind::Prop),
+                why: self.why(
+                    kw,
+                    Reason::Said("the condition of `if` in logical code is a proposition"),
+                ),
+            }
+        } else {
+            Exp {
+                ty: self.bool(),
+                why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
+            }
         };
         self.check(cond, Some(&cexp));
         self.condition_links(n, cond, "the `else` of this `if let`");

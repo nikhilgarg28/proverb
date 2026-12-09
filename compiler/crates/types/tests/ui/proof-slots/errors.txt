@@ -59,3 +59,12 @@ error[P0323]: `p.a` needs no proof
    = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
 help: remove `by` and its proof
 
+error[P0323]: `n + 1` needs no proof
+  --> app/main.prvb:20:46
+   |
+20 | logic fn next(n: Nat, h: @(n < 10)) -> Nat { n + 1 by h }
+   |                                              ^^^^^^^^^^ `by` after it
+   |
+   = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
+help: remove `by` and its proof
+

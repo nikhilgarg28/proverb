@@ -448,6 +448,48 @@ def isType (k : String) : Bool :=
   ["PathType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
    "ClosureType", "ArrowType", "QualifiedType"].contains k
 
+/-- Class markers and logical bounds follow resolved declaration identity. -/
+def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  (name == "Logical" && f.isPermRecord n) ||
+  ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
+    !(f.has b "Bang") && !(f.has b "Question") &&
+    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
+
+def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
+  match fuel, d with
+  | _, .builtin _ name | _, .planned _ name => logicalStd.contains name
+  | _, .loc _ "generic" => true
+  | fuel + 1, .item key =>
+    match w.locate key with
+    | none => false
+    | some (fi, n) =>
+      let tf := w.files[fi]!
+      if tf.src.kind n == "TraitItem" then false else
+      if hasClass w fi n "Logical" then true else
+      if tf.src.kind n != "TypeItem" then false else
+      match tf.src.child n "PathType" with
+      | none => false
+      | some p => match (segments tf.src p).1.back?.bind (fun t => tf.names[t]?) with
+        | none => false
+        | some target => logicalBound w target fuel
+  | _, _ => false
+
+def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  let old := genericsIn f n
+  match f.child n "Generics" with
+  | none => old
+  | some g => old.map fun generic =>
+    let parameter := (f.nodes g).find? (fun p => f.child p "Ident" == some generic.decl)
+    let logical := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
+      (f.nodes bs).any fun b => (f.nodes b).any fun p =>
+        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any
+          (fun d => logicalBound w d (w.kinds.size + 1))).getD false
+    { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type }
+
 /-- Candidate identity comes from the source scope, never from the desired output. -/
 private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     (read : Nat → Ty) : Option (List Ty) := Id.run do
@@ -456,8 +498,13 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
   let (segs,_) := segments f n
   let some last := segs.back? | return none
   if segs.size > 2 then return none
-  if (f.child n "ValueArgs").isSome || (f.nodes n).any (fun s => f.kind s == "PathSeg" &&
-      ((f.child s "GenericArgs").isSome || (f.child s "ValueArgs").isSome)) then return none
+  -- only an associated type with logical parameters takes arguments, its
+  -- index terms, outside its identity (`A::Bound<{P}>`)
+  let pathSegs := (f.nodes n).filter (f.kind · == "PathSeg")
+  let indexed := pathSegs.size == 2 && (f.child pathSegs[1]! "GenericArgs").isSome
+  if (f.child n "ValueArgs").isSome || (pathSegs.mapIdx (fun i s => (i, s))).any (fun (i, s) =>
+      (f.child s "ValueArgs").isSome || ((f.child s "GenericArgs").isSome && !(indexed && i == 1))) then
+    return none
   let name := f.text last
   let mut applications : List TraitApplication := []
   if let some context := sc.traitContext then
@@ -525,7 +572,17 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     let some members := source.child decl "ItemList" | continue
     let some member := (source.nodes members).find? (fun m => source.kind m == "TypeItem" &&
       ((source.child m "Ident").map source.text == some name)) | continue
-    if (source.child member "Generics").isSome || (source.child member "Params").isSome then return none
+    let logicalParameters := (source.child member "Params").isNone &&
+      (source.child member "Generics").isSome &&
+      (genericsOf w fi member).all (·.kind == .logical)
+    let given := (((pathSegs[1]?).bind (f.child · "GenericArgs")).map (fun a => (f.nodes a).size)).getD 0
+    -- a member with no parameters takes no index terms; one with logical
+    -- parameters takes one term for each (`.error` stands for the count)
+    if indexed && (source.child member "Generics").isNone && (source.child member "Params").isNone then
+      return some [.error]
+    if ((source.child member "Generics").isSome || (source.child member "Params").isSome) &&
+        !(logicalParameters && indexed) || (indexed && !logicalParameters) then return none
+    if indexed && given != (genericsOf w fi member).size then return some [.error]
     let projection := Ty.assoc app.key name (app.receiver :: app.arguments.toList)
     if !candidates.contains projection then candidates := candidates ++ [projection]
   return some candidates
@@ -557,15 +614,6 @@ private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := 
     return match found with
       | some binder => .adt "Alive" [.param binder]
       | none => .unknown
-
-/-- Class markers and logical bounds follow resolved declaration identity. -/
-def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
-  let tf := w.files[fi]!
-  let f := tf.src
-  (name == "Logical" && f.isPermRecord n) ||
-  ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
-    !(f.has b "Bang") && !(f.has b "Question") &&
-    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
 
 private def logicalStructIndices (w : World) (declaration : RDef) : Option Nat := do
   let .item key := declaration | none
@@ -756,7 +804,10 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             | _ => false
           if associated then
             if let some candidates := shortAssociatedCandidates w sc n (readTy w sc ·) then
-              if candidates.length != 1 then
+              if candidates == [.error] then
+                let pathSegs := (f.nodes n).filter (f.kind · == "PathSeg")
+                acc := acc.push ("P0201", ((pathSegs[1]?).bind (f.child · "GenericArgs")).getD last)
+              else if candidates.length != 1 then
                 acc := acc.push (if candidates.isEmpty then "P0203" else "P0219",last)
         if let some (.item key) := tf.names[last]? then
           if let some a := w.adts[key]? then
@@ -796,39 +847,6 @@ partial def hasInvalidAssociated (w : World) : Ty → Bool
   | .ptr t | .slice t | .array t _ => hasInvalidAssociated w t
   | .arrow a b => hasInvalidAssociated w a || hasInvalidAssociated w b
   | _ => false
-
-def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
-  match fuel, d with
-  | _, .builtin _ name | _, .planned _ name => logicalStd.contains name
-  | _, .loc _ "generic" => true
-  | fuel + 1, .item key =>
-    match w.locate key with
-    | none => false
-    | some (fi, n) =>
-      let tf := w.files[fi]!
-      if tf.src.kind n == "TraitItem" then false else
-      if hasClass w fi n "Logical" then true else
-      if tf.src.kind n != "TypeItem" then false else
-      match tf.src.child n "PathType" with
-      | none => false
-      | some p => match (segments tf.src p).1.back?.bind (fun t => tf.names[t]?) with
-        | none => false
-        | some target => logicalBound w target fuel
-  | _, _ => false
-
-def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
-  let tf := w.files[fi]!
-  let f := tf.src
-  let old := genericsIn f n
-  match f.child n "Generics" with
-  | none => old
-  | some g => old.map fun generic =>
-    let parameter := (f.nodes g).find? (fun p => f.child p "Ident" == some generic.decl)
-    let logical := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
-      (f.nodes bs).any fun b => (f.nodes b).any fun p =>
-        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any
-          (fun d => logicalBound w d (w.kinds.size + 1))).getD false
-    { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type }
 
 def traitGenerics (w : World) (key : String) : Array Generic :=
   ((w.locate key).map fun (file, decl) => genericsOf w file decl).getD #[]
