@@ -3179,7 +3179,7 @@ pub fn fill_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<Vec<(u32, Tm)>> 
 
 /// What each hole and current value of each body resolves to, by function
 /// and id: elaboration writes these in before the program is checked.
-pub fn fill_program(p: &Program) -> Chk<Vec<(String, Vec<(u32, Tm)>)>> {
+pub fn fill_program(p: &Program) -> Chk<super::Fills> {
     let mut k = Kernel::new(p);
     let mut out = vec![];
     for (name, body) in &p.bodies {
