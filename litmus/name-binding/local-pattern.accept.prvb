@@ -3,4 +3,4 @@
 
 const END: u32 = 255;
 fn f(END: u32, x: u32) -> u32 { match x { END => END } }
-
+//~ run: f(1, 7) => 7

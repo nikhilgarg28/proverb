@@ -8,4 +8,4 @@ pub fn one() -> u32 { 1 }
 use dep::math::add as plus;
 use dep::math::{one};
 fn f() -> u32 { plus(one()) }
-
+//~ run: f() => 1

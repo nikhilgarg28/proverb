@@ -4,3 +4,5 @@
 
 fn below() -> (r: i8) gives(@(r === 127)) { (-128i8).wrapping_sub(1i8) }
 fn above() -> (r: i8) gives(@(r === -128)) { 127i8.wrapping_add(1i8) }
+//~ run: below() => 127
+//~ run: above() => -128

@@ -1,6 +1,9 @@
 //~ question: Is this accepted: for filter captures ref?
 //~ spec: fn.closure.move.needs
 
+type Id = u32;
+struct User { id: Id, score: u32 }
+
 fn pick(xs: &Vec<User>, allowed: &Set<Id>) -> u32 {
     using (xs.lend(), allowed.lend()) as (xs, allowed) {
         let mut total = 0;

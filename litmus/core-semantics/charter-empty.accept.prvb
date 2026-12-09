@@ -2,7 +2,7 @@
 //~ spec: perm.charter.empty, perm.invariant
 use std::perm::{Charter};
 #[derive(Logical)]
-struct Trivial {}
+pub struct Trivial {}
 impl Charter for Trivial {
     logic fn empty() -> Trivial { Trivial {} }
     logic fn join(a: Trivial, b: Trivial) -> Trivial { Trivial {} }
