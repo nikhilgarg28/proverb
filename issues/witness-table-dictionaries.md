@@ -352,3 +352,21 @@ through a pointer or aborts.
   through the address of a temporary. Fixture `generic runs, a shared call
   at type arguments only some of which are dynamic` (it failed IR
   validation on every backend before).
+- R1j. Generic trait members through a bound in a shared body (`fn
+  step<U>(&self, x: U)` called as `s.step::<V>(..)` with `S: Step`). A
+  member table entry for a generic member takes the member's own type
+  parameters as a shared body does: their records, then their bounds'
+  tables, then the parameters (declared-generic ones by address), then an
+  out address for a declared-generic result. The entry ("thunk") is itself
+  a small shared body: it calls the implementation's function through its
+  shared body at the implementation's arguments and those parameters. The
+  caller passes records and tables for the member's type arguments (a
+  concrete argument's static record and table) and follows the declared
+  types for arguments and result (R1i). Fixture `generic runs, generic
+  trait members called through a bound`; the pipeline's
+  litmus/gen-recursion/member-argument-same.accept.prvb now erases and
+  runs. Generic members are never specialized through tables; under
+  AlwaysSpecialize no table is used at all.
+- The pipeline corpus (`cargo xtask pipeline`) now writes each program with
+  its holes filled, so `diff-run --core --corpus target/pipeline-corpus`
+  runs them: 18 source programs, 0 disagreements.
