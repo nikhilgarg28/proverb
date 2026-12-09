@@ -3437,10 +3437,12 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             let assocs = t
                 .assocs
                 .iter()
-                .map(|n| under.image(lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .map(|n| {
+                    under.model_image(lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never))
+                })
                 .collect();
-            let args = i.args.iter().map(|u| under.image(u)).collect();
-            let want = super::kernel::dict_ty(t, under.image(&i.ty), args, assocs);
+            let args = i.args.iter().map(|u| under.model_image(u)).collect();
+            let want = super::kernel::dict_ty(t, under.model_image(&i.ty), args, assocs);
             if under
                 .check(&[], &i.witness, &LogicalTy::Ty { r#type: want })
                 .is_err()
