@@ -632,6 +632,9 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
     }
+    if stage == "parse" {
+        return crate::parse_reference::compare(root, filter, verbose);
+    }
     if stage == "types" {
         // Drop one target's resolved corpus before building the other. This
         // keeps independent-width coverage without doubling peak memory.
