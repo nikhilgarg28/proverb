@@ -1441,6 +1441,38 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         ),
         true,
     );
+    // Pair := mk (a b : Nat): a structure; its recursor projects a field.
+    let pair = Inductive {
+        name: "Pair".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: vec![Ctor {
+            name: "Pair.mk".into(),
+            r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))),
+        }],
+    };
+    let first = |p: Term| {
+        apps(
+            cu("Pair.rec", vec![1]),
+            [
+                lam(c("Pair"), c("Nat")),
+                lam(c("Nat"), lam(c("Nat"), b(1))),
+                p,
+            ],
+        )
+    };
+    let made = apps(c("Pair.mk"), [n(3), n(4)]);
+    for (value, accept) in [(3, true), (4, false)] {
+        add(
+            &format!("a structure's recursor projects its first field, {value}"),
+            with(
+                vec![pair.clone()],
+                refl(c("Nat"), n(value)),
+                eq(c("Nat"), first(made.clone()), n(value)),
+            ),
+            accept,
+        );
+    }
     add(
         "iota computes the length, not another",
         with(
