@@ -22,10 +22,10 @@ pub struct Stop {
 /// where each function's statements come from in the source.
 ///
 /// Every declaration of the package must have a typed tree and elaborate.
-/// From the standard library it keeps the declarations that have a tree and
-/// elaborate on their own today, which is what operators and trait members
-/// name; a call to a standard declaration left out stops elaboration of its
-/// caller. This filter goes once the standard library is covered.
+/// The standard library is checked as a package of its own: each of its
+/// declarations has a tree and elaborates, or is listed by
+/// [`std_coverage`](crate::std_coverage) and left out. A listed
+/// declaration's callers stop when they name it.
 pub fn chapter13_program(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
@@ -43,23 +43,60 @@ pub fn chapter13_program(
             }
         }
     }
-    let package = decls.len();
-    decls.extend(
-        typed_out::emit_std(resolved, checked)
-            .into_iter()
-            .filter_map(|t| t.1.ok()),
-    );
+    let std = std_declarations(resolved, checked, pointer_width);
+    for (path, outcome) in std {
+        match (outcome, crate::std_coverage::listed(&path)) {
+            (Ok(d), None) => decls.push(d),
+            (Err(_), Some(_)) => {}
+            // a listed declaration that elaborates is taken: the list is
+            // shrunk by its test, and a program never depends on it
+            (Ok(d), Some(_)) => decls.push(d),
+            (Err((stage, why)), None) => {
+                return Err(Stop {
+                    stage,
+                    why: format!("the standard library's `{path}`: {why}"),
+                });
+            }
+        }
+    }
     let env = Env::of(pointer_width, &decls);
-    let mut kept = decls[..package].to_vec();
-    kept.extend(
-        decls[package..]
-            .iter()
-            .filter(|d| elaborate(&env, d).is_ok())
-            .cloned(),
-    );
-    let env = Env::of(pointer_width, &kept);
-    elaborate_program_with_origins(&env, &kept).map_err(|e| Stop {
+    elaborate_program_with_origins(&env, &decls).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
     })
+}
+
+/// Each declaration of the standard library by its kind and canonical
+/// path (see [`typed_out::emit_std_named`]), with
+/// its typed tree when it has one and elaborates in the environment of the
+/// others that do, or the stage it stops at and why.
+#[allow(clippy::type_complexity)]
+pub fn std_declarations(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Vec<(
+    String,
+    Result<proverb_typed::TypedDecl, (&'static str, String)>,
+)> {
+    let named = typed_out::emit_std_named(resolved, checked);
+    let trees: Vec<_> = named
+        .iter()
+        .filter_map(|(_, _, t)| t.as_ref().ok())
+        .cloned()
+        .collect();
+    let env = Env::of(pointer_width, &trees);
+    named
+        .into_iter()
+        .map(|(_, path, tree)| {
+            let outcome = match tree {
+                Err(why) => Err(("typed trees", why.what)),
+                Ok(d) => match elaborate(&env, &d) {
+                    Ok(_) => Ok(d),
+                    Err(e) => Err(("elaboration", e.to_string())),
+                },
+            };
+            (path, outcome)
+        })
+        .collect()
 }
