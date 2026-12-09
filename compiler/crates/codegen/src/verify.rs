@@ -156,7 +156,7 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             ));
         }
         for o in &s.init {
-            constants.expect(constants.operand(*o)?, element)?;
+            constants.expect(constants.operand(o)?, element)?;
         }
     }
     // Validate every declaration first: calls can refer forward to any function.
@@ -209,7 +209,7 @@ impl Verify<'_> {
         let ty = match i {
             Index::Literal(_) => return Ok(()),
             Index::Local(l) => self.local(l)?,
-            Index::Deref(l) => self.place(Place::Deref(l))?,
+            Index::Deref(l) => self.pointee(l)?,
         };
         if !matches!(
             self.p.types[ty.0],
@@ -258,33 +258,28 @@ impl Verify<'_> {
             .map(|l| l.ty)
             .ok_or_else(|| format!("unknown local {}", l.0))
     }
-    fn place(&self, p: Place) -> Result<TypeId> {
-        match p {
-            Place::Static(i) => self.static_ty(i),
-            Place::StaticElement(i, ix) => self.element(self.static_ty(i)?, ix),
-            Place::Deref(l) => self.pointee(l),
-            Place::Element(l, ix) => self.element(self.local(l)?, ix),
-            Place::DerefElement(l, ix) => self.element(self.pointee(l)?, ix),
-            Place::Local(l) => self.local(l),
-            Place::Field(l, field) | Place::DerefField(l, field) => {
-                let owner = if matches!(p, Place::DerefField(..)) {
-                    self.pointee(l)?
-                } else {
-                    self.local(l)?
-                };
-                let Type::Struct(s) = self.p.types[owner.0] else {
-                    return Err("field projection on a non-struct".into());
-                };
-                self.p.structs[s]
-                    .fields
-                    .get(field)
-                    .map(|f| f.ty)
-                    .ok_or_else(|| format!("unknown field {field}"))
-            }
+    fn place(&self, p: &Place) -> Result<TypeId> {
+        let mut ty = match p.root {
+            Root::Local(l) => self.local(l)?,
+            Root::Static(i) => self.static_ty(i)?,
+        };
+        for &proj in &p.path {
+            ty = match proj {
+                Proj::Element(ix) => self.element(ty, ix)?,
+                Proj::Deref => self.p.project(ty, proj).ok_or("dereference of a non-pointer")?,
+                Proj::Field(field) => self
+                    .p
+                    .project(ty, proj)
+                    .ok_or_else(|| format!("field {field} of a non-struct or unknown field"))?,
+                Proj::Payload { variant, field } => self.p.project(ty, proj).ok_or_else(|| {
+                    format!("payload field {field} of variant {variant} of a non-enum or unknown variant")
+                })?,
+            };
         }
+        Ok(ty)
     }
-    fn operand(&self, o: Operand) -> Result<TypeId> {
-        match o {
+    fn operand(&self, o: &Operand) -> Result<TypeId> {
+        match *o {
             Operand::Integer {
                 bits,
                 signed,
@@ -316,7 +311,7 @@ impl Verify<'_> {
                     f.result,
                 ))
             }
-            Operand::Read(p) => self.place(p),
+            Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
             Operand::Char(n) => {
@@ -340,7 +335,7 @@ impl Verify<'_> {
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();
-        for &v in values {
+        for v in values {
             let t = types.next().ok_or("too many aggregate fields")?;
             self.expect(self.operand(v)?, t)?;
         }
@@ -374,13 +369,13 @@ impl Verify<'_> {
                 if n == 0 {
                     return Err("repetition requires a positive length".into());
                 }
-                self.expect(self.operand(*o)?, t)?;
+                self.expect(self.operand(o)?, t)?;
                 Ok(expected)
             }
             Value::Range(p, lo, hi) => {
                 self.index(*lo)?;
                 self.index(*hi)?;
-                let t = match self.p.types[self.place(*p)?.0] {
+                let t = match self.p.types[self.place(p)?.0] {
                     Type::Array(t, n) => {
                         if matches!(hi, Index::Literal(i) if *i > n)
                             || matches!(lo, Index::Literal(i) if *i > n)
@@ -401,7 +396,7 @@ impl Verify<'_> {
             }
             Value::Len(p, bits) => {
                 if !matches!(
-                    self.p.types[self.place(*p)?.0],
+                    self.p.types[self.place(p)?.0],
                     Type::Array(..) | Type::Slice(_)
                 ) {
                     return Err("length requires an array or slice".into());
@@ -416,19 +411,19 @@ impl Verify<'_> {
                 }
             }
             Value::CallPtr(o, args) => {
-                let Type::FnPtr(params, result) = &self.p.types[self.operand(*o)?.0] else {
+                let Type::FnPtr(params, result) = &self.p.types[self.operand(o)?.0] else {
                     return Err("indirect call requires a function pointer".into());
                 };
                 self.arguments(args, params.iter().copied())?;
                 Ok(*result)
             }
-            Value::Use(o) => self.operand(*o),
-            Value::CharConversion(o) => match self.p.types[self.operand(*o)?.0] {
+            Value::Use(o) => self.operand(o),
+            Value::CharConversion(o) => match self.p.types[self.operand(o)?.0] {
                 Type::Char => self.ty(Type::U32),
                 Type::U32 => self.ty(Type::Char),
                 _ => Err("character conversion requires char or u32".into()),
             },
-            Value::FloatBitConversion(o) => match self.p.types[self.operand(*o)?.0] {
+            Value::FloatBitConversion(o) => match self.p.types[self.operand(o)?.0] {
                 Type::U32 => self.ty(Type::Float(32)),
                 Type::Integer {
                     bits: 64,
@@ -442,13 +437,13 @@ impl Verify<'_> {
                 _ => Err("invalid float bit conversion".into()),
             },
             Value::Prim(op, a, b) => {
-                let a = self.operand(*a)?;
+                let a = self.operand(a)?;
                 let right = if matches!(op, Op::Shl | Op::Shr) {
                     self.ty(Type::U32)?
                 } else {
                     a
                 };
-                self.expect(self.operand(*b)?, right)?;
+                self.expect(self.operand(b)?, right)?;
                 let numeric = matches!(self.p.types[a.0], Type::U32 | Type::Integer { .. });
                 let bool_op = matches!(
                     op,
@@ -500,10 +495,10 @@ impl Verify<'_> {
                 self.operands(fields, v.fields.iter().copied())?;
                 self.ty(Type::Enum(*id))
             }
-            Value::Address(p) => self.ty(Type::Pointer(self.place(*p)?)),
+            Value::Address(p) => self.ty(Type::Pointer(self.place(p)?)),
             Value::Load(l) => self.pointee(*l),
             Value::PointerCast(o, to) => {
-                let from = self.operand(*o)?;
+                let from = self.operand(o)?;
                 if !matches!(self.p.types[from.0], Type::Pointer(_))
                     || !matches!(self.p.types.get(to.0), Some(Type::Pointer(_)))
                 {
@@ -524,11 +519,11 @@ impl Verify<'_> {
                 .next()
                 .ok_or("call argument count differs from signature")?;
             let (mode, ty) = match arg {
-                Arg::Value(o) => (Mode::Value, self.operand(*o)?),
-                Arg::Shared(p) => (Mode::Shared, self.place(*p)?),
+                Arg::Value(o) => (Mode::Value, self.operand(o)?),
+                Arg::Shared(p) => (Mode::Shared, self.place(p)?),
                 Arg::Mutable(p) => {
-                    self.writable(*p)?;
-                    (Mode::Mutable, self.place(*p)?)
+                    self.writable(p)?;
+                    (Mode::Mutable, self.place(p)?)
                 }
             };
             if mode != expected_mode {
@@ -541,8 +536,8 @@ impl Verify<'_> {
         }
         Ok(())
     }
-    fn writable(&self, p: Place) -> Result<()> {
-        if matches!(p, Place::Static(_) | Place::StaticElement(..)) {
+    fn writable(&self, p: &Place) -> Result<()> {
+        if matches!(p.root, Root::Static(_)) && !p.path.contains(&Proj::Deref) {
             Err("static storage is read-only".into())
         } else {
             Ok(())
@@ -592,12 +587,12 @@ impl Verify<'_> {
                         }
                     }
                     Stmt::Assign(p, v) => {
-                        self.writable(*p)?;
-                        let t = self.place(*p)?;
+                        self.writable(p)?;
+                        let t = self.place(p)?;
                         self.expect(self.value(v, t)?, t)?;
                     }
                     Stmt::If(o, a, b) => {
-                        self.expect(self.operand(*o)?, self.ty(Type::Bool)?)?;
+                        self.expect(self.operand(o)?, self.ty(Type::Bool)?)?;
                         child(*b)?;
                         child(*a)?;
                     }
@@ -606,10 +601,10 @@ impl Verify<'_> {
                     | Stmt::CaseMove(_, arms)
                     | Stmt::CaseShared(_, arms) => {
                         let (ty, tag_only) = match s {
-                            Stmt::Case(o, _) => (self.operand(*o)?, false),
-                            Stmt::CasePlace(p, _) => (self.place(*p)?, true),
+                            Stmt::Case(o, _) => (self.operand(o)?, false),
+                            Stmt::CasePlace(p, _) => (self.place(p)?, true),
                             Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
-                                (self.place(*p)?, false)
+                                (self.place(p)?, false)
                             }
                             _ => unreachable!(),
                         };
@@ -672,13 +667,13 @@ impl Verify<'_> {
                             return Err("loop label is not in scope".into());
                         }
                     }
-                    Stmt::Return(o) => self.expect(self.operand(*o)?, self.f.result)?,
+                    Stmt::Return(o) => self.expect(self.operand(o)?, self.f.result)?,
                     Stmt::Unreachable | Stmt::Abort => (),
                     Stmt::End(l) => {
                         self.local(*l)?;
                     }
-                    Stmt::Assert(o) => self.expect(self.operand(*o)?, self.ty(Type::Bool)?)?,
-                    Stmt::Store(l, o) => self.expect(self.operand(*o)?, self.pointee(*l)?)?,
+                    Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
+                    Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
                 }
                 Ok(())
             })();
