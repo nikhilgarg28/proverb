@@ -269,3 +269,47 @@ pass a witness for `GPair<T>`, whose glue drops two `T`s and so needs
   witness shapes.
 - R3. Leave a generic call at a compound dynamic type argument with
   possible cleanup unsupported in shared bodies.
+
+### 2026-12-09, ql41c5: R1 built (for owner review)
+
+The R1 card had no answer yet, so under the overnight rule the
+recommended option is built (9b44cdc1 for the record ABI, then drops
+through it). Rust and Lean agree: lean-compare 211 programs under three
+policies, diff-run 176 programs on every backend, 0 disagreements. Calls
+made while building it, each easy to change:
+
+- R1a. Record layout: `{ size: u64, align: u64, drop: fn(*u8, *u8), args:
+  [*u8; n] }`, pointers passed as byte pointers. A shared body takes one
+  record pointer per type parameter, before its bound tables, and loads
+  size and alignment from it once on entry.
+- R1b. A concrete type's record is a static `record for T` whose drop entry
+  is `$drop.record<T>` (a thunk calling `T`'s concrete glue) or the shared
+  `$drop.none` when `T` has no cleanup.
+- R1c. A dynamic compound type gets a record built in the frame on entry.
+  Its drop entry is `$drop.none` when the type is plain even with its
+  parameters unknown, else the shared glue of its constructor,
+  `$drop.shared<GPair>` (`<tuple n>` for a tuple). That glue reads its
+  parameters' records from `args`, computes the layout, and calls the
+  `Drop` implementation's function through its shared body, or else ends
+  each field that may have cleanup (dynamic fields through their record,
+  concrete fields through concrete glue), or for an enum the fields of the
+  variant its tag names.
+- R1d. Associated types: a member table holds `size, align, drop` per
+  associated type (it held `size, align`); the record of an associated type
+  in a shared body is made in the frame from those three.
+- R1e. Not supported yet: a `Drop` implementation whose type parameters
+  have bounds, reached through a shared glue (the record carries no member
+  tables); arrays with cleanup (as G3).
+- R1f. Erasure's plainness test in a shared body treats every type
+  parameter as possibly not plain, so a `T: Copy` parameter's compound
+  types still get shared glue that ends up calling `$drop.none`. That is
+  correct but does work it need not; passing the signature's parameters as
+  the class scope would skip it.
+- Also added: building a tuple of a dynamic type in a shared body
+  (`(x, 5)`), which the fixtures needed.
+
+Fixtures: four `generic runs, .. dropped in a generic body` programs
+(GenericRunLitmus.lean). The `Drop` functions in the corpus do nothing
+observable, so the runs check that drops are reached and well formed, not
+that they ran. An observable drop needs a fixture whose `drop` writes
+through a pointer or aborts.

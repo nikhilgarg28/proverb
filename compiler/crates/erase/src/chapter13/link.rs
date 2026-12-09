@@ -75,24 +75,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                         let r#trait = match table {
                             Table::Members(r#trait) => r#trait,
                             Table::Record => {
-                                // The drop entry: the type's glue, or the
-                                // entry that does nothing.
-                                let cleanup = key.1.is_runtime() && !cx.classes().plain(t);
-                                let inst = if cleanup {
-                                    Instance {
-                                        name: RECORD_DROP.to_string(),
-                                        types: vec![t.clone()],
-                                        key: (RECORD_DROP.to_string(), vec![key.1.clone()]),
-                                        kind: Kind::RecordDrop,
-                                    }
-                                } else {
-                                    Instance {
-                                        name: RECORD_DROP_NONE.to_string(),
-                                        types: vec![],
-                                        key: (RECORD_DROP_NONE.to_string(), vec![]),
-                                        kind: Kind::RecordDrop,
-                                    }
-                                };
+                                let inst = record_drop(cx, t, &key.1);
                                 let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
                                     instances.push(inst);
                                     instances.len() - 1
@@ -113,6 +96,16 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                                     member: m,
                                 },
                             };
+                            let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
+                                instances.push(inst);
+                                instances.len() - 1
+                            });
+                            entries.push(id);
+                        }
+                        // The drop entry of each associated type's record.
+                        for a in &trait_decl(cx, r#trait)?.assocs {
+                            let at = assoc_at(cx, r#trait, t, a);
+                            let inst = record_drop(cx, &at, &cx.rty(&at)?);
                             let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
                                 instances.push(inst);
                                 instances.len() - 1
@@ -172,34 +165,21 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             }
         };
         let ty = types.runtime(&RTy::Table(r#trait.clone()))?;
-        let mut init: Vec<Operand> = entries.iter().map(|&f| Operand::Function(f)).collect();
-        for a in &trait_decl(cx, r#trait)?.assocs {
-            let at = cx.close(
-                &Ty::Assoc {
-                    r#trait: r#trait.clone(),
-                    args: vec![t.clone()],
-                    name: a.clone(),
-                    indices: vec![],
-                },
-                &vec![],
-            );
+        let assocs = &trait_decl(cx, r#trait)?.assocs;
+        let members = entries.len() - assocs.len();
+        let mut init: Vec<Operand> = entries[..members]
+            .iter()
+            .map(|&f| Operand::Function(f))
+            .collect();
+        for (a, &drop) in assocs.iter().zip(&entries[members..]) {
+            let at = assoc_at(cx, r#trait, t, a);
             let (size, align) = match types.id(&cx.rty(&at)?)? {
                 Some(id) => (Operand::SizeOf(id), Operand::AlignOf(id)),
-                None => (
-                    Operand::Integer {
-                        bits: 64,
-                        signed: false,
-                        value: IntegerValue::Unsigned(0),
-                    },
-                    Operand::Integer {
-                        bits: 64,
-                        signed: false,
-                        value: IntegerValue::Unsigned(1),
-                    },
-                ),
+                None => (u64_operand(0), u64_operand(1)),
             };
             init.push(size);
             init.push(align);
+            init.push(Operand::Function(drop));
         }
         types.program.statics.push(Static {
             name: format!("{trait} table for {rt}"),
@@ -208,6 +188,40 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
         });
     }
     Ok(types.program)
+}
+
+/// The drop entry of the record of the concrete type `t`, of runtime type
+/// `rt`: its drop glue, or the entry that does nothing when `t` has no
+/// cleanup.
+fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
+    if rt.is_runtime() && !cx.classes().plain(t) {
+        Instance {
+            name: RECORD_DROP.to_string(),
+            types: vec![t.clone()],
+            key: (RECORD_DROP.to_string(), vec![rt.clone()]),
+            kind: Kind::RecordDrop,
+        }
+    } else {
+        Instance {
+            name: RECORD_DROP_NONE.to_string(),
+            types: vec![],
+            key: (RECORD_DROP_NONE.to_string(), vec![]),
+            kind: Kind::RecordDrop,
+        }
+    }
+}
+
+/// The associated type `a` of `trait` at the concrete type `t`.
+fn assoc_at(cx: &Cx<'_>, r#trait: &str, t: &Ty, a: &str) -> Ty {
+    cx.close(
+        &Ty::Assoc {
+            r#trait: r#trait.to_string(),
+            args: vec![t.clone()],
+            name: a.to_string(),
+            indices: vec![],
+        },
+        &vec![],
+    )
 }
 
 fn u64_operand(n: u128) -> Operand {
@@ -270,7 +284,9 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
-        RTy::Table(_) | RTy::Record(_) => unreachable!("a member table or a record is no type argument"),
+        RTy::Table(_) | RTy::Record(_) => {
+            unreachable!("a member table or a record is no type argument")
+        }
     }
 }
 
@@ -409,7 +425,10 @@ impl<'a, 'p> Types<'a, 'p> {
                 });
                 let bp = super::body::byte_ptr();
                 let drop = self.runtime(&RTy::FnPtr(
-                    vec![(crate::Mode::Value, bp.clone()), (crate::Mode::Value, bp.clone())],
+                    vec![
+                        (crate::Mode::Value, bp.clone()),
+                        (crate::Mode::Value, bp.clone()),
+                    ],
                     Box::new(RTy::unit()),
                 ))?;
                 let mut fields = vec![
@@ -458,11 +477,16 @@ impl<'a, 'p> Types<'a, 'p> {
                     bits: 64,
                     signed: false,
                 });
+                let bp = super::body::byte_ptr();
+                let drop = self.runtime(&RTy::FnPtr(
+                    vec![(crate::Mode::Value, bp.clone()), (crate::Mode::Value, bp)],
+                    Box::new(RTy::unit()),
+                ))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
-                    for w in ["size", "align"] {
+                    for (w, ty) in [("size", u64t), ("align", u64t), ("drop", drop)] {
                         fields.push(Field {
                             name: format!("{a}.{w}"),
-                            ty: u64t,
+                            ty,
                         });
                     }
                 }
