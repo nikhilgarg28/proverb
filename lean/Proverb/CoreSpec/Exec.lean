@@ -1202,7 +1202,11 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       { terms := [(finalName sig.result,
           resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)),
           (sig.result, resultTerm K (.tuple (cs.map (·.2))) ts)] } gs
-  | .abort => pure ()
+  | .abort k => do
+    let some pv := S.perms.lookup k | throw (err "core.check.abort" s!"no permission {k} in L")
+    need (K.isAbort pv.ty) (err "core.check.abort" s!"the permission {k} is not Abort")
+    need (!permHeld S k true) (err "core.check.hold" s!"the permission {k} is held by &mut")
+  | .absurd t => need (O.hasType S.logic t K.falseProp) (err "core.check.absurd" "the term does not prove False")
   | .endE x s => do
     let some l := S.lookup x | throw (err "core.check.end" s!"no local {x}")
     need (l.access == .owned) (err "core.check.end" s!"{x} is not an owned local")
@@ -1324,7 +1328,8 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .jump _ as => noStatic (as.all (·.noStatic))
   | .ret o gs => noStatic (o.noStatic && gs.all (·.noStatic))
   | .loop .. | .continue .. | .break .. => throw (err "fn.erase.body" "a loop in an erased body")
-  | .abort => throw (err "fn.erase.body" "abort in an erased body")
+  | .abort _ => throw (err "fn.erase.body" "abort in an erased body")
+  | .absurd _ => pure ()
   | .retPlaces .. => throw (err "fn.erase.signature" "an erased function yields no places")
   | .holdCall .. => throw (err "fn.erase.body" "an accessor call in an erased body")
   | .enter .. => throw (err "fn.erase.body" "enter in an erased body")

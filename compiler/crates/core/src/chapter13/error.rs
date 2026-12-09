@@ -25,6 +25,10 @@ pub enum Rule {
     CheckCallPointer,
     #[serde(rename = "core.check.call.part")]
     CheckCallPart,
+    #[serde(rename = "core.check.abort")]
+    CheckAbort,
+    #[serde(rename = "core.check.absurd")]
+    CheckAbsurd,
     #[serde(rename = "core.check.case")]
     CheckCase,
     #[serde(rename = "core.check.clear")]
@@ -117,6 +121,8 @@ impl Rule {
             Rule::CheckCall => "core.check.call",
             Rule::CheckCallPointer => "core.check.call-pointer",
             Rule::CheckCallPart => "core.check.call.part",
+            Rule::CheckAbort => "core.check.abort",
+            Rule::CheckAbsurd => "core.check.absurd",
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckConstruct => "core.check.construct",
