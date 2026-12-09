@@ -7,6 +7,10 @@ usage: proverb build [<path>..] [options]
 
 Aliases: b = build, c = check, r = run.
 
+A <path> to a .prvb file is a single-file package: its manifest is the
+file's `---proverb` frontmatter, and its lock and build output are kept in
+the per-user cache (PROVERB_CACHE_DIR, or the platform's cache directory).
+
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
@@ -15,7 +19,7 @@ Aliases: b = build, c = check, r = run.
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
   --loose                     read explicitly selected legacy source directories
-  --manifest-path <path>      select an exact Proverb.toml
+  --manifest-path <path>      select an exact Proverb.toml or .prvb file
   --locked                    require an existing, sufficient Proverb.lock
   --offline                   resolve and build from available local sources
   --frozen                    combine --locked and --offline
@@ -123,6 +127,8 @@ pub struct Options {
     pub emit: Emit,
     pub emit_given: bool,
     pub output: Option<PathBuf>,
+    /// Where default artifacts go; `target` in the working directory when unset.
+    pub output_root: Option<PathBuf>,
     pub core: bool,
     pub standard: Option<PathBuf>,
     pub threads: usize,
@@ -171,6 +177,7 @@ impl Options {
             emit: Emit::Exe,
             emit_given: false,
             output: None,
+            output_root: None,
             core: false,
             standard: None,
             threads: 0,
@@ -399,7 +406,9 @@ impl Options {
             .and_then(|n| n.to_str())
             .filter(|s| !s.is_empty())
             .unwrap_or("app");
-            PathBuf::from("target")
+            self.output_root
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("target"))
                 .join(self.profile())
                 .join(format!("{name}{}", self.emit.suffix()))
         })

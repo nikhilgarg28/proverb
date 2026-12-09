@@ -653,7 +653,11 @@ fn run_target(
     flags: &HarnessOptions,
     timings: &mut Timings,
 ) -> Result<bool> {
-    let scratch = Scratch::new(&directory.join("target/test/harness"))?;
+    let target = match &options.manifest {
+        Some(manifest) => crate::manifest::target_root(manifest)?,
+        None => directory.join("target"),
+    };
+    let scratch = Scratch::new(&target.join("test/harness"))?;
     struct Cleanup<'a>(&'a Path);
     impl Drop for Cleanup<'_> {
         fn drop(&mut self) {

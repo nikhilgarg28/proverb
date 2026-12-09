@@ -64,11 +64,13 @@ fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
                 && target.starts_with(normalized(p))
                 && target.extension().is_some_and(|e| e == "prvb"))
     }) {
-        return Err(Failure::new(
+        let mut failure = Failure::new(
             903,
             format!("output {} would overwrite an input", path.display()),
             "Choose a different output path.",
-        ));
+        );
+        failure.file = Some(path.into());
+        return Err(failure);
     }
     if path.is_dir() {
         return Err(Failure::new(
