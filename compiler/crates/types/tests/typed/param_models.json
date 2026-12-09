@@ -1,6 +1,44 @@
 {
   "path": 0,
   "paths": [
+    "param_models::Span2"
+  ],
+  "file": 0,
+  "node": 413,
+  "tys": [
+    {
+      "int": "u32"
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "struct": {
+      "type_params": [],
+      "indices": [],
+      "fields": [
+        {
+          "name": "start",
+          "ty": 0,
+          "public": false
+        },
+        {
+          "name": "end",
+          "ty": 0,
+          "public": false
+        }
+      ],
+      "tuple": false,
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
     "param_models::Addable",
     "param_models::Addable::add_ok",
     "param_models::Addable::add"
@@ -1286,3 +1324,4 @@
     }
   }
 }
+no tree: node 457: a value whose model is not computed yet
