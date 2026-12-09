@@ -201,3 +201,7 @@ The driver is wired to choose and pass it later. Built in erasure and in
 the Lean model (`Erase.Specialization`); `lean-compare erase` and
 `diff-run --core` run all three, the threshold one at 3 so the corpus has
 generic functions on both sides.
+For now the driver's default (owner, 06:54Z): dev builds use
+`AlwaysShare`, release builds `AlwaysSpecialize`
+(`Options::specialization`). The policy stays a value, so the profile is
+only its default.
