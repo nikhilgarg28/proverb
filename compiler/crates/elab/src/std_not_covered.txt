@@ -2,13 +2,7 @@ type std::lifetime::Lifetime	elaboration: a logical value of this type is not su
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::clone::Clone	uses: it uses `std::clone::Clone::clone`, which is not covered
-trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not covered
-trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
-trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
-trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
-trait std::iter::Iterator	uses: it uses `std::iter::Iterator::next`, which is not covered
-trait std::iter::Consume	uses: it uses `std::iter::Iterator`, which is not covered
+trait std::cmp::Ord	uses: it uses `std::cmp::Ord::cmp`, which is not covered
 trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
 trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
 trait std::ops::Add	elaboration: a logical type the kernel does not represent is not supported yet
@@ -36,7 +30,6 @@ trait std::ops::ShrAssign	elaboration: a logical type the kernel does not repres
 trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
-trait std::perm::Charter	uses: it uses `std::perm::Charter::unit`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
@@ -67,9 +60,9 @@ impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, wh
 impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
-impl std::option::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::option::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::option::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
+impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
+impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
+impl std::option::impl#3	uses: it uses `std::option::impl#3::partial_cmp`, which is not covered
 impl std::option::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
@@ -404,17 +397,10 @@ impl std::prim::impl#327	elaboration: a logical member at a run-time type is not
 impl std::prim::impl#328	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#329	uses: it uses `std::prim::impl#329::add_ok_eq`, which is not covered
 impl std::result::Result	uses: it uses `std::result::Result::is_ok`, which is not covered
-impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::result::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
+impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
+impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
+impl std::result::impl#3	uses: it uses `std::result::impl#3::partial_cmp`, which is not covered
 impl std::result::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
-fn std::clone::Clone::clone	elaboration: the model of a value of this type is not supported yet
-fn std::cmp::PartialEq::eq	elaboration: the model of a value of this type is not supported yet
-fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::lt	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::le	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::gt	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
 fn std::iter::Iterator::step	uses: it uses `std::iter::Iterator`, which is not covered
 fn std::iter::Iterator::next	typed trees: a value whose model is not computed yet
@@ -505,14 +491,6 @@ fn std::option::impl#1::eq	typed trees: a value whose model is not computed yet
 fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
-fn std::perm::Charter::join	uses: it uses `std::perm::Charter`, which is not covered
-fn std::perm::Charter::valid	uses: it uses `std::perm::Charter`, which is not covered
-fn std::perm::Charter::empty	uses: it uses `std::perm::Charter`, which is not covered
-fn std::perm::Charter::comm	uses: it uses `std::perm::Charter`, which is not covered
-fn std::perm::Charter::assoc	uses: it uses `std::perm::Charter`, which is not covered
-fn std::perm::Charter::unit	uses: it uses `std::logical::Model`, which is not covered
-fn std::perm::Charter::valid_part	uses: it uses `std::perm::Charter`, which is not covered
-fn std::perm::Charter::valid_empty	uses: it uses `std::perm::Charter`, which is not covered
 fn std::perm::impl#0::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::impl#1::create	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::validate	typed trees: a type of the standard library's permissions

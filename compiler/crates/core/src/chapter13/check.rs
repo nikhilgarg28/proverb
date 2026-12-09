@@ -3494,19 +3494,12 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                         .collect(),
                 }
             };
-            let needs = |s: &FnSig| -> Vec<(Mode, LogicalTy)> {
-                s.needs.iter().map(|n| (n.mode, n.ty.clone())).collect()
-            };
-            let gives =
-                |s: &FnSig| -> Vec<LogicalTy> { s.gives.iter().map(|g| g.1.clone()).collect() };
-            let generic =
-                |s: &FnSig| -> Vec<LogicalTy> { s.generic.iter().map(|g| g.1.clone()).collect() };
+            let mut under = Kernel::new(p);
+            under.scope = [i.type_params.clone(), fs.type_params.clone()].concat();
             if !(tys(&fs) == tys(&exp)
                 && ret(&fs) == ret(&exp)
-                && needs(&fs) == needs(&exp)
-                && gives(&fs) == gives(&exp)
                 && fs.type_params.len() == exp.type_params.len()
-                && generic(&fs) == generic(&exp))
+                && entries_convert(&under, &fs, &exp))
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3524,6 +3517,59 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         }
     }
     Ok(())
+}
+
+/// A signature's logical entries match another's (`core.check.trait`,
+/// `Kernel.entriesConvert`): the generic parameters, the `needs` entries and
+/// the `gives` entries pairwise, each convertible to the other's under what
+/// comes before it in `sig`, so an implementation may write its contract
+/// with logic fns unfolded (`gen.trait.contract.restate`).
+fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
+    let entry = |x: &str, a: &LogicalTy| {
+        let a = if k.is_perm(a) {
+            k.perm_snap(a)
+        } else {
+            a.clone()
+        };
+        (x.to_string(), a)
+    };
+    if sig.generic.len() != other.generic.len()
+        || sig.needs.len() != other.needs.len()
+        || sig.gives.len() != other.gives.len()
+    {
+        return false;
+    }
+    let mut l: Vec<(String, LogicalTy)> = vec![];
+    for (g, h) in sig.generic.iter().zip(&other.generic) {
+        if !k.conv(&l, &g.1, &h.1) {
+            return false;
+        }
+        l.push(g.clone());
+    }
+    for (x, (_, t)) in &sig.params {
+        l.push((x.clone(), k.snap(t)));
+    }
+    for (n, m) in sig.needs.iter().zip(&other.needs) {
+        if n.mode != m.mode || n.perm != m.perm || !k.conv(&l, &n.ty, &m.ty) {
+            return false;
+        }
+        l.push(entry(&n.name, &n.ty));
+    }
+    if let FnResult::Owned { ty } = &sig.ret {
+        l.push((sig.result.clone(), k.snap(ty)));
+    }
+    for (x, (m, t)) in &sig.params {
+        if *m == Mode::Mut {
+            l.push((super::kernel::final_name(x), k.snap(t)));
+        }
+    }
+    for (g, h) in sig.gives.iter().zip(&other.gives) {
+        if !k.conv(&l, &g.1, &h.1) {
+            return false;
+        }
+        l.push(entry(&g.0, &g.1));
+    }
+    true
 }
 
 /// Every erased function has a body unless it is trusted, the erased
