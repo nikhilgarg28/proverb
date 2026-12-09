@@ -1,0 +1,41 @@
+// filled type references (gen.param.default.type)
+struct Pair<A, B = u32> { a: A, b: B }
+struct Same<A, B = A> { a: A, b: B }
+fn second(p: Pair<bool>) -> u32 { p.b }
+fn same(p: Same<u32>) -> u32 { p.b }
+fn narrow(p: Pair<bool>) -> u8 { p.b }
+fn bare(p: Pair) -> u32 { 0u32 }
+fn wide(p: Pair<bool, u8, u8>) -> u32 { 0u32 }
+
+// checked at the declaration (gen.param.default.check)
+struct Owned { v: u32 }
+struct Holder<T: Copy = Owned> { t: T }
+struct Two<T, U: Copy = T> { t: T, u: U }
+struct Buf<const N: u8 = 300> { n: u32 }
+trait Mode { fn n() -> u32; }
+struct Fast {}
+impl Mode for Fast { fn n() -> u32 { 1u32 } }
+struct Slow {}
+struct Runner<M: Mode = Slow> { n: u32 }
+trait Mix<R = Self> { fn mix(&self, r: &R) -> u32; }
+impl Mix for Fast { fn mix(&self, r: &Fast) -> u32 { 2u32 } }
+fn both<T: Mix>(a: &T, b: &T) -> u32 { a.mix(&b) }
+
+// taken at calls (gen.param.default.call)
+fn run<M: Mode = Fast>() -> u32 { M::n() }
+fn none<T = u8>() -> Option<T> { None }
+fn id<T = u8>(x: T) -> T { x }
+fn calls() -> u32 {
+    let x: Option<u16> = none();
+    let y = none();
+    let z: Option<u8> = y;
+    id(5u32) + run()
+}
+fn a<T = u8>() -> Option<T> { None }
+fn b<T = u16>() -> Option<T> { None }
+fn clash() -> bool {
+    let x = a();
+    let y = b();
+    x == y
+}
+fn written() -> Option<u8> { none<u32>() }

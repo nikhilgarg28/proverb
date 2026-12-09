@@ -1,0 +1,27 @@
+trait Mix<R = Self> {
+    fn mix(&self, r: &R) -> u32;
+}
+
+struct Pair<A, B = A> {
+    a: A,
+    b: B,
+}
+
+impl Mix for u32 {
+    fn mix(&self, r: &u32) -> u32 {
+        *self + *r
+    }
+}
+
+fn none<T = u8>() -> Option<T> {
+    None
+}
+
+fn second(p: Pair<u32>) -> u32 {
+    p.a.mix(&p.b)
+}
+
+fn taken() -> Option<u8> {
+    let x = none();
+    x
+}
