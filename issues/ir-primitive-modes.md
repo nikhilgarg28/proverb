@@ -36,3 +36,25 @@ kinds.
 The owner chose A: each IR primitive operation carries checked, proved or
 wrapping, and proved emits the machine operation with no test. The issue
 stays open until the IR, the backends and the Lean models implement it.
+
+### 2026-12-09, PR #132 (semantics being built)
+`core.check.prim` fixes checked (the mathematical result, or abort) and
+the enum's doc fixes wrapping (modulo `2^width`). The build fills the gaps
+as follows, the least committal reading; the owner may change any of them:
+
+| | Checked | Wrapping | Proved |
+|---|---|---|---|
+| `+ - *`, negation | abort unless the result fits | modulo `2^width` | the machine operation |
+| `/ %` | abort on zero, and on a quotient that does not fit (`MIN / -1`) | abort on zero; otherwise modulo `2^width` | the machine operation |
+| `<<` by `b` | abort unless `a * 2^b` fits (any `b`) | `a * 2^b` modulo `2^width`, so `0` once `b >= width` | the machine operation |
+| `>>` by `b` | `floor(a / 2^b)`; never aborts, `0` or `-1` once `b >= width` | the same | the same |
+| conversion | abort unless the value fits | modulo `2^width` | the machine operation |
+
+A proved operation's proof says the checked one would not abort, so the
+backend emits whatever is cheapest and correct for those inputs. Open for
+the owner: P1, whether wrapping `/` and `%` by zero abort (as above) or
+need a proof; P2, whether `<<` and `>>` by `b >= width` should instead be
+rejected by the checker unless proved.
+
+The old pipeline's operations map to these without losing a test: `+ - *
+/ %` and `>>` to checked, `<<` to wrapping (it truncated).
