@@ -10,23 +10,27 @@ pub enum Option<T: ?Discard> {
 impl<T: ?Discard> Option<T> {
     pub fn is_some(&self) -> (r: bool)
         gives(@(r <==> match self { Some(_) => true, None => false }))
-    { .. }
+    { match &self { Some(_) => true, None => false } }
 
     pub fn is_none(&self) -> (r: bool)
         gives(@(r <==> match self { Some(_) => false, None => true }))
-    { .. }
+    { match &self { Some(_) => false, None => true } }
 
     // proved: the precondition is about the shape of the value (`ops.split`)
     pub fn unwrap(self) -> (x: T)
         needs(@(self.is_some()))
         gives(@(self === Some(x)))
-    { .. }
+    {
+        match self { Some(x) => x, None => unreachable(_) }
+    }
 
     // the value inside, as a place
     pub fn get(&self) -> (r: &T)
         needs(@(self.is_some()))
         gives(@(self === Some(r)))
-    { .. }
+    {
+        match &self { Some(x) => x, None => unreachable(_) }
+    }
 }
 
 impl<T: ?Discard + PartialEq> PartialEq for Option<T> {

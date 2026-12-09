@@ -1,6 +1,6 @@
 // Permissions (chapter 8 of the specification).
 //
-use std::class::{Copy, Logical};
+use std::marker::{Copy, Logical};
 use std::logical::Nat;
 
 pub trait Fungible: Logical {

@@ -6,8 +6,8 @@ pub mod prim;
 pub mod alloc;
 #[path = "boxed/boxed.prvb"]
 pub mod boxed;
-#[path = "class/drop.prvb"]
-pub mod class;
+#[path = "marker/drop.prvb"]
+pub mod marker;
 #[path = "clone/clone.prvb"]
 pub mod clone;
 #[path = "cmp/cmp.prvb"]

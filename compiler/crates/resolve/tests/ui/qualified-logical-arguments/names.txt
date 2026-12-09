@@ -14,7 +14,7 @@ app/main.prvb:
   5:73 lookup = a member, for type checking to find
   5:80 key = local at 4:9
 app/types/family.prvb:
-  1:21 Logical = built-in std::class::Logical
+  1:21 Logical = built-in std::marker::Logical
   2:21 T = generic parameter at 1:18
   3:22 T = generic parameter at 1:18
   3:30 u32 = built-in std::prim::u32

@@ -8,7 +8,7 @@ fn main() -> u32 {
 }
 
 // file: std/foundation/lib.prvb
-use std::class::Discard;
+use std::marker::Discard;
 use std::logical::Nat;
 
 pub fn entry(x: u32) -> u32 { helper<u32>(x) }
@@ -24,7 +24,7 @@ pub logic fn expose<key: Nat>(other: Nat) -> @(retain<key>(other) === key) {
 pub fn pending() -> u32 { .. }
 pub fn dormant() -> u32 { 99 }
 
-// file: std/class/main.prvb
+// file: std/marker/main.prvb
 // The specification declares Discard in this module.
 
 // file: std/logical/main.prvb

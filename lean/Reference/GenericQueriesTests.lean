@@ -88,7 +88,7 @@ def run : IO Unit := do
   let dropImpl := node "ImplItem" [tok "Impl" "impl",node "Generics" [node "GenericParam" [tok "Ident" "D"]],
     ty "Drop",tok "For" "for",applied "Wrap" [ty "bool"],node "ItemList" []]
   let (dropWorld,_,dropWrap) := world [dropImpl]
-  let dropWorld := {dropWorld with files := dropWorld.files.map fun f => named f "Drop" (.builtin "class" "Drop")}
+  let dropWorld := {dropWorld with files := dropWorld.files.map fun f => named f "Drop" (.builtin "marker" "Drop")}
   assertThat "custom Drop is an explicit unsupported query, not missing Discard"
     (match Queries.checkRequirements dropWorld plainScope #[] [(.adt dropWrap [.bool],false,true)] #[] with
       | .error "unrepresented Drop implementation" => true
