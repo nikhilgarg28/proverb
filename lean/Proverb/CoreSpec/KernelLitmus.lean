@@ -424,6 +424,53 @@ structure Case where
   /-- The rule that rejects, or `"ok"`. -/
   expect : String
 
+/-! ## Tuples of places (`core.check.place-tuple`, RFC 0024) -/
+
+def boolPair : Ty := .tuple [.bool, .bool]
+
+/-- `fn order(t: &mut (bool, bool)) -> (bool; pf: @((final t).0 = t.1))`, a
+trusted declaration: after the call the first part holds what the second
+held. -/
+def orderSig : Sig :=
+  { params := [("t", .mut, boolPair)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (.field (v (finalName "t")) "0") (.field (v "t") "1")))] }
+
+/-- `fn first_of(t: &(bool, bool)) -> (bool; pf: @(result = t.0))`, trusted. -/
+def firstOfSig : Sig :=
+  { params := [("t", .shr, boolPair)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v "result") (.field (v "t") "0")))] }
+
+/-- `fn main(y: bool) -> (bool; pf: @(result = <want>))` -/
+def tupleMainSig (want : KTm) : Sig :=
+  { params := [("y", .val, .bool)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v "result") want))] }
+
+/-- `var a: bool; var b: bool; a := true; b := copy y; var r: bool;
+r := <f>(<arg>) -> (h); return (copy <out>) [h]` -/
+def tupleMainBody (f : String) (arg : Arg KTm KTy) (out : String) : S :=
+  .var "a" .bool (.var "b" .bool
+    (.assign (loc "a") (.use (.const (.bool true)))
+      (.assign (loc "b") (.use (.copy (loc "y")))
+        (.var "r" .bool
+          (.assign (loc "r") (.call { callee := .fn f } [arg] [] ["h"] [])
+            (.ret (.copy (loc out)) [.term (v "h")]))))))
+
+def tupleCases : List Case := [
+  ⟨"a tuple of places lent by &mut, each part written back",
+    tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "b"]) "a", "ok"⟩,
+  ⟨"the second part does not hold the first's new value",
+    tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "b"]) "b", "core.check.join"⟩,
+  ⟨"a tuple of places whose parts overlap",
+    tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "a"]) "a", "core.check.apart"⟩,
+  ⟨"a tuple of places lent by & where &mut is declared",
+    tupleMainSig (v "y"), tupleMainBody "order" (.shrs [loc "a", loc "b"]) "a", "core.check.call"⟩,
+  ⟨"a tuple of places with a part of another type",
+    tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "y", loc "b"]) "a", "core.check.call"⟩,
+  ⟨"a tuple of places lent by &, its content the parts'",
+    tupleMainSig (c "Bool.true"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "ok"⟩,
+  ⟨"a tuple of places lent by &, the fact of another part",
+    tupleMainSig (v "y"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "core.check.join"⟩]
+
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,
   ⟨"the proof is of another field", firstSig "b", firstBody, "core.check.join"⟩,
@@ -475,7 +522,7 @@ def cases : List Case := [
   ⟨"the arm's equation proves the payload", unwrapOptSig (some_ (v "result")), unwrapOptBody, "ok"⟩,
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
   ⟨"a variant built, with its value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) (some_ (v "b"))), "ok"⟩,
-  ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩]
+  ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩] ++ tupleCases
 
 /-- The base program with this file's declarations after its own: `Pair`,
 `check`, the record `Box` and a linear permission type `Token`. -/
@@ -483,7 +530,7 @@ def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
-    fns := base.fns ++ [("check", checkSig)]
+    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig)]
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
 

@@ -1113,9 +1113,19 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn tuple(&self) -> Tm {
-        Tm::Unrepresented {
-            what: "a tuple value".into(),
+    /// A tuple value of the tuple type `t`, from its components.
+    pub fn tuple(&self, t: &Ty, ts: Vec<Tm>) -> Tm {
+        match self.shape_of_ty(t) {
+            Some(Shape::Record { name, fields }) if fields.len() == ts.len() => Tm::Record {
+                s: Shape::Record { name, fields },
+                values: ts,
+            },
+            Some(Shape::Record { .. }) => Tm::Unrepresented {
+                what: "a tuple value of another length".into(),
+            },
+            _ => Tm::Unrepresented {
+                what: "a tuple value".into(),
+            },
         }
     }
 

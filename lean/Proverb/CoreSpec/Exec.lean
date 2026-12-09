@@ -398,6 +398,30 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let (S2, σ2, ws, used) ←
       args (S.addLogic [(v, K.snap T)]) as ps ((σ.bind x t).bind (finalName x) (K.var v))
     pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used)
+  | .shrs qs :: as, (x, .shr, P) :: ps, σ => do
+    let parts ← qs.mapM fun q => do
+      let (rp, T, c) ← place K D O S q
+      let .whole t := c | throw s!"core.check.place-tuple: a part passed for {x} is not whole"
+      need (canRead K S rp) s!"core.check.hold: a part passed for {x} is held by &mut"
+      pure (rp, T, t)
+    let T := CTy.tuple (parts.map (·.2.1))
+    need (O.convTy S.logic [] T (K.substTy σ P)) s!"core.check.call: the argument for {x} has another type"
+    let (S2, σ2, ws, used) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
+    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used)
+  | .muts qs :: as, (x, .mut, P) :: ps, σ => do
+    let parts ← qs.mapM fun q => do
+      let (rp, T, c) ← place K D O S q
+      let .whole t := c | throw s!"core.check.place-tuple: a part passed for {x} is not whole"
+      need (canWrite K S rp) s!"core.check.hold: a part passed for {x} is held, or is not exclusive"
+      pure (rp, T, t)
+    let T := CTy.tuple (parts.map (·.2.1))
+    need (O.convTy S.logic [] T (K.substTy σ P)) s!"core.check.call: the argument for {x} has another type"
+    let v ← fresh S
+    let (S2, σ2, ws, used) ←
+      args (S.addLogic [(v, K.snap T)]) as ps
+        ((σ.bind x (K.tuple T (parts.map (·.2.2)))).bind (finalName x) (K.var v))
+    pure (S2, σ2, parts.mapIdx (fun i e => (e.1, K.part (K.var v) (.field (toString i)))) ++ ws,
+      parts.map (fun e => (e.1, Mode.mut)) ++ used)
   | _, _, _ => throw "core.check.call: the arguments do not match the parameters"
 
 def pinned (S : State Tm LT) (k : String) : Bool := S.holds.any fun h => h.pinned == some k
@@ -681,7 +705,7 @@ def rval (S : State Tm LT) : RVal Tm LT → M (CTy Tm LT × Tm × State Tm LT)
     pure (ty, K.variant ty v (ts ++ lts), S1)
   | .tuple os => do
     let (Ts, ts, S1) ← operands K D O S os
-    pure (.tuple Ts, K.tuple ts, S1)
+    pure (.tuple Ts, K.tuple (.tuple Ts) ts, S1)
   | .array U os => do
     let (Ts, ts, S1) ← operands K D O S os
     need (Ts.all fun T => O.convTy S.logic [] T U) "core.syntax.statements: an element has another type"
@@ -725,7 +749,7 @@ def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm L
   | .accessor σ finals ws res, _ => do
     let ts ← yieldedWhole l.content
     let S1 ← writesAll K D O (S.dropHold x) ws
-    let (S2, _) ← gives K S1 (σ.bind (finalName res) (resultTerm K ts)) zs finals
+    let (S2, _) ← gives K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals
     pure S2
   | _, _ => throw "core.check.release: malformed hold"
 
@@ -1038,8 +1062,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let S2 ← unwinds K D O S1
     leaves K O sig S2
       { terms := [(finalName sig.result,
-          resultTerm K ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)),
-          (sig.result, resultTerm K ts)] } gs
+          resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)),
+          (sig.result, resultTerm K (.tuple (cs.map (·.2))) ts)] } gs
   | .abort => pure ()
   | .endE x s => do
     let some l := S.lookup x | throw s!"core.check.end: no local {x}"
@@ -1066,7 +1090,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (decide (x ∉ S2.names)) s!"core.check.accessor: the name {x} is not fresh"
     let es ← freshNames K (S2.addLogic [(x, K.snap .never)]) cs.length
     let (S3, σ') ← gives K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
-      (σ.bind fs.result (resultTerm K (es.map K.var))) ys
+      (σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))) ys
       (fs.gives.filter fun g => !K.mentionsFinal g.2)
     need (!ys.contains x) s!"core.check.accessor: the name {x} is bound twice"
     checkStmt sig J

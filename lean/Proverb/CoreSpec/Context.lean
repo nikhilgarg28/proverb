@@ -134,7 +134,8 @@ structure Logic (Tm LT : Type) where
   lenOf : Len → Tm
   struct : CTy Tm LT → List (String × Tm) → Tm
   variant : CTy Tm LT → String → List Tm → Tm
-  tuple : List Tm → Tm
+  /-- A tuple value of the tuple type given, from its components. -/
+  tuple : CTy Tm LT → List Tm → Tm
   array : List Tm → Tm
   repeated : Tm → Nat → Tm
   /-- `@(t === V(..))` -/
