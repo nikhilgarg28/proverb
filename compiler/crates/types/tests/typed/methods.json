@@ -23,7 +23,8 @@
         }
       ],
       "tuple": false,
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }
@@ -166,7 +167,8 @@
             }
           ],
           "default": null,
-          "maybe_linear": true
+          "maybe_linear": true,
+          "copy": false
         }
       ],
       "generic": [],
