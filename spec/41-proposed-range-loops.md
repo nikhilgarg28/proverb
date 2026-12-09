@@ -4,8 +4,8 @@
 [RFC 0041](../design/rfcs/0041-range-loops.md). None is accepted and none is
 implemented.** If the RFC is accepted, `ops.range` moves to chapter 6 in
 place of `ops.for`, which is removed; `gen.std.iter.within` moves to
-chapter 7 after `gen.std.iter`; `logic.unfold.open` moves to chapter 22
-after `logic.unfold.lookup`; and the rules listed at the end of this
+chapter 7 after `gen.std.iter`; `gen.trait.contract.restate` moves to
+chapter 7 after `gen.trait.contract`; and the rules listed at the end of this
 chapter are revised as given there.
 
 r[ops.range]
@@ -53,32 +53,42 @@ iterator between steps: the hidden `it` has no name, and a place `it` is
 held exclusively by its loop. `for x # (st, w) in ..` names
 `st` (the step) and `w: @(I::within(it₁, it₀))`, in the body and the
 `else` block only; neither is in scope after the loop. A range's `within`
-is `o.start <= n.start && n.end === o.end`, so the body of `for i in a..b`
-knows `a <= i && i < b`.
+is `o.start <= n.start && n.end === o.end`, and std's implementations
+restate their laws and `next` with it and `step` written out
+(`gen.trait.contract.restate`), so the body of `for i in a..b` knows
+`a <= i && i < b`.
 
-r[logic.unfold.open]
-`#[open]` before a logic fn with a body makes the body part of its
-signature. A call of an open fn equals its body, one instantiated layer,
-by definition, wherever the fn is visible and the call selects it, in any
-module or package; proofs, proof search and conversion compare through
-it. A trait implementation's member is selected where the call's types
-select that implementation; through a bound in generic code it stays
-opaque (`logic.unfold.generic`). Calls in an open body to fns not marked
-open stay opaque. An open body names only what is visible wherever the fn
-is. `#[open]` is allowed on a free logic fn, an inherent member or a
-member of a trait implementation; it is an error on a trait's member
-declaration, a trait default, a law, a runtime fn, a recursive fn and a
-fn without a checked body. A change to an open fn's body is a change to
-its signature for every client.
+r[gen.trait.contract.restate]
+An implementation may restate a member's signature with its own logic
+members written out: where the trait's signature applies one of the
+implementation's logic members, the implementation may write that
+member's body at those arguments, one layer. The two signatures must be
+equal once those applications are opened; the implementation checks
+this, opening its own members (`logic.unfold.lookup`). A call that selects
+the implementation at concrete types sees the signature as the
+implementation wrote it; a call through a bound sees the trait's
+(`logic.unfold.generic`). A restated signature is interface like any
+signature: it names only what is visible wherever the member is, and no
+body is opened for a caller.
 
 ```
-impl Celsius {
-    #[open] pub logic fn freezing(c: Celsius) -> Prop { c.deg <= 0 }
-    pub logic fn cold(c: Celsius) -> Prop { c.deg <= 10 }
+impl Iterator for Range<u32> {
+    ..
+    fn next(&mut self) -> (item: Option<u32>)
+        needs(&())
+        gives(@(if self.start < self.end {
+            item === Some(self.start) && final!(self).start === self.start + 1
+                && final!(self).end === self.end
+        } else {
+            item === None && final!(self) === self
+        }))
+    { .. }
 }
-fn f(t: Celsius) needs(@(t.deg === -5)) {
-    prove!(Celsius::freezing(t));       // accept
-    prove!(Celsius::cold(t));           // reject: opaque
+fn first() -> u32 {
+    let mut r = 0u32..5u32;
+    let x = r.next();
+    prove!(x === Some(0u32));           // accept: the restated `gives`
+    ..
 }
 ```
 
@@ -116,25 +126,11 @@ trait Iterator {
 `gen.std.iter.within` gives, and `for x # (st, w) in ..` names both
 proofs. The sentence on the built-in `for i # (st) in a..b` is removed.
 
-`logic.fn.opaque` begins: "A source logic fn not marked `#[open]`
-(`logic.unfold.open`) is opaque at calls".
-
-`logic.unfold.scope`, its last sentence ends: "..., except that an
-`#[open]` fn's calls equal their bodies (`logic.unfold.open`)."
-
-`logic.unfold.dependencies` adds: "An `#[open]` fn's body is part of its
-signature: clients in any package depend on it as on the rest of the
-signature. The ancestry restriction applies to openings by `unfold!`."
-
-`logic.unfold.privacy` adds: "The body of an `#[open]` fn names only what
-is visible wherever the fn is."
-
-`gen.trait.contract`, its first sentence adds: "An `#[open]` member of an
-implementation also shows its body where a call selects that
-implementation (`logic.unfold.open`)."
-
-`syntax.attr` (RFC 0028): the table gains `#[open]`, rule
-`logic.unfold.open`.
+`gen.trait.contract`, its first sentence: "A trait member's signature is
+the signature every call through a bound sees; a call that selects an
+implementation sees the implementation's, which may restate it
+(`gen.trait.contract.restate`)." Its second sentence adds "or as
+`gen.trait.contract.restate` allows".
 
 `mod.std.lang` (RFC 0018): the table of language items gains `range`,
 struct, named by `ops.range`.
