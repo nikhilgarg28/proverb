@@ -1,6 +1,6 @@
 # RFC 0041: Range loops through `Range<T>`, and what an iterator keeps
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/range-loops.md
 - **Supersedes:** none
 - **Depends on:** RFC 0018 (language items, accepted), RFC 0040 (loop exits and
@@ -365,7 +365,7 @@ The decisions are in [range-loops](../../issues/range-loops.md):
   implementations restate contracts with their own logic members written
   out (chosen by the owner).
 - R3: `Range` impls for every integer type, signed included
-  (recommended).
+  (accepted with the RFC).
 
 Implementation sequence after acceptance: std (`within`, the laws and
 restated signatures on each `Range` impl, and on `Assurance::bound`'s
