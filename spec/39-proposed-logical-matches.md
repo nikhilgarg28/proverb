@@ -1,7 +1,7 @@
 # 39. Proposed: `matches!` in logic (RFC 0039)
 
 **Every rule in this chapter is from
-[RFC 0039](../design/rfcs/0039-logical-matches.md), which is a draft. None
+[RFC 0039](../design/rfcs/0039-logical-matches.md), which is proposed. None
 is accepted or implemented.** When it is built, `logic.matches` moves to
 chapter 5 after `logic.forms`, and `ops.match.named`, `ops.match.facts`,
 `logic.prop.forms`, `logic.forms`, `builtin.syntax` and
