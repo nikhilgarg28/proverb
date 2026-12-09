@@ -2767,6 +2767,7 @@ impl<'a> Body<'a> {
                 name,
                 gives,
                 els,
+                else_entries,
             } => {
                 // with an `else` block the loop has a value (`ops.loop.gives`)
                 let into = if els.is_some() { dest.clone() } else { Dest::Discard };
@@ -2776,6 +2777,7 @@ impl<'a> Body<'a> {
                         i,
                         name: *name,
                         els: els.as_ref(),
+                        else_entries,
                     };
                     fx.chain(links, &ce, &mut vec![])
                 })?;
@@ -2795,10 +2797,11 @@ impl<'a> Body<'a> {
                 name,
                 gives,
                 els,
+                else_entries,
             } => {
                 let into = if els.is_some() { dest.clone() } else { Dest::Discard };
                 self.loop_(label, into, gives, |fx, i| {
-                    fx.while_body(i, cond, body, *name, els.as_ref())
+                    fx.while_body(i, cond, body, *name, els.as_ref(), else_entries)
                 })?;
                 if els.is_none() {
                     self.unit_into(dest);
@@ -2947,18 +2950,27 @@ impl<'a> Body<'a> {
         i: usize,
         name: Option<(t::LocalId, t::NodeId)>,
         els: Option<&t::Block>,
+        entries: &[t::Entry],
     ) -> R<()> {
         if let Some((h, at)) = name {
             self.named_fact(h, at, false)?;
         }
+        // the block's scope ends with the loop's, after its tail's entries
+        // are made where they can name the block's proofs
         if let Some(b) = els {
             let dest = self.loops[i].dest.clone();
-            self.block(b, dest)?;
+            for s in &b.stmts {
+                self.stmt(s)?;
+            }
+            match &b.tail {
+                Some(e) => self.expr_into(e, dest)?,
+                None => self.unit_into(dest),
+            }
             if self.ended() {
                 return Ok(());
             }
         }
-        self.exit_loop(i, &[], self.at)
+        self.exit_loop(i, entries, self.at)
     }
 
     /// Leave loop `i` with its `gives` entries: those written, or holes
@@ -3224,6 +3236,7 @@ impl<'a> Body<'a> {
         body: &t::Block,
         name: Option<t::LocalId>,
         els: Option<&t::Block>,
+        else_entries: &[t::Entry],
     ) -> R<()> {
         let o = self.operand(cond)?;
         if self.ended() {
@@ -3243,7 +3256,7 @@ impl<'a> Body<'a> {
         }
         let mut exit = Seg::new(self.seg.flow.clone());
         mem::swap(&mut self.seg, &mut exit);
-        let r = self.false_exit(i, name.map(|h| (h, at)), els);
+        let r = self.false_exit(i, name.map(|h| (h, at)), els, else_entries);
         mem::swap(&mut self.seg, &mut exit);
         r?;
         self.seg.written.extend(exit.written.iter().cloned());
@@ -3827,6 +3840,7 @@ enum ChainEnd<'e> {
         /// `while h: let ..`: `h` proves the links in `body`.
         name: Option<t::LocalId>,
         els: Option<&'e t::Block>,
+        else_entries: &'e [t::Entry],
     },
 }
 
@@ -4409,9 +4423,14 @@ impl<'a> Body<'a> {
                     vec![],
                 );
             }
-            ChainEnd::While { i, els, .. } => {
+            ChainEnd::While {
+                i,
+                els,
+                else_entries,
+                ..
+            } => {
                 // the name of `while h: let ..` is the body's alone
-                self.false_exit(*i, None, *els)?;
+                self.false_exit(*i, None, *els, else_entries)?;
             }
         }
         Ok(())

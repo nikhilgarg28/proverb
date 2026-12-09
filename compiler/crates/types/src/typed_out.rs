@@ -338,6 +338,13 @@ struct Emit<'a> {
     /// The `# (..)` names of a `let` around a loop, by the loop's node
     /// (`ops.loop.gives`).
     loop_binds: Option<(u32, Node<'a>)>,
+    /// the `gives` of each loop around, innermost first, for its `break`s'
+    /// entries by name (`ops.loop.gives`)
+    loop_gives_nodes: Vec<Option<Node<'a>>>,
+    /// the tail `v # (p)` of the `else` block being emitted, with the
+    /// loop's `gives`, and the entries it passes once emitted
+    exit_tail: Option<(u32, Option<Node<'a>>)>,
+    exit_entries: Vec<t::Entry>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -437,6 +444,9 @@ impl<'a> Emit<'a> {
             logic: false,
             givens: None,
             loop_binds: None,
+            loop_gives_nodes: Vec::new(),
+            exit_tail: None,
+            exit_entries: Vec::new(),
         }
     }
 
@@ -1612,6 +1622,18 @@ impl<'a> Emit<'a> {
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        // `v # (p)` ending a loop's `else` block: `v`, and the loop's
+        // entries (`ops.loop.gives`)
+        if let Some((at, gives)) = self.exit_tail
+            && at == n.index()
+        {
+            self.exit_tail = None;
+            self.exit_entries = self.exit_entries(n, gives)?;
+            let Some(v) = n.children().find(|c| !c.is_token()) else {
+                return unsupported(n, "`#` with no value");
+            };
+            return self.value(v);
+        }
         let e = self.expr(n)?;
         // a proof is not moved or copied, nor a proposition: each is a term
         if !self.place_expr(n) || matches!(e.role, t::Role::Proof | t::Role::Prop) {
@@ -1819,11 +1841,8 @@ impl<'a> Emit<'a> {
                 match self.condition_links(cond)? {
                     Some(links) => {
                         let name = self.named_links(n, &links)?;
-                        let body = self.block(body)?;
-                        let els = match els {
-                            Some(b) => Some(self.block(b)?),
-                            None => None,
-                        };
+                        let body = self.loop_block(n, body)?;
+                        let (els, else_entries) = self.loop_else(n, els)?;
                         t::ExprKind::WhileLet {
                             label: None,
                             links,
@@ -1831,6 +1850,7 @@ impl<'a> Emit<'a> {
                             name,
                             gives,
                             els,
+                            else_entries,
                         }
                     }
                     None => {
@@ -1843,11 +1863,8 @@ impl<'a> Emit<'a> {
                             }
                             None => None,
                         };
-                        let body = self.block(body)?;
-                        let els = match els {
-                            Some(b) => Some(self.block(b)?),
-                            None => None,
-                        };
+                        let body = self.loop_block(n, body)?;
+                        let (els, else_entries) = self.loop_else(n, els)?;
                         t::ExprKind::While {
                             label: None,
                             cond: Box::new(cond),
@@ -1855,6 +1872,7 @@ impl<'a> Emit<'a> {
                             name,
                             gives,
                             els,
+                            else_entries,
                         }
                     }
                 }
@@ -1864,7 +1882,7 @@ impl<'a> Emit<'a> {
                 let body = n.child(K::Block).unwrap();
                 t::ExprKind::Loop {
                     label: None,
-                    body: self.block(body)?,
+                    body: self.loop_block(n, body)?,
                     gives,
                 }
             }
@@ -1876,17 +1894,8 @@ impl<'a> Emit<'a> {
                         let value = w
                             .children()
                             .find(|c| !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms));
-                        let Some(list) = w.child(K::Args) else {
-                            return unsupported(w, "entries passed to a loop by name");
-                        };
-                        let mut entries = vec![];
-                        for a in list.children().filter(|c| !c.is_token()) {
-                            entries.push(match a.kind() {
-                                K::Hole => t::Entry::Hole,
-                                _ => t::Entry::Given(Box::new(self.expr(a)?)),
-                            });
-                        }
-                        (value, entries)
+                        let gives = self.loop_gives_nodes.last().copied().flatten();
+                        (value, self.exit_entries(w, gives)?)
                     }
                     v => (v, vec![]),
                 };
@@ -2113,6 +2122,67 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A loop's body, where its `break`s pass the entries of its `gives`.
+    fn loop_block(&mut self, n: Node<'a>, body: Node<'a>) -> R<t::Block> {
+        self.loop_gives_nodes.push(n.child(K::Gives));
+        let b = self.block(body);
+        self.loop_gives_nodes.pop();
+        b
+    }
+
+    /// The `else` block of `while` or `for`, and the entries its tail
+    /// `v # (p)` passes at the condition-false exit (`ops.loop.gives`).
+    fn loop_else(
+        &mut self,
+        n: Node<'a>,
+        els: Option<Node<'a>>,
+    ) -> R<(Option<t::Block>, Vec<t::Entry>)> {
+        let Some(b) = els else {
+            return Ok((None, vec![]));
+        };
+        let was = self.exit_tail.take();
+        self.exit_tail = crate::check::exit_tail(b).map(|t| (t.index(), n.child(K::Gives)));
+        let block = self.block(b);
+        self.exit_tail = was;
+        let entries = std::mem::take(&mut self.exit_entries);
+        Ok((Some(block?), entries))
+    }
+
+    /// The entries `# (p, ..)` or `# {h: p}` pass at a loop's exit, in the
+    /// order of its `gives`; one not passed is a hole (`ops.loop.gives`).
+    fn exit_entries(&mut self, w: Node<'a>, gives: Option<Node<'a>>) -> R<Vec<t::Entry>> {
+        let slots: Vec<Option<Node<'a>>> = if let Some(list) = w.child(K::Args) {
+            list.children().filter(|c| !c.is_token()).map(Some).collect()
+        } else if let Some(list) = w.child(K::NamedPerms) {
+            let Some(g) = gives else {
+                return unsupported(w, "entries passed to a loop with no `gives`");
+            };
+            let labels: Vec<Option<&str>> = g
+                .children()
+                .filter(|c| c.kind() == K::ContractItem)
+                .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
+                .collect();
+            match crate::items::contract_labels(list, self.text, &labels) {
+                Ok(slots) => slots
+                    .into_iter()
+                    .map(|s| s.and_then(|e| e.children().find(|c| !c.is_token())))
+                    .collect(),
+                Err(_) => return unsupported(w, "`#` entries with wrong labels"),
+            }
+        } else {
+            vec![]
+        };
+        let mut entries = vec![];
+        for a in slots {
+            entries.push(match a {
+                None => t::Entry::Hole,
+                Some(a) if a.kind() == K::Hole => t::Entry::Hole,
+                Some(a) => t::Entry::Given(Box::new(self.expr(a)?)),
+            });
+        }
+        Ok(entries)
+    }
+
     /// A local `h` proving `prop`.
     /// A loop's `gives` (`ops.loop.gives`): each entry's proof type, and
     /// the local the `let` around the loop binds it to.
@@ -2121,15 +2191,28 @@ impl<'a> Emit<'a> {
             return Ok(vec![]);
         };
         let binds: Vec<Option<Node<'a>>> = match self.loop_binds.take() {
-            Some((at, list)) if at == n.index() => {
-                if list.child(K::NamedPerms).is_some() {
-                    return unsupported(list, "a loop's entries bound by name");
+            Some((at, list)) if at == n.index() => match list.child(K::NamedPerms) {
+                // `let r # {h: e} = ..`: `e` bound to the entry named `h`
+                Some(named) => {
+                    let labels: Vec<Option<&str>> = g
+                        .children()
+                        .filter(|c| c.kind() == K::ContractItem)
+                        .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
+                        .collect();
+                    match crate::items::contract_labels(named, self.text, &labels) {
+                        Ok(slots) => slots
+                            .into_iter()
+                            .map(|s| s.and_then(|e| e.children().filter(|c| c.kind() == K::Ident).nth(1)))
+                            .collect(),
+                        Err(_) => return unsupported(list, "`#` entries with wrong labels"),
+                    }
                 }
-                list.children()
+                None => list
+                    .children()
                     .filter(|c| matches!(c.kind(), K::Ident | K::Underscore))
                     .map(|c| (c.kind() == K::Ident).then_some(c))
-                    .collect()
-            }
+                    .collect(),
+            },
             other => {
                 self.loop_binds = other;
                 vec![]

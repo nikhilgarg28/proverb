@@ -65,6 +65,9 @@ structure BSt where
   broke : List Bool := []
   /-- the `gives` block of each loop around, innermost first (`ops.loop.gives`) -/
   loopGives : List (Option Nat) := []
+  /-- the tails `v # (p)` of loops' `else` blocks about to be checked, with
+  the loop's `gives` (`ops.loop.gives`) -/
+  exitTails : List (Nat × Option Nat) := []
   /-- the expression about to be checked is the function's result: an
   accessor's may end in a borrow (`fn.accessor`) -/
   result : Bool := false
@@ -1268,6 +1271,18 @@ def chainParts (f : SFile) (n : Nat) : Array Nat × Array (String × Nat) := Id.
       open_ := false
   return (operands, links)
 
+/-- The tail `v # (p, ..)` or `v # {h: p}` of a loop's `else` block, which
+passes the loop's entries at its exit (`ops.loop.gives`): a `#` list after
+an expression that is not a call. A call's own entries stay its. -/
+def exitTail (f : SFile) (block : Nat) : Option Nat := do
+  let last ← (f.nodes block).back?
+  let e ← if f.kind last == "ExprStmt" then
+      if f.has last "Semi" then none else (f.nodes last)[0]?
+    else some last
+  let v ← (f.nodes e)[0]?
+  if f.kind e == "WithPerms" && !["CallExpr", "MethodCall"].contains (f.kind v) then some e
+  else none
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -1398,7 +1413,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           ((f.nodes w).find? (fun c => !["Args", "NamedPerms"].contains (f.kind c)), some w)
         else (some w, none)
       | none => (none, none)
-    if let some w := entries then breakEntries w
+    if let some w := entries then exitEntries w (← get).loopGives.head?.join
     match (← get).loops with
     | [] =>
       report "P0212" n
@@ -1513,6 +1528,12 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "ClosureExpr" | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" =>
+    -- `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
+    if let some (_, gives) := (← get).exitTails.find? (·.1 == n) then
+      modify fun s => { s with exitTails := s.exitTails.filter (·.1 != n) }
+      let t ← expr parts[0]! exp
+      exitEntries n gives
+      return t
     let t ← expr parts[0]! exp
     if let some (c, s) := (← get).lastCall then
       if c == parts[0]! then contractArgs n s
@@ -1743,6 +1764,9 @@ partial def letStmt (n : Nat) : B Bool := do
   -- `let r # (e) = loop gives(..) { .. };`: the loop's proofs (`ops.loop.gives`)
   if let some e := init then
     if ["LoopExpr", "WhileExpr", "ForExpr"].contains (f.kind e) then
+      if let some b := f.child n "PermBinds" then
+        if let (some named, some g) := (f.child b "NamedPerms", f.child e "Gives") then
+          let _ ← loopLabels named g
       bindProofNames (f.child n "PermBinds")
   -- `h: let p = e else { .. };` (`ops.match.named.let`)
   if let some h := f.child n "Ident" then
@@ -1788,6 +1812,9 @@ partial def loopValue (n : Nat) (body els : Option Nat) (exp : Option Ty) : B Ty
   if let some t := exp then let _ ← unify v t
   let id := match v with | .var i => some i | _ => none
   let (broke, _) ← withLoop id gives (do if let some b := body then let _ ← expr b (some unit))
+  -- the `else` block's tail `v # (p)` passes the loop's entries
+  if let some t := els.bind (exitTail f) then
+    modify fun s => { s with exitTails := (t, gives) :: s.exitTails }
   let set := exp.isSome || broke
   match els with
   | some e =>
@@ -1809,22 +1836,38 @@ partial def loopGives (g : Nat) : B Unit := do
   for entry in (f.nodes g).filter (fun c => f.kind c == "ContractItem") do
     if let some t := (f.nodes entry).find? (fun c => isType (f.kind c)) then propositions t
 
-/-- `break # (p, ..)` or `break # {h: p}`: entries of the loop's `gives`,
-each a proof (`ops.loop.gives`). -/
-partial def breakEntries (w : Nat) : B Unit := do
+/-- `break # (p, ..)` or `break # {h: p}`, and the tail `v # (p)` of a
+loop's `else` block: entries of the loop's `gives`, each a proof
+(`ops.loop.gives`). -/
+partial def exitEntries (w : Nat) (gives : Option Nat) : B Unit := do
   let f ← file
-  let some (some g) := (← get).loopGives.head? | report "P0201" w
+  let some g := gives | report "P0201" w
   let expected := ((f.nodes g).filter (fun c => f.kind c == "ContractItem")).size
   let args ← match f.child w "Args" with
     | some list =>
       let args := f.nodes list
       if args.size != expected then report "P0201" list
       pure args
-    | none => pure <| match f.child w "NamedPerms" with
-      | some l => ((f.nodes l).filter (fun e => f.kind e == "PermEntry")).filterMap
-          (fun e => (f.nodes e)[0]?)
-      | none => #[]
+    | none => match f.child w "NamedPerms" with
+      | some l => do
+        let slots := (← loopLabels l g).getD #[]
+        pure (slots.filterMap id |>.filterMap (fun e => (f.nodes e)[0]?))
+      | none => pure #[]
   for a in args do logical do let _ ← expr a (some .proof)
+
+/-- The entries of `# {h: p, ..}` by the names of a loop's `gives`, in the
+order of the `gives`; `none` when a name is wrong, which is reported at it. -/
+partial def loopLabels (list g : Nat) : B (Option (Array (Option Nat))) := do
+  let f ← file
+  let labels := ((f.nodes g).filter (f.kind · == "ContractItem")).map
+    fun e => (f.child e "Ident").map f.text
+  let mut slots : Array (Option Nat) := labels.map fun _ => none
+  for e in (f.nodes list).filter (f.kind · == "PermEntry") do
+    let some l := f.child e "Ident" | report "P0201" e; return none
+    let some i := labels.findIdx? (· == some (f.text l)) | report "P0201" l; return none
+    if slots[i]!.isSome then report "P0201" l; return none
+    slots := slots.set! i (some e)
+  return some slots
 
 /-- The names `# (..)` binds after a `for` pattern, in a `let` link, or
 after a loop's `let`: each a proof. -/

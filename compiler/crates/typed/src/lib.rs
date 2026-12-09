@@ -586,6 +586,10 @@ pub enum ExprKind {
         /// The code of the exit where the condition is false.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         els: Option<Block>,
+        /// The entries the tail `v # (p)` of `els` passes at that exit;
+        /// empty: each a hole.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
     },
     /// `while` whose condition has a `let` link (`ops.match.while-let`):
     /// the links run before each iteration, and the first that fails
@@ -602,6 +606,8 @@ pub enum ExprKind {
         gives: Vec<LoopGive>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         els: Option<Block>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
     },
     For {
         label: Option<String>,

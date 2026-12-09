@@ -497,6 +497,7 @@ fn a_while_loop_breaks_when_its_condition_fails() {
             name: None,
             gives: vec![],
             els: None,
+            else_entries: vec![],
         },
     );
     let body = b.block(unit, vec![t::Stmt::Expr(w)], None);
