@@ -2042,11 +2042,36 @@ impl<'w> R<'w> {
     /// bind in the links after them and in `a`, not in `b`
     /// (`ops.match.if-let`). `if h: c` binds the proof `h` in `a` and `b`,
     /// not in `c` (`ops.match.named`).
+    /// The names `# (..)` or `# {..}` binds after a `let`, a `let` link or
+    /// a `for` pattern (`fn.contract.explicit`).
+    fn perm_binds(&mut self, c: Node<'w>, group: usize) {
+        let named = c
+            .child(Kind::NamedPerms)
+            .into_iter()
+            .flat_map(|list| {
+                list.children()
+                    .filter(|entry| entry.kind() == Kind::PermEntry)
+            })
+            .filter_map(|entry| entry.children().filter(|t| t.kind() == Kind::Ident).nth(1));
+        for name in c
+            .children()
+            .filter(|t| t.kind() == Kind::Ident)
+            .chain(named)
+        {
+            self.bind_group(group, name, LocalKind::Held);
+        }
+    }
+
     fn conditional(&mut self, n: Node<'w>) {
         let Some((cond, then, els)) = n.conditional_parts() else {
             self.children(n);
             return;
         };
+        // a loop's `gives` sees only what is in scope before the loop
+        // (`ops.loop.gives`)
+        if let Some(g) = n.child(Kind::Gives) {
+            self.walk(g);
+        }
         let name = n.child(Kind::Ident);
         let outer = self.branch_names.len();
         self.chain_names(n);
@@ -3271,36 +3296,31 @@ impl<'w> R<'w> {
                         // `h: let p = e else { .. };` (`ops.match.named.let`)
                         self.bind_group(group, c, LocalKind::Held);
                     } else if c.kind() == Kind::PermBinds {
-                        let named = c
-                            .child(Kind::NamedPerms)
-                            .into_iter()
-                            .flat_map(|list| {
-                                list.children()
-                                    .filter(|entry| entry.kind() == Kind::PermEntry)
-                            })
-                            .filter_map(|entry| {
-                                entry.children().filter(|t| t.kind() == Kind::Ident).nth(1)
-                            });
-                        for name in c
-                            .children()
-                            .filter(|t| t.kind() == Kind::Ident)
-                            .chain(named)
-                        {
-                            self.bind_group(group, name, LocalKind::Held);
-                        }
+                        self.perm_binds(c, group);
                     }
                 }
             }
             Kind::UsingExpr | Kind::ForExpr => {
                 // Only the body sees this pattern, and a `using` block's
-                // key. The head can be a block too.
+                // key. The head can be a block too. A loop's `gives` sees
+                // only what is in scope before the loop (`ops.loop.gives`).
                 let mut expressions = n.children().filter(|c| {
-                    !c.is_token() && !is_pattern(c.kind()) && c.kind() != Kind::UsingKey
+                    !c.is_token()
+                        && !is_pattern(c.kind())
+                        && !matches!(c.kind(), Kind::UsingKey | Kind::PermBinds | Kind::Gives)
                 });
                 if let Some(head) = expressions.next() {
                     self.walk(head);
                 }
+                if let Some(g) = n.child(Kind::Gives) {
+                    self.walk(g);
+                }
                 let scope = self.locals.len();
+                // `for x # (st) in ..`: the step's proof, in the body and
+                // the `else` block only (`ops.for.place`)
+                if let Some(c) = n.child(Kind::PermBinds) {
+                    self.perm_binds(c, scope);
+                }
                 let keys = n.children().filter(|c| c.kind() == Kind::UsingKey);
                 for pattern in keys
                     .flat_map(|k| k.children())
@@ -3319,12 +3339,19 @@ impl<'w> R<'w> {
                 // a `let` link: its value sees what the links before it
                 // bind; its pattern binds for those after it, which may
                 // hide its names
-                for c in n.children().filter(|c| !is_pattern(c.kind())) {
+                for c in n
+                    .children()
+                    .filter(|c| !is_pattern(c.kind()) && c.kind() != Kind::PermBinds)
+                {
                     self.walk(c);
                 }
                 let group = self.locals.len();
                 for c in n.children().filter(|c| is_pattern(c.kind())) {
                     self.pattern(c, group);
+                }
+                // `let p # (st) = e`: its call's proofs (`ops.for.place`)
+                if let Some(c) = n.child(Kind::PermBinds) {
+                    self.perm_binds(c, group);
                 }
             }
             Kind::MatchArm => {
