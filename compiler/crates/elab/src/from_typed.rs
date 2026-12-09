@@ -70,6 +70,13 @@ pub struct Env {
     pub drop_fns: BTreeSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: BTreeMap<String, LogicalAdt>,
+    /// Each logic fn's type and value as Core terms, by path, lowered once:
+    /// its definition, and what `unfold!` of a call of it unfolds to
+    /// (`logic.unfold`).
+    pub logic_fns: BTreeMap<String, (c::Tm, c::Tm)>,
+    /// How many entries each function's `gives` has, by path: a call binds
+    /// a name for each (`core.check.call`).
+    pub gives: BTreeMap<String, usize>,
 }
 
 /// A logical struct or enum (`core.decl.inductive`): its type parameters
@@ -137,10 +144,15 @@ impl Env {
             adts: (vec![], vec![]),
             drop_fns: BTreeSet::new(),
             logical_adts: BTreeMap::new(),
+            logic_fns: BTreeMap::new(),
+            gives: BTreeMap::new(),
         };
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
+                t::DeclKind::Fn(f) if !f.gives.is_empty() => {
+                    env.gives.insert(path, f.gives.len());
+                }
                 t::DeclKind::Perm(_) => {
                     env.perms.insert(path);
                 }
@@ -222,6 +234,18 @@ impl Env {
             }
         }
         env.adts = adts;
+        // A logic fn that does not lower keeps none, and its own
+        // elaboration reports why.
+        let mut logic_fns = BTreeMap::new();
+        for d in decls {
+            if let t::DeclKind::LogicFn(f) = &d.kind {
+                let tys = Types { env: &env, d };
+                if let Ok(v) = tys.logic_fn(f, &local_names(f)) {
+                    logic_fns.insert(d.path_of(d.path).to_string(), v);
+                }
+            }
+        }
+        env.logic_fns = logic_fns;
         env
     }
 
@@ -332,8 +356,10 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             })))
         }
         t::DeclKind::LogicFn(f) => {
-            let names = local_names(f);
-            let (ty, value) = tys.logic_fn(f, &names)?;
+            let (ty, value) = match env.logic_fns.get(&name) {
+                Some(v) => v.clone(),
+                None => tys.logic_fn(f, &local_names(f))?,
+            };
             let lower = |t: &c::Tm| {
                 c::kernel::lower_closed(t)
                     .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
@@ -2829,6 +2855,12 @@ impl<'a> Body<'a> {
     /// proposition.
     fn fact(&mut self, x: String, e: &t::Expr) -> R<()> {
         let (prop, value) = match &e.kind {
+            t::ExprKind::Unfold { call } => {
+                let mut sc = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+                let r = self.tys.unfold(call, &mut sc)?;
+                self.next_id = sc.next_id.unwrap_or(self.next_id);
+                r
+            }
             t::ExprKind::Prove(p) => {
                 let prop = self.logic_term(p)?;
                 let id = self.next_id;
@@ -2983,11 +3015,17 @@ impl<'a> Body<'a> {
             } => {
                 let f = self.target(e.node, callee)?;
                 let largs = self.entries(e.node, needs)?;
+                // A name for each fact the callee gives, which joins `L`
+                // for what follows the call.
+                let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
+                let binds = (0..gives.unwrap_or(0))
+                    .map(|_| self.fresh("given"))
+                    .collect();
                 c::RVal::Call {
                     f,
                     args: self.args(args)?,
                     largs,
-                    binds: vec![],
+                    binds,
                     apart: vec![],
                 }
             }
