@@ -1,0 +1,15 @@
+{
+  "question": "Does an inner operation take its own `by` in parentheses?",
+  "spec": [
+    "ops.by.group"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(a: u32, b: u32, c: u32, h1: @(a * b < pow2(32)), h2: @(a * b + c < pow2(32))) -> u32 {\n    (a * b by h1) + c by h2\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Is an addition without `by` still met by a fact in scope?",
+  "spec": [
+    "ops.by",
+    "ops.by.search"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn sum(a: u32, b: u32) -> u32 needs(@(a + b < pow2(32))) {\n    a + b\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

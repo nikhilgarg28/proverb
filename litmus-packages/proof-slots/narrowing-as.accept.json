@@ -1,0 +1,16 @@
+{
+  "question": "Does `by` give a narrowing conversion its range?",
+  "spec": [
+    "ops.by.ops",
+    "ops.by.prop"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn low(x: u32, h: @(x < pow2(8))) -> u8 {\n    x as u8 by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
