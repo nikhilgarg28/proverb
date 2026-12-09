@@ -75,6 +75,8 @@ partial def KTm.toJson : KTm → Json
   | .isBool t b => tagged "isBool" [("t", t.toJson), ("value", b)]
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
+  | .hole id => tagged "hole" [("id", id)]
+  | .now id x => tagged "now" [("id", id), ("x", x)]
 partial def Shape.toJson : Shape → Json
   | .scalar A => tagged "scalar" [("type", A.toJson)]
   | .record n fs =>
@@ -113,6 +115,8 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   | "isBool" => return .isBool (← tm "t") (← v.getObjValAs? Bool "value")
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
+  | "hole" => return .hole (← v.getObjValAs? Nat "id")
+  | "now" => return .now (← v.getObjValAs? Nat "id") (← v.getObjValAs? String "x")
   | other => throw s!"no term constructor {other}"
 partial def Shape.fromJson (j : Json) : Except String Shape := do
   let .obj kvs := j | throw "a shape is an object"
@@ -219,6 +223,10 @@ structure Fixture where
   accept : Bool
   error : Option CoreError := none
   program : Exported
+  /-- For a program elaboration fills in (`elab.hole`): what each hole and
+  current value resolves to, by function and id. The verdict is then the
+  fill's. -/
+  fills : Option (List (String × List (Nat × KTm))) := none
   deriving ToJson, FromJson
 
 /-- The program's own declarations, with its verdict. -/
@@ -227,6 +235,13 @@ def fixture (prelude : Exported) (name : String) (P : Program) : Except String F
   return match P.check with
   | .ok _ => { name, accept := true, program }
   | .error e => { name, accept := false, error := some e, program }
+
+/-- A program to fill in, with its fill's verdict and what it resolves to. -/
+def fillFixture (prelude : Exported) (name : String) (P : Program) : Except String Fixture := do
+  let program ← P.exported.own prelude
+  return match P.fill with
+  | .ok fs => { name, accept := true, program, fills := some fs }
+  | .error e => { name, accept := false, error := some e, program, fills := some [] }
 
 end Kernel
 end Proverb.CoreSpec
