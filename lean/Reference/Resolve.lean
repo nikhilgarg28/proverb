@@ -1169,8 +1169,17 @@ partial def letStmt (n : Nat) : M Unit := do
           if let some binding := names[1]? then
             held := held.push (f.text binding, binding, "held")
     else visit c
+  -- `h: let p = e else { .. };` (`ops.match.named.let`)
+  if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
+
+/-- Whether a condition has a `let` link (`ops.match.let-chain`). -/
+partial def hasLetLink (f : SFile) (c : Nat) : Bool :=
+  match f.kind c with
+  | "LetExpr" => true
+  | "BinExpr" => (f.nodes c).any (hasLetLink f)
+  | _ => false
 
 /-- `if c { a } else { b }` and `while c { a }`: the `let` links of `c`
 bind in the links after them and in `a`, not in `b` (`ops.match.if-let`);
@@ -1187,7 +1196,9 @@ partial def conditional (n : Nat) : M Unit := do
   pop
   if let some e := parts[2]? then
     push
-    if let some h := name then declare (f.text h) (.loc h "held")
+    -- the `else` of a condition with a `let` knows no name (`ops.match.named.let`)
+    if let some h := name then
+      if !hasLetLink f cond then declare (f.text h) (.loc h "held")
     visit e
     pop
 
