@@ -1,7 +1,6 @@
-trees: 1884
+trees: 1896
 23: a call whose implementations this stage did not find
 13: a declaration with a logical or const parameter
-12: a field of a value that is not a place
 12: this logical expression (ClosureExpr)
 9: a type of the standard library's permissions
 6: a type this stage does not check yet
