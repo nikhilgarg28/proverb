@@ -3074,3 +3074,163 @@ fn a_logical_field_is_its_recursors_projection() {
     );
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
 }
+
+/// `logic fn get(o: Opt<Nat>) -> Nat { match o { Opt::Some(x) => x,
+/// other => 0 } }`: a `match` in logic is the recursor, one minor premise
+/// per constructor in declaration order, each from the first arm that
+/// covers it; a binding of the whole value is the constructor at the
+/// fields.
+#[test]
+fn a_logic_match_is_the_recursor() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let opt_path = b.path("app::Opt");
+    let opt = b.ty(t::Ty::Adt {
+        path: opt_path,
+        args: vec![nat],
+        indices: vec![],
+    });
+    let o = b.local("o", opt);
+    let x = b.local("x", nat);
+    let other = b.local("other", opt);
+    let xp = b.bind(x);
+    let some = b.pat(
+        opt,
+        t::PatKind::Variant {
+            variant: "Some".into(),
+            fields: vec![xp],
+        },
+    );
+    let xv = b.lvar(x);
+    let arm1 = b.arm(some, None, xv);
+    let op = b.bind(other);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(op, None, zero);
+    let scrutinee = b.lvar(o);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut get = b.func("app::get", vec![(o, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = get.kind else {
+        unreachable!()
+    };
+    get.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[logical_adt(true), get]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::get")
+        .expect("defined");
+    let nat = || k::c("Nat", &[]);
+    let opt = || k::app(k::c("app::Opt", &[]), nat());
+    // None: `other` is `Opt.None Nat`, and the body is 0.
+    let none = c::Tm::LetE {
+        ty: Box::new(opt()),
+        value: Box::new(k::app(k::c("app::Opt.None", &[]), nat())),
+        body: Box::new(k::nat(0)),
+    };
+    let some = c::Tm::Lam {
+        domain: Box::new(nat()),
+        body: Box::new(c::Tm::Bound { i: 0 }),
+    };
+    let value = c::Tm::Lam {
+        domain: Box::new(opt()),
+        body: Box::new(k::apps(
+            k::c("app::Opt.rec", &[1]),
+            [
+                nat(),
+                c::Tm::Lam {
+                    domain: Box::new(opt()),
+                    body: Box::new(nat()),
+                },
+                none,
+                some,
+                c::Tm::Bound { i: 0 },
+            ],
+        )),
+    };
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }` and
+/// `logic fn head(l: Nats) -> Nat { match l { Nats::Cons(h, _) => h,
+/// _ => 0 } }`: the minor premise of a recursive constructor takes an
+/// induction hypothesis after its fields.
+#[test]
+fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let nats = b.adt("app::Nats");
+    let path = b.path("app::Nats");
+    let field = |name: &str, ty| t::FieldDecl {
+        name: name.into(),
+        ty,
+        public: true,
+    };
+    let decl = t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![],
+            variants: vec![
+                ("Nil".into(), vec![]),
+                ("Cons".into(), vec![field("0", nat), field("1", nats)]),
+            ],
+            logical: true,
+            copy: true,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let l = b.local("l", nats);
+    let h = b.local("h", nat);
+    let hp = b.bind(h);
+    let wild = b.pat(nats, t::PatKind::Wild);
+    let cons = b.pat(
+        nats,
+        t::PatKind::Variant {
+            variant: "Cons".into(),
+            fields: vec![hp, wild],
+        },
+    );
+    let hv = b.lvar(h);
+    let arm1 = b.arm(cons, None, hv);
+    let rest = b.pat(nats, t::PatKind::Wild);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(rest, None, zero);
+    let scrutinee = b.lvar(l);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut head = b.func("app::head", vec![(l, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = head.kind else {
+        unreachable!()
+    };
+    head.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[decl, head]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::head")
+        .expect("defined");
+    let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
+    let lam = |d: c::Tm, b: c::Tm| c::Tm::Lam {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => h
+    let cons = lam(nat(), lam(nats(), lam(nat(), c::Tm::Bound { i: 2 })));
+    let value = lam(
+        nats(),
+        k::apps(
+            k::c("app::Nats.rec", &[1]),
+            [lam(nats(), nat()), k::nat(0), cons, c::Tm::Bound { i: 0 }],
+        ),
+    );
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}

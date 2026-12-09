@@ -85,6 +85,22 @@ impl<'s> Scope<'s> {
     }
 }
 
+/// The type `t` names the constant `name`: a field type in which a logical
+/// type mentions itself other than as the whole field.
+fn names_const(t: &c::Tm, name: &str) -> bool {
+    match t {
+        c::Tm::Const { name: n, .. } => n == name,
+        c::Tm::App { f, a } => names_const(f, name) || names_const(a, name),
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            names_const(domain, name) || names_const(body, name)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            names_const(ty, name) || names_const(value, name) || names_const(body, name)
+        }
+        _ => false,
+    }
+}
+
 /// `a === b` on `Bool`, decided: `b` when `a`, else `!b`.
 fn bool_eq(a: c::Tm, b: c::Tm) -> c::Tm {
     let motive = c::Tm::Lam {
@@ -173,6 +189,139 @@ impl Types<'_> {
             k::c(&format!("{path}.{ctor}"), &[]),
             args.into_iter().chain(fields),
         ))
+    }
+
+    /// A `match` in logic on a logical struct or enum (`core.decl.inductive`):
+    /// its recursor, with one minor premise per constructor, in declaration
+    /// order, from the first arm that covers it. The motive does not depend
+    /// on the value. A minor premise takes the constructor's fields, then an
+    /// induction hypothesis per recursive field, which a non-recursive body
+    /// does not use. An arm's pattern is the constructor with a binding or
+    /// `_` per field, or `_` or a binding for the whole value; a binding of
+    /// the whole value is the constructor applied to the fields.
+    fn logic_match(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        arms: &[t::Arm],
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let (path, adt, args) = self.adt_at(scrutinee.node, scrutinee.ty)?;
+        let inst: Vec<(String, c::Tm)> = adt.params.iter().cloned().zip(args.clone()).collect();
+        let whole_decl = k::apps(
+            k::c(path, &[]),
+            adt.params.iter().map(|p| c::Tm::Var { x: p.clone() }),
+        );
+        let whole = k::apps(k::c(path, &[]), args.clone());
+        let result = self.logical_type(e.node, e.ty)?;
+        let mut minors = vec![];
+        for (ctor, fields) in &adt.ctors {
+            // The first arm that covers the constructor.
+            let mut chosen = None;
+            for a in arms {
+                if a.guard.is_some() {
+                    return unsupported(a.pat.node, "a guard in logic");
+                }
+                let covers = match &a.pat.kind {
+                    t::PatKind::Wild | t::PatKind::Bind { sub: None, .. } => true,
+                    t::PatKind::Variant { variant, .. } => variant == ctor,
+                    t::PatKind::Struct { .. } => true,
+                    _ => return unsupported(a.pat.node, "this pattern in logic"),
+                };
+                if covers {
+                    chosen = Some(a);
+                    break;
+                }
+            }
+            let Some(arm) = chosen else {
+                return unsupported(e.node, "a `match` in logic that misses a case");
+            };
+            // The binder of each field, outermost first.
+            let binders: Vec<Option<t::LocalId>> = match &arm.pat.kind {
+                t::PatKind::Variant { fields: ps, .. } => {
+                    ps.iter().map(|p| self.field_binder(p)).collect::<R<_>>()?
+                }
+                t::PatKind::Struct { fields: ps, .. } => fields
+                    .iter()
+                    .map(|(f, _)| match ps.iter().find(|(g, _)| g == f) {
+                        Some((_, p)) => self.field_binder(p),
+                        None => Ok(None),
+                    })
+                    .collect::<R<_>>()?,
+                _ => vec![None; fields.len()],
+            };
+            if binders.len() != fields.len() {
+                return unsupported(arm.pat.node, "this pattern in logic");
+            }
+            let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+            if fields
+                .iter()
+                .any(|(_, ty)| *ty != whole_decl && names_const(ty, path))
+            {
+                return unsupported(e.node, "a recursive field under another type in logic");
+            }
+            // The body, under the fields and the induction hypotheses.
+            let mut all = binders.clone();
+            all.extend(std::iter::repeat_n(None, recursive));
+            s.binders.extend(all.iter().copied());
+            let body = match &arm.pat.kind {
+                t::PatKind::Bind {
+                    local, sub: None, ..
+                } => {
+                    // `x => body`: `x` is the constructor at the fields.
+                    let n = all.len() as u32;
+                    let value = k::apps(
+                        k::c(&format!("{path}.{ctor}"), &[]),
+                        args.iter()
+                            .cloned()
+                            .chain((0..fields.len() as u32).map(|j| c::Tm::Bound { i: n - 1 - j })),
+                    );
+                    let ty = whole.clone();
+                    s.under(Some(*local), |s| self.term(&arm.body, s))
+                        .map(|body| c::Tm::LetE {
+                            ty: Box::new(ty),
+                            value: Box::new(value),
+                            body: Box::new(body),
+                        })
+                }
+                _ => self.term(&arm.body, s),
+            };
+            s.binders.truncate(s.binders.len() - all.len());
+            let mut minor = body?;
+            for _ in 0..recursive {
+                minor = c::Tm::Lam {
+                    domain: Box::new(result.clone()),
+                    body: Box::new(minor),
+                };
+            }
+            for (_, ty) in fields.iter().rev() {
+                minor = c::Tm::Lam {
+                    domain: Box::new(ty.subst(&inst)),
+                    body: Box::new(minor),
+                };
+            }
+            minors.push(minor);
+        }
+        let motive = c::Tm::Lam {
+            domain: Box::new(whole),
+            body: Box::new(result),
+        };
+        let x = self.term(scrutinee, s)?;
+        Ok(k::apps(
+            k::c(&format!("{path}.rec"), &[1]),
+            args.into_iter().chain([motive]).chain(minors).chain([x]),
+        ))
+    }
+
+    /// The binder a field's pattern gives: a binding, or none for `_`.
+    fn field_binder(&self, p: &t::Pat) -> R<Option<t::LocalId>> {
+        match &p.kind {
+            t::PatKind::Wild => Ok(None),
+            t::PatKind::Bind {
+                local, sub: None, ..
+            } => Ok(Some(*local)),
+            _ => unsupported(p.node, "a nested pattern in logic"),
+        }
     }
 
     /// A field of a logical struct: its recursor, whose one minor premise
@@ -312,6 +461,7 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 self.construct(e, variant, values)
             }
+            K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, s),
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
