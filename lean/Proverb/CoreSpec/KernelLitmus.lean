@@ -1212,7 +1212,16 @@ def arithCases : List Case := [
       (apps (c "Int.beq.sound") [intNum (-7), intNum (-7), refl boolTy (c "Bool.true")]), "ok"⟩,
   ⟨"an Int equality its decider refutes", nowSig,
     factBody (eq (c "Int") (intNum 7) (intNum (-7)))
-      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩]
+      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩,
+  ⟨"Int inequality by its decider", nowSig,
+    factBody (.pi (eq (c "Int") (intNum 7) (intNum (-7))) (c "False"))
+      (apps (c "Int.beq.refute") [intNum 7, intNum (-7), refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a Nat order refuted by its decider", nowSig,
+    factBody (.pi (apps (c "Nat.le") [.nat 9, .nat 3]) (c "False"))
+      (apps (c "Nat.ble.refute") [.nat 9, .nat 3, refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a true order is not refuted", nowSig,
+    factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
+      (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
