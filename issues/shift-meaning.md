@@ -15,9 +15,15 @@ methods reduce counts modulo the width. [RFC 0033](../design/rfcs/0033-shift-mea
 rewrites the rules. These choices are left to the owner (that
 `wrapping_shr` does not reduce its count follows from the decision):
 
-- **S1. The count's type.** Keep `u32` for every count (recommended:
-  the rule is unchanged, and the core accepts any integer anyway), or
-  accept any unsigned integer type.
+- **S1. The count's type.** Today every count is `u32`. Rust's
+  operators take an amount of any integer type, and only its methods take
+  `u32`. Options: (a) keep `u32` everywhere; (b) let `<<` and `>>` take
+  any unsigned integer type and keep `u32` for the methods (recommended:
+  `x << i` with `i: usize` is common, and every unsigned amount is valid
+  under the new meaning); (c) also allow signed amounts, which needs a
+  rule for a negative amount (abort, or a proof that it is not negative).
+  The core and runtime accept any integer type for the amount, so each
+  option is cheap to build.
 - **S2. Right-shift methods.** `>>` can no longer fail, so
   `checked_shr` is always `Some` and `overflowing_shr`'s flag is always
   `false`. Keep them with that meaning (recommended: code written against
@@ -35,3 +41,8 @@ runtime IR, the backends and the Lean models already implement
 A fresh review noted that S3 (whether `wrapping_shr` reduces its count)
 was not a real choice once a wrapping method reduces its result, so it is
 folded into the RFC's text; S1 and S2 remain.
+
+### 2026-12-09, project chat
+The first S1 recommendation (keep `u32`) rested on a wrong account of
+Rust, whose operators accept an amount of any integer type. The
+recommendation is now (b).

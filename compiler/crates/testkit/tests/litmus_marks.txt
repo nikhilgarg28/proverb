@@ -104,7 +104,7 @@ ops-for/for-lend-holds.reject.prvb:6 P0307: not yet: a value of a type other tha
 ops-int/as-narrowing-fact.reject.prvb:5 P0312: not yet: this operation in a proposition
 ops-int/left-shift-loses-bits.reject.prvb:6 P0312: reported
 ops-int/right-shift-past-width.reject.prvb:6 P0312: reported
-ops-int/shift-by-usize.reject.prvb:5 P0200: reported
+ops-int/shift-by-signed.reject.prvb:6 P0200: reported
 ops-int/shift-on-bool.reject.prvb:5 P0206: reported
 ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported

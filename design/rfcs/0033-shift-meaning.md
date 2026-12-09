@@ -58,7 +58,9 @@ fn top(x: u64, n: u32) -> u64 { x >> n }            // 0 once n >= 64
 - `x >> n` is `floor(x / 2^n)`: zeros come in for unsigned types and the
   sign for signed ones. It always fits, so it has no obligation and never
   aborts. A count of `W` or more gives `0` or `-1`.
-- The count stays `u32` (S1).
+- The amount of `<<` and `>>` may be any unsigned integer type; the
+  methods keep `u32` (S1, recommended option b). A signed amount is
+  rejected, so no rule for a negative amount is needed.
 - `checked_shl(n)` is `Some(x * 2^n)` when that fits, else `None`.
   `wrapping_shl(n)` is `x * 2^n` reduced into the type (`D_W(U_W(..))`,
   as for every wrapping method), so `0` once `n >= W`.
@@ -80,7 +82,7 @@ fn top(x: u64, n: u32) -> u64 { x >> n }            // 0 once n >= 64
 
 | Rule | Examples |
 |---|---|
-| `ops.int.bits` | `litmus/ops-int/left-shift-fits.accept.prvb`, `litmus/ops-int/left-shift-overflow.accept.prvb`, `litmus/ops-int/left-shift-loses-bits.reject.prvb`, `litmus/ops-int/right-shift-past-width.accept.prvb`, `litmus/ops-int/right-shift-past-width.reject.prvb`, `litmus/type-numeric/signed-shift.accept.prvb`, `litmus/type-numeric/right-shift-families.accept.prvb` |
+| `ops.int.bits` | `litmus/ops-int/shift-by-usize.accept.prvb`, `litmus/ops-int/shift-by-signed.reject.prvb`, `litmus/ops-int/left-shift-fits.accept.prvb`, `litmus/ops-int/left-shift-overflow.accept.prvb`, `litmus/ops-int/left-shift-loses-bits.reject.prvb`, `litmus/ops-int/right-shift-past-width.accept.prvb`, `litmus/ops-int/right-shift-past-width.reject.prvb`, `litmus/type-numeric/signed-shift.accept.prvb`, `litmus/type-numeric/right-shift-families.accept.prvb` |
 | `ops.int.shift-methods` | `litmus/type-numeric/checked-shifts.accept.prvb`, `litmus/type-numeric/shift-families.accept.prvb`, `litmus/type-numeric/shift-families.reject.prvb`, `litmus/type-numeric/right-shift-families.accept.prvb` |
 | `ops.split` | `litmus/ops-int/left-shift-fits.accept.prvb`, `litmus/ops-int/left-shift-overflow.accept.prvb`, `litmus/ops-int/right-shift-past-width.accept.prvb` |
 | `ops.result-facts` | `litmus/ops-int/left-shift-fits.accept.prvb`, `litmus/ops-int/left-shift-loses-bits.reject.prvb`, `litmus/ops-int/right-shift-past-width.accept.prvb` |
@@ -92,9 +94,12 @@ being rejected, which `left-shift-overflow.accept` shows with a run line.
 A reject example cannot show the abort: after a left shift that cannot
 fit, the return point is unreachable and any contract holds there.
 
-The examples' `needs(@(n < 56))` in `litmus/ops-int/shift-by-u32.accept.prvb`
-and `needs(@(n < 64))` in `litmus/ops-int/shift-by-usize.reject.prvb` are
-no longer needed but still correct, and are left unchanged.
+The `needs(@(n < 56))` in `litmus/ops-int/shift-by-u32.accept.prvb` is no
+longer needed but still correct, and is left unchanged. Under S1's
+recommended option, `litmus/ops-int/shift-by-usize.reject.prvb` becomes
+`shift-by-usize.accept.prvb`, and `shift-by-signed.reject.prvb` keeps a
+rejection for signed amounts. If the owner keeps `u32` (option a), those
+two return to the old example.
 
 Today's compiler still implements the old meaning, and the litmus records
 show it: `right-shift-past-width.reject` is reported, but for the old
@@ -106,13 +111,13 @@ Changed expectations of examples decided by RFC 0005:
 shifts `-64` and uses `wrapping_shl` for the truncating form),
 `checked-shifts.accept`, `shift-families.accept`, `shift-families.reject`
 and `right-shift-families.accept` (flags report lost bits; counts are not
-reduced). These need the `expectation-change` label.
+reduced), and `shift-by-usize.reject`, now an accepted example (S1). These need the `expectation-change` label.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | None: operand and count types are unchanged |
+| Types and interfaces | The amount of `<<` and `>>` may be any unsigned integer type (S1); the shift methods keep `u32` |
 | Contracts, logic and proofs | `x << n` gives `r == x * 2^n` and `x >> n` gives floor division; the facts of `ops.result-facts` follow. No count obligation remains |
 | Ownership and permissions | None |
 | Erasure and runtime behavior | `<<` elaborates to the core's left shift in the mode of `+` (checked or proved), `wrapping_shl` to the wrapping one, `>>` to the right shift; all exist in chapter 13 Core and the runtime IR |
