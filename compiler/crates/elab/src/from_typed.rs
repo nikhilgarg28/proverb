@@ -560,6 +560,15 @@ pub struct ElabFn {
 pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     let tys = Types { env, d };
     let name = d.path_of(d.path).to_string();
+    let wheres = match &d.kind {
+        t::DeclKind::Fn(f) => &f.wheres,
+        t::DeclKind::Trait(tr) => &tr.wheres,
+        t::DeclKind::Impl(i) => &i.wheres,
+        _ => &Vec::new(),
+    };
+    if !wheres.is_empty() {
+        return unsupported(d.node, "a `where` bound on a type that is not a parameter");
+    }
     match &d.kind {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);

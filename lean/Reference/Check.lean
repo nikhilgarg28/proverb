@@ -2744,6 +2744,15 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   -- pointer, a function of `std` still to be written
   let ty ← expr callee none
   match ← shallow ty with
+  -- a proof of a `forall` applied to values: a proof of its body at them,
+  -- whose proposition the kernel finds (`logic.prop.forall`)
+  | .proof =>
+    let was := (← get).logic
+    modify fun st => { st with logic := true }
+    unknownArgs n
+    modify fun st => { st with logic := was }
+    expect n .proof exp
+    return .proof
   | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .adt .. | .ptr _ =>
     report "P0209" ((pathToks f callee).back?.getD callee)
     unknownArgs n

@@ -161,7 +161,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let mut type_params = e.type_params(decl, &scope, &own, false)?;
+    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -197,6 +197,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     }
     let kind = t::DeclKind::Trait(t::TraitDecl {
         type_params,
+        wheres,
         supertraits,
         assocs,
         members,
@@ -220,7 +221,7 @@ pub fn emit_impl(
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     let path = e.path(impl_path(resolved, sigs, id));
-    let type_params = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
+    let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
     let r#trait = match &imp.interface {
         None => None,
         Some((Def::Item(interface), _)) => {
@@ -301,6 +302,7 @@ pub fn emit_impl(
     }
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
+        wheres,
         r#trait,
         self_ty,
         assoc_tys,
@@ -642,7 +644,7 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        let type_params = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         // the logical parameters, `<p: Prop>`: locals at their types, which
         // the signature's terms name
@@ -727,6 +729,7 @@ impl<'a> Emit<'a> {
         };
         Ok(t::FnDecl {
             type_params,
+            wheres,
             generic,
             params,
             needs,
@@ -854,7 +857,16 @@ impl<'a> Emit<'a> {
         if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
             return unsupported(at, "a permission this stage did not type");
         }
-        let ty = self.ty_in(at, e.ty, args)?;
+        // at a call, its type there, with the projections known there
+        // replaced by their values (`gen.assoc`)
+        let at_call = args.and_then(|_| {
+            let call = self.body.calls.get(&at.index())?;
+            call.contract.iter().find(|(node, _)| *node == e.node)
+        });
+        let ty = match at_call {
+            Some(&(_, ty)) => self.ty(at, ty)?,
+            None => self.ty_in(at, e.ty, args)?,
+        };
         if args.is_some() {
             // at a call, an index term is the callee's
             return Ok((mode(e.mode), ty));
@@ -878,8 +890,9 @@ impl<'a> Emit<'a> {
         generics: &[crate::items::Generic],
         bounds: &[crate::items::TraitApplication],
         logical_ok: bool,
-    ) -> R<Vec<t::TyParam>> {
+    ) -> R<(Vec<t::TyParam>, Vec<t::WhereBound>)> {
         let mut type_params = Vec::new();
+        let mut wheres = Vec::new();
         // a generic's position among the type parameters
         let mut position = Vec::new();
         for g in generics {
@@ -905,7 +918,10 @@ impl<'a> Emit<'a> {
         }
         for b in bounds {
             let Kind::Param(i) = self.view.kind(b.receiver) else {
-                return unsupported(decl, "a bound on a type that is not a parameter");
+                let ty = self.ty(decl, b.receiver)?;
+                let bound = self.trait_ref(decl, b)?;
+                wheres.push(t::WhereBound { ty, bound });
+                continue;
             };
             let r = self.trait_ref(decl, b)?;
             let Some(tp) = position
@@ -918,7 +934,7 @@ impl<'a> Emit<'a> {
             };
             tp.bounds.push(r);
         }
-        Ok(type_params)
+        Ok((type_params, wheres))
     }
 
     fn trait_ref(&mut self, at: Node<'_>, b: &crate::items::TraitApplication) -> R<t::TraitRef> {
@@ -2006,6 +2022,7 @@ impl<'a> Emit<'a> {
             },
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
+            K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
