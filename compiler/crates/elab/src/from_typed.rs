@@ -313,10 +313,10 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
-            if !i.type_params.is_empty() {
-                return unsupported(d.node, "a generic implementation");
-            }
+            // Its functions take its parameters first, as the typed tree
+            // declares them (`core.check.trait`).
             Ok(Elaborated::Impl(c::Impl {
+                type_params: tys.ty_params(d.node, &i.type_params)?,
                 ty: tys.ty(d.node, i.self_ty)?,
                 r#trait: tys.path(tr.r#trait),
                 witness: c::kernel::c("PUnit.unit", &[1]),
