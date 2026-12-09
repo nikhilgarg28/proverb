@@ -71,6 +71,8 @@ structure BSt where
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
+  /-- the last call checked and the function it calls -/
+  lastCall : Option (Nat × FnSig) := none
 
 abbrev B := ReaderT BCx (StateM BSt)
 
@@ -608,7 +610,7 @@ def byOwes (target : Nat) : B Nat := do
   | "ProveExpr" => return 0
   | "BinExpr" | "AssignExpr" =>
     let op := operator f target
-    let op := if f.kind target == "AssignExpr" && op != "=" && op.endsWith "=" then String.mk op.toList.dropLast else op
+    let op := if f.kind target == "AssignExpr" && op != "=" && op.endsWith "=" then String.ofList op.toList.dropLast else op
     let some lhs := parts[0]? | return 1
     let int ← intOperand lhs
     if ["+", "-", "*", "/", "%", "<<"].contains op && int.isSome then return 0
@@ -874,7 +876,11 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   -- logical code is not this stage's (TYPES.md), nor are closures
   | "ClosureExpr" | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
-  | "WithPerms" => expr parts[0]! exp
+  | "WithPerms" =>
+    let t ← expr parts[0]! exp
+    if let some (c, s) := (← get).lastCall then
+      if c == parts[0]! then contractArgs n s
+    return t
   | k =>
     unsupported k
     return .unknown
@@ -1543,6 +1549,36 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
 
+/-- `f(..) # (..)`: what is written for each entry of `f`'s `needs`, in
+order or by label. A proof entry takes a proof; which proposition it proves
+is the kernel's (`fn.contract`). -/
+partial def contractArgs (n : Nat) (s : FnSig) : B Unit := do
+  let f ← file
+  let df := (← read).w.files[s.file]!.src
+  let some needs := df.child s.node "Needs" | return
+  let entries := (df.nodes needs).filter (df.kind · == "ContractItem")
+  if entries.isEmpty then return
+  let slots : Array (Option Nat) ← if let some list := f.child n "Args" then
+      let given := f.nodes list
+      if given.size != entries.size then report "P0201" list; return
+      pure (given.map some)
+    else if let some list := f.child n "NamedPerms" then
+      let labels := entries.map fun e => (df.child e "Ident").map df.text
+      let mut slots : Array (Option Nat) := entries.map fun _ => none
+      for e in (f.nodes list).filter (f.kind · == "PermEntry") do
+        let some l := f.child e "Ident" | return
+        let some i := labels.findIdx? (· == some (f.text l)) | return
+        if slots[i]!.isSome then return
+        slots := slots.set! i ((f.nodes e)[0]?)
+      pure slots
+    else return
+  for (entry, slot) in entries.toList.zip slots.toList do
+    let some g := slot | continue
+    if !df.has entry "ProofType" then continue
+    let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+    if f.kind g == "RefExpr" then report "P0202" g
+    let _ ← expr inner (some .proof)
+
 /-- The arguments of a call this stage does not know: each against a type
 not known, which a number then takes. -/
 partial def unknownArgs (n : Nat) : B Unit := do
@@ -1555,6 +1591,7 @@ partial def unknownArgs (n : Nat) : B Unit := do
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
   rememberCallMode n s.retMode
+  modify fun st => { st with lastCall := some (n, s) }
   let vs ← callTypes n s
   for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
   let ps := s.params.map fun p => (p.mode, p.ty.subst vs)
@@ -1843,6 +1880,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   let w := (← read).w
   let sig := w.fns[choice.1]!
   rememberCallMode n sig.retMode
+  modify fun st => { st with lastCall := some (n, sig) }
   let tok := (f.child n "Ident").getD n
   checkVisibility sig.vis sig.visFile tok
   if sig.receiver.isNone then
@@ -1901,6 +1939,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let (i,bound) := candidates[0]!
     let sig := w.fns[i]!
     rememberCallMode n sig.retMode
+    modify fun st => { st with lastCall := some (n, sig) }
     checkVisibility sig.vis sig.visFile tok
     if sig.receiver.isNone then
       unknownArgs n

@@ -97,6 +97,7 @@ impl<'a> Emit<'a> {
             K::CallExpr | K::MethodCall => self.logic_call(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
+            K::Hole => return self.hole(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
@@ -105,6 +106,36 @@ impl<'a> Emit<'a> {
             ty,
             role: self.role(ty),
             kind,
+        })
+    }
+
+    /// `_` where a proof is expected: a proof found later, of a
+    /// proposition found with it (its own hole in the term table). Where
+    /// the hole is an argument, elaboration reads the proposition from the
+    /// callee's signature.
+    pub(super) fn hole(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if !self
+            .body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+        {
+            return unsupported(n, "`_` where no proof is expected");
+        }
+        let prop = self.intern(t::Ty::Prop);
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Hole,
+        });
+        let ty = self.intern(t::Ty::Proof(id));
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
+            kind: t::ExprKind::Hole,
         })
     }
 

@@ -1,4 +1,4 @@
-trees: 250
+trees: 252
 28: a declaration with a logical or const parameter
 25: a type this stage does not check yet
 12: a call this stage did not resolve to a function
@@ -14,8 +14,8 @@ trees: 250
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
 2: this expression (ArrayExpr)
-2: this expression (Hole)
 2: this name as a value
+1: `#` after something that is not a call
 1: a `match` with nothing to match
 1: a constant in a pattern
 1: a declaration with bounds on its parameters
@@ -24,5 +24,4 @@ trees: 250
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place
 1: this expression (ClosureExpr)
-1: this expression (WithPerms)
 1: this statement

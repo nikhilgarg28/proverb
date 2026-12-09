@@ -259,6 +259,9 @@ struct Emit<'a> {
     moves: bool,
     /// inside logical code: expressions are terms and propositions
     logic: bool,
+    /// The call of `f(..) # (..)` being emitted, with what is written for
+    /// each entry of its `needs`.
+    givens: Option<(u32, Vec<Option<Node<'a>>>)>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -356,6 +359,7 @@ impl<'a> Emit<'a> {
             local_index: HashMap::new(),
             moves: false,
             logic: false,
+            givens: None,
         }
     }
 
@@ -820,7 +824,24 @@ impl<'a> Emit<'a> {
         let file = self.resolved.world.file(sig.file);
         let callee_decl = file.parsed.tree.node(sig.node);
         let mut out = Vec::new();
-        for entry in crate::items::contract_entries(callee_decl, K::Needs) {
+        let givens = match self.givens.take() {
+            Some((at, slots)) if at == n.index() => slots,
+            other => {
+                self.givens = other;
+                Vec::new()
+            }
+        };
+        for (i, entry) in crate::items::contract_entries(callee_decl, K::Needs).enumerate() {
+            if let Some(&Some(given)) = givens.get(i) {
+                if entry.child(K::ProofType).is_none() {
+                    return unsupported(given, "a permission passed with `#`");
+                }
+                out.push(match given.kind() {
+                    K::Hole => t::Entry::Hole,
+                    _ => t::Entry::Given(Box::new(self.expr(given)?)),
+                });
+                continue;
+            }
             if entry.child(K::If).is_some() {
                 return unsupported(n, "a call of a function with a conditional entry");
             }
@@ -1234,7 +1255,8 @@ impl<'a> Emit<'a> {
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
         let e = self.expr(n)?;
-        if !self.place_expr(n) {
+        // a proof is not moved or copied: it is a term
+        if !self.place_expr(n) || e.role == t::Role::Proof {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
@@ -1296,6 +1318,12 @@ impl<'a> Emit<'a> {
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
+        }
+        if n.kind() == K::WithPerms {
+            return self.with_givens(n);
+        }
+        if n.kind() == K::Hole {
+            return self.hole(n);
         }
         // a proof in a runtime body: its type names its proposition
         if matches!(n.kind(), K::ProveExpr | K::AssumeExpr) {
@@ -1497,6 +1525,46 @@ impl<'a> Emit<'a> {
             return unsupported(at, "`-` before a literal that is not a number");
         }
         Ok(lit)
+    }
+
+    /// `f(..) # (..)`: the call, with the entries written for its `needs`
+    /// (`fn.contract`).
+    fn with_givens(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(call) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`#` with no call");
+        };
+        if !matches!(call.kind(), K::CallExpr | K::MethodCall) {
+            return unsupported(n, "`#` after something that is not a call");
+        }
+        let Some(target) = self.body.calls.get(&call.index()).map(|c| c.function) else {
+            return unsupported(call, "a call this stage did not resolve");
+        };
+        let sig = &self.sigs.fns[target.0 as usize];
+        let file = self.resolved.world.file(sig.file);
+        let decl = file.parsed.tree.node(sig.node);
+        let slots = if let Some(list) = n.child(K::Args) {
+            list.children()
+                .filter(|c| !c.is_token())
+                .map(Some)
+                .collect()
+        } else if let Some(list) = n.child(K::NamedPerms) {
+            let labels: Vec<Option<&str>> = crate::items::contract_entries(decl, K::Needs)
+                .map(|e| e.child(K::Ident).map(|l| l.text(&file.text)))
+                .collect();
+            match crate::items::contract_labels(list, self.text, &labels) {
+                Ok(slots) => slots
+                    .into_iter()
+                    .map(|s| s.and_then(|e| e.children().find(|c| !c.is_token())))
+                    .collect(),
+                Err(_) => return unsupported(n, "`#` entries with wrong labels"),
+            }
+        } else {
+            return unsupported(n, "`#` with no entries");
+        };
+        let was = self.givens.replace((call.index(), slots));
+        let e = self.expr(call);
+        self.givens = was;
+        e
     }
 
     /// `e by p` (RFC 0036): the operation with its proof; `by _` is the
