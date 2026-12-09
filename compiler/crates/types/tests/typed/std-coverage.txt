@@ -10,10 +10,10 @@ trees: 1510
 3: an accessor
 3: this logical expression (ClosureExpr)
 2: a call of a runtime function in logical code
+2: a struct with logical, proof or permission fields
 2: a type parameter out of place
 2: this logical expression (SnapExpr)
 1: a declaration with bounds on its parameters
 1: a logical function type
 1: a proposition named by its declaration
-1: a struct with logical, proof or permission fields
 1: this statement
