@@ -1,0 +1,18 @@
+{
+  "question": "May a field of a tuple struct mention another field?",
+  "spec": [
+    "types.struct.tuple"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Small(u32, @(self.0 < 100));\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "P0100: nothing named self here; a struct whose field mentions another names its fields"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Must a tuple struct be built with every field?",
+  "spec": [
+    "types.struct.tuple.literal"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Nonzero<const N: usize>(u32, @(N > 0));\n\nfn make() -> Nonzero<4> {\n    Nonzero(7u32)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "P0201: Nonzero has 2 fields; 1 given, and a proof field is not left out"
+  }
+}
