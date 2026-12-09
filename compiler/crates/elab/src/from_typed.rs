@@ -25,6 +25,7 @@ use std::mem;
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
+mod logic;
 #[cfg(test)]
 mod tests;
 
@@ -61,6 +62,9 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
+    /// The functions whose `needs` a call must meet: until proofs are
+    /// filled in, a call to one is not elaborated.
+    pub owes: BTreeSet<String>,
 }
 
 /// The name of the drop primitive in an elaborated program
@@ -107,6 +111,7 @@ impl Env {
             perms: BTreeSet::new(),
             enums: BTreeMap::new(),
             adts: (vec![], vec![]),
+            owes: BTreeSet::new(),
         };
         for d in decls {
             if let t::DeclKind::Perm(_) = d.kind {
@@ -146,6 +151,9 @@ impl Env {
                         })
                         .collect();
                     env.enums.insert(path, variants);
+                }
+                t::DeclKind::Fn(f) if !f.needs.is_empty() => {
+                    env.owes.insert(path);
                 }
                 _ => {}
             }
@@ -672,15 +680,6 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
         let node = self.d.node;
-        if !f.generic.is_empty() {
-            return unsupported(node, "a generic logical parameter");
-        }
-        if !f.needs.is_empty() {
-            return unsupported(node, "a `needs` clause");
-        }
-        if !f.gives.is_empty() {
-            return unsupported(node, "a `gives` clause");
-        }
         if f.attrs.trusted || f.attrs.lang.is_some() {
             return unsupported(node, "a trusted or language item");
         }
@@ -694,19 +693,63 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
+        let logical = contract_locals(f);
+        let mut modeled: Vec<t::LocalId> = f.params.iter().map(|p| p.local).collect();
+        let result = match f.result {
+            Some(l) => {
+                modeled.push(l);
+                names[l.0 as usize].clone()
+            }
+            None => "result".into(),
+        };
+        let mut generic = vec![];
+        for (x, default) in &f.generic {
+            if default.is_some() {
+                return unsupported(node, "a default for a generic logical parameter");
+            }
+            let l = &f.locals[x.0 as usize];
+            generic.push((
+                names[x.0 as usize].clone(),
+                c::LogicalTy::Ty {
+                    r#type: self.logical_type(l.node, l.ty)?,
+                },
+            ));
+        }
+        // Each entry may mention the parameters; `gives` also the result.
+        let params_only = &modeled[..f.params.len()];
+        let mut needs = vec![];
+        for q in &f.needs {
+            if q.after.is_some() {
+                return unsupported(node, "a permission given back at another type");
+            }
+            let mut s = logic::Scope::new(&logical, params_only, names);
+            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            needs.push(c::NeedsParam {
+                name: names[q.local.0 as usize].clone(),
+                mode: mode(q.mode),
+                ty,
+                perm,
+                after: None,
+            });
+        }
+        let mut gives = vec![];
+        for g in &f.gives {
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            gives.push((
+                names[g.local.0 as usize].clone(),
+                self.entry_type(node, g.ty, &mut s)?.0,
+            ));
+        }
         Ok(c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
-            generic: vec![],
+            generic,
             params,
-            needs: vec![],
+            needs,
             ret: c::FnResult::Owned {
                 ty: self.ty(node, f.ret)?,
             },
-            result: match f.result {
-                Some(l) => names[l.0 as usize].clone(),
-                None => "result".into(),
-            },
-            gives: vec![],
+            result,
+            gives,
             scope_enter: false,
             scope_exit: false,
             c_abi: f.attrs.c_abi,
@@ -715,6 +758,17 @@ impl Types<'_> {
             intrinsic: None,
         })
     }
+}
+
+/// The locals of a function's logic: its generic group and the names of
+/// its `needs` and `gives` entries.
+fn contract_locals(f: &t::FnDecl) -> Vec<t::LocalId> {
+    f.generic
+        .iter()
+        .map(|g| g.0)
+        .chain(f.needs.iter().map(|q| q.local))
+        .chain(f.gives.iter().map(|g| g.local))
+        .collect()
 }
 
 fn mode(m: t::Mode) -> c::Mode {
@@ -950,6 +1004,8 @@ struct Body<'a> {
     doomed: BTreeMap<String, Vec<String>>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
+    /// The locals of the function's logic (`contract_locals`).
+    contract: Vec<t::LocalId>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -1002,6 +1058,9 @@ impl<'a> Body<'a> {
         scope: Vec<c::TyParam>,
         at: t::NodeId,
     ) -> R<Body<'a>> {
+        if !f.gives.is_empty() {
+            return unsupported(at, "a body whose function gives a proposition");
+        }
         let params: Vec<String> = f
             .params
             .iter()
@@ -1030,6 +1089,7 @@ impl<'a> Body<'a> {
             scope,
             doomed: BTreeMap::new(),
             prims: BTreeMap::new(),
+            contract: contract_locals(f),
         })
     }
 
@@ -2046,10 +2106,18 @@ impl<'a> Body<'a> {
     }
 
     fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
-        if !callee.logical.is_empty() {
-            return unsupported(node, "a logical argument");
-        }
         let path = self.tys.path(callee.item);
+        if self.tys.env.owes.contains(&path) {
+            return unsupported(node, "a call whose `needs` holds a proposition");
+        }
+        let indices = callee
+            .logical
+            .iter()
+            .map(|a| {
+                self.tys
+                    .term(a, &mut logic::Scope::new(&self.contract, &[], &self.names))
+            })
+            .collect::<R<Vec<_>>>()?;
         let types = callee
             .types
             .iter()
@@ -2068,13 +2136,13 @@ impl<'a> Body<'a> {
                         m: m.name.clone(),
                     },
                     types: own.to_vec(),
-                    indices: vec![],
+                    indices,
                 }
             }
             None => c::Target {
                 callee: c::Callee::Fn { g: path },
                 types,
-                indices: vec![],
+                indices,
             },
         })
     }
