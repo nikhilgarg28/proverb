@@ -13,8 +13,8 @@
 
 use super::context::RProj;
 use super::{
-    Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape,
-    StructDecl, Tm, Ty, TyParam,
+    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
+    Shape, StructDecl, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::runtime_model;
@@ -26,6 +26,9 @@ use std::cell::RefCell;
 pub struct Inst {
     pub types: Vec<(String, Ty)>,
     pub terms: Vec<(String, Tm)>,
+    /// The type parameters `types` instantiate, whose bounds say which
+    /// dictionaries the logical variables of each stand for.
+    pub params: Vec<TyParam>,
 }
 
 impl Inst {
@@ -37,8 +40,35 @@ impl Inst {
         Inst {
             types: self.types.clone(),
             terms,
+            params: self.params.clone(),
         }
     }
+}
+
+/// The type parameters a trait's member signatures are written over:
+/// `Self`, bounded by the trait at its own parameters, then those
+/// parameters (`Kernel.TraitDecl.lead`).
+pub fn lead(t: &super::TraitDecl) -> Vec<TyParam> {
+    std::iter::once(TyParam {
+        name: "Self".to_string(),
+        bounds: vec![Bound {
+            r#trait: t.name.clone(),
+            args: t
+                .params
+                .iter()
+                .map(|p| Ty::Param { name: p.clone() })
+                .collect(),
+        }],
+        maybe_linear: false,
+        copy: false,
+    })
+    .chain(t.params.iter().map(|p| TyParam {
+        name: p.clone(),
+        bounds: vec![],
+        maybe_linear: false,
+        copy: false,
+    }))
+    .collect()
 }
 
 pub fn lookup<'a, K: PartialEq + ?Sized, V>(list: &'a [(String, V)], key: &K) -> Option<&'a V>
@@ -1010,61 +1040,97 @@ pub struct Impls<'p, 's> {
 }
 
 impl<'p> Impls<'p, '_> {
-    /// `T` implements `I`: a type parameter by its declared bound, any other
-    /// type by an implementation.
-    pub fn implements(&self, t: &Ty, i: &str) -> bool {
+    /// `T` implements `I<args..>` (`Kernel.implementsTy`): a type parameter
+    /// by a declared bound or one it brings, any other type by an
+    /// implementation whose head matches and whose bounds hold.
+    pub fn implements(&self, t: &Ty, i: &str, args: &[Ty]) -> bool {
         match t {
             Ty::Param { name } => self.scope.iter().any(|q| {
                 &q.name == name
-                    && q.bounds
-                        .iter()
-                        .any(|b| self.bound_closure(b).iter().any(|j| j == i))
+                    && q.bounds.iter().any(|b| {
+                        self.closure_at(t, b)
+                            .iter()
+                            .any(|c| c.r#trait == i && c.args == args)
+                    })
             }),
-            _ => self.program.impls.iter().any(|m| {
-                m.r#trait == i && self.impl_match(m, std::slice::from_ref(t), true).is_some()
-            }),
+            _ => {
+                let ts: Vec<Ty> = std::iter::once(t.clone())
+                    .chain(args.iter().cloned())
+                    .collect();
+                self.program
+                    .impls
+                    .iter()
+                    .any(|m| m.r#trait == i && self.impl_match(m, &ts).is_some())
+            }
         }
     }
 
-    /// The traits a bound on `i` brings: `i` and, transitively, its
-    /// supertraits (`Kernel.Program.boundClosure`).
-    pub fn bound_closure(&self, i: &str) -> Vec<String> {
-        let mut seen: Vec<String> = vec![];
-        let mut todo = vec![i.to_string()];
-        while let Some(j) = todo.pop() {
-            if seen.contains(&j) {
+    /// `T` meets the bound `b`.
+    pub fn meets(&self, t: &Ty, b: &Bound) -> bool {
+        self.implements(t, &b.r#trait, &b.args)
+    }
+
+    /// The bounds a bound `b` on the receiver `t` brings: `b` and,
+    /// transitively, each supertrait at its arguments, with `Self` the
+    /// receiver and the trait's parameters `b`'s arguments, breadth first
+    /// (`Kernel.Program.closureAt`).
+    pub fn closure_at(&self, t: &Ty, b: &Bound) -> Vec<Bound> {
+        let mut seen: Vec<Bound> = vec![];
+        let mut todo = std::collections::VecDeque::from([b.clone()]);
+        while let Some(c) = todo.pop_front() {
+            if seen.contains(&c) {
                 continue;
             }
-            if let Some(t) = self.program.traits.iter().find(|t| t.name == j) {
-                todo.extend(t.supers.iter().rev().cloned());
+            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == c.r#trait) {
+                let mut sigma = vec![("Self".to_string(), t.clone())];
+                sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
+                todo.extend(tr.supers.iter().map(|s| s.subst(&sigma)));
             }
-            seen.push(j);
+            seen.push(c);
         }
         seen
     }
 
+    /// The traits a bound on `i` brings, by name
+    /// (`Kernel.Program.boundClosure`).
+    pub fn bound_closure(&self, i: &str) -> Vec<String> {
+        let me = Ty::Param {
+            name: "Self".to_string(),
+        };
+        self.closure_at(&me, &Bound::new(i))
+            .into_iter()
+            .map(|b| b.r#trait)
+            .collect()
+    }
+
+    /// The bounds the type parameter `q` brings at the type arguments
+    /// `types`, `t` its own: its declared bounds and their supertraits, with
+    /// the arguments instantiated, once per trait (`Kernel.broughtAt`).
+    pub fn brought_at(&self, q: &TyParam, types: &[(String, Ty)], t: &Ty) -> Vec<Bound> {
+        let mut out: Vec<Bound> = vec![];
+        for b in &q.bounds {
+            for c in self.closure_at(t, &b.subst(types)) {
+                if !out.iter().any(|o| o.r#trait == c.r#trait) {
+                    out.push(c);
+                }
+            }
+        }
+        out
+    }
+
     /// The types an implementation's parameters take for the receiver and
     /// arguments `ts`, when its head matches them and its bounds hold there
-    /// (`Kernel.implMatch`). With `any_args`, only the receiver is matched.
-    pub fn impl_match(
-        &self,
-        m: &super::Impl,
-        ts: &[Ty],
-        any_args: bool,
-    ) -> Option<Vec<(String, Ty)>> {
+    /// (`Kernel.implMatch`).
+    pub fn impl_match(&self, m: &super::Impl, ts: &[Ty]) -> Option<Vec<(String, Ty)>> {
         let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
         let mut s = vec![];
-        if any_args {
-            match_ty(&vars, &mut s, &m.ty, ts.first()?)?;
-        } else {
-            let head: Vec<Ty> = std::iter::once(m.ty.clone())
-                .chain(m.args.iter().cloned())
-                .collect();
-            match_tys(&vars, &mut s, &head, ts)?;
-        }
+        let head: Vec<Ty> = std::iter::once(m.ty.clone())
+            .chain(m.args.iter().cloned())
+            .collect();
+        match_tys(&vars, &mut s, &head, ts)?;
         let holds = m.type_params.iter().all(|q| {
             q.bounds.iter().all(|b| match lookup(&s, q.name.as_str()) {
-                Some(u) => self.implements(u, b),
+                Some(u) => self.meets(u, &b.subst(&s)),
                 None => false,
             })
         });
@@ -1087,7 +1153,7 @@ impl<'p> Impls<'p, '_> {
             .impls
             .iter()
             .filter(|m| m.r#trait == i)
-            .filter_map(|m| self.impl_match(m, &ts, false).map(|s| (m, s)));
+            .filter_map(|m| self.impl_match(m, &ts).map(|s| (m, s)));
         match (found.next(), found.next()) {
             (Some(m), None) => Some(m),
             _ => None,
@@ -1116,10 +1182,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// `T` implements `I`: a type parameter by its declared bound, any other
-    /// type by an implementation.
-    pub fn implements(&self, t: &Ty, i: &str) -> bool {
-        self.impls().implements(t, i)
+    /// `T` implements `I<args..>` ([`Impls::implements`]).
+    pub fn implements(&self, t: &Ty, i: &str, args: &[Ty]) -> bool {
+        self.impls().implements(t, i, args)
+    }
+
+    /// `T` meets the bound `b`.
+    pub fn meets(&self, t: &Ty, b: &Bound) -> bool {
+        self.impls().meets(t, b)
     }
 
     /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
@@ -1128,13 +1198,8 @@ impl<'p> Kernel<'p> {
     }
 
     /// [`Impls::impl_match`].
-    pub fn impl_match(
-        &self,
-        m: &super::Impl,
-        ts: &[Ty],
-        any_args: bool,
-    ) -> Option<Vec<(String, Ty)>> {
-        self.impls().impl_match(m, ts, any_args)
+    pub fn impl_match(&self, m: &super::Impl, ts: &[Ty]) -> Option<Vec<(String, Ty)>> {
+        self.impls().impl_match(m, ts)
     }
 
     /// [`Impls::impl_at`].
@@ -1216,8 +1281,13 @@ impl<'p> Kernel<'p> {
 
     /// A signature with type parameters replaced by types, and their logical
     /// variables by terms (`Kernel.substSig`).
-    pub fn subst_sig(&self, types: &[(String, Ty)], sig: &super::FnSig) -> super::FnSig {
-        let s = self.type_terms(&|t| self.image(t), types);
+    pub fn subst_sig(
+        &self,
+        types: &[(String, Ty)],
+        params: &[TyParam],
+        sig: &super::FnSig,
+    ) -> super::FnSig {
+        let s = self.type_terms(&|t| self.image(t), types, params);
         let ty = |t: &Ty| self.norm_ty(&t.subst(types, &s));
         let mut out = sig.clone();
         out.generic = sig
@@ -1265,7 +1335,7 @@ impl<'p> Kernel<'p> {
         let sig = lookup(&t.members, m)?;
         match recv {
             Ty::Param { .. } => {
-                if !self.implements(recv, i) {
+                if !self.implements(recv, i, args) {
                     return None;
                 }
             }
@@ -1278,50 +1348,64 @@ impl<'p> Kernel<'p> {
         }
         let mut types = vec![("Self".to_string(), recv.clone())];
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
-        Some(self.subst_sig(&types, sig))
+        Some(self.subst_sig(&types, &lead(t), sig))
     }
 
-    fn witness_of(&self, t: &Ty, i: &str) -> Option<Tm> {
+    /// The dictionary of `T` for `I<args..>` (`Kernel.witnessOf`).
+    fn witness_of(&self, t: &Ty, i: &str, args: &[Ty]) -> Option<Tm> {
         match t {
-            Ty::Param { name } => self.implements(t, i).then(|| Tm::Var {
+            Ty::Param { name } => self.implements(t, i, args).then(|| Tm::Var {
                 x: dict_name(name, i),
             }),
-            _ => self
-                .program
-                .impls
-                .iter()
-                .find(|m| {
-                    m.r#trait == i && self.impl_match(m, std::slice::from_ref(t), true).is_some()
-                })
-                .map(|m| m.witness.clone()),
+            _ => {
+                let ts: Vec<Ty> = std::iter::once(t.clone())
+                    .chain(args.iter().cloned())
+                    .collect();
+                self.program
+                    .impls
+                    .iter()
+                    .find(|m| m.r#trait == i && self.impl_match(m, &ts).is_some())
+                    .map(|m| m.witness.clone())
+            }
         }
     }
 
-    /// Type arguments as terms for the logical variables of the parameters.
-    fn type_terms(&self, image: &dyn Fn(&Ty) -> Tm, types: &[(String, Ty)]) -> Vec<(String, Tm)> {
-        types
-            .iter()
-            .flat_map(|(a, t)| {
-                std::iter::once((a.clone(), image(t))).chain(self.program.traits.iter().flat_map(
-                    move |tr| {
-                        let Some(w) = self.witness_of(t, &tr.name) else {
-                            return vec![];
-                        };
-                        std::iter::once((dict_name(a, &tr.name), w))
-                            .chain(tr.assocs.iter().map(|n| {
-                                let assoc = Ty::Assoc {
-                                    r#trait: tr.name.clone(),
-                                    name: n.clone(),
-                                    args: vec![t.clone()],
-                                    indices: vec![],
-                                };
-                                (assoc_name(a, &tr.name, n), image(&assoc))
-                            }))
-                            .collect::<Vec<_>>()
-                    },
-                ))
-            })
-            .collect()
+    /// Type arguments as terms for the logical variables of the type
+    /// parameters `params`: each one's snapshot type, by `image`, and its
+    /// dictionary and associated types for each bound it brings
+    /// (`Kernel.typeTerms`).
+    fn type_terms(
+        &self,
+        image: &dyn Fn(&Ty) -> Tm,
+        types: &[(String, Ty)],
+        params: &[TyParam],
+    ) -> Vec<(String, Tm)> {
+        let mut out = vec![];
+        for (a, t) in types {
+            out.push((a.clone(), image(t)));
+            let Some(q) = params.iter().find(|q| &q.name == a) else {
+                continue;
+            };
+            for b in self.impls().brought_at(q, types, t) {
+                let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
+                let (Some(tr), Some(w)) = (tr, self.witness_of(t, &b.r#trait, &b.args)) else {
+                    continue;
+                };
+                out.push((dict_name(a, &tr.name), w));
+                for n in &tr.assocs {
+                    let assoc = Ty::Assoc {
+                        r#trait: tr.name.clone(),
+                        name: n.clone(),
+                        args: std::iter::once(t.clone())
+                            .chain(b.args.iter().cloned())
+                            .collect(),
+                        indices: vec![],
+                    };
+                    out.push((assoc_name(a, &tr.name, n), image(&assoc)));
+                }
+            }
+        }
+        out
     }
 
     fn fields_at(
@@ -1331,21 +1415,22 @@ impl<'p> Kernel<'p> {
         types: &[Ty],
         indices: &[Tm],
     ) -> Option<Vec<(String, Ty)>> {
-        let fits = types.len() == d.type_params.len()
-            && d.type_params
-                .iter()
-                .zip(types)
-                .all(|(q, t)| q.bounds.iter().all(|b| self.implements(t, b)));
-        if !fits {
-            return None;
-        }
-        let types: Vec<(String, Ty)> = d
+        let sigma: Vec<(String, Ty)> = d
             .type_params
             .iter()
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let mut s = self.type_terms(image, &types);
+        let fits = types.len() == d.type_params.len()
+            && d.type_params
+                .iter()
+                .zip(types)
+                .all(|(q, t)| q.bounds.iter().all(|b| self.meets(t, &b.subst(&sigma))));
+        if !fits {
+            return None;
+        }
+        let types = sigma;
+        let mut s = self.type_terms(image, &types, &d.type_params);
         s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
         Some(
             d.fields
@@ -1362,21 +1447,22 @@ impl<'p> Kernel<'p> {
         d: &super::EnumDecl,
         types: &[Ty],
     ) -> Option<Vec<(String, Vec<Ty>)>> {
-        let fits = types.len() == d.type_params.len()
-            && d.type_params
-                .iter()
-                .zip(types)
-                .all(|(q, t)| q.bounds.iter().all(|b| self.implements(t, b)));
-        if !fits {
-            return None;
-        }
-        let types: Vec<(String, Ty)> = d
+        let sigma: Vec<(String, Ty)> = d
             .type_params
             .iter()
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let s = self.type_terms(image, &types);
+        let fits = types.len() == d.type_params.len()
+            && d.type_params
+                .iter()
+                .zip(types)
+                .all(|(q, t)| q.bounds.iter().all(|b| self.meets(t, &b.subst(&sigma))));
+        if !fits {
+            return None;
+        }
+        let types = sigma;
+        let s = self.type_terms(image, &types, &d.type_params);
         Some(
             d.variants
                 .iter()
@@ -1455,7 +1541,9 @@ impl<'p> Kernel<'p> {
                     args,
                     ..
                 } => match args.first() {
-                    Some(recv @ Ty::Param { name: a }) if self.implements(recv, &r#trait) => {
+                    Some(recv @ Ty::Param { name: a })
+                        if self.implements(recv, &r#trait, &args[1..]) =>
+                    {
                         scalar(Tm::Var {
                             x: assoc_name(a, &r#trait, &name),
                         })
@@ -1502,15 +1590,11 @@ impl<'p> Kernel<'p> {
                     r#type: Tm::Sort { u: 1 },
                 },
             ));
-            let mut brought: Vec<String> = vec![];
-            for b in &a.bounds {
-                for j in self.bound_closure(b) {
-                    if !brought.contains(&j) {
-                        brought.push(j);
-                    }
-                }
-            }
-            for i in &brought {
+            let me = Ty::Param {
+                name: a.name.clone(),
+            };
+            for b in self.impls().brought_at(a, &[], &me) {
+                let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
                     out.push((
                         dict_name(&a.name, i),
@@ -1681,7 +1765,7 @@ impl<'p> Kernel<'p> {
     }
 
     fn terms_of(&self, s: &Inst) -> Vec<(String, Tm)> {
-        let mut out = self.type_terms(&|t| self.image(t), &s.types);
+        let mut out = self.type_terms(&|t| self.image(t), &s.types, &s.params);
         out.extend(s.terms.iter().cloned());
         out
     }
