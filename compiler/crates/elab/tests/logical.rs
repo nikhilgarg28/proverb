@@ -817,7 +817,7 @@ fn source_deed_calls_bind_checked_logical_results() {
     for (invalid, reason) in [
         (
             source.replace("read_proof<R>(asset, value, &deed, same_proof)", "n"),
-            "type does not match",
+            "expected `@(..)`, found `Nat`",
         ),
         (
             source.replace(
@@ -831,7 +831,7 @@ fn source_deed_calls_bind_checked_logical_results() {
             "cannot satisfy its deed contract",
         ),
     ] {
-        let (_, diagnostics) = elaborate(&invalid);
+        let diagnostics = rejected(&invalid);
         assert!(diagnostics.contains(reason), "{diagnostics}");
     }
 }
@@ -6211,8 +6211,7 @@ fn generic_replacement_uses_discard_evidence_and_keeps_old_proofs() {
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
     let (_, diagnostics) = elaborate(&source.replace("prove(a === a) by old", "prove(x === a)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
-    let (bad, diagnostics) =
-        elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
+    let (bad, diagnostics) = elaborate("fn bad<T:?Discard>(a:T,b:T)->T { let mut x=a; x=b; x }");
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let error = proverb_core::check_program(&bad.program).unwrap_err();
     assert!(
@@ -7788,6 +7787,17 @@ fn direct_logical_trait_guarantees_select_the_typed_certificate_path() {
             3
         );
     }
+}
+
+/// The diagnostics of a program that type checking or elaboration rejects.
+fn rejected(text: &str) -> String {
+    let resolved = resolve(PackageSource::from_example(text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    if checked.errors() > 0 {
+        return checked.render(&resolved);
+    }
+    proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
 }
 
 fn elaborate(text: &str) -> (proverb_elab::Elaborated, String) {

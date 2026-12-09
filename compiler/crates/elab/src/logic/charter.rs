@@ -536,6 +536,7 @@ pub(crate) fn runtime_parameter(
 ) -> bool {
     match checked.sigs.interner.global_kind(ty) {
         Kind::Std(Std::Deed, _) | Kind::Unknown => false,
+        kind if kind.logical() => false,
         Kind::Adt(id, _) => !checked.sigs.adts[&id].logical,
         Kind::Param(_) => !function.bounds.iter().any(|bound| {
             bound.receiver == ty
