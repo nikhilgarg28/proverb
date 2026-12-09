@@ -1613,43 +1613,6 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     ))
 }
 
-/// The drop entry of a concrete type's record, `fn(record: *u8, value:
-/// *u8)`: the type's drop glue on the value, or nothing for the entry of
-/// the types with no cleanup.
-fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let mut fx = Fx::new(cx, vec![]);
-    let record = fx.new_local("record", shared::byte_ptr());
-    let x = fx.new_local("x", shared::byte_ptr());
-    let params = [record, x]
-        .into_iter()
-        .map(|local| Param {
-            local,
-            mode: Mode::Value,
-        })
-        .collect();
-    let result = fx.type_id(RTy::Tuple(vec![]));
-    if let [t] = inst.types.as_slice() {
-        let rt = fx.rty(t)?;
-        let p = fx.typed_pointer(x, rt);
-        let glue = fx.glue(t)?;
-        let u = fx.temp(RTy::Tuple(vec![]));
-        fx.emit(Stmt::Assign(
-            Place::local(u),
-            Value::Call(glue, vec![Arg::Mutable(Place::local(p).deref())]),
-        ));
-    }
-    fx.emit(Stmt::Return(Operand::Unit));
-    let all = (0..fx.stmts.len()).map(StmtId).collect();
-    let body = fx.emit(Stmt::Block(all));
-    Ok(fx.finish(
-        instance_name(inst),
-        crate::Linkage::Internal,
-        params,
-        result,
-        Some(body),
-    ))
-}
-
 /// The IR operand of a runtime constant.
 pub(crate) fn constant(c: &Const) -> Result<Operand> {
     Ok(match c {
