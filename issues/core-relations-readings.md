@@ -158,3 +158,21 @@ to chapter 13 form (`lean/Proverb/CoreSpec/DeedLitmus.lean`).
 Readings 13 and 14 added with type parameters, traits and implementations
 in the kernel instance (`lean/Proverb/CoreSpec/Kernel.lean`). Reading 15
 added while converting the model's shared record loans.
+
+### 2026-12-09, decided
+
+The owner took every recommendation. Reading 1: closures and the tuple of
+places stay out of the core until designed. Reading 2: `val` is removed
+from `case M p`. Readings 3, 4 (the set is inferred at the join point), 5,
+7, 8, 9, 10, 12 and 13: the relation's reading stands. Reading 6: a
+permission passed by `&mut` comes back at the type the signature names,
+or at its own type where none is named (RFC 0023, E6). Reading 11 is
+superseded: RFC 0023 removes `step`, and an erased function's body is
+checked as any function's, with no cycle among erased calls. Reading 14:
+a rule is added that every type written in a function meets the bounds
+of the declarations it names, checked where it is written. Reading 15:
+the holds at each jump equal those at the `join` statement; the model's
+litmus case for a hold released in both arms goes with the old forms.
+The text changes to chapter 13 these imply (readings 2, 6 and 14, and the
+two wording points) go in a spec PR of their own, under the RFC that
+authorizes them.
