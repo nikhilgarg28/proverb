@@ -45,7 +45,8 @@
           ]
         ]
       ],
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }
@@ -87,7 +88,8 @@
         }
       ],
       "tuple": false,
-      "logical": false
+      "logical": false,
+      "copy": false
     }
   }
 }
