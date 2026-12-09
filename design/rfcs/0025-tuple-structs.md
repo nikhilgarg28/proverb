@@ -1,6 +1,6 @@
 # RFC 0025: Tuple structs
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/tuple-structs.md
 - **Supersedes:** none
 

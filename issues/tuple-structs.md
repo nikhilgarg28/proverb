@@ -1,7 +1,8 @@
 # Tuple structs
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0025 on 2026-12-09, recorded on PR #129
 - **Blocks:** RFC 0025; tuple structs in the end-to-end subset
 - **Rules:** `types.struct.tuple`, `types.struct.tuple.literal`, `types.struct.tuple.pattern`, `types.struct.tuple.constructor`, `types.struct`, `mod.names.struct`, `mod.names.pattern`, `perm.record`, `types.logical.model.structural`, `gen.derive.shape`, `elab.table`
 
@@ -35,3 +36,8 @@ The owner took T1 (a): the name of a tuple struct whose fields are all
 runtime fields is its constructor where a function pointer is expected,
 as in Rust (2026-12-09).
 The owner took T2 (b): a tuple struct is not `extern` (2026-12-09).
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0025 (2026-12-09, 03:46 UTC) together with RFCs
+0025, 0026 and 0027, with no further decision.
