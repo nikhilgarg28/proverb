@@ -316,7 +316,7 @@ atom        = literal | `_` | path | format
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | name `!` `(` .. `)`                        -- syntax.expr.builtin
 match       = `match` head `{` ( attr* (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
-                                             -- `name :` names the arm's proof; see RFC 0028, G1
+                                             -- `name :` names the arm's proof, ops.match.named
 while       = `while` head block
 loop        = `loop` block
 for         = `for` pattern `in` head block
@@ -350,7 +350,8 @@ r[syntax.expr.if]
 A conditional is:
 
 ```
-if          = `if` head block (`else` (if | block))?
+if          = `if` (name `:`)? head block (`else` (if | block))?
+                                             -- `name :` names the branch's proof, ops.match.named
 ```
 
 The condition needs no parentheses, and each branch is a block. An `else`
