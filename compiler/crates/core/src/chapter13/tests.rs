@@ -265,3 +265,79 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     assert_eq!(e.rule, super::error::Rule::SyntaxDecls);
     assert!(e.detail.contains("`ok`"), "{}", e.detail);
 }
+
+/// `cases` on an enum value reduces to the arm of its variant applied to
+/// the payload, and on a variable it is a term of the result type.
+#[test]
+fn enum_cases_reduce_on_a_variant() {
+    use super::kernel::Kernel;
+    use super::{LogicalTy, Shape, Tm};
+    let k = Kernel::new(super::prelude());
+    let con = |n: &str, ls: &[u32]| Tm::Const {
+        name: n.into(),
+        levels: ls.to_vec(),
+    };
+    let app = |f: Tm, a: Tm| Tm::App {
+        f: Box::new(f),
+        a: Box::new(a),
+    };
+    let nat = con("Nat", &[]);
+    let num = |n: &str| Tm::Nat { n: n.into() };
+    let shape = Shape::Enum {
+        name: "Opt".into(),
+        variants: vec![
+            (
+                "None".into(),
+                Shape::Record {
+                    name: "Opt::None".into(),
+                    fields: vec![],
+                },
+            ),
+            (
+                "Some".into(),
+                Shape::Record {
+                    name: "Opt::Some".into(),
+                    fields: vec![(
+                        "0".into(),
+                        Shape::Scalar {
+                            r#type: Box::new(nat.clone()),
+                        },
+                    )],
+                },
+            ),
+        ],
+    };
+    let cases = |t: Tm| Tm::Cases {
+        s: shape.clone(),
+        t: Box::new(t),
+        r: Box::new(nat.clone()),
+        arms: vec![
+            num("0"),
+            Tm::Lam {
+                domain: Box::new(nat.clone()),
+                body: Box::new(app(app(con("Nat.add", &[]), Tm::Bound { i: 0 }), num("1"))),
+            },
+        ],
+    };
+    let variant = |v: &str, values: Vec<Tm>| Tm::Variant {
+        s: shape.clone(),
+        v: v.into(),
+        values,
+    };
+    let eq = |a: Tm, b: Tm| LogicalTy::Ty {
+        r#type: app(app(app(con("Eq", &[1]), nat.clone()), a), b),
+    };
+    let refl = |a: Tm| app(app(con("Eq.refl", &[1]), nat.clone()), a);
+    let some = cases(variant("Some", vec![num("5")]));
+    assert_eq!(k.check(&[], &refl(num("6")), &eq(some, num("6"))), Ok(()));
+    let none = cases(variant("None", vec![]));
+    assert_eq!(k.check(&[], &refl(num("0")), &eq(none, num("0"))), Ok(()));
+    let wrong = cases(variant("Some", vec![num("5")]));
+    assert!(k.check(&[], &refl(num("5")), &eq(wrong, num("5"))).is_err());
+    let l = vec![("o".to_string(), LogicalTy::Snap { s: shape.clone() })];
+    let nat_ty = LogicalTy::Ty {
+        r#type: nat.clone(),
+    };
+    let on_var = cases(Tm::Var { x: "o".into() });
+    assert_eq!(k.check(&l, &on_var, &nat_ty), Ok(()));
+}

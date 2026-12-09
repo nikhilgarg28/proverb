@@ -54,7 +54,26 @@ def main : IO UInt32 := do
       | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
       | .error e => toString e
     IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length
+  -- `cases` on an enum value reduces to its variant's arm on the payload,
+  -- and on a variable it is a term of the result type.
+  let nat := KTm.const "Nat" []
+  let opt := Shape.enum "Opt" (.cons "None" (.record "Opt::None" .nil)
+    (.cons "Some" (.record "Opt::Some" (.cons "0" (.scalar nat) .nil)) .nil))
+  let casesOf (t : KTm) := KTm.cases opt t nat
+    (.cons (.nat 0) (.cons (.lam nat (.app (.app (.const "Nat.add" []) (.bound 0)) (.nat 1))) .nil))
+  let eqTy (a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) nat) a) b)
+  let refl (a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) nat) a
+  let some5 := KTm.variant opt "Some" (.cons (.nat 5) .nil)
+  let none := KTm.variant opt "None" .nil
+  let casesChecks : List (String × Bool) := [
+    ("cases on Some", (check P [] (refl (.nat 6)) (eqTy (casesOf some5) (.nat 6))).toBool),
+    ("cases on None", (check P [] (refl (.nat 0)) (eqTy (casesOf none) (.nat 0))).toBool),
+    ("cases on Some is not 5", !(check P [] (refl (.nat 5)) (eqTy (casesOf some5) (.nat 5))).toBool),
+    ("cases on a variable", (check P [("o", .snap opt)] (casesOf (.var "o")) (.ty nat)).toBool)]
+  for (name, ok) in casesChecks do
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + 4
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.

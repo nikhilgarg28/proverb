@@ -92,6 +92,15 @@ pub enum Tm {
     ShapeTy {
         s: Shape,
     },
+    /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
+    /// into the type `r`: each arm, in variant order, a function of its
+    /// variant's payload to `r`.
+    Cases {
+        s: Shape,
+        t: Box<Tm>,
+        r: Box<Tm>,
+        arms: Vec<Tm>,
+    },
     /// A term of a type that is not represented.
     Unrepresented {
         what: String,

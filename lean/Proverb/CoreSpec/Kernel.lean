@@ -66,6 +66,10 @@ inductive KTm where
   | variant (s : Shape) (v : String) (values : KTms)
   /-- A snapshot type, as a type of the kernel. -/
   | shapeTy (s : Shape)
+  /-- `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
+  into the type `R`: each arm, in variant order, a function of its
+  variant's payload to `R`. -/
+  | cases (s : Shape) (t : KTm) (R : KTm) (arms : KTms)
   /-- A term of a type that is not represented. -/
   | unrepresented (what : String)
   /-- A proof left for the checker to find (`elab.hole`): elaboration
@@ -134,6 +138,7 @@ def KTm.subst (σ : List (String × KTm)) : KTm → KTm
   | .variant s v vs => .variant (s.subst σ) v (vs.subst σ)
   | .isBool t b => .isBool (t.subst σ) b
   | .shapeTy s => .shapeTy (s.subst σ)
+  | .cases s t R arms => .cases (s.subst σ) (t.subst σ) (R.subst σ) (arms.subst σ)
   | t => t
 def KTms.subst (σ : List (String × KTm)) : KTms → KTms
   | .nil => .nil
@@ -158,6 +163,7 @@ def KTm.anyVar (p : String → Bool) : KTm → Bool
   | .setField t _ v => t.anyVar p || v.anyVar p
   | .record s vs | .variant s _ vs => s.anyVar p || vs.anyVar p
   | .shapeTy s => s.anyVar p
+  | .cases s t R arms => s.anyVar p || t.anyVar p || R.anyVar p || arms.anyVar p
   | _ => false
 def KTms.anyVar (p : String → Bool) : KTms → Bool
   | .nil => false
@@ -186,6 +192,7 @@ def KTm.fill (σ : List (Nat × KTm)) : KTm → KTm
   | .variant s v vs => .variant (s.fill σ) v (vs.fill σ)
   | .isBool t b => .isBool (t.fill σ) b
   | .shapeTy s => .shapeTy (s.fill σ)
+  | .cases s t R arms => .cases (s.fill σ) (t.fill σ) (R.fill σ) (arms.fill σ)
   | t => t
 def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
   | .nil => .nil
@@ -212,6 +219,7 @@ def KTm.holes : KTm → List (Nat × Option String)
   | .setField t _ v => t.holes ++ v.holes
   | .record s vs | .variant s _ vs => s.holes ++ vs.holes
   | .shapeTy s => s.holes
+  | .cases s t R arms => s.holes ++ t.holes ++ R.holes ++ arms.holes
   | _ => []
 def KTms.holes : KTms → List (Nat × Option String)
   | .nil => []
@@ -912,6 +920,11 @@ partial def lower (L : List (String × KTy)) (names : List String) (depth : Nat)
     return kapps (kc "Eq" [1])
       [kc "Bool", ← lower L names depth t, kc (if b then "Bool.true" else "Bool.false")]
   | .shapeTy s => lowerShape L names depth s
+  | .cases s t R arms => do
+    let .enum _ variants := s | throw "a case analysis of a value that is not an enum"
+    let payloads ← variants.toList.mapM fun e => payloadTypes L names depth e.2
+    let arms ← arms.toList.mapM (lower L names depth)
+    EnumModel.cases payloads (← lower L names depth R) arms (← lower L names depth t)
   | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
   | .hole _ => throw "a proof is left to find"
   | .now _ x => throw s!"the value of {x} here is left to fill in"

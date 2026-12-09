@@ -406,6 +406,17 @@ impl Tm {
                 value: *value,
             },
             Tm::ShapeTy { s: shape } => Tm::ShapeTy { s: shape.subst(s) },
+            Tm::Cases {
+                s: shape,
+                t,
+                r,
+                arms,
+            } => Tm::Cases {
+                s: shape.subst(s),
+                t: b(t),
+                r: b(r),
+                arms: arms.iter().map(|a| a.subst(s)).collect(),
+            },
             _ => self.clone(),
         }
     }
@@ -424,6 +435,9 @@ impl Tm {
                 s.any_var(p) || values.iter().any(|v| v.any_var(p))
             }
             Tm::ShapeTy { s } => s.any_var(p),
+            Tm::Cases { s, t, r, arms } => {
+                s.any_var(p) || t.any_var(p) || r.any_var(p) || arms.iter().any(|a| a.any_var(p))
+            }
             _ => false,
         }
     }
@@ -472,6 +486,12 @@ impl Tm {
                 value: *value,
             },
             Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
+            Tm::Cases { s, t, r, arms } => Tm::Cases {
+                s: s.fill(fs),
+                t: b(t),
+                r: b(r),
+                arms: arms.iter().map(|a| a.fill(fs)).collect(),
+            },
             _ => self.clone(),
         }
     }
@@ -511,6 +531,12 @@ impl Tm {
                 values.iter().for_each(|v| v.holes_into(out));
             }
             Tm::ShapeTy { s } => s.holes_into(out),
+            Tm::Cases { s, t, r, arms } => {
+                s.holes_into(out);
+                t.holes_into(out);
+                r.holes_into(out);
+                arms.iter().for_each(|a| a.holes_into(out));
+            }
             _ => {}
         }
     }
@@ -2587,6 +2613,25 @@ fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Res
             ],
         ),
         Tm::ShapeTy { s } => lower_shape(l, names, depth, s)?,
+        Tm::Cases { s, t, r, arms } => {
+            let Shape::Enum { variants, .. } = s else {
+                return Err("a case analysis of a value that is not an enum".into());
+            };
+            let payloads = variants
+                .iter()
+                .map(|e| payload_types(l, names, depth, &e.1))
+                .collect::<Result<Vec<_>, _>>()?;
+            let arms = arms
+                .iter()
+                .map(|a| lower(l, names, depth, a))
+                .collect::<Result<Vec<_>, _>>()?;
+            runtime_model::enum_cases(
+                &payloads,
+                &lower(l, names, depth, r)?,
+                &arms,
+                lower(l, names, depth, t)?,
+            )?
+        }
         Tm::Unrepresented { what } => {
             return Err(format!("{what} is not represented in the kernel logic"));
         }
