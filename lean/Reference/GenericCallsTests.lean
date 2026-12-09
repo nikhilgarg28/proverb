@@ -153,7 +153,9 @@ def run : IO Unit := do
   boundCall "missing trait bound" false "u32" ["P0203"]
   boundCall "repeated evidence is one application" true "u32" [] true
   concreteCall "default member on a concrete receiver" "u32" none false []
-  concreteCall "concrete call uses the public trait result" "u32" (some "bool") false []
+  -- the override's result differs from its trait's (`gen.trait.contract`,
+  -- one P0200 at the member); the call still has the trait's result
+  concreteCall "concrete call uses the public trait result" "u32" (some "bool") false ["P0200"]
   concreteCall "concrete default result is checked" "bool" none false ["P0200"]
   concreteCall "defaults participate in ambiguity" "u32" none true ["P0219"]
   boundCall "short bound call" true "u32" [] false false true
@@ -168,7 +170,7 @@ def run : IO Unit := do
   boundCall "qualification does not manufacture evidence" false "u32" ["P0203"] false true
   boundCall "qualified result is checked" true "bool" ["P0200"] false true
   concreteCall "primitive default member" "u32" none false [] true
-  concreteCall "primitive trait result is public" "u32" (some "bool") false [] true
+  concreteCall "primitive trait result is public" "u32" (some "bool") false ["P0200"] true
   associatedIdentity false
   associatedIdentity true
   IO.println "Generic call reference regressions passed"

@@ -1,0 +1,5 @@
+pub struct Small { n: u32, small: @(n < 100) }
+#[derive(Logical)]
+pub struct Credits { n: Nat }
+pub struct Ticket { id: u32, credits: Credits, positive: @(0 < credits.n) }
+pub struct Flag { on: bool, set: @on }
