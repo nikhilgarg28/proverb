@@ -4,6 +4,7 @@ use crate::codes;
 use crate::diag::{Diagnostic, Span};
 use crate::items::ITEM_START;
 use crate::kind::Kind::{self, *};
+use crate::lex::Tok;
 use crate::parser::{Closed, P};
 
 /// How tightly an operator holds what is to its left and to its right.
@@ -880,19 +881,22 @@ impl P<'_> {
     /// it reads as type arguments and one of `after` follows the `>`, as in
     /// `size_of<T>()`. Otherwise it is a comparison, and nothing is taken.
     fn try_generic_args(&mut self, after: &[Kind]) -> bool {
-        let close = match self.generic_scan.get(&self.pos) {
-            Some(&close) => close,
-            None => self.scan_generic_args(),
-        };
+        use crate::parser::{GenericTables, SCAN_AT, SCAN_UNKNOWN};
+        let toks = self.toks;
+        let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
+        let pos = self.pos;
+        let mut scan = tables.scan[pos];
+        if scan == SCAN_UNKNOWN {
+            scan = Self::scan_generic_args(toks, tables, pos);
+        }
         // the scan finds where the arguments could close; they are tried
         // only if one of `after` follows there
-        let follows = close.is_some_and(|c| {
-            self.toks
-                .get(c + 1)
-                .is_some_and(|t| after.contains(&t.kind))
-        });
-        let key = (self.pos, after.contains(&ColonColon));
-        if !follows || self.generic_failed.contains(&key) {
+        let follows = scan >= SCAN_AT
+            && toks
+                .get((scan - SCAN_AT) as usize + 1)
+                .is_some_and(|t| after.contains(&t.kind));
+        let bit = 1u8 << u8::from(after.contains(&ColonColon));
+        if !follows || tables.failed[pos] & bit != 0 {
             return false;
         }
         let saved = self.save();
@@ -901,7 +905,9 @@ impl P<'_> {
             self.restore(saved);
             // inside the brackets the outer state is set aside, so the
             // outcome depends on the position alone
-            self.generic_failed.insert(key);
+            if let Some(tables) = self.generic.as_mut() {
+                tables.failed[pos] |= bit;
+            }
             return false;
         }
         true
@@ -919,14 +925,19 @@ impl P<'_> {
     /// since it sees the same tokens from the same state; each is recorded,
     /// so no token outside a group is scanned twice and the parse stays
     /// linear however the `<` are arranged.
-    fn scan_generic_args(&mut self) -> Option<usize> {
+    fn scan_generic_args(
+        toks: &[Tok],
+        tables: &mut crate::parser::GenericTables,
+        start: usize,
+    ) -> u32 {
+        use crate::parser::{NO_PAIR, SCAN_AT, SCAN_NONE};
         let mut open: Vec<usize> = Vec::new();
         // whether the tokens so far end a type, so that only what may
         // follow a type can come next; after `|`, which opens or closes the
         // parameters of a closure type, either may come
         let mut ended = Some(false);
-        let mut i = self.pos;
-        while let Some(t) = self.toks.get(i) {
+        let mut i = start;
+        while let Some(t) = toks.get(i) {
             let ok = match t.kind {
                 Lt => {
                     open.push(i);
@@ -935,7 +946,7 @@ impl P<'_> {
                 }
                 Gt => match open.pop() {
                     Some(at) => {
-                        self.generic_scan.insert(at, Some(i));
+                        tables.scan[at] = i as u32 + SCAN_AT;
                         ended = Some(true);
                         if open.is_empty() {
                             break;
@@ -945,11 +956,11 @@ impl P<'_> {
                     None => false,
                 },
                 LParen | LBracket | LBrace => {
-                    let pair = self.pairs[i];
-                    let after_hash = i > 0 && self.toks[i - 1].kind == Hash;
+                    let pair = tables.pairs[i];
+                    let after_hash = i > 0 && toks[i - 1].kind == Hash;
                     // a type may take value arguments, `P(a, b)`, but no
                     // `[` or `{` after it
-                    if pair == crate::parser::NO_PAIR || (ended == Some(true) && t.kind != LParen) {
+                    if pair == NO_PAIR || (ended == Some(true) && t.kind != LParen) {
                         false
                     } else {
                         i = pair as usize;
@@ -986,9 +997,9 @@ impl P<'_> {
         }
         // what is still open cannot close before the scan stopped
         for at in open {
-            self.generic_scan.insert(at, None);
+            tables.scan[at] = SCAN_NONE;
         }
-        self.generic_scan.get(&self.pos).copied().flatten()
+        tables.scan[start]
     }
 
     /// `{ statements }`, with the current token the `{`.
