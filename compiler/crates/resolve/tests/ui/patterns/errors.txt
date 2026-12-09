@@ -1,18 +1,9 @@
-error[P0119]: this alternative does not bind `x`
+error[P0119]: `x` is not bound in every alternative
   --> app/main.prvb:14:25
    |
 14 |         Shape::Dot(x) | Shape::Line(_, y) => 0,
-   |         ------------- `x` is bound here
-   |                         ^^^^^^^^^^^^^^^^^ no `x` here
-   |
-   = every alternative of `p | q` binds the same names, so the arm sees them whichever matched
-
-error[P0119]: `y` is bound by this alternative and not by the first
-  --> app/main.prvb:14:40
-   |
-14 |         Shape::Dot(x) | Shape::Line(_, y) => 0,
    |         ------------- the first alternative
-   |                                        ^ not bound by the first alternative
+   |                         ^^^^^^^^^^^^^^^^^ no `x` here
    |
    = every alternative of `p | q` binds the same names, so the arm sees them whichever matched
 
@@ -34,14 +25,16 @@ error[P0108]: `m` is not a constant, and the end of a range pattern is one
    = the ends of a range pattern are literals or constants, so what the arm matches is known when the program is compiled
 help: test the value with a guard: `x if x <= n => ..`
 
-error[P0100]: nothing named `x` is in scope
+error[P0100]: `x` is not bound here
   --> app/main.prvb:45:9
    |
 42 |     if let Some(x) = o && x > 0 {
-   |                 - a local `x` is declared here, and its scope has ended
+   |                 - bound here, for one branch only
 ...
 45 |         x
-   |         ^ not found
+   |         ^ not bound here
+   |
+   = a name a condition binds, as in `if let p = e` or `if h: c`, is bound only in the branch that condition leads to
 
 error[P0100]: nothing named `y` is in scope
   --> app/main.prvb:53:13
@@ -52,9 +45,12 @@ error[P0100]: nothing named `y` is in scope
 53 |     let w = y;
    |             ^ not found
 
-error[P0100]: nothing named `h` is in scope
+error[P0100]: `h` is not bound here
   --> app/main.prvb:69:11
    |
 69 |     if h: h { true } else { false }
-   |           ^ not found
+   |        - bound here, for one branch only
+   |           ^ not bound here
+   |
+   = a name a condition binds, as in `if let p = e` or `if h: c`, is bound only in the branch that condition leads to
 

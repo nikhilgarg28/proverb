@@ -6722,6 +6722,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .filter(|a| a.kind == AdtKind::Struct),
             _ => None,
         };
+        if let (Some(Def::Variant(..)), Some(last)) = (def, names.last()) {
+            // a variant's payload is positional (`types.enum`)
+            let name = last.text(self.text);
+            self.report(
+                Diagnostic::new(
+                    codes::STRUCT_FIELDS,
+                    format!("`{name}` is a variant, and its payload has no field names"),
+                    p.span(),
+                    "fields of a variant",
+                )
+                .help(format!("match the payload by position: `{name}(..)`")),
+            );
+        }
         let Some(adt) = adt else {
             for f in fields {
                 let u = self.unknown();

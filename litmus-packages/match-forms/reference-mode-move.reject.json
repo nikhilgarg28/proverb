@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "expected `Ticket`"
+    "contains": "moved out of a place held by `&`"
   }
 }

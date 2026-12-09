@@ -610,6 +610,8 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
       match c with
       | some c => return .ctor c []
       | none => reported
+    -- a const generic parameter, reported
+    | .loc _ "generic" => reported
     | _ => return .wild
   | "LitPat" =>
     let some tok := (f.children p).find? (fun c => f.kind c != "Minus") | reported
@@ -2493,6 +2495,8 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
                 if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
             pure (some (a.fields.map fun fl => (fl.name, fl.ty.subst vs)))
           | none => pure none
+        -- a variant's payload is positional (`types.enum`)
+        | .variant .. => do report "P0205" n; pure none
         | _ => pure none
       | none => pure none
     let fields := knownFields.getD #[]

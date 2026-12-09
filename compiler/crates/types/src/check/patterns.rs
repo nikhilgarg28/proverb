@@ -7,7 +7,7 @@ use super::{Fcx, and_list, is_pattern};
 use crate::codes;
 use crate::items::AdtKind;
 use crate::ty::{IntTy, Kind, Store, Ty};
-use proverb_resolve::{Def, ItemId, ItemKind};
+use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
 /// The values of a constant a pattern names, when its initializer is a
@@ -314,6 +314,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             Pat::Ctor(Ctor::Lit(u32::MAX), Vec::new())
                         }
                     },
+                    // a const generic parameter, reported
+                    Some(Def::Local(l)) if l.kind == LocalKind::Generic => reported(opaque),
                     _ => Pat::Wild,
                 }
             }
@@ -492,9 +494,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(
                 Diagnostic::new(
                     codes::EMPTY_RANGE,
-                    format!("the range `{text}` matches no value of `{shown}`"),
+                    format!("the range `{text}` matches nothing"),
                     p.span(),
-                    "matches nothing",
+                    format!("no `{shown}` is in it"),
                 )
                 .note("`a..=b` matches the values from `a` to `b`, both included; `a..b` leaves out `b`")
                 .help("write the smaller end first"),
@@ -671,7 +673,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let list = and_list(&missing);
         let mut d = Diagnostic::new(
             codes::NOT_EXHAUSTIVE,
-            format!("the `match` on `{shown}` does not match {list}"),
+            format!(
+                "{list} {} not matched by the `match` on `{shown}`",
+                if missing.len() == 1 { "is" } else { "are" }
+            ),
             n.children().next().map_or(n.span(), |m| m.span()),
             if missing.len() == 1 {
                 "a value no arm matches".to_string()
@@ -723,7 +728,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             u.useful(&refs, &[q], &[ty]).is_some()
         };
         if !useful(self, rows, pat) {
-            self.unreachable(p, "an arm");
+            self.unreachable(p, "arm");
             return;
         }
         // each alternative of the top against the arms and alternatives
@@ -733,7 +738,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let mut before = rows.to_vec();
             for (alt, node) in alts.iter().zip(nodes) {
                 if !useful(self, &before, alt) {
-                    self.unreachable(node, "an alternative");
+                    self.unreachable(node, "alternative");
                 }
                 before.push(alt.clone());
             }
@@ -744,12 +749,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(
             Diagnostic::new(
                 codes::UNREACHABLE,
-                format!("{what} that no value reaches"),
+                format!("no value reaches this {what}"),
                 p.span(),
                 "every value it matches is matched before it",
             )
             .note("the arms are tried in order, and an arm with a guard matches only when its guard is true")
-            .help(format!("remove {what}, or move it before the ones that match its values")),
+            .help(format!("remove the {what}, or move it before the ones that match its values")),
         );
     }
 }
