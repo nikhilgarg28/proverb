@@ -241,6 +241,9 @@ structure EnumDecl where
   name : String
   typeParams : List TyParam := []
   variants : List (String × List Ty)
+  /-- Declared with no cleanup: not `!Discard`, no `Drop`, no permission
+  in a payload. The enum is plain when its payloads' types are too. -/
+  plain : Bool := false
 
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
@@ -249,7 +252,12 @@ structure StructDecl where
   typeParams : List TyParam := []
   indices : List String := []
   fields : List (String × Ty)
+  /-- Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+  plain when this holds and its fields' types are plain. -/
   plain : Bool := false
+  /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
+  until `destruct` (`core.check.destruct`). -/
+  linear : Bool := false
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -753,9 +761,37 @@ def isCopy : Ty → Bool
   | .bool | .int _ _ | .tuple [] | .ptr _ => true
   | _ => false
 
-def isPlain (P : Program) : Ty → Bool
-  | .bool | .int _ _ | .tuple [] | .ptr _ => true
-  | .named n _ _ => ((P.structs.find? (·.name == n)).map (·.plain)).getD false
+/-- A value of the type may be discarded with no action (`core.ctx`'s
+*plain*): a primitive, a pointer, a function pointer, a proof or a logical
+value, or a struct, enum, tuple or array of plain types, a struct or enum
+being plain only where its declaration says it has no cleanup and holds no
+permission. A type parameter is never plain. A runtime type does not
+contain itself, so `fuel` only bounds a malformed program. -/
+def isPlainF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .bool | .int _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
+    | .tuple ts => ts.all (isPlainF P n)
+    | .array e _ => isPlainF P n e
+    | .logical (.perm ..) => false
+    | .logical _ => true
+    | .named nm args _ =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.plain && d.fields.all fun f => isPlainF P n (f.2.subst σ id id)
+      | none, some d =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (u.subst σ id id)
+      | none, none => false
+    | _ => false
+
+def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
+
+/-- A struct type declared `!Discard`. -/
+def isLinearStruct (P : Program) : Ty → Bool
+  | .named nm _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
 
 /-- Every signature of the program: its functions, the trusted erased
@@ -822,6 +858,7 @@ def decls (P : Program) : Decls KTm KTy where
   fields := fieldsOf P
   dependedOn _ _ := False
   destructible _ := True
+  linear T := isLinearStruct P T
   variants
     | .bool => some [("true", []), ("false", [])]
     | .named n ts _ => do
@@ -847,6 +884,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   droppable _ := false
   dependedOn _ _ := false
   destructible _ := true
+  linear := isLinearStruct P
   complete _ := true
   erasable := isErasable P
   root := isRoot P

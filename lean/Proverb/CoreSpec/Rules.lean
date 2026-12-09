@@ -660,12 +660,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.put (.field p f) k s)
   /-- `core.check.unpack`: each field is whole at the struct's value, and its
   type has each sibling replaced by the sibling's value at the opening. The
-  enclosing obligation stays. -/
+  enclosing `!Discard` obligation, if the type is declared so, stays. -/
   | unpack {J S S1 p rp T t fs s} :
       PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
-          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) true) S1 →
+          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) (D.linear T)) S1 →
       Checks J S1 s →
       Checks J S (.unpack p s)
   /-- `core.check.unpack`, `core.check.construct`: an uninitialized struct

@@ -353,7 +353,10 @@ built with `declare`, `put`, `take`, `pack`, `unpack` and `move` deed
 steps. In chapter 13 it is a local of a struct type whose one field is a
 permission, `struct Holder<; x> { owned: Deed(x, true) }`, and the same
 statements are `var` with `unpack`, `put`, `take`, `pack`, `unpack`, and an
-assignment of `move`. `Holder` is plain: a deed may be dropped.
+assignment of `move`. `Holder` declares no cleanup, but it holds a
+permission, so it is not plain: where the model lets a holder go, the
+translation unpacks it and takes the deed out first, as the drop of its
+fields does (`core.check.end`).
 
 One case is not statement for statement. `reusedAfterMove` has the model
 `unpack` the record after moving it, which the model rejects. In chapter 13
@@ -399,7 +402,8 @@ def recordProgram (base : Program) (which : DeedRecordCase) : Program :=
        put "original", pack, .unpack (.loc "holder"), take "restored"]
   let body : S :=
     if which == .localArms || which == .escaped then
-      let arm : S := (setup ++ [put "original", pack, .endE "holder"]).foldr (· ·) (.jump "after" [])
+      let arm : S := (setup ++ [put "original", pack, .unpack (.loc "holder"), take "let go",
+        .endE "holder"]).foldr (· ·) (.jump "after" [])
       .join "after" [] []
         ((if which == .escaped then .unpack (.loc "holder") else id) finish)
         (.case (.const (.bool true)) "which" [("true", [], arm), ("false", [], arm)])
@@ -444,7 +448,7 @@ def fieldLoanPrograms (base : Program) : List Program :=
       bodies := [("main", seq (setup ++ rest))] }
   [program [left, right, closeLeft, shared, closeShared, .release "exclusive right" [],
       .unpack (.loc "record"), .take "returned" (field "left"),
-      c.validate "first" yes "returned" "valid"],
+      c.validate "first" yes "returned" "valid", .take "let go" (field "right")],
    program [shared, left, closeLeft, closeShared],
    program [left, shared, closeShared, closeLeft],
    program [left, .hold "overlapping" true (field "left") [], .release "overlapping" [], closeLeft],
@@ -781,7 +785,8 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
         (on ([constant] ++ moveOwner))]
     | .earlyRelease =>
       [output, hold "loan", choose
-        (on [validate "loan", release "loan", .destruct (.loc "input")] (.ret number []))
+        (on [validate "loan", release "loan", .destruct (.loc "input"),
+             .unpack (.loc "fields"), .take "let go" permission] (.ret number []))
         (on [validate "loan", constant]),
        release "loan"]
     | .abortLoan =>
