@@ -829,9 +829,60 @@ impl Lexer<'_> {
             (b"@", At),
             (b"#", Hash),
         ];
-        if let Some((text, kind)) = TABLE.iter().find(|(text, _)| rest.starts_with(text)) {
-            self.pos += text.len();
-            self.push(*kind, start);
+        // the longest entry of `TABLE` that the text starts with, found
+        // from its first bytes
+        let at = |i: usize| rest.get(i).copied().unwrap_or(0);
+        let or_eq = |two: Kind, one: Kind| if at(1) == b'=' { (2, two) } else { (1, one) };
+        let (len, kind) = match at(0) {
+            b'=' => match (at(1), at(2)) {
+                (b'=', b'=') => (3, EqEqEq),
+                (b'=', b'>') => (3, Implies),
+                (b'=', _) => (2, EqEq),
+                (b'>', _) => (2, FatArrow),
+                _ => (1, Eq),
+            },
+            b'!' => match (at(1), at(2)) {
+                (b'=', b'=') => (3, NeEq),
+                (b'=', _) => (2, Ne),
+                _ => (1, Bang),
+            },
+            b'.' => match (at(1), at(2)) {
+                (b'.', b'=') => (3, DotDotEq),
+                (b'.', _) => (2, DotDot),
+                _ => (1, Dot),
+            },
+            b'-' if at(1) == b'>' => (2, Arrow),
+            b'-' => or_eq(MinusEq, Minus),
+            b':' if at(1) == b':' => (2, ColonColon),
+            b':' => (1, Colon),
+            b'+' => or_eq(PlusEq, Plus),
+            b'*' => or_eq(StarEq, Star),
+            b'/' => or_eq(SlashEq, Slash),
+            b'%' => or_eq(PercentEq, Percent),
+            b'^' => or_eq(CaretEq, Caret),
+            b'(' => (1, LParen),
+            b')' => (1, RParen),
+            b'{' => (1, LBrace),
+            b'}' => (1, RBrace),
+            b'[' => (1, LBracket),
+            b']' => (1, RBracket),
+            b',' => (1, Comma),
+            b';' => (1, Semi),
+            b'<' => (1, Lt),
+            b'>' => (1, Gt),
+            b'&' => (1, Amp),
+            b'|' => (1, Pipe),
+            b'?' => (1, Question),
+            b'@' => (1, At),
+            b'#' => (1, Hash),
+            _ => (0, Error),
+        };
+        if len > 0 {
+            debug_assert!(
+                TABLE.iter().find(|(t, _)| rest.starts_with(t)) == Some(&(&rest[..len], kind))
+            );
+            self.pos += len;
+            self.push(kind, start);
             return;
         }
         // Text that is nothing in Proverb: take all of it that touches.
