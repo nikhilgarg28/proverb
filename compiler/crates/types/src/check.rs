@@ -1405,27 +1405,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
+        // a projection known here is its value, as `<u32 as Model>::M` is
+        // `Nat` (`types.logical.model.replace`)
+        let ety = exp.map(|e| self.resolved_type(e.ty));
+        let found = self.resolved_type(found);
         // in logical code a runtime value is its model: where an unknown
         // type is expected, as a generic parameter's, it is the model's
         // (`types.logical.model.structural`)
-        let found = match exp {
-            Some(exp) if self.logic && self.unknown_var(exp.ty) => {
+        let found = match ety {
+            Some(ety) if self.logic && self.unknown_var(ety) => {
                 self.scalar_model(found).unwrap_or(found)
             }
             _ => found,
         };
-        if let Some(exp) = exp
+        if let Some(ety) = ety
             && self.logic
             && self.kind(found) == Kind::Bool
-            && self.kind(exp.ty) == Kind::Prop
+            && self.kind(ety) == Kind::Prop
         {
             self.props.push(n.index());
         }
         // an `Int` where a `Nat` is expected is converted, with a proof
         // that it is not negative (issues/narrowing-conversions.md)
-        if let Some(exp) = exp
+        if let Some(ety) = ety
             && self.logic
-            && self.int_at_nat(found, exp.ty)
+            && self.int_at_nat(found, ety)
             && self
                 .cx
                 .reader
@@ -1437,14 +1441,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.to_nat.push(n.index());
             return;
         }
-        if let Some(exp) = exp
+        if let (Some(exp), Some(ety)) = (exp, ety)
             && self.shallow(found) != self.common.never
-            && !self.by_model(found, exp.ty)
-            && !(self.logic && self.numbers_known(found, exp.ty))
-            && !self.unify(found, exp.ty)
-            && !(self.logic && self.stands_for(found, exp.ty))
+            && !self.by_model(found, ety)
+            && !(self.logic && self.numbers_known(found, ety))
+            && !self.unify(found, ety)
+            && !self.own_model(found, ety)
+            && !(self.logic && self.stands_for(found, ety))
         {
-            self.mismatch(n, exp, found);
+            self.mismatch(
+                n,
+                &Exp {
+                    ty: ety,
+                    why: exp.why.clone(),
+                },
+                found,
+            );
         }
     }
 
@@ -1750,6 +1762,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..), _) => true,
+            _ => false,
+        }
+    }
+
+    /// A value where its own model is expected, `x: T` at `<T as Model>::M`,
+    /// stands for it (`types.logical.model`).
+    fn own_model(&mut self, found: Ty, expected: Ty) -> bool {
+        let expected = self.shallow(expected);
+        match self.tys.kind(expected) {
+            Kind::Associated(id, _, l)
+                if Some(id) == self.cx.sigs.model_trait && self.tys.len(l) == 1 =>
+            {
+                let receiver = self.tys.at(l, 0);
+                self.unify(found, receiver)
+            }
             _ => false,
         }
     }

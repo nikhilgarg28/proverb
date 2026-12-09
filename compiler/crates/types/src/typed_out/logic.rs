@@ -655,6 +655,8 @@ impl<'a> Emit<'a> {
                 Kind::Param(i) => instance
                     .and_then(|ts| ts.get(i as usize))
                     .is_some_and(|t| self.view.kind(*t).logical()),
+                // a model, `ModelOf<T>`, is a logical value
+                Kind::Associated(id, ..) => Some(id) == self.sigs.model_trait,
                 k => k.logical(),
             };
             args.push(if logical {

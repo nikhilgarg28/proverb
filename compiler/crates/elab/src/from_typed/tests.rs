@@ -2925,6 +2925,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                locals: vec![],
                 type_params: vec![],
                 indices: vec![],
                 locals: vec![],
@@ -3287,6 +3288,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            locals: vec![],
             type_params: vec![],
             indices: vec![],
             locals: vec![],
@@ -3611,4 +3613,48 @@ fn int_bit_operations_are_the_preludes() {
     let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `#[attr(Lang { item: "intrinsic.add.wrapping.u32" })] fn wrapping_add(a: u32, b: u32) -> u32;`
+/// is the core's wrapping addition, with no body (`core.check.intrinsic`);
+/// an item at another type, or a `gives`, is refused.
+#[test]
+fn a_language_item_binds_a_primitive() {
+    let make = |item: &str| {
+        let mut b = B::default();
+        let u32 = b.u32();
+        let (x, y) = (b.local("a", u32), b.local("b", u32));
+        let tail = b.copy(x);
+        let body = b.block(u32, vec![], Some(tail));
+        let mut d = b.func(
+            "std::wrapping_add",
+            vec![(x, t::Mode::Val), (y, t::Mode::Val)],
+            u32,
+            body,
+        );
+        let t::DeclKind::Fn(f) = &mut d.kind else {
+            unreachable!()
+        };
+        f.body = None;
+        f.attrs.lang = Some(item.into());
+        d
+    };
+    let p = checks(&[make("intrinsic.add.wrapping.u32")]);
+    let sig = &p.fns.iter().find(|f| f.0 == "std::wrapping_add").unwrap().1;
+    assert_eq!(
+        sig.intrinsic,
+        Some(c::Intrinsic::Arith {
+            op: c::ArithOp::Add,
+            mode: c::OpMode::Wrapping
+        })
+    );
+    for item in [
+        "intrinsic.add.wrapping.i32",
+        "intrinsic.add.sideways.u32",
+        "pow2",
+    ] {
+        let d = make(item);
+        let ds = std::slice::from_ref(&d);
+        assert!(elaborate_program(&env(ds), ds).is_err(), "{item}");
+    }
 }

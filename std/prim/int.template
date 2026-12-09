@@ -20,41 +20,41 @@ impl {T} {
 
     // Arithmetic that does not abort (`ops.int.variants`).
 #unsigned
+    #[attr(Lang { item: "intrinsic.add.wrapping.{T}" })]
     pub fn wrapping_add(self, b: {T}) -> (r: {T})
-        gives(@(r === (self + b) % pow2({W})))
-    { .. }
+        gives(@(r === (self + b) % pow2({W})));
     pub fn checked_add(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === self + b, None => self + b >= pow2({W}) }))
     { .. }
+    #[attr(Lang { item: "intrinsic.add.overflowing.{T}" })]
     pub fn overflowing_add(self, b: {T}) -> (r: {T}, o: bool)
-        gives(@(r === (self + b) % pow2({W}) && (o <==> self + b >= pow2({W}))))
-    { .. }
+        gives(@(r === (self + b) % pow2({W}) && (o <==> self + b >= pow2({W}))));
     pub fn saturating_add(self, b: {T}) -> (r: {T})
         gives(@((self + b < pow2({W}) ==> r === self + b) && (self + b >= pow2({W}) ==> r === {MAX})))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.sub.wrapping.{T}" })]
     pub fn wrapping_sub(self, b: {T}) -> (r: {T})
-        gives(@(r === (self + pow2({W}) - b) % pow2({W})))
-    { .. }
+        gives(@(r === (self + pow2({W}) - b) % pow2({W})));
     pub fn checked_sub(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v + b === self, None => self < b }))
     { .. }
+    #[attr(Lang { item: "intrinsic.sub.overflowing.{T}" })]
     pub fn overflowing_sub(self, b: {T}) -> (r: {T}, o: bool)
-        gives(@(r === (self + pow2({W}) - b) % pow2({W}) && (o <==> self < b)))
-    { .. }
+        gives(@(r === (self + pow2({W}) - b) % pow2({W}) && (o <==> self < b)));
     pub fn saturating_sub(self, b: {T}) -> (r: {T})
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.mul.wrapping.{T}" })]
     pub fn wrapping_mul(self, b: {T}) -> (r: {T})
-        gives(@(r === (self * b) % pow2({W})))
-    { .. }
+        gives(@(r === (self * b) % pow2({W})));
     pub fn checked_mul(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === self * b, None => self * b >= pow2({W}) }))
     { .. }
+    #[attr(Lang { item: "intrinsic.mul.overflowing.{T}" })]
     pub fn overflowing_mul(self, b: {T}) -> (r: {T}, o: bool)
-        gives(@(r === (self * b) % pow2({W}) && (o <==> self * b >= pow2({W}))))
-    { .. }
+        gives(@(r === (self * b) % pow2({W}) && (o <==> self * b >= pow2({W}))));
     pub fn saturating_mul(self, b: {T}) -> (r: {T})
         gives(@((self * b < pow2({W}) ==> r === self * b) && (self * b >= pow2({W}) ==> r === {MAX})))
     { .. }
@@ -73,57 +73,57 @@ impl {T} {
     { .. }
 #end
 #signed
+    #[attr(Lang { item: "intrinsic.add.wrapping.{T}" })]
     pub fn wrapping_add(self, b: {T}) -> (r: {T})
-        gives(@(r === ((self + b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
-    { .. }
+        gives(@(r === ((self + b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})));
     pub fn checked_add(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r {
             Some(v) => v === self + b,
             None => self + b < 0 - pow2({W1}) || self + b >= pow2({W1}),
         }))
     { .. }
+    #[attr(Lang { item: "intrinsic.add.overflowing.{T}" })]
     pub fn overflowing_add(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === ((self + b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
-            && (o <==> self + b < 0 - pow2({W1}) || self + b >= pow2({W1}))))
-    { .. }
+            && (o <==> self + b < 0 - pow2({W1}) || self + b >= pow2({W1}))));
     pub fn saturating_add(self, b: {T}) -> (r: {T})
         gives(@((self + b < 0 - pow2({W1}) ==> r === {MIN})
             && (self + b >= pow2({W1}) ==> r === {MAX})
             && (0 - pow2({W1}) <= self + b && self + b < pow2({W1}) ==> r === self + b)))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.sub.wrapping.{T}" })]
     pub fn wrapping_sub(self, b: {T}) -> (r: {T})
-        gives(@(r === ((self - b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
-    { .. }
+        gives(@(r === ((self - b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})));
     pub fn checked_sub(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r {
             Some(v) => v === self - b,
             None => self - b < 0 - pow2({W1}) || self - b >= pow2({W1}),
         }))
     { .. }
+    #[attr(Lang { item: "intrinsic.sub.overflowing.{T}" })]
     pub fn overflowing_sub(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === ((self - b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
-            && (o <==> self - b < 0 - pow2({W1}) || self - b >= pow2({W1}))))
-    { .. }
+            && (o <==> self - b < 0 - pow2({W1}) || self - b >= pow2({W1}))));
     pub fn saturating_sub(self, b: {T}) -> (r: {T})
         gives(@((self - b < 0 - pow2({W1}) ==> r === {MIN})
             && (self - b >= pow2({W1}) ==> r === {MAX})
             && (0 - pow2({W1}) <= self - b && self - b < pow2({W1}) ==> r === self - b)))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.mul.wrapping.{T}" })]
     pub fn wrapping_mul(self, b: {T}) -> (r: {T})
-        gives(@(r === ((self * b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
-    { .. }
+        gives(@(r === ((self * b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})));
     pub fn checked_mul(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r {
             Some(v) => v === self * b,
             None => self * b < 0 - pow2({W1}) || self * b >= pow2({W1}),
         }))
     { .. }
+    #[attr(Lang { item: "intrinsic.mul.overflowing.{T}" })]
     pub fn overflowing_mul(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === ((self * b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
-            && (o <==> self * b < 0 - pow2({W1}) || self * b >= pow2({W1}))))
-    { .. }
+            && (o <==> self * b < 0 - pow2({W1}) || self * b >= pow2({W1}))));
     pub fn saturating_mul(self, b: {T}) -> (r: {T})
         gives(@((self * b < 0 - pow2({W1}) ==> r === {MIN})
             && (self * b >= pow2({W1}) ==> r === {MAX})
@@ -148,18 +148,18 @@ impl {T} {
     // `ops.int.bits`). The wrapping forms shift by the amount modulo the
     // width.
 #unsigned
+    #[attr(Lang { item: "intrinsic.shl.wrapping.{T}" })]
     pub fn wrapping_shl(self, n: u32) -> (r: {T})
-        gives(@(r === shl(self, n % {W}) % pow2({W})))
-    { .. }
+        gives(@(r === shl(self, n % {W}) % pow2({W})));
     pub fn checked_shl(self, n: u32) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => n < {W} && v === shl(self, n) % pow2({W}), None => n >= {W} }))
     { .. }
+    #[attr(Lang { item: "intrinsic.shl.overflowing.{T}" })]
     pub fn overflowing_shl(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(r === shl(self, n % {W}) % pow2({W}) && (o <==> n >= {W})))
-    { .. }
+        gives(@(r === shl(self, n % {W}) % pow2({W}) && (o <==> n >= {W})));
+    #[attr(Lang { item: "intrinsic.shr.wrapping.{T}" })]
     pub fn wrapping_shr(self, n: u32) -> (r: {T})
-        gives(@(r === shr(self, n % {W})))
-    { .. }
+        gives(@(r === shr(self, n % {W})));
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => n < {W} && v === shr(self, n), None => n >= {W} }))
     { .. }
@@ -168,18 +168,18 @@ impl {T} {
     { .. }
 #end
 #signed
+    #[attr(Lang { item: "intrinsic.shl.wrapping.{T}" })]
     pub fn wrapping_shl(self, n: u32) -> (r: {T})
-        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1}))))
-    { .. }
+        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1}))));
     pub fn checked_shl(self, n: u32) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => n < {W} && v === (({SELF_BITS} * pow2(n) + pow2({W1})) % pow2({W}) - pow2({W1})), None => n >= {W} }))
     { .. }
+    #[attr(Lang { item: "intrinsic.shl.overflowing.{T}" })]
     pub fn overflowing_shl(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1})) && (o <==> n >= {W})))
-    { .. }
+        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1})) && (o <==> n >= {W})));
+    #[attr(Lang { item: "intrinsic.shr.wrapping.{T}" })]
     pub fn wrapping_shr(self, n: u32) -> (r: {T})
-        gives(@(r === (self - ((self % pow2((n % {W})) + pow2((n % {W}))) % pow2((n % {W})))) / pow2((n % {W}))))
-    { .. }
+        gives(@(r === (self - ((self % pow2((n % {W})) + pow2((n % {W}))) % pow2((n % {W})))) / pow2((n % {W}))));
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => n < {W} && v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => n >= {W} }))
     { .. }
@@ -504,7 +504,8 @@ impl BitXorAssign<{T}> for {T} {
 impl Not for {T} {
     type Output = {T};
     logic fn not_ok(a: {M}) -> Prop { true }
-    logic fn not_value(a: {M}) -> {M} { pow2({W}) - 1 - a }
+    // the complement within the width, in `Nat` (`Nat - Nat` is `Int`)
+    logic fn not_value(a: {M}) -> {M} { a ^ {MAX} }
     fn not<A: Assurance>(self) -> (r: {T})
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
@@ -823,7 +824,7 @@ impl {T} {
     pub logic fn bitxor_assign_ok_eq(a: {M}, b: {M}) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
         unfold!(Self::bitxor_assign_ok(a, b))
     }
-    pub logic fn not_value_eq(a: {M}) -> @(Self::not_value(a) === pow2({W}) - 1 - a) {
+    pub logic fn not_value_eq(a: {M}) -> @(Self::not_value(a) === a ^ {MAX}) {
         unfold!(Self::not_value(a))
     }
 #end

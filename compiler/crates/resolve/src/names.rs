@@ -6,7 +6,7 @@
 //!
 //! `BUILTIN` is what `mod.std.builtin` declares by rule, with no source:
 //! the primitive types in `std::prim`, and the names of `std::mem`,
-//! `std::class` and `std::logical` that no source can declare.
+//! `std::marker` and `std::logical` that no source can declare.
 //!
 //! `PLANNED` is provisional: names that the design of the standard
 //! library (`design/standard-library.md`) places in a module of `std`
@@ -41,10 +41,10 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Ptr", "mem"),
     ("size_of", "mem"),
     ("align_of", "mem"),
-    ("Copy", "class"),
-    ("Discard", "class"),
-    ("Drop", "class"),
-    ("Logical", "class"),
+    ("Copy", "marker"),
+    ("Discard", "marker"),
+    ("Drop", "marker"),
+    ("Logical", "marker"),
     ("PartialEq", "cmp"),
     ("Eq", "cmp"),
     ("PartialOrd", "cmp"),
@@ -97,9 +97,9 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Ptr", "mem", Standing::Type),
     ("size_of", "mem", Standing::Function),
     ("align_of", "mem", Standing::Function),
-    ("Copy", "class", Standing::Trait),
-    ("Discard", "class", Standing::Trait),
-    ("Logical", "class", Standing::Trait),
+    ("Copy", "marker", Standing::Trait),
+    ("Discard", "marker", Standing::Trait),
+    ("Logical", "marker", Standing::Trait),
     ("Nat", "logical", Standing::Type),
     ("Int", "logical", Standing::Type),
     ("Set", "logical", Standing::Type),
@@ -149,7 +149,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("cast", "mem", Standing::Function),
     ("with_cell", "mem", Standing::Function),
     ("Allocator", "alloc", Standing::Trait),
-    ("AllocId", "alloc", Standing::Type),
     ("System", "alloc", Standing::Type),
     ("SYS", "alloc", Standing::Value),
     ("Block", "alloc", Standing::Family),

@@ -60,6 +60,11 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
                     .and_then(|a| a.value),
                 _ => None,
             };
+            let value = value.or_else(|| {
+                (Some(id) == sigs.model_trait && !replaced_model(sigs, store, receiver))
+                    .then(|| structural_model(sigs, store, own, depth, member, receiver))
+                    .flatten()
+            });
             match value {
                 Some(v) => walk(sigs, store, own, v, depth + 1),
                 None => store.mk(Kind::Associated(id, member, l)),
@@ -91,5 +96,98 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             store.mk(Kind::Arrow(a, b))
         }
         _ => t,
+    }
+}
+
+/// The structural model of a type that no `Model` implementation replaces
+/// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
+/// `char`, `Int` for a signed integer, the type itself for `bool` and a
+/// logical type, part by part for a tuple, and a runtime struct or enum
+/// over its arguments' models. `None` where it is not known here: a
+/// parameter, a projection, an array or a slice.
+fn structural_model(
+    sigs: &Sigs,
+    store: &mut impl Store,
+    own: Option<ImplId>,
+    depth: usize,
+    member: u32,
+    t: Ty,
+) -> Option<Ty> {
+    let models = |store: &mut _, l: List| -> Option<List> {
+        let ts: Vec<Ty> = (0..Store::len(store, l))
+            .map(|i| Store::at(store, l, i))
+            .collect();
+        let ts = ts
+            .into_iter()
+            .map(|t| model_of(sigs, store, own, depth, member, t))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Store::mk_list(store, &ts))
+    };
+    match store.kind(t) {
+        Kind::Int(i) if i.signed() => Some(store.mk(Kind::LogicInt)),
+        Kind::Int(_) | Kind::Char => Some(store.mk(Kind::Nat)),
+        Kind::Bool => Some(t),
+        Kind::Tuple(l) => {
+            let l = models(store, l)?;
+            Some(store.mk(Kind::Tuple(l)))
+        }
+        Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.logical) => Some(t),
+        Kind::Adt(id, l) if sigs.adts.contains_key(&id) => {
+            let l = models(store, l)?;
+            Some(store.mk(Kind::Adt(id, l)))
+        }
+        k if k.logical() => Some(t),
+        _ => None,
+    }
+}
+
+/// A part's model: its written `Model` implementation's `M`, else its
+/// structural model, else the projection itself.
+fn model_of(
+    sigs: &Sigs,
+    store: &mut impl Store,
+    own: Option<ImplId>,
+    depth: usize,
+    member: u32,
+    t: Ty,
+) -> Option<Ty> {
+    let model = sigs.model_trait?;
+    let args = store.mk_list(&[t]);
+    let projection = store.mk(Kind::Associated(model, member, args));
+    if replaced_model(sigs, store, t) {
+        return Some(walk(sigs, store, own, projection, depth + 1));
+    }
+    // a part whose model is not known here, as a parameter's, is its
+    // projection: `Option<T>`'s model is `Option<<T as Model>::M>`
+    Some(structural_model(sigs, store, own, depth, member, t).unwrap_or(projection))
+}
+
+/// Whether some implementation of `Model` is written for the type's head:
+/// the same struct or enum, or the same built-in type. Its structural
+/// model then does not apply.
+fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    let Some(model) = sigs.model_trait else {
+        return false;
+    };
+    let Some(mine) = model_head(store.kind(t)) else {
+        return false;
+    };
+    sigs.impls.iter().any(|imp| {
+        imp.application().is_some_and(|a| {
+            a.interface == model && model_head(store.kind(a.receiver)) == Some(mine)
+        })
+    })
+}
+
+/// What a `Model` implementation is written for, as far as it decides
+/// whether a type keeps its structural model: a struct or enum, or a
+/// built-in type with a model of its own.
+fn model_head(k: Kind) -> Option<Result<proverb_resolve::ItemId, Kind>> {
+    match k {
+        Kind::Adt(id, _) => Some(Ok(id)),
+        Kind::Int(_) | Kind::Char | Kind::Bool | Kind::Nat | Kind::LogicInt | Kind::Prop => {
+            Some(Err(k))
+        }
+        _ => None,
     }
 }
