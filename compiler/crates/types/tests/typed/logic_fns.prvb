@@ -24,3 +24,6 @@ pub logic fn grow<A: Grow<B>, B>(a: A) -> B { A::grow(a) }
 
 // a runtime value passed for a generic parameter is its model: `A` is `Nat`
 fn grown(x: u8) -> u8 gives(@(grow(x) === x)) { x }
+
+// `unfold!(f(args))` proves `f(args)` equal to its body at the arguments
+logic fn double_eq(n: Nat) -> @(double(n) === n + n) { unfold!(double(n)) }
