@@ -87,7 +87,7 @@ A package may implement a trait for the model of a type it declares,
 whether the type implements `Model` itself or has its structural model
 (`types.logical.model.structural`): `impl Sum for ModelOf<Meters>`. It
 may also give that model an inherent implementation of logic functions,
-`impl ModelOf<Meters> { .. }`, which shares the trait implementations'
+`impl ModelOf<Meters> { .. }` (through an alias where a path names it, `type MetersModel = ModelOf<Meters>;`), which shares the trait implementations'
 context (`logic.unfold.context`) and so may open their bodies: this is
 where an equation about a member is exported, since a trait
 implementation declares only the trait's members (P0112). The
