@@ -1,8 +1,7 @@
 {
   "question": "May the key be named with `with<k>` and used in the body?",
   "spec": [
-    "ops.with.key",
-    "ops.with.only"
+    "ops.with.key"
   ],
   "rfc": "0030",
   "entry": "app",
