@@ -219,6 +219,8 @@ kinds! {
         Elided,
         FieldList,
         Field,
+        TupleFieldList,
+        TupleField,
         VariantList,
         Variant,
         ItemList,

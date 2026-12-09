@@ -1,5 +1,7 @@
 //! Patterns.
 
+use crate::codes;
+use crate::diag::Diagnostic;
 use crate::kind::Kind::*;
 use crate::parser::{Closed, P};
 
@@ -44,6 +46,38 @@ impl P<'_> {
         } else {
             self.pat();
         }
+    }
+
+    /// `(p, .., q)` after a tuple struct or a variant
+    /// (`types.struct.tuple.pattern`): `..` stands for the parts not named,
+    /// at most once.
+    fn positional_patterns(&mut self) {
+        let mut rest = false;
+        self.list_here(
+            RParen,
+            "the patterns",
+            |p| p.at(DotDot) || p.at_pattern_element(),
+            |p| {
+                if !p.at(DotDot) {
+                    p.pattern_element();
+                    return;
+                }
+                let m = p.open();
+                if rest {
+                    p.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "`..` appears at most once in a pattern",
+                            p.tok(0).span(),
+                            "a second `..`",
+                        )
+                    });
+                }
+                rest = true;
+                p.bump();
+                p.close(m, RestPat);
+            },
+        );
     }
 
     fn pat_inner(&mut self) -> Closed {
@@ -102,12 +136,7 @@ impl P<'_> {
                     }
                     match self.nth(0) {
                         LParen => {
-                            self.list_here(
-                                RParen,
-                                "the patterns",
-                                P::at_pattern_element,
-                                P::pattern_element,
-                            );
+                            self.positional_patterns();
                             TupleStructPat
                         }
                         LBrace => {
