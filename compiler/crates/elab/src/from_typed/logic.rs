@@ -133,7 +133,32 @@ fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
 }
 
 impl Types<'_> {
+    /// `<X as Model>::M` at a concrete `X`: `X`, which logic reads as its
+    /// structural model (a type's own `Model` impl is refused).
+    fn concrete_model(&self, ty: t::TyId) -> Option<t::TyId> {
+        match self.d.ty(ty) {
+            t::Ty::Assoc { r#trait, args, .. }
+                if self.d.path_of(*r#trait) == super::MODEL
+                    && !matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_))) =>
+            {
+                args.first().copied()
+            }
+            _ => None,
+        }
+    }
+
     fn sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+        if let Some(x) = self.concrete_model(ty) {
+            return Ok(match self.d.ty(x) {
+                t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
+                t::Ty::Int(_) => Sort::Nat,
+                t::Ty::Bool => Sort::Bool,
+                _ => match self.sort(node, x)? {
+                    Sort::Other(_) => Sort::Other(ty),
+                    s => s,
+                },
+            });
+        }
         Ok(match self.d.ty(ty) {
             t::Ty::Nat => Sort::Nat,
             t::Ty::IntLogic => Sort::Int,
@@ -161,6 +186,9 @@ impl Types<'_> {
     /// The Core type of a logical struct or enum at its arguments, or of a
     /// type parameter, named by its name.
     fn type_term(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
+        if let Some(x) = self.concrete_model(ty) {
+            return self.model_type(node, x);
+        }
         match self.d.ty(ty) {
             t::Ty::Param(n) => Ok(c::Tm::Var { x: n.clone() }),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
@@ -212,6 +240,7 @@ impl Types<'_> {
     /// declaration) and arguments; for a runtime struct or enum, its
     /// model's.
     fn adt_at(&self, node: t::NodeId, ty: t::TyId) -> R<(&str, &super::LogicalAdt, Vec<c::Tm>)> {
+        let ty = self.concrete_model(ty).unwrap_or(ty);
         let t::Ty::Adt { path, args, .. } = self.d.ty(ty) else {
             return unsupported(node, "a logical value of this type");
         };
