@@ -23,7 +23,8 @@ an operation on numerals computes:
   remainder, which has the dividend's sign (`ops.int.div`), over the
   kernel's `Nat.div` and `Nat.mod`; dividing by zero gives `0` and leaves
   the dividend, as on `Nat`.
-* `pow2 n` is `2^n`.
+* `pow2 n` is `2^n`, and `shl a n` and `shr a n` are `a * 2^n` and
+  `a / 2^n`, the shifts on `Nat` (`ops.int.bits`).
 -/
 namespace Proverb.CoreSpec.Kernel.Integers
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -151,9 +152,19 @@ def pow2 : ProofKernel.Definition :=
   defn "pow2" (.pi "_" nat nat) <|
     .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
 
+/-- `a << n` on `Nat`, `a * 2^n` (`ops.int.bits`). -/
+def shl : ProofKernel.Definition :=
+  defn "shl" (.pi "_" nat (.pi "_" nat nat)) <|
+    .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.mul") [.v "a", .app (.c "pow2") (.v "n")]
+
+/-- `a >> n` on `Nat`, `a / 2^n` (`ops.int.bits`). -/
+def shr : ProofKernel.Definition :=
+  defn "shr" (.pi "_" nat (.pi "_" nat nat)) <|
+    .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.div") [.v "a", .app (.c "pow2") (.v "n")]
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2]
+  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

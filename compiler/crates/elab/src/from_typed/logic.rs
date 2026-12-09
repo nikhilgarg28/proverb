@@ -506,6 +506,8 @@ impl Types<'_> {
 fn logic_lang_item(item: &str) -> Option<&'static str> {
     Some(match item {
         "pow2" => "pow2",
+        "shl" => "shl",
+        "shr" => "shr",
         _ => return None,
     })
 }
