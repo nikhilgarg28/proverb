@@ -1,7 +1,7 @@
 {
   "question": "Does `(a == b) == c` still compare the result of a comparison with a `bool`?",
   "spec": [
-    "ops.compare.chain"
+    "ops.precedence.chain"
   ],
   "rfc": "0035",
   "entry": "app",
