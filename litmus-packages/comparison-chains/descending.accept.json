@@ -1,0 +1,15 @@
+{
+  "question": "Does a descending chain give each of its links?",
+  "spec": [
+    "ops.compare.chain"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(lo: u32, x: u32, hi: u32) -> u32 {\n    if hi >= x > lo { prove!(lo < hi); 1 } else { 0 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0035 comparison chains await implementation; paper source."
+  }
+}

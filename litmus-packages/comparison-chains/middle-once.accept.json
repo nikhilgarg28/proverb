@@ -1,0 +1,15 @@
+{
+  "question": "Is the middle operand of a chain evaluated once?",
+  "spec": [
+    "ops.compare.chain.eval"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn bump(n: &mut u32) -> u32\n    needs(@(n < 100))\n    gives(@(final(n) === n + 1), @(result === n + 1))\n{ n += 1; n }\nfn f() -> u32 {\n    let mut c = 0u32;\n    if 0 < bump(&mut c) <= 9 { prove!(c == 1); }\n    c\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0035 comparison chains await implementation; paper source."
+  }
+}
