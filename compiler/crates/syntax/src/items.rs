@@ -693,6 +693,24 @@ impl P<'_> {
                 p.expect(Ident, "the name of the parameter");
                 p.expect(Colon, "`:` and the parameter's type");
                 p.ty();
+                if p.at(Eq) {
+                    // `gen.param.default`: only a generic parameter has a default
+                    let e = p.open();
+                    p.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a parameter takes no default; only a generic parameter does",
+                            p.tok(0).span(),
+                            "a default here",
+                        )
+                        .help("declare it among the generic parameters, as in `fn read<f: Frac = 1>(..)`")
+                    });
+                    p.bump();
+                    if p.at_expr_start() {
+                        p.expr();
+                    }
+                    p.close(e, Error);
+                }
                 p.close(m, Param);
             },
         );
@@ -711,6 +729,7 @@ impl P<'_> {
                     p.expect(Ident, "the name of the constant parameter");
                     p.expect(Colon, "`:` and the parameter's type");
                     p.ty();
+                    p.generic_default();
                     p.close(m, ConstParam);
                     return;
                 }
@@ -718,12 +737,21 @@ impl P<'_> {
                 if p.eat(Colon) {
                     p.bounds();
                 }
-                if p.eat(Eq) {
-                    p.ty();
-                }
+                p.generic_default();
                 p.close(m, GenericParam);
             },
         );
+    }
+
+    /// `= default` after a generic parameter (`gen.param.default`).
+    fn generic_default(&mut self) {
+        if self.eat(Eq) {
+            if self.at_generic_arg() {
+                self.generic_arg();
+            } else {
+                self.expected("the parameter's default: a type, a literal or a block");
+            }
+        }
     }
 
     /// `A + ?B + !C`

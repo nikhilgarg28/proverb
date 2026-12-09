@@ -60,12 +60,14 @@ function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
 param       = `&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type
+                                         -- `= ..` after it is an error: no default
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
 gives       = `gives` `(` list(contract) `)`
 contract    = `..` | (name `:`)? type (`if` expr)?
 
-generics    = `<` list( name (`:` bounds)? (`=` type)? | `const` name `:` type ) `>`
+generics    = `<` list( name (`:` bounds)? default? | `const` name `:` type default? ) `>`
+default     = `=` ( type | literal | `-` number | block )   -- gen.param.default
 bounds      = bound (`+` bound)*
 bound       = (`?` | `!`)? type
 where       = `where` type `:` bounds (`,` type `:` bounds)*

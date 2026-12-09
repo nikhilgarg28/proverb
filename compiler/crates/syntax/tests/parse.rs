@@ -534,3 +534,32 @@ fn bang_forms_and_formatting_literals_are_trees() {
         ]
     );
 }
+
+#[test]
+fn generic_parameter_defaults_are_generic_arguments() {
+    let text = "struct V<T, A = System>;\nfn read<T: Copy, f: Frac = 1, const N: usize = 16, b: Bool = { true }>() {}";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    // the default is the last child of its parameter, after `=`
+    let defaults: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| matches!(n.kind(), Kind::GenericParam | Kind::ConstParam))
+        .filter_map(|n| {
+            let children: Vec<_> = n.children().collect();
+            let eq = children.iter().position(|c| c.kind() == Kind::Eq)?;
+            let d = children[eq + 1];
+            Some((d.kind(), d.text(text)))
+        })
+        .collect();
+    assert_eq!(
+        defaults,
+        [
+            (Kind::PathType, "System"),
+            (Kind::Lit, "1"),
+            (Kind::Lit, "16"),
+            (Kind::Block, "{ true }"),
+        ]
+    );
+}
