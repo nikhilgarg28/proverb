@@ -2559,6 +2559,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .unwrap_or_else(|| self.unknown()),
                     // a function's address, a logical item
                     ItemKind::Fn | ItemKind::Perm | ItemKind::Prop => self.unknown(),
+                    // a tuple struct's constructor as a function
+                    // (`types.struct.tuple.constructor`)
+                    ItemKind::Struct if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
+                        self.tuple_struct_constructor(last, id)
+                    }
                     _ => {
                         let noun = item.kind.noun();
                         self.not_a_value(
@@ -2737,6 +2742,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    (ItemKind::Struct, _)
+                        if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
+                    {
+                        self.tuple_struct_literal(n, id, &args)
+                    }
                     (ItemKind::Struct | ItemKind::Enum | ItemKind::Union, _) => {
                         let noun = item.kind.noun();
                         self.not_a_value(
@@ -5260,6 +5270,91 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.mk(Kind::Adt(id, l))
     }
 
+    /// `Name(e, ..)`: a tuple struct built by position
+    /// (`types.struct.tuple.literal`).
+    fn tuple_struct_literal(&mut self, n: Node<'r>, id: ItemId, args: &[Node<'r>]) -> Ty {
+        let adt = &self.cx.sigs.adts[&id];
+        let targs = self.fresh_args(adt.generics.len());
+        if args.len() != adt.fields.len() {
+            let given = args.len();
+            self.report(Diagnostic::new(
+                codes::STRUCT_FIELDS,
+                format!(
+                    "`{}` has {} field{}, and {given} {} given",
+                    adt.name,
+                    adt.fields.len(),
+                    if adt.fields.len() == 1 { "" } else { "s" },
+                    if given == 1 { "is" } else { "are" }
+                ),
+                n.child(K::Args).map_or(n.span(), |a| a.span()),
+                format!("{given} given"),
+            ));
+        }
+        for (i, &a) in args.iter().enumerate() {
+            let Some(field) = adt.fields.get(i) else {
+                let t = self.check(a, None);
+                self.absorb(t);
+                continue;
+            };
+            if !self.visible(field.vis, adt.file) {
+                self.field_not_visible(a, adt, i);
+            }
+            if field.logical && !matches!(self.tys.kind(field.ty), Kind::Std(Std::Alive, _)) {
+                let t = self.check(a, None);
+                self.absorb(t);
+                continue;
+            }
+            let ty = self.tys.subst(field.ty, &targs);
+            let exp = Exp {
+                ty,
+                why: Some(Why {
+                    file: adt.file,
+                    span: field.span,
+                    reason: Reason::Field(&field.name),
+                }),
+            };
+            self.check(a, Some(&exp));
+        }
+        let l = self.tys.mk_list(&targs);
+        self.mk(Kind::Adt(id, l))
+    }
+
+    /// The name of a tuple struct where a value is needed: its
+    /// constructor's address. Every field must be a runtime field a
+    /// function pointer can take, and visible here. Function pointer
+    /// types are not checked by this stage yet, so the value's type is
+    /// not known here.
+    fn tuple_struct_constructor(&mut self, at: Node<'r>, id: ItemId) -> Ty {
+        let adt = &self.cx.sigs.adts[&id];
+        if let Some(field) = adt.fields.iter().find(|f| f.logical) {
+            let what = if field.proof {
+                "a proof"
+            } else {
+                "a logical value or a permission"
+            };
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_A_VALUE,
+                    format!(
+                        "`{}` holds {what} in field {}, so it is not a function",
+                        adt.name, field.name
+                    ),
+                    at.span(),
+                    "used as a function",
+                )
+                .help("pass a closure that builds it, proving the field there"),
+            );
+            return self.error_ty();
+        }
+        for (i, f) in adt.fields.iter().enumerate() {
+            if !self.visible(f.vis, adt.file) {
+                self.field_not_visible(at, adt, i);
+                return self.error_ty();
+            }
+        }
+        self.unknown()
+    }
+
     /// `name: value`, or `name` alone, which is the local of that name.
     fn field_init(&mut self, init: Node<'r>, exp: Option<&Exp<'r>>) {
         match init.children().find(|c| is_expr(c.kind())) {
@@ -5583,6 +5678,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
                 (self.mk(Kind::Adt(id, l)), payload, what)
             }
+            Some(Def::Item(id)) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
+                let adt = &self.cx.sigs.adts[&id];
+                let args = self.fresh_args(adt.generics.len());
+                let fields: Vec<Ty> = adt
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        if f.logical && !matches!(self.tys.kind(f.ty), Kind::Std(Std::Alive, _)) {
+                            self.unknown()
+                        } else {
+                            self.tys.subst(f.ty, &args)
+                        }
+                    })
+                    .collect();
+                for (i, f) in adt.fields.iter().enumerate() {
+                    if p.kind() == K::TupleStructPat && !self.visible(f.vis, adt.file) {
+                        self.field_not_visible(last, adt, i);
+                    }
+                }
+                let l = self.tys.mk_list(&args);
+                (self.mk(Kind::Adt(id, l)), fields, format!("`{}`", adt.name))
+            }
             Some(Def::Item(id)) => {
                 if let Some(&t) = self.cx.sigs.values.get(&id) {
                     let exp = Exp { ty, why: None };
@@ -5601,7 +5718,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let exp = Exp { ty, why: None };
         self.expect(p, made, Some(&exp));
         let rest = subs.iter().any(|s| s.kind() == K::RestPat);
-        if p.kind() == K::TupleStructPat && payload.is_empty() && !subs.is_empty() {
+        let named = subs.len() - usize::from(rest);
+        let tuple_struct = matches!(def, Some(Def::Item(_)));
+        if !tuple_struct && p.kind() == K::TupleStructPat && payload.is_empty() && !subs.is_empty()
+        {
             let open = p.child(K::LParen).map_or(p.span().end, |l| l.span().start);
             self.report(
                 Diagnostic::new(
@@ -5612,17 +5732,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .fix("remove the parentheses", Span::new(open, p.span().end), ""),
             );
-        } else if p.kind() == K::TupleStructPat && !rest && subs.len() != payload.len() {
+        } else if tuple_struct
+            && p.kind() == K::TupleStructPat
+            && named != payload.len()
+            && (!rest || named > payload.len())
+        {
+            self.report(Diagnostic::new(
+                codes::STRUCT_FIELDS,
+                format!(
+                    "{what} has {} field{}; the pattern names {named}{}",
+                    payload.len(),
+                    if payload.len() == 1 { "" } else { "s" },
+                    if rest { "" } else { " and has no `..`" }
+                ),
+                p.span(),
+                format!("{named} here"),
+            ));
+        } else if p.kind() == K::TupleStructPat
+            && named != payload.len()
+            && (!rest || named > payload.len())
+        {
             self.report(Diagnostic::new(
                 codes::WRONG_COUNT,
                 format!(
-                    "{what} holds {} value{}, and the pattern has {}",
+                    "{what} holds {} value{}, and the pattern has {named}",
                     payload.len(),
                     if payload.len() == 1 { "" } else { "s" },
-                    subs.len()
                 ),
                 p.span(),
-                format!("{} here", subs.len()),
+                format!("{named} here"),
             ));
         } else if p.kind() == K::PathPat && !payload.is_empty() {
             self.report(Diagnostic::new(
@@ -5632,8 +5770,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "write `(..)` after it, or name the values",
             ));
         }
-        for (s, t) in subs.iter().filter(|s| s.kind() != K::RestPat).zip(payload) {
-            self.pattern(*s, t, mode);
+        // the parts before `..` match the first values, those after it the
+        // last ones
+        let before = subs.iter().take_while(|s| s.kind() != K::RestPat).count();
+        for (i, s) in subs
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind() != K::RestPat)
+        {
+            let at = if i < before {
+                Some(i)
+            } else {
+                (payload.len() + i).checked_sub(subs.len())
+            };
+            // a part beyond the values has been reported, and binds nothing
+            if let Some(&t) = at.and_then(|k| payload.get(k)) {
+                self.pattern(*s, t, mode);
+            }
         }
     }
 
@@ -5775,8 +5928,52 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .children()
                 .find(|c| is_pattern(c.kind()))
                 .is_some_and(|c| self.irrefutable(c)),
+            // a tuple struct has one shape
+            K::TupleStructPat => {
+                self.tuple_struct_named(p).is_some()
+                    && p.children()
+                        .filter(|c| is_pattern(c.kind()))
+                        .all(|c| self.irrefutable(c))
+            }
             _ => false,
         }
+    }
+
+    /// The tuple struct a `Name(..)` pattern names, if it names one.
+    fn tuple_struct_named(&self, p: Node<'_>) -> Option<ItemId> {
+        if p.kind() != K::TupleStructPat {
+            return None;
+        }
+        let name = p
+            .children()
+            .take_while(|c| c.kind() != K::LParen)
+            .filter(|c| c.kind() == K::Ident)
+            .last()?;
+        match self.cx.reader.def(self.file, name.index())? {
+            Def::Item(id) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The parts of a variant or tuple struct pattern of `len` values, one
+    /// per value, `None` where the part matches every value; `..` stands
+    /// for as many as it covers. `None` if the counts do not fit.
+    fn payload_row(&self, p: Node<'r>, len: usize) -> Option<Vec<Option<Node<'r>>>> {
+        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        let rest = subs.iter().position(|s| s.kind() == K::RestPat);
+        let named = subs.len() - usize::from(rest.is_some());
+        if named > len || (rest.is_none() && named != len) {
+            return None;
+        }
+        let mut row = Vec::with_capacity(len);
+        for (i, s) in subs.iter().enumerate() {
+            if Some(i) == rest {
+                row.resize(row.len() + len - named, None);
+            } else {
+                row.push((!self.irrefutable(*s)).then_some(*s));
+            }
+        }
+        Some(row)
     }
 
     fn variant_index(&self, pattern: Node<'_>, subject: Kind) -> Option<usize> {
@@ -5810,6 +6007,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].kind == AdtKind::Enum => {
                 self.cx.sigs.adts[&owner].variants.len()
             }
+            Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].tuple => 1,
             _ => 0,
         };
         let mut remaining = types.to_vec();
@@ -5840,16 +6038,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if self.pattern_tag(pattern, subject) != Some(tag) {
                         continue;
                     }
-                    let expected = next.len() + fields.len();
-                    next.extend(
-                        pattern
-                            .children()
-                            .filter(|p| is_pattern(p.kind()))
-                            .map(|p| (!self.irrefutable(p)).then_some(p)),
-                    );
-                    if next.len() != expected {
+                    let Some(parts) = self.payload_row(pattern, fields.len()) else {
                         continue;
-                    }
+                    };
+                    next.extend(parts);
                 }
                 specialized.push(next);
             }
@@ -5869,6 +6061,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 K::False => Some(1),
                 _ => None,
             })
+        } else if let (Some(id), Kind::Adt(of, _)) = (self.tuple_struct_named(pattern), subject) {
+            (id == of).then_some(0)
         } else {
             self.variant_index(pattern, subject)
         }
@@ -5879,7 +6073,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Vec::new();
         };
         let args = self.tys.list(arguments).to_vec();
-        self.cx.sigs.adts[&owner].variants[tag]
+        let adt = &self.cx.sigs.adts[&owner];
+        if adt.tuple {
+            return adt
+                .fields
+                .iter()
+                .map(|f| self.tys.subst(f.ty, &args))
+                .collect();
+        }
+        adt.variants[tag]
             .payload
             .iter()
             .map(|&ty| self.tys.subst(ty, &args))
@@ -5909,6 +6111,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(a) if a.kind != AdtKind::Struct => {
                     a.variants.iter().map(|v| v.name.as_str()).collect()
                 }
+                Some(a) if a.tuple => vec![a.name.as_str()],
                 _ => Vec::new(),
             },
             Kind::Bool => vec!["true", "false"],
@@ -5951,13 +6154,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let fields = self.payload_field_types(subject, tag);
             let rows = patterns
                 .into_iter()
-                .map(|p| {
-                    p.children()
-                        .filter(|c| is_pattern(c.kind()))
-                        .map(|c| (!self.irrefutable(c)).then_some(c))
-                        .collect::<Vec<_>>()
-                })
-                .filter(|row| row.len() == fields.len())
+                .filter_map(|p| self.payload_row(p, fields.len()))
                 .collect::<Vec<_>>();
             covered[tag] = self.payload_matrix_covers(&fields, &rows);
         }
@@ -5971,6 +6168,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let shown = self.show(sty);
+        if matches!(subject, Kind::Adt(id, _) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple))
+        {
+            // a tuple struct has one shape, so no arm is missing by name
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_EXHAUSTIVE,
+                    format!("the `match` on `{shown}` does not match every value"),
+                    n.children().next().map_or(n.span(), |m| m.span()),
+                    "some values match no arm",
+                )
+                .help("add an arm `_ => ..` for the values not matched"),
+            );
+            return;
+        }
         let list = and_list(&missing);
         let what = if matches!(self.kind(sty), Kind::Bool) {
             "value"
