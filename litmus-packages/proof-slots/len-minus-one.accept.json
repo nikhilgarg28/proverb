@@ -1,0 +1,15 @@
+{
+  "question": "Does `v.len()` of a slice have a name in logic, so `xs.len() - 1 by h` is accepted?",
+  "spec": [
+    "ops.by.operands"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn last_index(xs: &[u32], h: @(1 <= xs.len())) -> usize {\n    xs.len() - 1 by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

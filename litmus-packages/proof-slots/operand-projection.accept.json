@@ -1,0 +1,15 @@
+{
+  "question": "Can the proof be a tuple projection?",
+  "spec": [
+    "ops.by"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn sum(a: u32, b: u32, hs: (@(a + b < pow2(32)), @(a < 10))) -> u32 {\n    a + b by hs.0\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

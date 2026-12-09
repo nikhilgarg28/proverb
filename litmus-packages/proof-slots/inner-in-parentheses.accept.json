@@ -1,7 +1,7 @@
 {
   "question": "Does an inner operation take its own `by` in parentheses?",
   "spec": [
-    "ops.by.group"
+    "ops.by.target"
   ],
   "rfc": "0036",
   "entry": "app",

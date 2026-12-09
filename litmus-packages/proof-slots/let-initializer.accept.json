@@ -1,7 +1,7 @@
 {
   "question": "In `let x = e by p;`, is `p` the proof of `e`'s outermost operation?",
   "spec": [
-    "ops.by.group"
+    "ops.by.target"
   ],
   "rfc": "0036",
   "entry": "app",
