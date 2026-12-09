@@ -155,9 +155,7 @@ fn covers<'p>(head: &Ctor, args: &'p [Pat], part: &Ctor, wild: &'p Pat) -> Optio
         (Ctor::Range(lo, hi), Ctor::Range(a, b)) => (lo <= a && b <= hi).then(Vec::new),
         (
             Ctor::Slice {
-                len: m,
-                var: false,
-                ..
+                len: m, var: false, ..
             },
             Ctor::Slice { len: k, var, .. },
         ) => (!var && m == k).then(|| args.iter().collect()),
@@ -225,7 +223,11 @@ impl<S: Shapes> Usefulness<'_, S> {
                 let parts = split(&shape, &heads, None);
                 let missing: Vec<&Ctor> = parts
                     .iter()
-                    .filter(|p| !heads.iter().any(|(c, a)| covers(c, a, p, &Pat::Wild).is_some()))
+                    .filter(|p| {
+                        !heads
+                            .iter()
+                            .any(|(c, a)| covers(c, a, p, &Pat::Wild).is_some())
+                    })
                     .collect();
                 let complete = missing.is_empty() && !matches!(shape, Shape::Opaque);
                 if complete {
@@ -378,7 +380,9 @@ fn split<T: Copy>(shape: &Shape<T>, heads: &[(&Ctor, &[Pat])], within: Option<&C
             match within {
                 Some(Ctor::Slice {
                     len, var: false, ..
-                }) => out.retain(|c| matches!(c, Ctor::Slice { len: k, var: false, .. } if k == len)),
+                }) => {
+                    out.retain(|c| matches!(c, Ctor::Slice { len: k, var: false, .. } if k == len))
+                }
                 Some(Ctor::Slice { len, var: true, .. }) => {
                     out.retain(|c| matches!(c, Ctor::Slice { len: k, .. } if k >= len))
                 }
@@ -432,7 +436,8 @@ mod tests {
         let rows: Vec<Vec<&Pat>> = pats.iter().map(|p| vec![p]).collect();
         let mut s = S;
         let mut u = Usefulness { shapes: &mut s };
-        u.useful(&rows, &[&Pat::Wild], &[ty]).map(|mut w| w.remove(0))
+        u.useful(&rows, &[&Pat::Wild], &[ty])
+            .map(|mut w| w.remove(0))
     }
 
     #[test]
@@ -449,7 +454,13 @@ mod tests {
                 vec![Witness::Ctor(Ctor::Variant(1), vec![])]
             ))
         );
-        assert_eq!(missing(T::OptBool, &[Pat::Or(vec![v(0, vec![]), v(1, vec![Pat::Wild])])]), None);
+        assert_eq!(
+            missing(
+                T::OptBool,
+                &[Pat::Or(vec![v(0, vec![]), v(1, vec![Pat::Wild])])]
+            ),
+            None
+        );
     }
 
     #[test]
@@ -468,7 +479,10 @@ mod tests {
     #[test]
     fn pairs() {
         let p = |a, b| Pat::Ctor(Ctor::Single, vec![v(a, vec![]), v(b, vec![])]);
-        assert_eq!(missing(T::Pair, &[p(0, 0), p(0, 1), p(1, 0), p(1, 1)]), None);
+        assert_eq!(
+            missing(T::Pair, &[p(0, 0), p(0, 1), p(1, 0), p(1, 1)]),
+            None
+        );
         assert_eq!(
             missing(T::Pair, &[p(0, 0), p(0, 1), p(1, 0)]),
             Some(Witness::Ctor(
@@ -483,24 +497,31 @@ mod tests {
 
     #[test]
     fn slices() {
-        let fixed = |n: usize| Pat::Ctor(
-            Ctor::Slice {
-                len: n,
-                var: false,
-                prefix: n,
-            },
-            vec![Pat::Wild; n],
-        );
-        let var = |p: usize, s: usize| Pat::Ctor(
-            Ctor::Slice {
-                len: p + s,
-                var: true,
-                prefix: p,
-            },
-            vec![Pat::Wild; p + s],
-        );
+        let fixed = |n: usize| {
+            Pat::Ctor(
+                Ctor::Slice {
+                    len: n,
+                    var: false,
+                    prefix: n,
+                },
+                vec![Pat::Wild; n],
+            )
+        };
+        let var = |p: usize, s: usize| {
+            Pat::Ctor(
+                Ctor::Slice {
+                    len: p + s,
+                    var: true,
+                    prefix: p,
+                },
+                vec![Pat::Wild; p + s],
+            )
+        };
         assert_eq!(missing(T::SliceBool, &[fixed(0), var(1, 0)]), None);
-        assert_eq!(missing(T::SliceBool, &[fixed(0), fixed(1), var(1, 1)]), None);
+        assert_eq!(
+            missing(T::SliceBool, &[fixed(0), fixed(1), var(1, 1)]),
+            None
+        );
         assert_eq!(
             missing(T::SliceBool, &[fixed(0), var(1, 1)]),
             Some(Witness::Ctor(
@@ -518,6 +539,9 @@ mod tests {
         let mut s = S;
         let mut u = Usefulness { shapes: &mut s };
         assert_eq!(u.useful(&rows, &[&var(1, 0)], &[T::SliceBool]), None);
-        assert!(u.useful(&rows[..1], &[&fixed(2)], &[T::SliceBool]).is_some());
+        assert!(
+            u.useful(&rows[..1], &[&fixed(2)], &[T::SliceBool])
+                .is_some()
+        );
     }
 }

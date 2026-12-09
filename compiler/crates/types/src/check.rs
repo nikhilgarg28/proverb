@@ -10,14 +10,14 @@ use crate::codes;
 
 mod by;
 pub(crate) mod chain;
-pub(crate) mod usefulness;
 mod patterns;
-pub(crate) use patterns::{ConstValue, const_value};
+pub(crate) mod usefulness;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
+pub(crate) use patterns::{ConstValue, const_value};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
@@ -2626,9 +2626,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let path = self.field_path(e);
-        if self.guarded.iter().any(|(d, held)| {
-            *d == decl && (held.starts_with(&path) || path.starts_with(held))
-        }) {
+        if self
+            .guarded
+            .iter()
+            .any(|(d, held)| *d == decl && (held.starts_with(&path) || path.starts_with(held)))
+        {
             let name = local.name.clone();
             self.report(
                 Diagnostic::new(
@@ -6323,7 +6325,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn condition_links(&mut self, n: Node<'r>, cond: Node<'r>, what: &str) {
         if cond.kind() == K::LetExpr
             && let Some(p) = cond.children().find(|c| is_pattern(c.kind()))
-            && let Some(&(_, ty)) = self.link_types.iter().rev().find(|(k, _)| *k == cond.index())
+            && let Some(&(_, ty)) = self
+                .link_types
+                .iter()
+                .rev()
+                .find(|(k, _)| *k == cond.index())
         {
             self.require_refutable(p, ty, what);
         }
@@ -6443,7 +6449,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let scrut = n.children().find(|c| is_expr(c.kind()));
         let (sty, mode) = self.scrutinee(scrut);
         let arms: Vec<Node<'r>> = n.children().filter(|c| c.kind() == K::MatchArm).collect();
-        let inner = scrut.map(|s| if s.kind() == K::RefExpr { first_expr(s).unwrap_or(s) } else { s });
+        let inner = scrut.map(|s| {
+            if s.kind() == K::RefExpr {
+                first_expr(s).unwrap_or(s)
+            } else {
+                s
+            }
+        });
         let place = inner.is_some_and(|s| self.is_place(s));
         let scrut_root = inner.and_then(|s| Some((self.root(s)?.0, self.field_path(s))));
         let mut result: Option<(Ty, Option<Why>)> = exp.map(|e| (e.ty, e.why.clone()));
@@ -6472,7 +6484,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if let Some(p) = pat {
                     let mut names = Vec::new();
                     binders(p, &mut names);
-                    self.guarded.extend(names.into_iter().map(|d| (d, Vec::new())));
+                    self.guarded
+                        .extend(names.into_iter().map(|d| (d, Vec::new())));
                 }
                 self.check(g, Some(&gexp));
                 self.guarded = outer;
@@ -6561,11 +6574,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(Def::Local(l)) => {
                         if let Some(first) = self.locals.get(&l.decl).map(|x| x.ty) {
                             let why = self.why(
-                                self.cx
-                                    .reader
-                                    .tree(self.file)
-                                    .node(l.decl)
-                                    .span(),
+                                self.cx.reader.tree(self.file).node(l.decl).span(),
                                 Reason::Said("bound by the first alternative"),
                             );
                             let exp = Exp { ty: first, why };
@@ -7056,7 +7065,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
     }
-
 }
 
 /// `` `a` ``, `` `a` and `b` ``, `` `a`, `b` and `c` ``.

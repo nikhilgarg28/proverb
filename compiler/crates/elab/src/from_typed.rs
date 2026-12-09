@@ -3133,10 +3133,15 @@ impl<'a> Body<'a> {
                 let at = fx.at;
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
-                let r = (|| {
-                    fx.at = arms[i].node;
-                    fx.arm_code(&arms[i].code, inner_depth, depth, &end, &dest, &mut arrivals)
-                })();
+                fx.at = arms[i].node;
+                let r = fx.arm_code(
+                    &arms[i].code,
+                    inner_depth,
+                    depth,
+                    &end,
+                    &dest,
+                    &mut arrivals,
+                );
                 let mut child = mem::replace(&mut fx.seg, parent);
                 fx.at = at;
                 r?;
@@ -3509,7 +3514,15 @@ impl<'a> Body<'a> {
         let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
         let mut arrivals = vec![];
         let (tree, written) = self.path_w(|fx| {
-            fx.tree(rows, &arms, &exits, "", depth, &Dest::Discard, &mut arrivals)
+            fx.tree(
+                rows,
+                &arms,
+                &exits,
+                "",
+                depth,
+                &Dest::Discard,
+                &mut arrivals,
+            )
         })?;
         let entries: Vec<Flow> = arrivals.into_iter().map(|(_, f)| f).collect();
         if entries.is_empty() {
@@ -3722,8 +3735,10 @@ impl<'a> Body<'a> {
                     })();
                     self.at = at;
                     let b = r?;
-                    let pass = self.path(|fx| fx.tree(yes, arms, exits, end, depth, dest, arrivals))?;
-                    let fail = self.path(|fx| fx.tree(no, arms, exits, end, depth, dest, arrivals))?;
+                    let pass =
+                        self.path(|fx| fx.tree(yes, arms, exits, end, depth, dest, arrivals))?;
+                    let fail =
+                        self.path(|fx| fx.tree(no, arms, exits, end, depth, dest, arrivals))?;
                     let h = self.fresh("h");
                     let at = mem::replace(&mut self.at, col.pat.node);
                     self.end_with(
@@ -4043,9 +4058,19 @@ impl<'a> Body<'a> {
             return Ok(Split::Matched(self.refine(rows, col, &ty, &all, &known)?));
         }
         let (op, value, yes, no) = if lo == hi {
-            (t::PrimOp::Eq, lo, known.within(lo, hi), known.outside(lo, hi))
+            (
+                t::PrimOp::Eq,
+                lo,
+                known.within(lo, hi),
+                known.outside(lo, hi),
+            )
         } else if known.min().is_some_and(|m| lo > m) {
-            (t::PrimOp::Ge, lo, known.within(lo, u128::MAX), known.outside(lo, u128::MAX))
+            (
+                t::PrimOp::Ge,
+                lo,
+                known.within(lo, u128::MAX),
+                known.outside(lo, u128::MAX),
+            )
         } else {
             (t::PrimOp::Le, hi, known.within(0, hi), known.outside(0, hi))
         };
