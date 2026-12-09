@@ -1,7 +1,8 @@
 # Core forms for abort, a proof of False and proved-primitive obligations
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner accepted RFC 0038, 2026-12-09
 - **Blocks:** RFC 0038; `abort()` and `unreachable(p)` in elaboration
 - **Rules:** `core.check.abort`, `core.check.absurd`, `core.check.prim`
 
@@ -35,3 +36,9 @@ Built in the Lean model and the Rust core checker ahead of the record:
 `abort &k` and `absurd t` in ec00e65b, the obligation check in 79fff245. Gap: signed `+`, `-`, `*`, `<<` and
 conversions from signed types are rejected by the core checker until the
 kernel's prelude has `Int` order and arithmetic and `pow2`.
+
+### 2026-12-09, owner accepts
+
+Nikhil accepted RFC 0038 as proposed (C1 and C2). The kernel prelude gap
+for signed `+ - *`, `<<` and conversions from signed types stays open as
+implementation work.

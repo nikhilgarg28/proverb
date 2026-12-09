@@ -1,6 +1,6 @@
 # RFC 0038: Core forms for abort, a proof of False and primitive obligations
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/core-abort-absurd-prim-bounds.md
 - **Supersedes:** none
 
