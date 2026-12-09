@@ -31,3 +31,15 @@ fn counts(n: u32) {
 fn main(limit: u32) -> u32 {
     first(limit)
 }
+
+fn named(n: u32) -> u32 {
+    let mut i = 0u32;
+    let _ # {zz: e} = loop gives(p: @(n > 0)) {
+        break # {q: _};
+    };
+    let r = while i < n gives(@(n > 0)) { i = n; } else { 3u32 # (_, _) };
+    let s = while i < n { i = n; } else { 3u32 # (_) };
+    let w = loop gives(p: @(n > 0), p2: @(n > 1)) { break 1u32 # {p: _, p: _}; };
+    let x # {p: d} = while i < n gives(p: @(n > 0)) { i = n; } else { (r) # {p: _} };
+    r + s + w + x
+}
