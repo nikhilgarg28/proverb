@@ -23,9 +23,14 @@ states all of them and adds the new forms.
 | M3 | An arm no value reaches | (a) an error; (b) allowed | (a) |
 | M4 | `if let P = e && c` (let chains) | (a) not now; (b) in the subset | (a) |
 | M5 | Does an arm know that the arms before it did not match? | (a) yes, each earlier arm's test, with its guard, is known false; (b) only its own pattern | (a) |
+| M6 | A scrutinee whose type is `&T` or `&mut T` | (a) matched in that mode, binding borrows (`match v` on `&[u32]` binds `&u32`); (b) only through an explicit `&p` pattern or `&*v` | (a) |
+| M7 | Covering `usize` and `isize` | (a) only by an open end or a catch-all, since their size depends on the target; (b) by ranges up to the target's maximum | (a) |
+| M8 | Which names are constant patterns | (a) `const` items, associated constants and unit variants of integer, `char`, `bool` or `&str` type; never a const generic parameter; (b) also const generic parameters | (a) |
+| M9 | Do exhaustiveness and reachability use facts? | (a) no, patterns alone, and an arm with a guard covers nothing; (b) yes, the prover may show guards total | (a) |
+| M10 | An irrefutable pattern in `if let`, `while let` or `let .. else` | (a) an error; (b) allowed | (a) |
 
 ## Log
 
 ### 2026-12-09
 
-Raised with RFC 0029. M1 to M5 are recommendations for the owner.
+Raised with RFC 0029. M1 to M5 are recommendations for the owner. M6 to M10 were added after the RFC's review.

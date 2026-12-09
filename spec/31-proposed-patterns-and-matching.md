@@ -3,114 +3,169 @@
 **Every rule in this chapter is proposed by
 [RFC 0029](../design/rfcs/0029-patterns-and-matching.md). None is
 accepted and none is implemented.** If the RFC is accepted, these rules
-move to chapter 6 after `ops.for.facts`, and `values.match.*` and
-`logic.match.refine` stay where they are.
+move to chapter 6 after `ops.for.facts`, `values.match.*` stays where it
+is, and `logic.match.refine` is revised as given at the end of this
+chapter.
 
 ## Patterns
 
-r[pat.forms]
-A pattern is one of: `_`; a literal (an integer, which may be negative, a
-character, a string, `true` or `false`); a binding `x` or `mut x`; `&p` or
+r[ops.pat.forms]
+A pattern is one of: `_`; a literal (an integer, which may be negative
+only for a signed type, a character, a string, `true` or `false`); a
+constant ([ops.pat.const](#patterns)); a binding `x` or `mut x`; `&p` or
 `&mut p`; a tuple `(p, ..)`; a struct `S { f: p, g, .. }`; a variant or
 tuple struct `V(p, ..)` or a unit variant `V`; a slice `[p, .., q]`; a
-range ([pat.range](#patterns)); or alternatives `p | q`
-([pat.or](#patterns)). `..` in a tuple, a tuple struct or a slice stands
+range ([ops.pat.range](#patterns)); alternatives `p | q`
+([ops.pat.or](#patterns)); and a proof pattern `V(..) @ h`
+(`logic.prop.match`). `..` in a tuple, a tuple struct or a slice stands
 for any number of parts, and appears at most once in each; in a struct it
-stands for the fields not named and comes last. A path that names a
-constant is a literal pattern of its value.
+stands for the fields not named and comes last.
 
 ```
 match msg {
-    Msg::Move { x: 0, y } => on_axis(y),
+    Msg::Move(Point { x: 0, y }) => on_axis(y),
     Msg::Write(s) => print(s),
     Msg::Quit => (),
     _ => (),
 }                                                       // accept
+let (a, .., b, ..) = t;                                 // reject: ops.pat.forms (two `..`)
 ```
 
-r[pat.refutable]
+r[ops.pat.const]
+A single name that resolves to a `const` item, an associated constant or
+a unit variant is a constant pattern; any other single name binds. A
+constant pattern's type is an integer type, `char`, `bool` or `&str`. A
+const generic parameter is not a constant pattern.
+
+```
+const LIMIT: u32 = 10;
+match n { LIMIT => 1, _ => 0 }                          // accept: the first arm knows n == 10
+fn f<const N: u32>(n: u32) -> u32 { match n { N => 1, _ => 0 } }   // reject: ops.pat.const
+```
+
+r[ops.pat.modes]
+A pattern binds in the mode of the scrutinee (`values.match.modes`). A
+scrutinee whose type is `&T` or `&mut T`, other than one matched by a `&p`
+or `&mut p` pattern, is matched in that mode, as if it were written
+`&*e` or `&mut *e`: a slice pattern on a `&[T]` binds each part as `&T`.
+
+```
+fn first(v: &[u32]) -> u32 { match v { [x, ..] => *x, [] => 0 } }   // accept
+```
+
+r[ops.pat.linear]
+A pattern on a value matched by value may not leave a part of a linear
+type under `_` or `..`: that part would be dropped, and a linear value
+cannot be (`types.class.discard`). Matched by `&` or `&mut`, it may.
+
+```
+let Pair { a, .. } = pair;                              // reject: ops.pat.linear (pair.b is linear and dropped)
+```
+
+r[ops.pat.refutable]
 A pattern is irrefutable when every value of its type matches it. `let`
 without `else`, a function's parameters, `for` and the closure parameters
 take irrefutable patterns; `match`, `if let`, `while let` and
 `let .. else` take any. A refutable pattern where an irrefutable one is
-required is an error that names a value it does not match.
+required is an error that names a value it does not match. An
+irrefutable pattern in `if let`, `while let` or `let .. else` is an
+error, since its `else` or loop exit is unreachable.
 
 ```
 let (a, b) = pair;                                      // accept
-let Some(x) = maybe;                                    // reject: pat.refutable (None is not matched)
+let Some(x) = maybe;                                    // reject: ops.pat.refutable (None is not matched)
 ```
 
-r[pat.or]
-`p | q` matches what `p` or `q` matches, tried left to right. Every
-alternative binds the same names, each with the same type and the same
-mode. An arm with alternatives knows the disjunction of what each
-alternative tells it.
+r[ops.pat.or]
+`p | q` matches what `p` or `q` matches. Every alternative binds the same
+names, each with the same type; the bindings come from the leftmost
+alternative that matches. An arm with alternatives knows the disjunction
+of what each alternative tells it. An alternative that matches nothing
+the ones before it in the arm do not is unreachable
+([ops.match.unreachable](#matching)).
 
 ```
 match n { 0 | 1 => small(n), _ => big(n) }              // accept: the arm knows n == 0 || n == 1
-match p { (0, y) | (y, 0) => y, _ => 1 }                // accept
-match p { (0, y) | (x, 0) => 1, _ => 2 }                // reject: pat.or (y is not bound by (x, 0))
+match p { (0, y) | (x, 0) => 1, _ => 2 }                // reject: ops.pat.or (y is not bound by (x, 0))
 ```
 
-r[pat.range]
+r[ops.pat.range]
 `a..=b` matches the integers or characters from `a` to `b`, both
 included; `a..b` excludes `b`; `a..` has no upper end; `..=b` and `..b`
-no lower end. An end is a literal or a named constant of the scrutinee's
-type. A range that matches nothing, as `5..=3` or `3..3`, is an error. An
+no lower end. An end is a literal or a constant pattern of the
+scrutinee's type. A range that matches no value of that type, as
+`5..=3`, `3..3`, `..0u32` or `'\u{D800}'..='\u{DFFF}'`, is an error. An
 arm with a range knows the comparisons its ends state.
 
 ```
 match age { 0..=12 => child(), 13..20 => teen(age), _ => adult() }   // accept: teen knows 13 <= age && age < 20
-match age { 20..=13 => 0, _ => 1 }                                    // reject: pat.range (20..=13 matches nothing)
+match age { 20..=13 => 0, _ => 1 }                                    // reject: ops.pat.range (20..=13 matches nothing)
 ```
 
-r[pat.slice]
+r[ops.pat.slice]
 `[p1, .., pn]` matches an array or a slice part by part. Without `..` it
 matches exactly `n` parts; with `..` it matches at least the parts written,
 the ones before `..` from the start and the ones after it from the end.
 The arm knows the length the pattern requires (`v.len() == n` or
-`v.len() >= n`) and that each part is the element at its index. `..`
-binds nothing.
+`v.len() >= n`) and that each part is the element at its index, and
+nothing about the parts under `..`. `..` binds nothing.
 
 ```
-match v { [] => 0, [x] => x, [first, .., last] => first + last }     // accept
-match v { [first, .., last] => first + last }                        // reject: match.exhaustive ([] and [_] are not matched)
+match v { [] => 0, [x] => *x, [first, .., last] => *first + *last }  // accept
+match v { [first, ..] => v[1], [] => 0 }                             // reject: ops.pat.slice (only v.len() >= 1 is known)
 ```
 
 ## Matching
 
-r[match.order]
-A `match` tries its arms in the order written and takes the first whose
-pattern matches and whose guard, if it has one, is true. A guard is
-evaluated only after its pattern has matched, with the pattern's bindings
-in scope as shared borrows.
+r[ops.match.order]
+A `match` evaluates its scrutinee once, then tries its arms in the order
+written and takes the first whose pattern matches and whose guard, if it
+has one, is true. A guard is evaluated only after its pattern has
+matched. It sees the pattern's bindings as shared borrows and may not
+change or move the scrutinee, a binding, or a place the scrutinee
+borrows from.
 
-r[match.exhaustive]
-The arms of a `match` cover every value of the scrutinee's type, guards
-counted as possibly false. A `match` that leaves a value uncovered is an
-error that names one such value. An integer is covered by ranges and
-literals only if they cover every value of its type.
+```
+match n { 0..=9 => 0, 5..=20 => 1, _ => 2 }             // accept: 7 takes the first arm
+match n { 0 => 0, _ if reset(&mut n) => 1, _ => 10 / n } // reject: ops.match.order (the guard changes n)
+```
+
+r[ops.match.exhaustive]
+The arms of a `match` cover every value of the scrutinee's type, as their
+patterns alone say: an arm with a guard covers nothing, and facts are not
+used. A `match` that leaves a value uncovered is an error that names one
+such value. Ranges and literals cover an integer type only if they cover
+all of it, and cover `usize` and `isize` only with `_`, a binding or a
+range open at the end that needs it, since their size depends on the
+target. `char` is covered by ranges that cover every character, the
+surrogates excepted. A `match` with no arms covers a type with no values,
+such as a proof of `False`.
 
 ```
 match b { 0..=127 => low(), 128..=255 => high() }       // accept: b is u8
-match b { 0..=127 => low(), 129..=255 => high() }       // reject: match.exhaustive (128 is not matched)
+match b { 0..=127 => low(), 129..=255 => high() }       // reject: ops.match.exhaustive (128 is not matched)
 ```
 
-r[match.unreachable]
-An arm that no value reaches, because the arms before it cover what its
-pattern matches, is an error. An arm with a guard reaches nothing past
-itself.
+r[ops.match.unreachable]
+An arm or an alternative that no value reaches, because what it matches
+is covered by the arms and alternatives before it, is an error. As for
+exhaustiveness, an arm with a guard covers nothing.
 
 ```
-match n { _ => 0, 3 => 1 }                              // reject: match.unreachable
+match n { _ => 0, 3 => 1 }                              // reject: ops.match.unreachable
 ```
 
-r[match.facts]
-An arm knows that the scrutinee matches its pattern, with the facts that
-pattern gives (`logic.match.refine`, [pat.or](#patterns),
-[pat.range](#patterns), [pat.slice](#patterns)), that its guard is true,
-and, of each arm before it, that its pattern did not match or its guard
-was false.
+r[ops.match.facts]
+An arm knows, about the scrutinee's value when it was evaluated: that it
+matches the arm's pattern, with the facts that pattern gives
+(`logic.match.refine`, [ops.pat.or](#patterns),
+[ops.pat.range](#patterns), [ops.pat.slice](#patterns)); what an `if` on
+its guard knows in its first branch; and, of each arm before it, either
+that the arm's pattern does not match or, when the pattern matches, what
+the `else` of an `if` on that arm's guard knows, with that arm's bindings
+standing for the parts of the scrutinee they name. A scrutinee that is not
+a place is a value with no name; facts about it are not facts about a
+second evaluation of its expression.
 
 ```
 fn f(n: u32) -> u32 {
@@ -119,39 +174,57 @@ fn f(n: u32) -> u32 {
         _ => 10 / n,                                    // accept: this arm knows n != 0
     }
 }
+fn g(n: u32, d: u32) -> u32 {
+    match n { 0 if d != 0 => n / d, _ => n / d }        // reject: ops.match.facts (the second arm may have n == 0 or d == 0)
+}
 ```
 
 ## Conditional and looping matches
 
-r[match.if-let]
-`if let p = e { a } else { b }` evaluates `e` once and runs `a` with `p`'s
-bindings if it matches, else `b`. `a` knows what the arm `p => a` of a
-`match` would; `b` knows that `e` does not match `p`. `else if` and
-`else if let` chain as for `if`. Without `else` the form has type `()`.
+r[ops.match.if-let]
+`if let p = e { a } else { b }` is `match e { p => a, _ => b }`: `a`
+knows what the arm `p` would; `b` knows that `e`'s value does not match
+`p`. `else if` and `else if let` chain as for `if`. Without `else` the
+form has type `()`.
 
 ```
 if let Some(x) = find(v) { use(x) } else { none() }     // accept
-if let Some(x) = find(v) { use(x) } else { use(x) }     // reject: x is not bound in the else branch
+if let Some(x) = find(v) { use(x) } else { use(x) }     // reject: ops.match.if-let (x is bound only in the first branch)
 ```
 
-r[match.let-else]
+r[ops.match.let-else]
 `let p = e else { b };` evaluates `e` once. If it matches `p`, the bindings
 of `p` are in scope for the rest of the block, with the facts of
-[match.facts](#matching). Otherwise `b` runs; `b` diverges (its type is
-`!`), and knows that `e` does not match `p`.
+[ops.match.facts](#matching). Otherwise `b` runs; `b` diverges (its type
+is `!`), and knows that `e`'s value does not match `p`. An `e` that ends
+with `}` is written in parentheses, so that its `else` cannot be read as
+the `else` of an `if`.
 
 ```
 let Some(x) = find(v) else { return 0; };               // accept
-let Some(x) = find(v) else { log() };                   // reject: match.let-else (the else block does not diverge)
+let Some(x) = find(v) else { log() };                   // reject: ops.match.let-else (the else block does not diverge)
 ```
 
-r[match.while-let]
+r[ops.match.while-let]
 `while let p = e { body }` evaluates `e` before each iteration and runs
 `body` with `p`'s bindings while it matches; each iteration knows what the
-arm `p => body` of a `match` would. When `e` is a place, the code after the
-loop knows that the place does not match `p`, unless the loop can be left
-by `break`. Nothing else about `e` is known after the loop.
+arm `p => body` of a `match` would. When `e` is a place and no `break`
+leaves this loop, the code after the loop also knows that the place does
+not match `p`. This rule gives no other fact after the loop; the facts
+kept by `ops.loop` are unchanged.
 
 ```
 while let Some(x) = it.next() { total += x; }           // accept
 ```
+
+## Revision of `logic.match.refine`
+
+If the RFC is accepted, `logic.match.refine` reads:
+
+> In a `match`, `if let`, `while let` or `let .. else` on a logical
+> variable that is not a proof, an arm whose pattern is a variant or
+> struct pattern, without alternatives, ranges or a guard, is checked with
+> the variable replaced by that pattern, both in what is to be proved and
+> in the types of the facts in scope. Every other arm, and every arm on a
+> scrutinee that is not a variable, is given the facts of
+> `ops.match.facts` instead.

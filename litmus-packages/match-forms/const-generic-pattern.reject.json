@@ -1,0 +1,16 @@
+{
+  "question": "Is a const generic parameter rejected as a pattern?",
+  "spec": [
+    "ops.pat.const"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f<const N: u32>(n: u32) -> u32 {\n    match n {\n        N => 1,\n        _ => 0,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a const generic parameter is not a pattern"
+  }
+}

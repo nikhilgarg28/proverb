@@ -1,7 +1,7 @@
 {
   "question": "Does an arm know that the guarded arm before it did not apply?",
   "spec": [
-    "match.facts"
+    "ops.match.facts"
   ],
   "rfc": "0029",
   "entry": "app",

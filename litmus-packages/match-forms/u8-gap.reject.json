@@ -1,7 +1,7 @@
 {
   "question": "Is a match on u8 that leaves 128 uncovered rejected?",
   "spec": [
-    "match.exhaustive"
+    "ops.match.exhaustive"
   ],
   "rfc": "0029",
   "entry": "app",

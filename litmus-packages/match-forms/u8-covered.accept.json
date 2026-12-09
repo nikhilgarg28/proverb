@@ -1,7 +1,7 @@
 {
   "question": "Is a match on u8 covered by two ranges that cover 0 to 255?",
   "spec": [
-    "match.exhaustive"
+    "ops.match.exhaustive"
   ],
   "rfc": "0029",
   "entry": "app",
