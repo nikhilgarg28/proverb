@@ -3,4 +3,4 @@
 
 struct Point { x: u32 }
 fn f() -> Point { let Point = 7u32; Point { x: Point } }
-
+//~ run: f().x => 7

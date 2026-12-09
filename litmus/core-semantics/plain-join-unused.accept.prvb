@@ -3,3 +3,5 @@
 struct Plain { value: u32 }
 fn consume(p: Plain) {}
 fn f(b: bool, p: Plain) { if b { consume(p); } }
+//~ run: f(true, Plain { value: 1 }) => ()
+//~ run: f(false, Plain { value: 1 }) => ()

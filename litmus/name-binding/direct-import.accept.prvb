@@ -6,4 +6,4 @@ pub fn add(x: u32) -> u32 { x }
 // file: app/main.prvb
 use dep::math::add;
 fn f() -> u32 { add(1) }
-
+//~ run: f() => 1
