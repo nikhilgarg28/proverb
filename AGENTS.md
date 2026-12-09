@@ -177,6 +177,8 @@ cargo xtask std                   # rewrite std/prim's integer files from int.te
 cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # the core checker against the Lean checker (needs `lake build export`)
 cargo xtask diff-run --fuzz 200    # C (sanitized), Cranelift and LLVM against Lean (needs exporter, CC, LLVM 19)
+cargo xtask diff-run --core       # litmus-chapter13 mains: chapter 13 erasure + C against Lean's run (needs `lake build core-run`)
+cargo xtask messages              # no diagnostic uses diagnostics/banned-words.txt; --record rewrites known-leaks.txt
 cargo xtask check-core <file>     # the core checker on one serialized program
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
 cargo xtask lean-compare types    # type checking against its Lean reference, likewise
