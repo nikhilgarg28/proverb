@@ -1759,6 +1759,21 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
 /// blocks, then functions, in the order of the signatures. Each is a tree
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
+    emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
+}
+
+/// The typed trees of the standard library's declarations, in the order
+/// of [`emit_all`]. The standard library is checked once, as a package of
+/// its own, and joined with each program after.
+pub fn emit_std(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
+    emit_where(resolved, checked, |file| resolved.world.beside_std(file))
+}
+
+fn emit_where(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    wanted: impl Fn(FileId) -> bool,
+) -> Vec<(u32, R<t::TypedDecl>)> {
     let world = &resolved.world;
     let sigs = &checked.sigs;
     let mut out = Vec::new();
@@ -1766,7 +1781,7 @@ pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
     adts.sort_by_key(|id| id.0);
     for id in adts {
         let item = world.item(id);
-        if !world.beside_std(item.file) {
+        if wanted(item.file) {
             out.push((item.file.0, emit_adt(resolved, sigs, id)));
         }
     }
@@ -1774,29 +1789,31 @@ pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
     traits.sort_by_key(|id| id.0);
     for id in traits {
         let item = world.item(id);
-        if !world.beside_std(item.file) {
+        if wanted(item.file) {
             out.push((item.file.0, emit_trait(resolved, sigs, id)));
         }
     }
     for (i, imp) in sigs.impls.iter().enumerate() {
-        if !world.beside_std(imp.file) {
+        if wanted(imp.file) {
             let id = crate::items::ImplId(i as u32);
             out.push((imp.file.0, emit_impl(resolved, sigs, id)));
         }
     }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if world.beside_std(f.file) {
+        if !wanted(f.file) {
             continue;
         }
         let id = FnId(i as u32);
+        // `..` as a body is a body to come (std only): the declaration
+        // stands without one, as a primitive
         let has_body = world
             .file(f.file)
             .parsed
             .tree
             .node(f.node)
             .child(K::Block)
-            .is_some();
+            .is_some_and(|b| !crate::check::elided(b));
         let tree = match checked.bodies.get(i).and_then(|b| b.as_ref()) {
             Some(body) => emit_fn(resolved, sigs, body, id),
             None if !has_body => emit_fn(resolved, sigs, &empty, id),
