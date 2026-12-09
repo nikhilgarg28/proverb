@@ -1,0 +1,16 @@
+{
+  "question": "Is the old `#[cfg_attr(p, a)]` rejected, pointing to `#[cfg(p => a)]`?",
+  "spec": [
+    "cfg.helpers"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg_attr(test, derive(Copy))]\nstruct S {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "write `#[cfg(test => derive(Copy))]`"
+  }
+}

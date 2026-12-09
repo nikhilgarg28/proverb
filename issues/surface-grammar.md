@@ -69,3 +69,17 @@ a name proves only its own branch's test, and the negation in later
 branches of an if chain. RFC 0029 states it as `ops.match.named` (M11 on
 [match-forms](match-forms.md)); chapter 30 reads `name :` after `if` and
 before a match arm's pattern.
+
+### 2026-12-09, the attribute set
+
+The closed set as first written held every attribute the specification
+defines: `derive`, `cfg`, `cfg_attr`, `test`, `ignore`, `path`,
+`decreases`, `model` and `attr(..)`. The owner kept `path` and
+`decreases`, and folded the other three: `#[ignore]` becomes
+`#[test(ignore)]`; `#[cfg_attr(p, a)]` becomes `#[cfg(p => a)]`;
+`#[model(derive(..))]` becomes `#[derive(Model(derive(..)))]`, by a
+general rule that a derive may take arguments and a derive that generates
+a type takes `derive(..)` for it (`gen.derive.args`). The old spellings
+are errors naming the new ones. RFC 0028 states the folds and revises
+`cfg.helpers`, `test.selection`, `gen.derive.model` and
+`gen.derive.model.relations`.
