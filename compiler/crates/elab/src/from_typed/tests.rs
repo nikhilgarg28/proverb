@@ -1543,7 +1543,13 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     let names: Vec<&str> = p.fns.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(
         names,
-        ["$drop", "$add.u32.u32", "$lt.u32.u32", "$mul.u32.u32", "app::area"]
+        [
+            "$drop",
+            "$add.u32.u32",
+            "$lt.u32.u32",
+            "$mul.u32.u32",
+            "app::area"
+        ]
     );
     let text = body_of(&p, "app::area").to_string();
     assert!(text.contains("$mul.u32.u32(copy w, copy h)"), "{text}");
