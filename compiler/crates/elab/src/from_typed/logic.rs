@@ -439,12 +439,8 @@ impl Types<'_> {
                 for u in &callee.types[1..] {
                     args.push(self.image(node, *u)?);
                 }
-                let iface_params = iface.params.len();
-                let assocs = iface_params - callee.types.len();
-                let assoc_names = &iface.params[iface_params - assocs..];
-                for n in assoc_names {
+                for n in &iface.assocs {
                     // `Self::I::N` in the interface is `a::I::N` here.
-                    let n = n.rsplit("::").next().unwrap_or(n);
                     args.push(c::Tm::Var {
                         x: k::assoc_name(a, &m.r#trait, n),
                     });
@@ -512,7 +508,7 @@ impl Types<'_> {
         iface: &super::Interface,
         i: &t::ImplDecl,
         tr: &t::TraitRef,
-    ) -> R<c::Tm> {
+    ) -> R<(c::Tm, Vec<c::Tm>)> {
         if !i.type_params.is_empty() {
             return unsupported(
                 node,
@@ -523,13 +519,14 @@ impl Types<'_> {
         for a in &tr.args {
             args.push(self.image(node, *a)?);
         }
-        for n in &iface.params[args.len()..] {
-            let n = n.rsplit("::").next().unwrap_or(n);
+        let mut assocs = vec![];
+        for n in &iface.assocs {
             let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) else {
                 return unsupported(node, "an implementation without an associated type");
             };
-            args.push(self.image(node, *u)?);
+            assocs.push(self.image(node, *u)?);
         }
+        args.extend(assocs.iter().cloned());
         let mut fields = vec![];
         for (m, _) in &iface.members {
             let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
@@ -537,10 +534,11 @@ impl Types<'_> {
             };
             fields.push(k::c(self.d.path_of(*f), &[]));
         }
-        Ok(k::apps(
+        let w = k::apps(
             k::c(&format!("{}.mk", iface.name), &[]),
             args.into_iter().chain(fields),
-        ))
+        );
+        Ok((w, assocs))
     }
 
     /// An inductive type of the kernel with the parameters `params`, each in
@@ -742,9 +740,15 @@ impl Types<'_> {
             {
                 self.project(e, base, field, s)
             }
-            // A value of a type parameter is its snapshot, its model.
+            // A value of a type parameter is its snapshot, its model; a
+            // logic fn's own parameter is its binder.
             K::Use { place, .. } if matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
-                self.snapshot(place, s)
+                match &place.kind {
+                    K::Local(x) if s.binders.contains(&Some(*x)) || s.logical.contains(x) => {
+                        self.term(place, s)
+                    }
+                    _ => self.snapshot(place, s),
+                }
             }
             _ => unsupported(e.node, "this logical form"),
         }
@@ -798,13 +802,18 @@ impl Types<'_> {
         if !matches!(value, c::Tm::Lam { .. }) {
             return unsupported(call.node, "`unfold!` of a logic fn without a body");
         }
+        let _ = args;
         let lhs = self.term(call, s)?;
-        let args = args
-            .iter()
-            .map(|a| self.term(a, s))
-            .collect::<R<Vec<_>>>()?;
+        // The call's own spine, its generic arguments included.
+        let mut spine = vec![];
+        let mut head = &lhs;
+        while let c::Tm::App { f, a } = head {
+            spine.push((**a).clone());
+            head = f;
+        }
+        spine.reverse();
         let ty = self.logical_type(call.node, call.ty)?;
-        let rhs = k::apps(value.clone(), args);
+        let rhs = k::apps(value.clone(), spine);
         let prop = k::eq(ty.clone(), lhs.clone(), rhs);
         Ok((prop, k::apps(k::c("Eq.refl", &[1]), [ty, lhs])))
     }
@@ -901,8 +910,8 @@ impl Types<'_> {
                 .collect::<R<Vec<_>>>()?;
             return Ok(k::apps(f, args));
         }
-        if !callee.types.is_empty() || !callee.logical.is_empty() || !callee.impls.is_empty() {
-            return unsupported(e.node, "a call of a generic logic fn");
+        if !callee.logical.is_empty() {
+            return unsupported(e.node, "a call of a logic fn with logical arguments");
         }
         if !needs.is_empty() {
             return unsupported(e.node, "a call of a logic fn with `needs`");
@@ -911,14 +920,126 @@ impl Types<'_> {
         if let Some((this, params, _)) = &s.this
             && this == path
         {
+            if !callee.types.is_empty() {
+                return unsupported(e.node, "a recursive call of a generic logic fn");
+            }
             return self.recursive_call(e, params.clone(), args, s);
         }
+        let generic = self.generic_args(e.node, path, callee)?;
         let f = k::c(path, &[]);
         let args = args
             .iter()
             .map(|a| self.term(a, s))
             .collect::<R<Vec<_>>>()?;
-        Ok(k::apps(f, args))
+        Ok(k::apps(f, generic.into_iter().chain(args)))
+    }
+
+    /// What a call of the generic logic fn `path` passes before its
+    /// arguments (`logic.fn`, `core.check.trait`): each type argument's
+    /// snapshot type, then for each bound whose trait has logical members
+    /// its associated types' and its witness, a known implementation's or
+    /// the caller's own bound's variables.
+    fn generic_args(&self, node: t::NodeId, path: &str, callee: &t::Callee) -> R<Vec<c::Tm>> {
+        let Some(generics) = self.env.logic_generics.get(path) else {
+            return match callee.types.is_empty() && callee.impls.is_empty() {
+                true => Ok(vec![]),
+                false => unsupported(node, "a call of a generic logic fn"),
+            };
+        };
+        if generics.len() != callee.types.len() {
+            return unsupported(node, "a call of a generic logic fn");
+        }
+        let mut out = callee
+            .types
+            .iter()
+            .map(|u| self.image(node, *u))
+            .collect::<R<Vec<_>>>()?;
+        let mut impls = callee.impls.iter();
+        for (_, bounds) in generics {
+            for tr in bounds {
+                let Some(r) = impls.next() else {
+                    return unsupported(node, "a call of a generic logic fn");
+                };
+                let Some(iface) = self.env.interfaces.get(tr) else {
+                    continue;
+                };
+                match r {
+                    t::ImplRef::Impl { path, args, .. } if args.is_empty() => {
+                        let Some((w, assocs)) = self.env.witnesses.get(self.d.path_of(*path))
+                        else {
+                            return unsupported(
+                                node,
+                                "an implementation whose witness does not lower",
+                            );
+                        };
+                        out.extend(assocs.iter().cloned());
+                        out.push(w.clone());
+                    }
+                    t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
+                        let t::Ty::Param(a) = self.d.ty(*ty) else {
+                            return unsupported(
+                                node,
+                                "a bound on something other than a type parameter",
+                            );
+                        };
+                        for n in &iface.assocs {
+                            out.push(c::Tm::Var {
+                                x: k::assoc_name(a, tr, n),
+                            });
+                        }
+                        out.push(c::Tm::Var {
+                            x: k::dict_name(a, tr),
+                        });
+                    }
+                    t::ImplRef::Impl { .. } => {
+                        return unsupported(node, "a logical member of a generic implementation");
+                    }
+                    t::ImplRef::Bound(..) => {
+                        return unsupported(node, "a bound met through a supertrait in logic");
+                    }
+                    t::ImplRef::Builtin { .. } => {
+                        return unsupported(
+                            node,
+                            "a logical member met by a built-in implementation",
+                        );
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The binders a generic logic fn's definition takes before its
+    /// parameters: each type parameter in `Type`, then for each bound
+    /// whose trait has logical members its associated types in `Type` and
+    /// its witness, at the trait's interface.
+    fn generic_binders(&self, node: t::NodeId, params: &[t::TyParam]) -> R<Vec<(String, c::Tm)>> {
+        let mut out: Vec<(String, c::Tm)> = params
+            .iter()
+            .map(|q| (q.name.clone(), c::Tm::Sort { u: 1 }))
+            .collect();
+        for q in params {
+            for b in &q.bounds {
+                let tr = self.d.path_of(b.r#trait);
+                let Some(iface) = self.env.interfaces.get(tr) else {
+                    continue;
+                };
+                let mut args = vec![c::Tm::Var { x: q.name.clone() }];
+                for a in &b.args {
+                    args.push(self.image(node, *a)?);
+                }
+                for n in &iface.assocs {
+                    let x = k::assoc_name(&q.name, tr, n);
+                    args.push(c::Tm::Var { x: x.clone() });
+                    out.push((x, c::Tm::Sort { u: 1 }));
+                }
+                out.push((
+                    k::dict_name(&q.name, tr),
+                    k::apps(k::c(&iface.name, &[]), args),
+                ));
+            }
+        }
+        Ok(out)
     }
 
     /// A call of the logic fn being defined (`logic.fn.total.nested`): at a
@@ -1067,9 +1188,10 @@ impl Types<'_> {
     /// recursive body needs the recursors of RFC 0031, not built yet.
     pub(super) fn logic_fn(&self, f: &t::FnDecl, names: &[String]) -> R<(c::Tm, c::Tm)> {
         let node = self.d.node;
-        if !f.type_params.is_empty() || !f.generic.is_empty() {
-            return unsupported(node, "a generic logic fn");
+        if !f.generic.is_empty() {
+            return unsupported(node, "a logic fn with logical parameters");
         }
+        let binders = self.generic_binders(node, &f.type_params)?;
         if !f.needs.is_empty() || !f.gives.is_empty() {
             return unsupported(node, "a logic fn with `needs` or `gives`");
         }
@@ -1103,6 +1225,22 @@ impl Types<'_> {
                 })
             }
         };
+        // Over the generic binders, each named variable abstracted.
+        let mut ty = ty;
+        let mut value = value;
+        for (x, domain) in binders.iter().rev() {
+            let (Some(t), Some(v)) = (
+                super::search::abstract_var(&ty, x, 0),
+                super::search::abstract_var(&value, x, 0),
+            ) else {
+                return unsupported(node, "a generic logic fn with this body");
+            };
+            ty = pi(domain.clone(), t);
+            value = c::Tm::Lam {
+                domain: Box::new(domain.clone()),
+                body: Box::new(v),
+            };
+        }
         Ok((ty, value))
     }
 
